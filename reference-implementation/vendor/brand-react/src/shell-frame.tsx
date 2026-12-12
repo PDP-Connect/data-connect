@@ -8,7 +8,7 @@
  * owner-visible product identity is DataConnect.)
  *
  * The dependency root of the redesigned console: a left menu with search,
- * grouped destinations and a version/theme footer, plus the page content.
+ * grouped destinations and an account footer, plus the page content.
  * On narrow screens the menu opens in the existing drawer below a 52px bar.
  *
  * Ported from `rr-app.jsx` (the design SHELL) and rebound to the REAL app:
@@ -27,6 +27,7 @@
 "use client";
 
 import { AppWindow, Compass, Database, Home, Menu, MessageSquare, Settings2 } from "lucide-react";
+import { NAV_BRAND_MARK } from "./approval-marks.ts";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -41,7 +42,6 @@ import {
 } from "./dialog.tsx";
 import { DEFAULT_JUMP_SHORTCUT_LABEL, jumpShortcutLabel } from "./jump-shortcut.ts";
 import { DATACONNECT_PRODUCT_IDENTITY } from "./product-identity.ts";
-import { ShellThemeButton } from "./shell-theme.tsx";
 import "./shell.css";
 import { bindDrawerDrag } from "./drawer-drag.ts";
 
@@ -133,17 +133,10 @@ export function navSectionForPathname(pathname: string): NavSection | null {
 // brand package with no dependency on `@pdpp/operator-ui` (the console → shared
 // dependency direction is one-way). This keeps the package-boundary contract
 // intact while still shipping the real logo, not a placeholder shape.
-function BrandMark() {
+export function BrandMark() {
   return (
-    <svg aria-hidden="true" className="rr-side__mark" height="16" role="presentation" viewBox="120 190 606 452" width="22">
-      <path
-        d="M188.955 197.596C309.404 197.596 407.047 295.552 407.047 416C407.047 536.449 309.404 634.405 188.955 634.405C187.051 634.405 185.153 634.38 183.262 634.332C161.511 633.772 150.635 633.492 140.716 623.315C130.797 613.137 130.797 599.88 130.797 573.367V258.633C130.797 232.12 130.797 218.864 140.716 208.686C150.636 198.508 161.511 198.229 183.262 197.669C185.154 197.621 187.051 197.596 188.955 197.596Z"
-        fill="currentColor"
-      />
-      <path
-        d="M657.638 634.404C537.19 634.404 439.547 536.449 439.547 416.001C439.547 295.552 537.19 197.596 657.638 197.596C659.542 197.596 661.44 197.621 663.332 197.669C685.082 198.229 695.958 198.509 705.877 208.686C715.797 218.864 715.797 232.121 715.797 258.634L715.797 573.368C715.797 599.88 715.797 613.136 705.877 623.314C695.957 633.492 685.082 633.772 663.331 634.331C661.44 634.379 659.542 634.404 657.638 634.404Z"
-        fill="currentColor"
-      />
+    <svg aria-hidden="true" className="rr-side__mark" height={NAV_BRAND_MARK.height} role="presentation" viewBox={NAV_BRAND_MARK.viewBox} width={NAV_BRAND_MARK.width}>
+      {NAV_BRAND_MARK.paths.map((path) => <path key={path} d={path} fill="currentColor" />)}
     </svg>
   );
 }
@@ -203,19 +196,6 @@ function NavList({
   );
 }
 
-// ─── Footer block ─────────────────────────────────────────────────
-
-function FootBlock({ version }: { version: string }) {
-  // Use the same theme control in the sidebar and the portaled drawer.
-  return (
-    <div className="rr-side__foot">
-      <span className="rr-side__version">{version}</span>
-      <ShellThemeButton />
-    </div>
-  );
-}
-
-
 // ─── Jump button (platform-aware shortcut label) ──────────────────
 
 function detectPlatform(): string | undefined {
@@ -254,10 +234,8 @@ function JumpButton({ onJump, onClose }: { onJump: () => void; onClose?: () => v
 // ─── RecordroomShell ──────────────────────────────────────────────
 
 interface RecordroomShellProps {
-  /** Optional build override for development or a downstream distribution. */
-  build?: string;
   children: ReactNode;
-  /** Optional presentation content above the version and theme footer. */
+  /** The account control at the bottom of the sidebar. */
   footerSlot?: ReactNode;
   /** Optional signed-in account control beside the mobile navigation button. */
   mobileHeaderSlot?: ReactNode;
@@ -269,9 +247,8 @@ interface RecordroomShellProps {
   onJump?: () => void;
 }
 
-export function RecordroomShell({ children, extraNavItems, onJump, build, footerSlot, mobileHeaderSlot, mobileDrawerSlot }: RecordroomShellProps) {
+export function RecordroomShell({ children, extraNavItems, onJump, footerSlot, mobileHeaderSlot, mobileDrawerSlot }: RecordroomShellProps) {
   const identity = DATACONNECT_PRODUCT_IDENTITY;
-  const resolvedVersion = build ?? `${identity.name} ${identity.version}`;
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -304,7 +281,6 @@ export function RecordroomShell({ children, extraNavItems, onJump, build, footer
         <NavList onNavigate={closeDrawer} {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
       </div>
       {includeFooterSlot && mobileDrawerSlot ? <div className="rr-side__account rr-side__account--drawer">{mobileDrawerSlot}</div> : null}
-      <FootBlock version={resolvedVersion} />
     </nav>
   );
 
@@ -325,7 +301,6 @@ export function RecordroomShell({ children, extraNavItems, onJump, build, footer
           </nav>
           <div className="rr-side__spacer" />
           {footerSlot ? <div className="rr-side__account">{footerSlot}</div> : null}
-          <FootBlock version={resolvedVersion} />
         </aside>
 
         {/* ─── Main column ─── */}

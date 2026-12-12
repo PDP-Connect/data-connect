@@ -4,12 +4,15 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { act } from "react";
+import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
 import { useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 import { OWNER_ACCOUNT_RECHECK_EVENT } from "./owner-account-recheck.ts";
+
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -21,8 +24,9 @@ function PreferenceScopeProbe() {
   return <output>{useOwnerPreferencesScope()}</output>;
 }
 
-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null) {
+function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null, prepare?: (window: JSDOM["window"]) => void) {
   dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  prepare?.(dom.window);
   host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
   const browserGlobals: Record<string, unknown> = {
@@ -121,14 +125,26 @@ test("a page the server drew from its own read of the session stays drawn while 
 test("the account menu shows the signed-in person's name", async () => {
   mount(async () => Response.json(mayaAnswer));
   await flush();
-  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya", "Maya"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.querySelector("[data-account-name]")?.textContent), ["Maya", "Maya"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary [data-person-initials]") ?? [])].map(mark => mark.textContent), ["M", "M"]);
+});
+
+test("the account menu shows the signed-in person's picture when one is stored", async () => {
+  mount(async () => Response.json({ ...mayaAnswer, personId: "maya", hasPicture: true }));
+  await flush();
+  const imgs = [...(host?.querySelectorAll("summary img") ?? [])];
+  assert.equal(imgs.length, 2);
+  assert.ok(imgs.every((img) => img.getAttribute("alt") === "Maya" && img.getAttribute("src") === "/owner/people/maya/picture"));
+  await act(async () => imgs.forEach(img => img.dispatchEvent(new window.Event("error"))));
+  assert.equal(host?.querySelectorAll("summary img").length, 0);
+  assert.deepEqual([...(host?.querySelectorAll("summary [data-person-initials]") ?? [])].map(mark => mark.textContent), ["M", "M"]);
 });
 
 test("the account menu reads Account for a signed-in person who has not chosen a name", async () => {
   mount(async () => Response.json({ ...mayaAnswer, name: null }));
   await flush();
   assert.match(host?.textContent ?? "", /Home content/);
-  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Account", "Account"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.querySelector("[data-account-name]")?.textContent), ["Account", "Account"]);
 });
 
 test("a signed-in browser with no CSRF cookie starts from no answer and reaches its account without reloading", async () => {
@@ -512,4 +528,96 @@ test("without a server-rendered scope, account data cannot unlock page content",
   assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
   assert.ok(host?.querySelector('[role="status"]'));
   assert.ok(host?.querySelector('button[type="button"]'));
+});
+
+test("a new name asked for while a read is on its way is read again after that read", async () => {
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)), undefined, undefined, mayaAnswer);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  // A focus check starts before the name is saved, so its answer carries the old name.
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  assert.equal(replies.length, 1);
+  act(() => browser.dispatchEvent(new browser.Event(OWNER_ACCOUNT_RECHECK_EVENT)));
+  assert.equal(replies.length, 1, "one read at a time");
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  assert.equal(replies.length, 1, "the asked-for read starts once the earlier one ends");
+  await act(async () => replies.shift()?.(Response.json({ ...mayaAnswer, name: "Maya Lopez" })));
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.querySelector("[data-account-name]")?.textContent), ["Maya Lopez", "Maya Lopez"]);
+  assert.equal(replies.length, 0);
+});
+
+test("while the session is still being checked there is no Try again; a failed check offers one as a shared button", async () => {
+  let answer!: (response: Response) => void;
+  mount(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  assert.match(host?.textContent ?? "", /Checking your session/);
+  assert.equal(host?.querySelector("button"), null, "nothing has failed, so there is nothing to retry");
+  assert.doesNotMatch(host?.textContent ?? "", /Try again/);
+  await act(async () => { answer(Response.json({ ...mayaAnswer, preferencesScope: "" })); });
+  await flush();
+  assert.match(host?.textContent ?? "", /Your session could not be verified/);
+  const retry = host?.querySelector("button");
+  assert.equal(retry?.textContent, "Try again");
+  assert.equal(retry?.getAttribute("data-slot"), "button", "the shared Button, not a bare control");
+  assert.ok(host?.querySelector(".border-destructive\\/30"), "inside the shared notice");
+});
+
+// jsdom has no layout: give each name box 100 px and each character on show 10 px, so "fits" is decided by the page's own measuring.
+function tenPixelsACharacter(window: JSDOM["window"]) {
+  Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
+  Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
+}
+
+for (const [name, shown] of [
+  ["Maya R", "Maya R"],
+  ["Maya Rivera", "Maya"],
+  ["Maya", "Maya"],
+  ["Maya Rivera-Castellanos", "Maya"],
+] as const) {
+  test(`the header shows ${name} as ${shown}, never with dots`, async () => {
+    mount(async () => Response.json({ ...mayaAnswer, name }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name }, tenPixelsACharacter);
+    await flush();
+    const summary = host?.querySelector('aside[aria-label="Mobile account"] summary');
+    assert.ok(summary, "the account control is drawn");
+    const text = summary.querySelector("[data-account-name]")?.textContent;
+    assert.equal(text, shown);
+    // Cut or not, the control is still named by the whole name.
+    const label = summary.querySelector("[aria-label]")?.getAttribute("aria-label");
+    assert.equal(label ?? text, name);
+    assert.doesNotMatch(text ?? "", /[….]/u);
+  });
+}
+
+test("the header name follows the window: whole when wide, first name once narrowed, whole again when widened", async () => {
+  let room = 200;
+  const window = mount(async () => Response.json({ ...mayaAnswer, name: "Maya Rivera" }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name: "Maya Rivera" }, win => {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return room; } });
+    Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
+  });
+  await flush();
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary [data-account-name]')?.textContent;
+  assert.equal(shown(), "Maya Rivera", "the whole name fits in 200 px");
+  const resizeTo = async (width: number) => {
+    room = width;
+    await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  };
+  await resizeTo(100);
+  assert.equal(shown(), "Maya", "narrowed to 100 px the name that fitted is measured again and gives way to the first name");
+  await resizeTo(200);
+  assert.equal(shown(), "Maya Rivera", "widened again, the whole name comes back");
+});
+
+test("the header name is measured again when a font arrives after first paint", async () => {
+  let pixelsACharacter = 10;
+  let fontsArrived: () => void = () => undefined;
+  mount(async () => Response.json({ ...mayaAnswer, name: "Maya Rivera" }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name: "Maya Rivera" }, win => {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
+    Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * pixelsACharacter; } });
+    Object.defineProperty(win.document, "fonts", { configurable: true, value: { ready: new Promise<void>(resolve => { fontsArrived = resolve; }) } });
+  });
+  await flush();
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary [data-account-name]')?.textContent;
+  assert.equal(shown(), "Maya", "in the fallback font the whole name (110 px) does not fit in 100 px");
+  pixelsACharacter = 8; // the real font is narrower: the whole name is 88 px
+  await act(async () => { fontsArrived(); });
+  assert.equal(shown(), "Maya Rivera", "once the font is in, the whole name fits and comes back");
 });

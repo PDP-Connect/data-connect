@@ -42,7 +42,7 @@ test(`${backend}: a freshly booted server has its identity, and creates, repeats
 				headers: { Accept: "application/json", "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
 				method: "POST",
 			});
-		assert.equal((await post("/owner/people/first-invite", { signInName: "ada" }, admin)).status, 200);
+		assert.equal((await post("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin)).status, 200);
 
 		const key = "startup-0123456789abcdef0123456789abcdef";
 		const first = await post("/owner/people/invites", { idempotencyKey: key, name: "Alex" }, admin);

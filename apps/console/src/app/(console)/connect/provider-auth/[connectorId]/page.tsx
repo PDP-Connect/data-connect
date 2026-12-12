@@ -1,13 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { buildOwnerConnectorCatalog } from "../../../lib/connection-catalog.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
+import { rethrowControlFlow } from "../../../lib/control-flow.ts";
+import { claimProviderAuthorization } from "../../../lib/ref-client.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../../lib/rs-client.ts";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
+import { finishHeldSignIn } from "./finish-held-sign-in.ts";
 import { supportsProviderAuth } from "./provider-auth-support.ts";
+import { RefreshOnReturn } from "./return-refresh.tsx";
 
 import { flowPreview, flowPreviewState } from "../../flow-preview.ts";
 import { ProviderAuthBody } from "./provider-auth-body.tsx";
@@ -43,12 +47,22 @@ export default async function ProviderAuthPage({
   if (!supportsProviderAuth(buildOwnerConnectorCatalog(manifests, templates), connectorId)) {
     notFound();
   }
+  // The provider's return may have reached the server through the system browser: claim it for this session.
+  const held = await finishHeldSignIn(connectorId, { claim: claimProviderAuthorization, rethrowControlFlow });
+  if (held.kind === "connected") {
+    redirect("/sources");
+  }
+  if (held.kind === "failed") {
+    // The sign-in is used up: keep the reason in the address, so coming back to this window still shows it.
+    redirect(`/connect/provider-auth/${encodeURIComponent(connectorId)}?${new URLSearchParams({ error: held.message })}`);
+  }
   const context = await loadServiceContext(connectorId);
   const displayName = context.displayName;
   const connectorIcon = findManifestForConnectorId(manifests, connectorId)?.icon;
   return (
     <RecordroomShellWithPalette>
-      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={query.error} accounts={context.accounts} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
+      <RefreshOnReturn />
+      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={query.error} accounts={context.accounts} definition={context.definition} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
     </RecordroomShellWithPalette>
   );
 }

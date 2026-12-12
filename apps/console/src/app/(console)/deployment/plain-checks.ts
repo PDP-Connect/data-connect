@@ -7,6 +7,18 @@ import type {
   ServerInputs,
   ReadinessStatus,
 } from "../components/deployment-readiness-rows.ts"
+/** Derive the display-only address from an observed HTTP(S) scheme and authority. */
+export function observedServerAddress(protocol: string | null, host: string | null): string | null {
+  if ((protocol !== "https" && protocol !== "http") || !host || /[\s,/?#@\\]/.test(host)) return null;
+  try {
+    return new URL(`${protocol}://${host}`).origin;
+  } catch {
+    return null;
+  }
+}
+
+const BROWSER_REFRESH_CHECK_ID = "browser-refresh";
+
 export interface PlainCheck {
   id?: string
   name: string
@@ -149,7 +161,7 @@ export function plainServerChecks(
           ? "No password is set. Anyone who can open this address can open DataConnect."
           : "A password protects DataConnect.",
       ...(inputs.ownerPasswordProvenance === "absent"
-        ? { action: "Set a password", href: "/settings/password-and-sign-in" }
+        ? { action: "Choose a password", href: "/settings/password-and-sign-in" }
         : {}),
     },
     {
@@ -182,6 +194,7 @@ export function plainServerChecks(
       ...(searchStatus === "warn" ? { action: "Restart DataConnect." } : {}),
     },
     {
+      id: BROWSER_REFRESH_CHECK_ID,
       name: "Apps staying connected",
       status:
         probe.state === "loading"
@@ -206,8 +219,14 @@ export function plainServerChecks(
   ]
 }
 export const CHECKING_DATACONNECT = "Checking DataConnect…";
+export const EVERYTHING_WORKING = "Everything is working.";
 
-export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE): string {
+export function checksHeadline(
+  allRows: PlainCheck[],
+  language = DEFAULT_LANGUAGE,
+  { includeBrowserProbe = true }: { includeBrowserProbe?: boolean } = {},
+): string {
+  const rows = includeBrowserProbe ? allRows : allRows.filter(row => row.id !== BROWSER_REFRESH_CHECK_ID)
   const blocked = rows.filter(row => row.status === "error").length
   const attention = rows.filter(row => row.status === "warn").length
   if (blocked)
@@ -217,7 +236,18 @@ export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE):
   if (rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
     return "Search by meaning is still getting ready."
-  return "Everything is working."
+  return EVERYTHING_WORKING
+}
+
+/**
+ * The server-checks headline from the checks the server itself can answer.
+ * Home reads it on the server, so the browser-side refresh-token probe that
+ * Server checks runs is left out rather than guessed: Home never claims that
+ * check passed, and an unknown address still reads as checking.
+ */
+export function serverReadinessHeadline(inputs: ServerInputs, address: string | null, language = DEFAULT_LANGUAGE): string {
+  const rows = plainServerChecks(inputs, address, { state: "loading" }, false, language)
+  return checksHeadline(rows, language, { includeBrowserProbe: false })
 }
 export function buildServerPractice(state: string) {
   if (

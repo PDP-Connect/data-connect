@@ -2149,7 +2149,7 @@ function conditionExpired(expiresAt: string | null, observedAt: string | null): 
  *
  * Telling the owner to "wait" here is the one instruction guaranteed not to
  * work, which is what made several connections read as an unexplained
- * "Can't collect" indefinitely.
+ * "Can’t collect" indefinitely.
  */
 const RUN_CLEARABLE_PROJECTION_SOURCES: ReadonlySet<string> = new Set(["terminal_facts_historical"]);
 

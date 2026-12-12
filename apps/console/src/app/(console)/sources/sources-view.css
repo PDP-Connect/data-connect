@@ -2,6 +2,28 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+.rr-s-row__last-sync {
+  /* Wraps rather than running over the status beside it at phone width. */
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.rr-s-count-row .rr-g-row__time {
+  white-space: normal;
+}
+
+.rr-s-row__last-sync[data-overdue] {
+  color: var(--destructive);
+  font-weight: var(--weight-label);
+}
+
+@media (min-width: 900px) {
+  .rr-s-count-row .rr-g-row__trail {
+    flex: 0 0 11rem;
+    text-align: end;
+  }
+}
+
 .rr-s-header {
   display: grid;
   gap: var(--scale-12);
@@ -532,6 +554,12 @@
 
 /* R6: Data sources only */
 @media (max-width: 600px) {
+  .rr-g-need-row[data-menu] .rr-g-row__mark { align-self: start; }
+  .rr-g-need-row > .rr-s-menu-trigger {
+    top: calc(var(--row-pad) + var(--row-mark) / 2);
+    translate: 0 -50%;
+  }
+
   .rr-s-count-row[data-time-flow] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr);
   }
@@ -546,6 +574,13 @@
   .rr-s-count-row[data-time-flow] .rr-g-row__trail {
     justify-content: flex-start;
     line-height: var(--leading-second);
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .rr-g-need-row .rr-s-row__status-when {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .rr-s-update-notice {

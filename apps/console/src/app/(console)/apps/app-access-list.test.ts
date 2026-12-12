@@ -10,13 +10,13 @@ import { buildAppPractice } from "./app-practice.ts";
 test("whole app rows open the app, name its data, and have no actions menu", () => {
   const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: "2026-11-30T12:00:00Z" }));
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.parse("2026-11-30T13:00:00Z"), apps }));
-  assert.match(html, /ChatGPT/); assert.match(html, /Gmail/); assert.match(html, /Read 1 hour ago/); assert.match(html, /href="\/apps\/practice-access"/); assert.doesNotMatch(html, /More actions/);
+  assert.match(html, /ChatGPT/); assert.match(html, /Gmail/); assert.match(html, /· read 1 hour ago/); assert.match(html, /href="\/apps\/practice-access"/); assert.doesNotMatch(html, /More actions/);
 });
 test("every app row says when it last read, or Never read, and ends in a chevron", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.parse("2026-11-30T13:00:00Z"), apps: [{ ...app, lastRead: "2026-11-30T12:00:00Z" }, { ...app, hrefId: "other", name: "Other", lastRead: null }] }));
   assert.equal(html.match(/rr-g-row__chevron/g)?.length, 2);
-  assert.match(html, /Read 1 hour ago/); assert.match(html, /Never read/);
+  assert.match(html, /· read 1 hour ago/); assert.match(html, /· never read/);
   assert.doesNotMatch(html, /rr-g-row__time/);
 });
 test("stopped rows do not promise present access", () => {
@@ -83,11 +83,11 @@ test("the app's read time is the same on both sides of a hydration clock boundar
   const html = renderToStaticMarkup(React.createElement(AppAccessList, props));
   clock.mock.mockImplementation(() => readAt + 46_000);
   const hydrated = renderToStaticMarkup(React.createElement(AppAccessList, props));
-  assert.ok(html.includes("Read just now"));
+  assert.ok(html.includes("read just now"));
   assert.equal(hydrated, html);
 });
 
-test("Apps appends the nearest live deadline and keeps the existing row facts", () => {
+test("Apps appends the nearest live deadline, however far away, and keeps the existing row facts", () => {
   const [app] = buildAppPractice("one").apps;
   assert.ok(app);
   const [source] = app.sourceAccess;
@@ -99,7 +99,11 @@ test("Apps appends the nearest live deadline and keeps the existing row facts", 
   const permanent = { ...source, in_force: true, expires_at: null };
   const render = (sourceAccess: typeof app.sourceAccess, viewerClock: typeof clock | null = clock) =>
     renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
-  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends Dec 3 at 06:23/);
-  assert.doesNotMatch(render([late, permanent]), /Ends /);
+  // Times in the reader's language (ICU may put a narrow space before AM/PM).
+  const plain = (html: string) => html.replace(/\s/gu, " ");
+  assert.match(plain(render([late, permanent, soon])), /never read · Gmail · Ends Dec 3 at 6:23 AM/);
+  // An end a week away is said too, not only one in the coming week.
+  assert.match(plain(render([late, permanent])), /never read · Gmail · Ends Dec 10 at 12:00 PM/);
+  assert.doesNotMatch(render([permanent]), /Ends /);
   assert.doesNotMatch(render([soon], null), /Ends /);
 });

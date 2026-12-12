@@ -19,7 +19,7 @@ mock.module("server-only", { namedExports: {} })
 mock.module("next/navigation", {
   namedExports: {
     notFound: () => { throw new Error("NEXT_NOT_FOUND") },
-    redirect: () => { throw new Error("NEXT_REDIRECT") },
+    redirect: (url: string) => { throw new Error(`NEXT_REDIRECT ${url}`) },
     unstable_rethrow: () => {},
     usePathname: () => "/settings",
     useRouter: () => ({ refresh: () => {} }),
@@ -29,21 +29,37 @@ mock.module("next/navigation", {
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("div", null, children) },
 })
+let sessionsEnabled = true
+let proofReads = 0
+let proofStartedDuringSessionRead: boolean | null = null
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
-  namedExports: { loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: admin, sessions: [] }) },
+  namedExports: {
+    loadOwnerSessionInventory: async () => {
+      const before = proofReads
+      await Promise.resolve()
+      proofStartedDuringSessionRead = proofReads > before
+      return { bearers: [], enabled: sessionsEnabled, isAdmin: admin, sessions: [] }
+    },
+  },
 })
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
   namedExports: {
     loadOwnerPasswordSet: async () => true,
-    loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: !several, isAdmin: admin, source: "app" }),
+    loadOwnerPasswordState: async () => ({ severalPeople: several, isAdmin: admin, source: "app" }),
     loadOwnerPasswordSource: async () => "app",
   },
 })
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, {
   namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) },
 })
 mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
-  namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: async () => false },
+  namedExports: {
+    hasValidDesktopWindowProofCookie: async () => {
+      proofReads += 1
+      return false
+    },
+  },
 })
 const widget = (path: string, exportName: string, marker: string) =>
   mock.module(new URL(path, import.meta.url).href, { namedExports: { [exportName]: () => createElement("div", { "data-widget": marker }) } })
@@ -52,7 +68,9 @@ widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairin
 widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
 widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
 widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings")
-widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode")
+mock.module(new URL("../lib/app-config-client.ts", import.meta.url).href, {
+  namedExports: { readEarlyFeatures: async () => ({ chat: false, developmentSources: false, deviceSources: true }) },
+});
 mock.module(new URL("../deployment/tokens/token-data.ts", import.meta.url).href, {
   namedExports: { loadTokenGroups: async () => [] },
 })
@@ -75,7 +93,7 @@ async function settings(isAdmin: boolean): Promise<string> {
   return as(isAdmin, async () => renderToStaticMarkup(await Page({})))
 }
 
-test("a member's Settings has no Updates group; the admin's keeps it", async () => {
+test("a member’s Settings has no Updates group; the admin’s keeps it", async () => {
   const member = await settings(false)
   assert.doesNotMatch(member, /Updates/)
   assert.doesNotMatch(member, /See the latest version/)
@@ -84,12 +102,20 @@ test("a member's Settings has no Updates group; the admin's keeps it", async () 
   assert.match(adminHtml, /See the latest version/)
 })
 
-test("Remote access and the server's own check pages are not there for a member", async () => {
+test("desktop pairing is in Settings only for the admin", async () => {
+  const member = await settings(false)
+  assert.doesNotMatch(member, /data-widget="desktop-pairing"/)
+  assert.match(member, /My sign-in/)
+  const adminHtml = await settings(true)
+  assert.match(adminHtml, /data-widget="desktop-pairing"/)
+})
+
+test("Remote access and the server’s own check pages are not there for a member", async () => {
   const { default: RemoteAccess } = await import("./remote-access/page.tsx")
   await assert.rejects(as(false, () => RemoteAccess({})), /NEXT_NOT_FOUND/)
   await as(true, () => RemoteAccess({}))
   for (const path of [
-    "../server-checks/page.tsx",
+    "./troubleshooting/page.tsx",
     "../server-checks/technical/page.tsx",
     "../server-checks/sign-in-apps-for-data-sources/page.tsx",
     "../server-checks/access-for-scripts-and-tools/technical/page.tsx",
@@ -99,7 +125,7 @@ test("Remote access and the server's own check pages are not there for a member"
   }
 })
 
-test("a member keeps Access for scripts and tools, without the link to the server's technical page", async () => {
+test("a member keeps Access for scripts and tools, without the link to the server’s technical page", async () => {
   const { default: Page } = await import("../server-checks/access-for-scripts-and-tools/page.tsx")
   const render = (isAdmin: boolean) => as(isAdmin, async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) })))
   const technical = /href="\/server-checks\/access-for-scripts-and-tools\/technical"/
@@ -109,36 +135,35 @@ test("a member keeps Access for scripts and tools, without the link to the serve
   assert.match(await render(true), technical)
 })
 
-test("a member's Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
+test("a member’s Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
   const member = await settings(false)
-  assert.doesNotMatch(member, /Data source updates/)
+  assert.doesNotMatch(member, /href="\/settings\/data-source-updates"/u)
   assert.match(member, /For developers/)
-  assert.match(member, /Tokens, webhooks and early features/)
-  assert.doesNotMatch(member, /server checks/)
+  assert.match(member, /More developer settings/)
+  assert.doesNotMatch(member, /Troubleshooting/)
   const adminHtml = await settings(true)
-  assert.match(adminHtml, /Data source updates/)
-  assert.match(adminHtml, /Tokens, webhooks, server checks and early features/)
+  assert.match(adminHtml, /href="\/settings\/data-source-updates"/u)
+  assert.match(adminHtml, /Troubleshooting/)
 })
 
 test("the For developers page gives a member their own tokens, webhooks and devices, and no server-wide rows", async () => {
   const { default: Page } = await import("./for-developers/page.tsx")
   const member = await as(false, async () => renderToStaticMarkup(await Page()))
-  assert.doesNotMatch(member, /Server checks/)
+  assert.doesNotMatch(member, /Troubleshooting/)
   assert.doesNotMatch(member, /Sign-in apps for data sources/)
   assert.match(member, /Webhooks/)
   assert.match(member, /Collectors on your devices/)
   const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /Server checks/)
+  assert.doesNotMatch(adminHtml, /Troubleshooting/)
   assert.match(adminHtml, /Sign-in apps for data sources/)
 })
 
-test("Technical details for Settings shows a member no remote-access settings", async () => {
-  const { default: Page } = await import("./technical/page.tsx")
-  const member = await as(false, async () => renderToStaticMarkup(await Page()))
-  assert.doesNotMatch(member, /data-widget="remote-access"/)
-  assert.match(member, /Versions/)
-  const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /data-widget="remote-access"/)
+test("Troubleshooting is not there for a member, and the old Technical details address keeps its query values", async () => {
+  const { default: Page } = await import("./troubleshooting/page.tsx")
+  await assert.rejects(as(false, () => Page({ searchParams: Promise.resolve({}) })), /NEXT_NOT_FOUND/)
+  const { default: Legacy } = await import("./technical/page.tsx")
+  await assert.rejects(Legacy({ searchParams: Promise.resolve({ demo: "a", notice: "b", other: "c" }) }), /NEXT_REDIRECT \/settings\/troubleshooting\?demo=a&notice=b$/)
+  await assert.rejects(Legacy({}), /NEXT_REDIRECT \/settings\/troubleshooting$/)
 })
 
 test("the data source updates page is not there for a member", async () => {
@@ -146,15 +171,38 @@ test("the data source updates page is not there for a member", async () => {
   await assert.rejects(as(false, () => Page()), /NEXT_NOT_FOUND/)
 })
 
-test("the recovery code speaks of everyone's sign-ins and data with two or more people, and is unchanged for one", async () => {
+test("the recovery code speaks of everyone’s sign-ins and data with two or more people, and is unchanged for one", async () => {
   const { recoveryKeyWords } = await import("./recovery-key-setting.tsx")
   const group = recoveryKeyWords(true)
-  assert.match(group, /^DataConnect locks everyone's saved sign-ins with a key that this computer keeps\. If the computer ever loses that key, this code unlocks them again\./)
-  assert.match(group, /restores the key that unlocks everyone's data\./)
-  assert.match(group, /It does not hold everyone's data:/)
+  assert.match(group, /^DataConnect locks everyone’s saved sign-ins with a key that this computer keeps\. If the computer ever loses that key, this code unlocks them again\./)
+  assert.match(group, /restores the key that unlocks everyone’s data\./)
+  assert.match(group, /It does not hold everyone’s data:/)
   assert.doesNotMatch(group, /\byour (saved sign-ins|data)\b/)
   const alone = recoveryKeyWords(false)
   assert.match(alone, /^DataConnect locks your saved sign-ins with a key that this computer keeps\./)
   assert.match(alone, /unlocks your data\. Keep it somewhere safe/)
   assert.match(alone, /It does not hold your data:/)
+})
+
+test("Settings starts the desktop-window proof cookie check while the session read is still on its way", async () => {
+  proofStartedDuringSessionRead = null
+  await settings(true)
+  assert.equal(proofStartedDuringSessionRead, true)
+})
+
+test("with sign-in off, Settings and How people sign in link to the unfolded instruction for turning sign-in on", async () => {
+  sessionsEnabled = false
+  try {
+    const turnOn = 'href="/owner/login#turn-on-sign-in"'
+    const member = await settings(false)
+    assert.match(member, /Turn on sign-in to manage this server\./)
+    assert.ok(member.includes(turnOn), "Settings links to the instruction, not to the folded sign-in page")
+    const { default: HowPeopleSignIn } = await import("./how-people-sign-in/page.tsx")
+    const how = await as(true, async () => renderToStaticMarkup(await HowPeopleSignIn({ searchParams: Promise.resolve({}) })))
+    assert.match(how, /how to turn on sign-in on this server/)
+    assert.ok(how.includes(turnOn))
+    assert.ok(!member.includes('href="/owner/login"') && !how.includes('href="/owner/login"'))
+  } finally {
+    sessionsEnabled = true
+  }
 })

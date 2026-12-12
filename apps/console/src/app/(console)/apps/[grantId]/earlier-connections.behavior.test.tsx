@@ -10,15 +10,15 @@ const now = Date.parse("2026-12-05T12:00:10Z");
 
 test("real calendar formatting never puts relative time after on or last used", () => {
   assert.equal(earlierConnectionWords({ connectedAt, lastRead, primaryConnectedAt: "2026-12-01T00:00:00Z" }, 0, "en-US", now),
-    "Connected earlier, on Nov 12 · last used Dec 5");
+    "Connected earlier, on Nov\u00a012 · last used Dec\u00a05");
   assert.equal(earlierConnectionWords({ connectedAt: lastRead, lastRead, primaryConnectedAt: "2026-12-06T00:00:00Z" }, 0, "en-US", now),
-    "Connected earlier, on Dec 5 · last used Dec 5");
+    "Connected earlier, on Dec\u00a05 · last used Dec\u00a05");
   assert.equal(earlierConnectionWords({ connectedAt: null, lastRead }, 0, "en-US", now),
-    "Connection · last used Dec 5");
+    "Connection · last used Dec\u00a05");
   assert.equal(earlierConnectionWords({ connectedAt: "invalid", lastRead: null }, 0, "en-US", now),
     "Connection · never used");
   assert.equal(earlierConnectionWords({ connectedAt: "2025-01-01T00:00:00Z", lastRead: null, primaryConnectedAt: "2026-01-01T00:00:00Z" }, -360, "en-US", now),
-    "Connected earlier, on Dec 31, 2024 · never used");
+    "Connected earlier, on Dec\u00a031,\u00a02024 · never used");
 });
 
 test("earlier details have a same-site encoded path and preserve only the chosen demo", () => {
@@ -40,13 +40,13 @@ test("a connection not before the primary one is never called earlier", () => {
   const newer = "2026-12-05T12:00:00Z";
   const older = "2026-11-12T12:00:00Z";
   assert.equal(earlierConnectionWords({ connectedAt: newer, lastRead: null, primaryConnectedAt: older }, 0, "en-US", now),
-    "Connected on Dec 5 · never used");
+    "Connected on Dec\u00a05 · never used");
   assert.equal(earlierConnectionWords({ connectedAt: newer, lastRead: null, primaryConnectedAt: newer }, 0, "en-US", now),
-    "Connected on Dec 5 · never used");
+    "Connected on Dec\u00a05 · never used");
   assert.equal(earlierConnectionWords({ connectedAt: newer, lastRead: null, primaryConnectedAt: null }, 0, "en-US", now),
-    "Connected on Dec 5 · never used");
+    "Connected on Dec\u00a05 · never used");
   assert.equal(earlierConnectionWords({ connectedAt: newer, lastRead: null }, 0, "en-US", now),
-    "Connected on Dec 5 · never used");
+    "Connected on Dec\u00a05 · never used");
 });
 
 test("an earlier row's failure link opens its own technical page", () => {

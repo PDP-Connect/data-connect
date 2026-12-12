@@ -322,6 +322,26 @@ test("a probe that times out is its own outcome, recorded with the row estimate,
 	}
 });
 
+test("a restarted build only restores unexpired deferrals for the same declared set", () => {
+	const now = 10_000;
+	const stored = JSON.parse(JSON.stringify({
+		signature: "declared-set",
+		fields: [
+			{ field: "message_id", rowsEstimate: 1000, nextAtMs: now + 50_000 },
+			{ field: "expired", rowsEstimate: 1000, nextAtMs: now },
+			{ field: "invalid", rowsEstimate: -1, nextAtMs: now + 50_000 },
+		],
+	})) as { signature: string; fields: unknown };
+	const restored = relationKeyIndexes.relationKeyProbeMemoryForRestart(stored, "declared-set", now);
+	assert.deepEqual([...restored.keys()], ["message_id"]);
+	const rows = restored.get("message_id")?.rowsEstimate;
+	assert.ok(rows);
+	assert.equal(rowsChangedMaterially(rows, 1249), false);
+	assert.equal(rowsChangedMaterially(rows, 1250), true);
+	assert.equal(relationKeyIndexes.relationKeyProbeMemoryForRestart(stored, "changed-set", now).size, 0);
+	assert.equal(relationKeyIndexes.relationKeyProbeMemoryForRestart(stored, "declared-set", now + 50_000).size, 0);
+});
+
 test("a field whose proof could not be settled is not scanned again until the row estimate moves by a quarter", async () => {
 	const indexes = scriptedIndexes(2);
 	const run = async (unproven: Map<string, number> | undefined, rows: number) => {
@@ -352,7 +372,16 @@ test("a field whose proof could not be settled is not scanned again until the ro
 	assert.equal(kept?.kind === "unknown" ? kept.rowsEstimate : undefined, 1_000_000, "the basis stays the first attempt's, so slow growth adds up");
 	assert.match(kept?.kind === "unknown" ? kept.reason : "", /an earlier check could not settle it.*not checked again/);
 	// Every field remembered and the table unchanged: no scan at all.
-	const quiet = await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 1_100_000);
+	const loaded = relationKeyIndexes.relationKeyProbeMemoryForRestart(
+		JSON.parse(JSON.stringify({
+			signature: "same-declared-set",
+			fields: ["field_0", "field_1"].map((field) => ({ field, rowsEstimate: 1_000_000, nextAtMs: 20_000 })),
+		})),
+		"same-declared-set",
+		10_000,
+	);
+	const restarted = new Map([...loaded].map(([field, entry]) => [field, entry.rowsEstimate]));
+	const quiet = await run(restarted, 1_100_000);
 	assert.equal(quiet.probes.length, 0);
 	// The table moved by a quarter (up or down): scanned again.
 	assert.equal((await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 1_250_000)).probes.length, 1);

@@ -164,15 +164,15 @@ test("every successful token response branch sets OAuth cache-prevention headers
   );
 });
 
-test("CIMD client assertions use the advertised token endpoint", async () => {
-  let authenticatedTokenEndpoint: string | undefined;
+test("CIMD client assertions are checked against the addresses the server resolves for its token endpoint", async () => {
+  let authenticatedAudiences: readonly string[] | undefined;
   const context = {
     ...contextFor({}),
-    authenticateOAuthTokenClient: async ({ tokenEndpoint }: { tokenEndpoint: string }) => {
-      authenticatedTokenEndpoint = tokenEndpoint;
+    authenticateOAuthTokenClient: async ({ audiences }: { audiences: readonly string[] }) => {
+      authenticatedAudiences = audiences;
       return "https://client.example/metadata";
     },
-    resolveTokenEndpoint: () => "https://oauth.example/oauth/token",
+    resolveClientAssertionAudiences: () => ["https://oauth.example/oauth/token"],
   } satisfies MountAsTokenContext;
 
   const response = await invokeTokenRoute(
@@ -181,7 +181,7 @@ test("CIMD client assertions use the advertised token endpoint", async () => {
   );
 
   assert.equal(response.statusCode, 200);
-  assert.equal(authenticatedTokenEndpoint, "https://oauth.example/oauth/token");
+  assert.deepEqual(authenticatedAudiences, ["https://oauth.example/oauth/token"]);
 });
 
 test("token errors and unsupported grants do not receive token-success headers", async () => {

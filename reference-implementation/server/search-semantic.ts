@@ -94,6 +94,8 @@ import {
   postgresListExistingSemanticIdentitiesForRecords,
   postgresListSemanticConnectorInstanceIds,
   postgresListSemanticStreamsForConnector,
+  postgresPublishSemanticStartupProof,
+  postgresReadSemanticStartupProof,
   postgresSemanticDeleteCandidatesWithClient,
   postgresSemanticIndexCandidatesPage,
   postgresSemanticIndexDelete,
@@ -106,6 +108,7 @@ import {
   postgresUpsertSemanticMetaWithClient,
   postgresUpsertSemanticProgress,
   type SemanticIndexCandidate,
+  type SemanticIngestProof,
 } from "./postgres-search.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
@@ -212,6 +215,8 @@ interface SemanticRunOptions {
 }
 
 interface SemanticBackfillOptions {
+  /** An unchanged prior PostgreSQL proof can replace full verification during startup only. */
+  useStartupProof?: boolean;
   /** Storage generation this backfill belongs to (default: when it starts). See the lexical twin in search.ts. */
   generation?: number;
   log?: (message: string) => void;
@@ -2332,12 +2337,14 @@ export async function applySemanticEntriesWithClient(
     stream,
     recordKey,
     computed,
+    startupProof,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     stream: string;
     recordKey: string;
     computed: ComputedSemanticEntries;
+    startupProof?: SemanticIngestProof | undefined;
   }
 ): Promise<void> {
   assertSemanticRepairBackend(computed);
@@ -2394,6 +2401,7 @@ export async function applySemanticEntriesWithClient(
       fieldsFingerprint: fingerprintSearchFields(computed.declared),
       modelId: computed.frozenBackendIdentity,
       stream,
+      startupProof,
     });
   }
   assertSemanticRepairBackend(computed);
@@ -3027,6 +3035,7 @@ async function assertSemanticBackfillManifestCurrent(
 interface SemanticBackfillContext {
   frozenBackend: SemanticEmbeddingBackend;
   connectorId: string;
+  useStartupProof: boolean;
   currentIdentity: SemanticBackfillIdentity;
   generation: number;
   currentMetric: SemanticDistanceMetric;
@@ -3915,6 +3924,24 @@ async function inspectSemanticBackfillInstance({
       stream,
     });
   } else {
+    // Startup alone can use an unchanged prior proof. Keep BIGINT inputs
+    // decimal strings; a rounded record version is not evidence.
+    const proof = context.useStartupProof && usePostgres && !progressRow
+      ? await postgresReadSemanticStartupProof(connectorInstanceId, stream)
+      : null;
+    const proofMatchesIdentity =
+      proof !== null &&
+      proof.fieldsFingerprint === newFingerprint &&
+      proof.modelId === currentModel &&
+      proof.dimensions === currentIdentity.dimensions &&
+      proof.distanceMetric === currentMetric;
+    if (proofMatchesIdentity && !proof.needsFullCheck &&
+        proof.verifiedVersion === proof.version && proof.verifiedDirtyRevision === proof.dirtyRevision) {
+      await assertSemanticBackfillManifestCurrent(connectorId, context.manifest);
+      assertCurrentStorageGeneration(context.generation);
+      assertSemanticBackfillNotAborted({ signal: context.signal });
+      return { canResume: false, needsRebuild: false };
+    }
     const inSync = await semanticBackfillIndexIsInSync({
       connectorId,
       connectorInstanceId,
@@ -3947,6 +3974,16 @@ async function inspectSemanticBackfillInstance({
       await semanticRepairPhase("after-verification", scope);
       await assertSemanticBackfillManifestCurrent(connectorId, context.manifest);
       assertSemanticRepairBackend(scope);
+      if (proofMatchesIdentity) {
+        await withConnectorInstanceWrite(connectorInstanceId, () => withPostgresBulkTransaction(
+          async (client) => {
+            await assertConnectorManifestStreamSubsetWithClient(client, connectorId, context.manifest);
+            assertSemanticRepairBackend(scope);
+            await postgresPublishSemanticStartupProof(client, connectorInstanceId, stream, proof);
+          },
+          { lockConnectorInstanceId: connectorInstanceId }
+        ), undefined, { purpose: "other" });
+      }
     }
     needsRebuild = !inSync;
     if (needsRebuild) {
@@ -4250,6 +4287,7 @@ export async function semanticIndexBackfillForManifest({
   },
   signal = null,
   orphanStreamCleanup = true,
+  useStartupProof = false,
   generation = currentStorageGeneration(),
 }: SemanticBackfillOptions = {}): Promise<void> {
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
@@ -4276,6 +4314,7 @@ export async function semanticIndexBackfillForManifest({
       manifest,
       orphanStreamCleanup,
       signal,
+      useStartupProof,
     });
   });
 }
@@ -4290,10 +4329,12 @@ async function backfillSemanticIndexForConnectorInstance({
   fencedConnectorInstanceId,
   generation,
   orphanStreamCleanup,
+  useStartupProof,
 }: {
   manifest: SemanticBackfillManifest;
   generation: number;
   orphanStreamCleanup: boolean;
+  useStartupProof: boolean;
   log: (message: string) => void;
   signal: AbortSignal | null;
   fencedConnectorInstanceId: string;
@@ -4369,6 +4410,7 @@ async function backfillSemanticIndexForConnectorInstance({
           physicalVecInventory,
           signal,
           usePostgres,
+          useStartupProof,
           vectorIndex,
         },
         fencedConnectorInstanceId,

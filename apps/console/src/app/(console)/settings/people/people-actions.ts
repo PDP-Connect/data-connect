@@ -7,18 +7,22 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { toReferencePublicUrl } from "../../lib/owner-token.ts";
-import { peopleInviteTarget, requestPeople } from "./people-data.ts";
+import { HELP_LINK_FAILED } from "../sign-in-help/sign-in-help-words.ts";
+import { helpLinkAddresses, peopleInviteTarget, type ReachableLinkTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
   type CreateInvitationResult,
   createdInvitation,
   firstInviteOutcome,
+  type HelpSignInResult,
   PEOPLE_PATH,
   type PeopleActionResult,
   type PeopleChange,
+  signInHelpLink,
   UNCONFIRMED_INVITE_WORDS,
 } from "./people-model.ts";
 
+const NO_SHAREABLE_ADDRESS = "Set up an address another device can open in Remote access before making a link.";
 const personIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
 const inviteIdPattern = /^inv_[A-Za-z0-9_-]{22}$/;
 const signInNamePattern = /^[a-z0-9][a-z0-9._-]{1,31}$/i;
@@ -80,7 +84,11 @@ export async function cancelInvite(id: string): Promise<PeopleActionResult> {
   return { ok: true };
 }
 
-export async function checkFirstInvite(signInName: string, displayName: string): Promise<CheckFirstInviteResult> {
+/**
+ * `onlyIfUnnamed`: the page showed no name of the admin's own, so the server saves the typed one only while that is
+ * still so. A name chosen since, in another tab, stays, and the answer carries it.
+ */
+export async function checkFirstInvite(signInName: string, displayName: string, onlyIfUnnamed = false): Promise<CheckFirstInviteResult> {
   if (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 100) {
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
   }
@@ -90,9 +98,13 @@ export async function checkFirstInvite(signInName: string, displayName: string):
       message: "Use 2 to 32 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     };
   }
-  const response = await postPeople("/owner/people/first-invite", { name: displayName.trim(), signInName });
+  const response = await postPeople("/owner/people/first-invite", {
+    name: displayName.trim(),
+    signInName,
+    ...(onlyIfUnnamed === true ? { onlyIfUnnamed: true } : {}),
+  });
   if (!response.ok) {
-    return failure(response, "Couldn't turn on invitations. Try again.");
+    return failure(response, "Couldn’t turn on invitations. Try again.");
   }
   const outcome = firstInviteOutcome.safeParse(await response.json().catch(() => null));
   if (!outcome.success) {
@@ -101,6 +113,50 @@ export async function checkFirstInvite(signInName: string, displayName: string):
   // No revalidation here: it would re-render this page under the result the admin has not read yet.
   // The roster is dynamic and reads the pass afresh when "Invite someone" opens it.
   return { ok: true, ...outcome.data };
+}
+
+/** A link the server made (an invitation or a help link), on the address another device can reach. */
+async function shareableLink(target: ReachableLinkTarget, issued: string): Promise<string> {
+  const link = await toReferencePublicUrl(issued);
+  if (target.kind === "desktop") {
+    const parsed = new URL(link);
+    return new URL(parsed.pathname + parsed.hash, target.origin).href;
+  }
+  return link;
+}
+
+/** "Help Maya sign in again": a one-use link, shown to the admin to pass on. */
+export async function helpSignIn(id: string): Promise<HelpSignInResult> {
+  if (typeof id !== "string" || !personIdPattern.test(id)) {
+    return { ok: false, message: "Could not make a link for this person." };
+  }
+  await requireDashboardAccess(PEOPLE_PATH);
+  // The server makes the link on the address the person's browser used, and only if it still answers there. It
+  // decides with an empty list too: the address that is gone may have been the only one.
+  const response = await postPeople(`/owner/people/${encodeURIComponent(id)}/sign-in-help`, { answersAt: await helpLinkAddresses() });
+  if (response.status === 409) {
+    const body = (await response.clone().json().catch(() => null)) as { error?: { code?: unknown } } | null;
+    if (body?.error?.code === "sign_in_help_address_gone") {
+      return { ok: false, addressGone: true };
+    }
+    if (body?.error?.code === "sign_in_help_no_address") {
+      return { ok: false, message: NO_SHAREABLE_ADDRESS };
+    }
+  }
+  if (response.status !== 201) {
+    return failure(response, HELP_LINK_FAILED);
+  }
+  const made = signInHelpLink.safeParse(await response.json().catch(() => null));
+  if (!made.success) {
+    return { ok: false, message: "Could not show the link. Try again." };
+  }
+  // A person whose browser sent no address: the link goes on the address another device can open.
+  const target = made.data.onPersonsAddress ? null : await peopleInviteTarget();
+  if (target?.kind === "unavailable") {
+    return { ok: false, message: NO_SHAREABLE_ADDRESS };
+  }
+  const link = target ? await shareableLink(target, made.data.link) : made.data.link;
+  return { ok: true, link, expiresAt: made.data.expiresAt, onPersonsAddress: made.data.onPersonsAddress };
 }
 
 export async function createInvite(name: string, idempotencyKey: string): Promise<CreateInvitationResult> {
@@ -134,14 +190,9 @@ export async function createInvite(name: string, idempotencyKey: string): Promis
     // The server answered 201: the invitation exists, but its one-time link did not reach us.
     return { ok: false, message: UNCONFIRMED_INVITE_WORDS, ambiguous: true };
   }
-  const link = await toReferencePublicUrl(invite.data.link);
+  const link = await shareableLink(target, invite.data.link);
   if (target.kind === "desktop") {
-    const issued = new URL(link);
-    return {
-      ok: true,
-      link: new URL(issued.pathname + issued.hash, target.origin).href,
-      hasOutsideAddress: target.outside,
-    };
+    return { ok: true, link, hasOutsideAddress: target.outside };
   }
   return { ok: true, ...invite.data, link };
 }

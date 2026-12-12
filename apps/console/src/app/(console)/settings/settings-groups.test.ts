@@ -3,13 +3,32 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
-import React from "react";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Row } from "../components/row.tsx";
+import type { OwnerSessionInventory } from "./owner-sessions-data.ts";
 
 Object.assign(globalThis, { React });
+
+const inventory: OwnerSessionInventory = { enabled: true, isAdmin: true, bearers: [], sessions: [] };
+const unused = async () => { throw Error("not used on this page"); };
+mock.module("server-only", { namedExports: {} });
+mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }), usePathname: () => "/settings", useSearchParams: () => new URLSearchParams() } });
+mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("main", null, children) } });
+mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidDesktopWindowProofCookie: async () => false } });
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
+mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: async () => ({ tokens: 0, collectors: 0, webhooks: 0, updates: 0, publicAddress: null }) } });
+mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: {
+  loadOwnerPasswordSet: async () => true,
+  loadOwnerPasswordSource: async () => "app",
+  loadOwnerPasswordState: async () => ({ source: "app", isAdmin: inventory.isAdmin, severalPeople: false }),
+} });
+mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => inventory } });
+mock.module(new URL("./desktop-pairing-actions.ts", import.meta.url).href, { namedExports: { createDesktopPairingAction: unused } });
+mock.module(new URL("./reachability-client.ts", import.meta.url).href, { namedExports: { requestReachability: unused } });
 
 const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
@@ -20,8 +39,51 @@ test("every Settings group has a heading", () => {
   for (const tag of groups) assert.match(tag, /label=/, tag);
 });
 
-test("Notifications sits in the first group, not alone", () => {
-  assert.match(page, /<RowGroup label="Access and alerts">[\s\S]*<NotificationsRow[\s\S]*<\/RowGroup>\s*(?:\{canManageServer \? \(\s*)?<RowGroup label="Updates">/);
+// Drawn, not read from the source: the admin and an invited person each see Notifications in the first group, beside other rows.
+test("Notifications sits in the first group, not alone", async () => {
+  for (const isAdmin of [true, false]) {
+    const groups = await drawnSettingsGroups(isAdmin);
+    const [first] = groups;
+    assert.equal(first?.label, "Your account", `isAdmin=${isAdmin}`);
+    assert.ok(first?.rows.includes("Notifications"), `isAdmin=${isAdmin}: ${first?.rows.join(" | ")}`);
+    assert.ok((first?.rows.length ?? 0) > 1, `isAdmin=${isAdmin}: Notifications is not alone`);
+    assert.equal(groups.filter((group) => group.rows.includes("Notifications")).length, 1);
+  }
+});
+
+/** Settings as drawn for a signed-in admin or invited person: each group's heading and its rows' names. */
+async function drawnSettingsGroups(isAdmin: boolean): Promise<{ label: string; rows: string[] }[]> {
+  inventory.isAdmin = isAdmin;
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings" });
+  Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
+  const container = dom.window.document.querySelector("#root");
+  assert.ok(container);
+  const root = createRoot(container);
+  try {
+    const { default: SettingsPage } = await import("./page.tsx");
+    await act(async () => root.render(await SettingsPage({})));
+    return [...container.querySelectorAll("section.rr-g-group")].map((section) => ({
+      label: section.querySelector(".rr-g-group__label")?.textContent ?? "",
+      rows: [...section.querySelectorAll(".rr-g-row__name")].map((name) => name.textContent ?? ""),
+    }));
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
+}
+
+// Drawn, not read from the source: People is a row of the Server group, with How people sign in and Storage, for the
+// person who runs the server, and no row of any other group; an invited person has neither the group nor the row.
+test("People is in the Server group with How people sign in and Storage", async () => {
+  const admin = await drawnSettingsGroups(true);
+  const server = admin.find((group) => group.label === "This server");
+  assert.deepEqual(server?.rows.slice(0, 5), ["People", "How people sign in", "Remote access", "Storage", "Updates"]);
+  assert.deepEqual(admin.filter((group) => group.rows.includes("People")).map((group) => group.label), ["This server"]);
+  const developers = admin.find((group) => group.label === "For developers");
+  assert.ok(developers?.rows.includes("More developer settings"));
+  const invited = await drawnSettingsGroups(false);
+  assert.equal(invited.some((group) => group.rows.includes("People")), false);
+  assert.equal(invited.some((group) => group.label === "This server"), false);
 });
 
 // GRAMMAR.md 3: a row's status is its one second line, under the name, at every width.
@@ -53,27 +115,29 @@ test("a row's status goes under its label", () => {
 });
 
 function group(label: string) {
-  return page.split(`<RowGroup label="${label}">`)[1]?.split("</RowGroup>")[0] ?? "";
+  return page.split(new RegExp(`<RowGroup label="${label}"[^>]*>`))[1]?.split("</RowGroup>")[0] ?? "";
 }
 
-test("Settings places pairing under its task and keeps the pages for someone who runs a server behind one row", () => {
+test("Settings places pairing under This server and script access under For developers", () => {
   assert.equal(page.includes('label="Advanced"'), false);
-  assert.ok(group("Access and alerts").includes("<DesktopPairingSetting"));
-  assert.ok(group("More").includes('href="/settings/for-developers" name="For developers"'));
-  // None of the developer pages, nor the experimental switch, is on Settings itself.
-  for (const gone of ["SCRIPT_ACCESS_LABEL", "Collectors on your devices", "Webhooks", "Sign-in apps for data sources", 'name="Server checks"', "<DeveloperModeSetting", "Tools and integrations", "Help and checks"]) {
-    assert.equal(page.includes(gone), false, gone);
+  assert.ok(group("This server").includes("<DesktopPairingSetting"));
+  assert.ok(group("This server").includes('href="/settings/data-source-updates"'));
+  const developerRows = group("For developers");
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "/settings/for-developers"]) {
+    assert.ok(developerRows.includes(`href="${href}"`), href);
   }
-  const updates = group("Updates");
-  assert.ok(updates.includes("Data source updates"));
+  assert.equal(page.includes("<DeveloperModeSetting"), false);
+  assert.match(page, /<EarlyFeatureRows canManage=/);
 });
 
 test("For developers lists every page for someone who runs a server, with one line each", () => {
   const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8");
-  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/server-checks", "/device-exporters"]) {
+  assert.equal(developers.includes('href="/settings/troubleshooting"'), false);
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/device-exporters"]) {
     assert.ok(developers.includes(`href="${href}"`), href);
   }
-  assert.equal((developers.match(/<Row href=/g) ?? []).length, 5);
-  assert.equal((developers.match(/second="/g) ?? []).length, 5);
-  assert.ok(developers.includes("<DeveloperModeSetting />"));
+  assert.equal((developers.match(/<Row href=/g) ?? []).length, 4);
+  assert.equal((developers.match(/second="/g) ?? []).length, 4);
+  assert.match(developers, /flags\?\.deviceSources/);
+  assert.ok(developers.includes('href="/settings#early-features"'));
 });

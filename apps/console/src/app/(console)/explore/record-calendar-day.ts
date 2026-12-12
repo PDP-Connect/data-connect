@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { dayOfReadTime, formatReadTime, readStoredTime } from "@pdpp/display/date-words";
-import { DEFAULT_LANGUAGE, personDateWithYear, personDay, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+import { dayOfReadTime, formatReadDateTime, formatReadTime, readStoredTime } from "@pdpp/display/date-words";
+import { personDay, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
 
 // Keep the established 24-hour clock on rows that have no language setting of their own.
 const RECORD_CLOCK_LOCALE = "en-GB";
@@ -33,14 +33,16 @@ export function recordClockLabel(value: string, clock: PersonClock): string | nu
   return formatReadTime(read, zoneOfClock(clock), RECORD_CLOCK_LOCALE, "2-digit");
 }
 
-/** A declared date-time as an absolute date and clock in the reader's zone, not the import time. */
-export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = DEFAULT_LANGUAGE): { dateTime: string; label: string } | null {
+/**
+ * A declared date-time as a date and clock in the reader's zone, not the import time. It is written by the same
+ * helper as every other date-time on a record page: the year only when it is not the current one.
+ */
+export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language: string, now: number): { dateTime: string; label: string } | null {
   const time = readStoredTime(value);
   if (time.kind === "unreadable" || time.kind === "calendar-day") return null;
   const day = dayOfReadTime(time, zone);
   if (day === undefined) return null;
   const dateTime = time.kind === "instant" ? new Date(time.ms).toISOString() : value;
   if (dateTime === undefined) return null;
-  const date = personDateWithYear(day, language, true);
-  return { dateTime, label: `${date}, ${formatReadTime(time, zone, language)}` };
+  return { dateTime, label: formatReadDateTime(time, zone, language, now) };
 }

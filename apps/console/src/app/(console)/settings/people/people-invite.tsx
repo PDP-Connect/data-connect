@@ -15,6 +15,7 @@ import {
   IcDialogPortal,
   IcDialogTitle,
   IcDialogTrigger,
+  IcInput,
 } from "@pdpp/brand-react";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
@@ -156,7 +157,7 @@ export function PeopleInvite({
       <IcDialogTrigger render={<Button />}>Invite someone</IcDialogTrigger>
       <IcDialogPortal>
         <IcDialogBackdrop forceRender />
-        <IcDialogPopup>
+        <IcDialogPopup presentation="sheet">
           <IcDialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</IcDialogTitle>
           <InvitePanel
             attemptName={latest?.name ?? ""}
@@ -244,13 +245,14 @@ function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unco
           )}
           <form className="rr-g-form" onSubmit={makeLink}>
             <Field id="invite-person-name" label="Name">
-              <input
+              <IcInput
                 autoComplete="off"
                 defaultValue={attemptName}
                 id="invite-person-name"
                 maxLength={100}
                 name="invite-name"
                 required
+                unstyled
               />
             </Field>
             <div className="rr-g-form__submit">

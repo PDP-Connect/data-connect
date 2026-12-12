@@ -8,6 +8,7 @@ import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
+import { activePersonWhere } from "./people-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
@@ -39,9 +40,9 @@ interface VerifierFenceRow {
   verifier_json: string;
 }
 
-/** Session admission requires its person to exist and not be removed. Same SQL on both backends. */
-const ACTIVE_PERSON =
-  "EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND p.removed_at IS NULL AND p.paused_at IS NULL)";
+/** Session admission requires its person to exist and be active. Same SQL on both backends. */
+const HAS_ACTIVE_PERSON =
+  `EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND ${activePersonWhere("p")})`;
 
 function toSessionRecord(row: SessionRow): OwnerSessionRecord {
   return {
@@ -113,9 +114,25 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
         ORDER BY julianday(t.created_at) DESC`;
 }
 
+/**
+ * A link made before links carried a client has none. The service has just signed this person in under the active
+ * client, and the subject it proved is the one on the link, so the link is that client's: say so, in the write that makes
+ * the session. It touches only a link that still has no client, still belongs to this person and still names the
+ * subject the service proved. Should the active client have changed meanwhile, the subquery finds none and the link
+ * keeps none.
+ */
+function provenLinkStamp([revision, issuer, oidcSubject, personSubject]: string[]): string {
+  return `UPDATE people_oidc_identities SET client_id = (
+      SELECT c.client_id FROM people_oidc_config c
+      WHERE c.slot = 'active' AND c.revision = ${revision} AND c.issuer = people_oidc_identities.issuer
+    )
+    WHERE issuer = ${issuer} AND oidc_subject = ${oidcSubject} AND client_id IS NULL
+      AND person_id = (SELECT p.person_id FROM people p WHERE p.subject_id = ${personSubject})`;
+}
+
 function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
   return `SELECT 1 FROM people_oidc_config c
-    JOIN people_oidc_identities i ON i.issuer = c.issuer
+    JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
     JOIN people p ON p.person_id = i.person_id
     WHERE c.slot = 'active' AND c.revision = ${revision} AND i.issuer = ${issuer}
       AND i.oidc_subject = ${oidcSubject} AND p.subject_id = ${personSubject}`;
@@ -147,9 +164,12 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             // Activation excludes writers of the config before taking People locks.
             await client.query("LOCK TABLE people_oidc_config IN ROW EXCLUSIVE MODE");
           }
-          const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL AND paused_at IS NULL FOR NO KEY UPDATE", [record.sub]);
+          const person = await client.query(`SELECT 1 FROM people WHERE subject_id = $1 AND ${activePersonWhere()} FOR NO KEY UPDATE`, [record.sub]);
           if (person.rows.length === 0) return false;
           if (providerProof) {
+            await client.query(provenLinkStamp(["$1", "$2", "$3", "$4"]), [
+              providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+            ]);
             const link = await client.query(providerLinkQuery(["$1", "$2", "$3", "$4"]), [
               providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
             ]);
@@ -158,7 +178,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
           if (expectedCredentialRevision !== undefined) {
             const row = (
               await client.query<VerifierFenceRow>(
-                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL FOR UPDATE",
+                `SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND ${activePersonWhere()} FOR UPDATE`,
                 [record.sub]
               )
             ).rows[0];
@@ -178,13 +198,18 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       }
       return getDb()
         .transaction(() => {
-          if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL").get(record.sub)) return false;
+          if (!getDb().prepare(`SELECT 1 AS found FROM people WHERE subject_id = ? AND ${activePersonWhere()}`).get(record.sub)) return false;
+          if (providerProof) {
+            getDb().prepare(provenLinkStamp(["?", "?", "?", "?"])).run(
+              providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+            );
+          }
           if (providerProof && !getDb().prepare(providerLinkQuery(["?", "?", "?", "?"])).get(
             providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
           )) return false;
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
-              .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL")
+              .prepare(`SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND ${activePersonWhere()}`)
               .get<VerifierFenceRow>(record.sub);
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
           }
@@ -206,11 +231,11 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
     async readSession(idHash, nowSeconds): Promise<OwnerSessionRecord | null> {
       const row = isPostgresStorageBackend()
         ? (await postgresQuery<SessionRow>(
-            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${ACTIVE_PERSON}`,
+            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${HAS_ACTIVE_PERSON}`,
             [idHash, nowSeconds]
           )).rows[0]
         : getDb()
-            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`)
+            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${HAS_ACTIVE_PERSON}`)
             .get<SessionRow>(idHash, nowSeconds);
       return row ? toSessionRecord(row) : null;
     },
@@ -225,7 +250,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       // Only a live session of an active person is touched, so using a session never revives one that ended.
       const staleBefore = nowSeconds - 30;
       if (isPostgresStorageBackend()) {
-        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND revoked_at IS NULL AND expires_at > $1 AND ${ACTIVE_PERSON}`;
+        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND revoked_at IS NULL AND expires_at > $1 AND ${HAS_ACTIVE_PERSON}`;
         await postgresQuery(
           rolling
             ? `UPDATE owner_sessions SET last_seen_at = $1,
@@ -237,7 +262,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             : [nowSeconds, idHash, staleBefore]
         );
       } else {
-        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`;
+        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND revoked_at IS NULL AND expires_at > ? AND ${HAS_ACTIVE_PERSON}`;
         if (rolling) {
           getDb()
             .prepare(

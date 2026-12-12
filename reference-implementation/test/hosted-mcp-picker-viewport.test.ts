@@ -23,10 +23,13 @@ import {
   approvalBarPinned,
   approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
+  approvalCopies,
   approvalEnd,
   approvalEndSentence,
+  approvalLabels,
   approvalPickerNeedsSource,
   approvalSummaryWords,
+  approvalTypeCount,
 } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -45,7 +48,9 @@ import {
   type ConsentPickerBinding,
   type ConsentPickerCapabilities,
   type ConsentUiRenderer,
+  renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
+  renderPendingGrantConsentHtml,
 } from "../server/routes/as-consent-ui-helpers.ts";
 
 const require = createRequire(import.meta.url);
@@ -91,7 +96,7 @@ const caps: ConsentPickerCapabilities = {
   isInternalConnectorId: () => false,
   listActiveBindingsForGrant: async () => bindings,
   listRegisteredConnectorIds: async () => [STEAM_ID],
-  listStreamsWithRecords: async () => ["owned_games", "recent_games"],
+  listKnownEmptyStreams: async () => [],
   projectBindingForWire: (binding) => ({
     connection_id: binding.connectorInstanceId ?? null,
     display_name: (binding as Binding)._display,
@@ -114,8 +119,8 @@ const SIZES = [
   { height: 900, name: "desktop", width: 1440 },
 ] as const;
 
-/** The most the pinned decision bar, and everything inside it, may take of the screen. */
-const PINNED_MAX_HEIGHT = 132;
+/** The most the pinned decision bar, and everything inside it, may take of the screen: a third of a 390x420 window. */
+const PINNED_MAX_HEIGHT = 140;
 
 let browser: Browser;
 let html = "";
@@ -129,6 +134,32 @@ before(async () => {
   browser = await chromium.launch();
 });
 after(() => browser.close());
+
+test("the phone picker remains usable before the enhancement script runs", async () => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { height: 844, width: 390 } });
+  try {
+    const page = await context.newPage();
+    await page.route("https://picker.test/**", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+    await page.goto("https://picker.test/oauth/authorize/mcp-package");
+    const row = page.locator("[data-hosted-mcp-source]").first();
+    const offered = await row.locator("[data-hosted-mcp-stream-checkbox]").count();
+    assert.equal(await row.locator("[data-hosted-mcp-type-count]").innerText(), approvalTypeCount(0, offered), "nothing is ticked before the script runs, and the count says so");
+    const source = row.locator("[data-hosted-mcp-source-checkbox]");
+    assert.equal(await source.isEnabled(), true);
+    assert.equal(await source.isChecked(), false);
+    assert.equal(await row.locator("[data-hosted-mcp-disclosure]").isVisible(), false);
+    const disclosure = row.locator("[data-hosted-mcp-native-details]");
+    assert.equal(await disclosure.isVisible(), true);
+    await disclosure.click();
+    await source.check();
+    const stream = row.locator("[data-hosted-mcp-stream-checkbox]").first();
+    await stream.check();
+    assert.equal(await stream.isChecked(), true);
+    assert.equal(await page.locator("[data-length-for]:visible").count(), 1, "chosen access duration is still shown");
+  } finally {
+    await context.close();
+  }
+});
 
 /** The moment the page believes it is, and the person's time zone, so a date in the bar can be checked. */
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -169,12 +200,52 @@ const measureInPage = readFileSync(new URL("./helpers/hosted-picker-measure.brow
   .filter((line) => !line.startsWith("//"))
   .join("\n");
 
+const footLayoutInPage = readFileSync(new URL("./helpers/hosted-foot-layout.browser.js", import.meta.url), "utf8")
+  .split("\n")
+  .filter((line) => !line.startsWith("//"))
+  .join("\n");
+
+/** What is wrong with where the foot's parts are on screen: out of order, overlapping, or the two buttons split over two rows. */
+async function footProblems(page: Page): Promise<string[]> {
+  return (await page.evaluate(`(${footLayoutInPage})(${JSON.stringify({ allow: approvalLabels.allow, deny: approvalLabels.deny })})`)) as string[];
+}
+
+/** Which of the summary line, the tick and the reason the bar shows now. */
+async function footPartsShown(page: Page): Promise<string[]> {
+  return (await page.evaluate(`["summary", "confirmation", "reason"].filter((name) => {
+    const element = document.querySelector('.hosted-ui-consent-pair [data-approval-foot="' + name + '"]');
+    return Boolean(element && element.getClientRects().length > 0);
+  })`)) as string[];
+}
+
 async function measure(page: Page, options: { reach: boolean; top: boolean }): Promise<Facts> {
   return (await page.evaluate(`(${measureInPage})(${JSON.stringify(options)})`)) as Facts;
 }
 
+/** Ticks a source and "This is what I want to share.", as a person does before Allow can be pressed. */
 async function tickASource(page: Page) {
   await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+  await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
+/** Chooses a length. A changed choice unticks "This is what I want to share.", so the person ticks it again. */
+async function chooseLength(page: Page, choice: string) {
+  await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+  await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
+/**
+ * Each tick changes the bar's line, and the page re-measures the bar after it resizes. Wait, frame by frame, until
+ * its pinned or flow state is the one the shared rule gives for its current height.
+ */
+async function barSettled(page: Page) {
+  await page.waitForFunction(`(() => {
+    const approvalBarPinned = ${approvalBarPinned.toString()};
+    const bar = document.querySelector(".hosted-ui-consent-pair");
+    return bar.dataset.approvalBar === (approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow");
+  })()`, undefined, { polling: "raf" });
 }
 
 for (const size of SIZES) {
@@ -195,7 +266,7 @@ for (const size of SIZES) {
     try {
       await tickASource(page);
       for (const choice of choices) {
-        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        await chooseLength(page, choice);
         const facts = await measure(page, { reach: true, top: false });
         assert.deepEqual(facts.noLength, [], `choice ${choice}`);
         assert.ok(facts.pinnedHeight <= PINNED_MAX_HEIGHT, `the pinned bar is ${facts.pinnedHeight}px, over ${PINNED_MAX_HEIGHT}px`);
@@ -225,6 +296,8 @@ async function barFacts(page: Page) {
       innerHeight,
       fixed,
       barAtWindowBottom: Math.abs(box.bottom - innerHeight) <= 1,
+      // Where each part of the page sits, so a failure says what pushed the bar off the bottom.
+      layout: [...bar.parentElement.children].map((part) => { const b = part.getBoundingClientRect(); return \`\${part.className || part.tagName} \${Math.round(b.top)}..\${Math.round(b.bottom)}\`; }).concat(\`scroll \${document.documentElement.scrollHeight} at \${Math.round(scrollY)}\`),
       wholePage: document.documentElement.scrollHeight > innerHeight,
       summary: bar.querySelector("[data-approval-summary]").textContent.trim(),
       reached: (() => {
@@ -238,6 +311,7 @@ async function barFacts(page: Page) {
     fixed: string[];
     height: number;
     innerHeight: number;
+    layout: string[];
     reached: { allow: boolean; deny: boolean; summary: boolean };
     state: string;
     summary: string;
@@ -253,7 +327,7 @@ for (const size of SIZES) {
       const facts = await barFacts(page);
       assert.ok(facts.height * 3 <= facts.innerHeight, `the bar is ${facts.height}px of a ${facts.innerHeight}px window`);
       assert.equal(facts.state, "pinned");
-      assert.equal(facts.barAtWindowBottom, true, "a pinned bar sits at the bottom of the window");
+      assert.equal(facts.barAtWindowBottom, true, `a pinned bar sits at the bottom of the window: ${facts.layout.join("; ")}`);
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
     } finally {
       await close(page);
@@ -281,6 +355,82 @@ for (const size of [
       assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
     } finally {
       await close(page);
+    }
+  });
+}
+
+// ── The foot, as drawn: summary, tick, reason, then the two buttons as one pair ──────────────────
+
+for (const size of SIZES) {
+  test(`the picker's foot at ${size.width}x${size.height} (${size.name}): its parts stack in order and the two buttons share one row, in each state`, async () => {
+    const page = await open(size);
+    try {
+      assert.deepEqual(await footPartsShown(page), ["confirmation", "reason"], "nothing chosen: the tick and why Allow is off");
+      assert.deepEqual(await footProblems(page), [], "nothing chosen");
+      await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+      await barSettled(page);
+      assert.deepEqual(await footPartsShown(page), ["summary", "confirmation", "reason"], "a source chosen, the tick not yet set");
+      assert.deepEqual(await footProblems(page), [], "a source chosen, the tick not yet set");
+      await page.locator('input[name="confirm_reviewed_decision"]').check();
+      await barSettled(page);
+      assert.deepEqual(await footPartsShown(page), ["summary", "confirmation"], "ticked: Allow is on, so there is no reason");
+      assert.deepEqual(await footProblems(page), [], "ticked");
+    } finally {
+      await close(page);
+    }
+  });
+}
+
+/** The pages the server draws without a picker: the request an app opens, one source or several, and the reviewed decision. */
+function serverDrawnPages(): Array<[string, string]> {
+  const cards = [{ index: 0, resolvedStreams: [{ name: "saved_tracks" }], source: { id: "source-a", kind: "connector" } }];
+  const request = { client: { client_display: { name: "Example App" }, client_id: "example-client" }, selection: {} };
+  const single = {
+    request: {
+      client: { client_display: { name: "Example App" }, client_id: "example-client", registration_mode: "pre_registered" },
+      selection: { streams: [{ name: "records" }] },
+      source_binding: { id: "example", kind: "connector" },
+    },
+    returnHost: "client.example",
+  };
+  const decision = renderHostedMcpDecisionReview(
+    {
+      client: {
+        clientFacts: [], displayName: "Example App", domainLabel: null, isUnverified: true, monogram: "EA", policyLinks: [],
+        protocolFacts: [], selfDescribedName: null, titleName: "Example App", verifiedDomain: null,
+      },
+      duration: "Until you remove it",
+      hidden: [],
+      keep: approvalCopies("Example App"),
+      returnTo: "https://app.example",
+      sources: [{ name: "Gmail", streams: [{ name: "messages" }] }],
+    },
+    "Example",
+    ui
+  );
+  return [
+    ["the request page for several data sources", renderPendingGrantConsentHtml({ batch: true, cards, request } as never, "request-uri", null, "csrf", "Example", ui, ["Source A"])],
+    ["the request page for one data source", renderPendingGrantConsentHtml(single as never, "request-uri", null, "csrf", "Example", ui)],
+    ["the reviewed decision page", decision],
+  ];
+}
+
+for (const size of SIZES.filter((candidate) => candidate.width < 600)) {
+  test(`the server-drawn approval pages' foot at ${size.width}x${size.height} (${size.name}): its parts stack in order and the two buttons share one row`, async () => {
+    const context = await browser.newContext({ viewport: { height: size.height, width: size.width } });
+    try {
+      for (const [name, page] of serverDrawnPages()) {
+        const tab = await context.newPage();
+        await tab.setContent(page.replace(/<link rel="stylesheet"[^>]*>/u, `<style>${HOSTED_UI_CSS}</style>`));
+        assert.deepEqual(await footPartsShown(tab), ["summary", "confirmation", "reason"], `${name}: the tick and why Allow is off`);
+        assert.deepEqual(await footProblems(tab), [], name);
+        await tab.locator('input[name="confirm_reviewed_decision"]').check();
+        assert.deepEqual(await footPartsShown(tab), ["summary", "confirmation"], `${name}: ticked, there is no reason`);
+        assert.deepEqual(await footProblems(tab), [], `${name}, ticked`);
+        await tab.close();
+      }
+    } finally {
+      await context.close();
     }
   });
 }
@@ -340,12 +490,14 @@ for (const clock of CLOCKS) {
     const page = await open(SIZES[0], clock);
     try {
       const summary = page.locator("[data-approval-summary]");
+      const reason = page.locator('[data-approval-foot="reason"]');
       const sentence = page.locator("[data-hosted-approval-duration]");
-      assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+      assert.equal((await reason.textContent())?.trim(), approvalPickerNeedsSource, "nothing chosen: the reason says so");
+      assert.equal(await summary.isVisible(), false, "and the summary waits for a choice");
       const sources = page.locator("[data-hosted-mcp-source-checkbox]");
-      await sources.nth(0).check();
+      await tickASource(page);
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
-        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        await chooseLength(page, choice);
         const end = ttl === null ? null : clock.now + ttl;
         const person = { now: clock.now, timeZone: clock.timeZone };
         const savedSentence = approvalEndSentence(end, person);
@@ -362,13 +514,15 @@ for (const clock of CLOCKS) {
         assert.equal(await sentence.isVisible(), true);
       }
       await sources.nth(1).check();
+      await page.locator('input[name="confirm_reviewed_decision"]').check();
       assert.equal(
         (await summary.textContent())?.trim(),
         `2 ${approvalSummaryWords.source.other}${approvalSummaryWords.separator}until you remove it`
       );
       await sources.nth(0).uncheck();
       await sources.nth(1).uncheck();
-      assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+      assert.equal(await summary.isVisible(), false, "nothing chosen again: no summary");
+      assert.equal((await reason.textContent())?.trim(), approvalPickerNeedsSource, "and the reason is back");
     } finally {
       await close(page);
     }
@@ -378,10 +532,10 @@ for (const clock of CLOCKS) {
 test("each case says what it should: a fixed end, no end, under two days, and the person's own day", async () => {
   const page = await open(SIZES[0], { now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" });
   try {
-    await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+    await tickASource(page);
     const summary = page.locator("[data-approval-summary]");
     const say = async (choice: string) => {
-      await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+      await chooseLength(page, choice);
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
@@ -400,10 +554,11 @@ test("with scripting off, Allow can still be pressed and the bar says the length
     await page.setContent(html);
     const allow = page.locator('button[name="decision"][value="allow"]');
     assert.equal(await allow.isDisabled(), false, "Allow is pressable before any script runs");
-    const summary = page.locator("[data-approval-summary]");
+    // Without scripts the summary line stays hidden; the reason line carries the length the person chose.
+    const reason = page.locator('[data-approval-foot="reason"]');
     for (const [choice, length] of Object.entries(approvalDurationChoiceLength)) {
       await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
-      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length}\\.$`, "u"), choice);
+      assert.match((await reason.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length.replace(/[()]/gu, "\\$&")}\\.$`, "u"), choice);
     }
   } finally {
     await context.close();

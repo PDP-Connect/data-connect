@@ -34,8 +34,8 @@ const UNDATED = new Set([
   "amazon/profile", "chase/accounts", "doordash/order_items", "google_calendar/calendars",
   "spotify/playlists", "venmo/friends", "venmo/profile",
 ])
-/** What the console falls back to when a record has no name: "<Kind> from <date>". */
-const FALLBACK_TITLE = /^(Untitled record|.+ from (?:[A-Z][a-z]{2} \d{1,2}|.+ago|Today|Yesterday))$/
+/** What the console falls back to when a record has no name: "<Kind> from <date>". The console puts a no-break space (U+00A0) inside the date, so the date part matches any whitespace. */
+const FALLBACK_TITLE = /^(Untitled record|.+ from (?:[A-Z][a-z]{2}\s\d{1,2}|.+ago|Today|Yesterday))$/
 const CURRENCY_MARK = /^[-+]?[$€£]/
 
 /** Render gaps by stream. Netflix, Oura and DoorDash expose event times without primary titles.

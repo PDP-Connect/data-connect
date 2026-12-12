@@ -112,13 +112,13 @@ function proofExplanationForStrategy(strategy: RefCollectionReportEntry["coverag
     case "full_inventory":
       return "This stream lists everything available, then confirms nothing was missed.";
     case "parent_detail_accounting":
-      return "This stream's detail count is checked against its parent records.";
+      return "This stream’s detail count is checked against its parent records.";
     case "snapshot_import_receipt":
       return "This stream came from an imported snapshot file.";
     case "singleton_presence":
       return "This stream just confirms the item is present.";
     default:
-      return "This stream's coverage was confirmed by the connector.";
+      return "This stream’s coverage was confirmed by the connector.";
   }
 }
 

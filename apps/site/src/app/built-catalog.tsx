@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The catalog the page is built with (public/catalog.json, written by `npm run catalog:refresh`), and the wall it
+// The catalog the page is built with (public/catalog.json, written by `pnpm run catalog:refresh`), and the wall it
 // gives. Every service count in the page's copy is a <Count>, so the copy cannot disagree with the catalog; in the
 // browser live-catalog.tsx updates the same spans when the published catalog has moved on.
 

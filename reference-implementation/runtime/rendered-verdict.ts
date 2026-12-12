@@ -93,7 +93,7 @@ export type VerdictLabel =
   // derived from a tone (no `TONE_TO_CODE` entry maps to it) — a source is
   // archived because of what it IS, not because of how its axes scored.
   | "Archived"
-  | "Can't collect"
+  | "Can’t collect"
   | "Checking"
   // A local connector reported every store collected and nothing in the run's
   // delivery contradicts it, but the runtime holds no evidence about the source
@@ -113,7 +113,7 @@ export type VerdictLabel =
   | "Missing optional data"
   // A local-collector dead-letter backlog that is a strict MINORITY of the
   // records that host handled. The source is demonstrably still collecting —
-  // the majority uploaded — so "Can't collect" is a false red. The loss is
+  // the majority uploaded — so "Can’t collect" is a false red. The loss is
   // still permanent and still needs a manual recovery, so it is never green.
   // The exact proportion always rides along in the action summary ("1 of
   // 10,001"); this label only sets the tone the owner reads first.
@@ -131,7 +131,7 @@ export type VerdictLabel =
 /** Stable identifiers selected from evidence; the English label is only presentation. */
 export const VERDICT_PILL_LABELS = {
   archived: "Archived",
-  cannot_collect: "Can't collect",
+  cannot_collect: "Can’t collect",
   checking: "Checking",
   collected_unverified: "Collected, not independently checked",
   healthy: "Healthy",
@@ -1504,7 +1504,7 @@ function hasDeadLetterBacklog(snapshot: ConnectionHealthSnapshot): boolean {
  * rendered verbatim in the action summary on EVERY path
  * (`deadLetterSummary`), the owner action is emitted on every path, and the
  * verdict never reaches green while a dead letter exists. What the proportion
- * changes is SEVERITY ONLY — red ("Can't collect", a claim about capability)
+ * changes is SEVERITY ONLY — red ("Can’t collect", a claim about capability)
  * versus amber ("Some records stuck", a claim about a subset). Hiding the loss
  * at any magnitude would be the false-green the owner fears most; calling a
  * 2.5M-record source that just uploaded 10,000 of 10,001 records "Can't
@@ -1512,7 +1512,7 @@ function hasDeadLetterBacklog(snapshot: ConnectionHealthSnapshot): boolean {
  *
  * `dead_letter * 2 < total` is integer-exact — no float rounding, no
  * configurable knob to drift. Majority loss (>= half) keeps its red, because
- * at that point "Can't collect" is a fair description of the host. A total
+ * at that point "Can’t collect" is a fair description of the host. A total
  * loss (dead_letter === total) is the extreme of that same case and stays red.
  *
  * An ABSENT or non-integer count does not soften anything: unknown magnitude
@@ -2995,7 +2995,7 @@ function copyClaim(text: string): string {
  *
  * THE LIVE DEFECT (2026-08-25). `HEB - jane.doe@example.com` rendered:
  *
- *     pill:              "Can't collect"
+ *     pill:              "Can’t collect"
  *     forward_statement: "Some data from this source can't be collected."
  *     action cta:        "Some data from this source can't be collected"
  *

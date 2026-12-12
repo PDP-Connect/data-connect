@@ -37,6 +37,8 @@ const CSS_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen.module.css")
 const MODEL_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-model.ts"), "utf8");
 const PAGE_SOURCE = readFileSync(join(APP_DIR, "consent", "page.tsx"), "utf8");
 const ACTIONS_SOURCE = readFileSync(join(APP_DIR, "consent", "actions.ts"), "utf8");
+const LOAD_CHALLENGE_SOURCE = readFileSync(join(APP_DIR, "consent", "load-challenge.ts"), "utf8");
+const FORM_ACTIONS_SOURCE = readFileSync(join(APP_DIR, "consent", "form-actions.ts"), "utf8");
 const NOT_FOUND_SOURCE = readFileSync(join(APP_DIR, "consent", "not-found.tsx"), "utf8");
 const ERROR_SOURCE = readFileSync(join(APP_DIR, "consent", "error.tsx"), "utf8");
 const DEMO_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-demo.ts"), "utf8");
@@ -101,13 +103,18 @@ test("both server actions re-verify the owner session themselves", () => {
   // A Server Action is independently reachable — it does not inherit the
   // page's gate. This is the CVE-2025-29927 class the DAL pattern exists for.
   assert.match(ACTIONS_SOURCE, /await verifyDashboardSession\(\)/, "the shared POST helper must verify the session");
+  // The plain-form actions are reachable on their own too, and ask for the same session before they read anything.
+  assert.equal((FORM_ACTIONS_SOURCE.match(/await verifyDashboardSession\(/g) ?? []).length, 2, "both form actions must verify the session");
 });
 
 test("the consent page and its actions are server-only, never cached", () => {
   assert.match(PAGE_SOURCE, /export const dynamic = "force-dynamic"/, "a single-use challenge must not be cached");
   assert.match(PAGE_SOURCE, /robots:\s*\{[^}]*index:\s*false/, "a consent decision must never be indexed");
   assert.match(ACTIONS_SOURCE, /^"use server";$/m, "actions module must be a Server Actions module");
-  for (const source of [PAGE_SOURCE, ACTIONS_SOURCE]) {
+  // The form helpers are not Server Actions of their own: only the page's bound closures are entry points, so the
+  // challenge always comes from the page and never from a caller.
+  assert.doesNotMatch(FORM_ACTIONS_SOURCE, /^"use server";$/m, "form helpers must not be addressable Server Actions");
+  for (const source of [LOAD_CHALLENGE_SOURCE, ACTIONS_SOURCE]) {
     assert.match(source, /cache:\s*"no-store"/, "every challenge fetch must bypass the cache");
   }
 });
@@ -161,9 +168,9 @@ test("the consent screen uses the real @pdpp/brand-react component modules", () 
     assert.ok(new RegExp(`\\b${component}\\b`).test(CLIENT_SOURCE), `must use the real ${component}`);
   }
   // Consent brief: the decision page stays calm and keeps the purpose under a disclosure.
-  // The picker keeps its own technical fold. A saved review links to its technical page.
-  assert.match(CLIENT_SOURCE, /technical=\{review\?\.technicalHref\}/);
-  assert.match(CLIENT_SOURCE, /technicalFold=\{review \? review\.technical : <pre>\{JSON\.stringify\(model, null, 2\)\}<\/pre>\}/);
+  // A saved review links to its technical page. The picker links to its own, and carries none of that text inline.
+  assert.match(CLIENT_SOURCE, /technical=\{review\?\.technicalHref \?\? technicalHref\}/);
+  assert.match(CLIENT_SOURCE, /technicalFold=\{review \? review\.technical : technicalHref \? undefined : <pre>/);
 });
 
 test("the consent screen draws no theme toggle of its own", () => {
@@ -184,7 +191,7 @@ test("the page reads demo state only through the production-gated resolver", () 
 
 test("connector marks use shared display resolution and explicit connector provenance", () => {
   assert.match(CLIENT_SOURCE, /import \{ ConnectorMark \} from "@\/app\/\(console\)\/components\/connector-mark\.tsx"/);
-  assert.match(CLIENT_SOURCE, /<ConnectorMark connectorId=\{source\.connectorId \?\? ""\} icon=\{source\.icon \?\? null\}/);
+  assert.match(CLIENT_SOURCE, /<ConnectorMark connectorId=\{source\.connectorId \?\? ""\} fallback=\{<ApprovalSourceStandIn \/>\} icon=\{source\.icon \?\? null\}/);
   assert.doesNotMatch(CLIENT_SOURCE, /connectorId=\{source\.id\}/, "Core source identity is not connector identity");
   assert.doesNotMatch(CLIENT_SOURCE, /readFileSync|\.svg["']/, "must not read icon assets from disk");
   assert.equal(existsSync(join(COMPONENT_DIR, "icons")), false, "no page-local icon directory may exist");
@@ -319,11 +326,6 @@ test("the screen takes its initial selection from the server, never defaulting a
   assert.doesNotMatch(CLIENT_SOURCE, /=\s*true;?\s*\/\/ default/i, "no client-side default-on");
 });
 
-test("Allow is disabled until the owner has chosen something", () => {
-  assert.match(CLIENT_SOURCE, /const nothingChosen = chosenSources\.length === 0/);
-  assert.match(CLIENT_SOURCE, /disabled=\{busy \|\| nothingChosen \|\| invalidRange \|\| invalidExpiry\}/, "Allow must be disabled with an empty selection");
-});
-
 test("a source with no chosen streams is not submitted as a grant", () => {
   // Submitting a checked-but-empty source would make the AS reject the whole
   // approval for an empty stream set — a confusing failure for a decision the
@@ -383,7 +385,7 @@ test("the owner's per-stream date range is submitted, not just collected", () =>
 
 test("streams without a declared time field explain the missing date range", () => {
   // Consent brief: use “kinds of records” in place of technical record-group terms.
-  assert.match(CLIENT_SOURCE, /No date range for this kind of data\./);
+  assert.match(CLIENT_SOURCE, /No date range for this type of data\./);
   assert.match(CLIENT_SOURCE, /stream\.timePhrase \?/);
 });
 
@@ -461,12 +463,6 @@ test("the plain-words pass keeps an app's own name, even when it holds a word it
   );
   assert.equal(plainCopy("Walk test client did not say"), "Walk test app did not say", "without the name guard the word is rewritten");
   assert.equal(plainCopyKeepingName("The client may keep it.", name), "The app may keep it.", "other uses of the words are still rewritten");
-});
-
-test("with nothing ticked the hint beside Allow is a link to the source list", () => {
-  assert.match(CLIENT_SOURCE, /nothingChosen && model\.sources\.length && !review \? <a [^>]*href=\{`#\$\{SOURCE_LIST_ID\}`\} onClick=\{jumpToSources\}>\{summary\}<\/a> : summary/);
-  assert.match(CLIENT_SOURCE, /className=\{styles\.recordsSection\} id=\{SOURCE_LIST_ID\}/, "the list carries the id the link points to");
-  assert.match(CLIENT_SOURCE, /const SOURCE_LIST_ID = "consent-sources"/);
 });
 
 test("only an exact declaration folds a consent kind without changing its opaque selection", () => {

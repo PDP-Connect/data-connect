@@ -114,6 +114,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Verified connector catalog high-water state prevents catalog rollback after restore.",
   },
+  connector_auto_update_state: {
+    classification: "backup_required",
+    reason: "The owner's automatic-update switch, the skipped releases and the rollback history are install state; losing them would install a release again that stopped a sync.",
+  },
   connector_lifecycle_locks: {
     classification: "backup_required",
     reason: "Lifecycle fences remain durable until their owning process exits and stale owners are reclaimed.",
@@ -179,6 +183,18 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason:
       "Chunked whale-repair resume state. A restore that drops it is safe — an absent cursor simply restarts that connection's scan from the beginning — but it is captured like every other table so the inventory stays a complete census rather than a judgement call about which rows matter.",
+  },
+  connector_definition_origins: {
+    classification: "backup_required",
+    reason: "How a connector definition was added is not recoverable from manifest bytes.",
+  },
+  connector_definition_app_settings: {
+    classification: "backup_required",
+    reason: "Explicit app-setting ownership is needed to avoid removing shared settings.",
+  },
+  connector_definition_removals: {
+    classification: "backup_required",
+    reason: "Activity records a completed server administration change.",
   },
   connectors: {
     classification: "backup_required",
@@ -347,13 +363,37 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
   },
+  people_sign_in_help_links: {
+    classification: "backup_required",
+    reason: "Admin help links are both people's Activity history. The storage restore step cancels unused ones because they may have been used after the backup.",
+  },
   people_oidc_config: {
     classification: "backup_required",
     reason: "The household sign-in provider configuration must survive restores for people who rely on it.",
   },
+  people_oidc_admission: {
+    classification: "backup_required",
+    reason: "Who can join through the sign-in service is an admin's choice; a restore must not widen or narrow it.",
+  },
+  people_oidc_last_groups: {
+    classification: "backup_required",
+    reason: "The groups each linked person's last sign-in carried feed the join rule's preview and People's \"No longer in\" line until their next sign-in.",
+  },
+  people_oidc_rule_joins: {
+    classification: "backup_required",
+    reason: "Which people joined through the rule rather than an invitation is shown in People and cannot be rebuilt.",
+  },
+  people_oidc_not_let_back: {
+    classification: "backup_required",
+    reason: "Removed people the rule must never let back in; losing these rows would let the rule re-admit them.",
+  },
+  people_oidc_turned_away: {
+    classification: "backup_required",
+    reason: "The recent sign-ins that were not let in, shown to the admin for 7 days; kept with the rest so a restore does not hide them.",
+  },
   people_oidc_identities: {
     classification: "backup_required",
-    reason: "Provider identities must stay attached to their original people across restores.",
+    reason: "Provider identities must stay attached to their original people across restores, with the client they were linked under: a link made before that column existed has no client until that person next signs in through the service, and links with no client count as stale.",
   },
   owner_show_on_today_preferences: {
     classification: "backup_required",
@@ -367,6 +407,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason:
       "A 'running' receipt is the in-flight marker that keeps a second VACUUM/REINDEX window off a database already being maintained, so it must be reconciled after a crash. Kept backup_required rather than derived_rebuildable because no executable rebuild oracle reconstructs it.",
+  },
+  postgres_relation_key_probe_memory: {
+    classification: "backup_required",
+    reason: "Carries bounded relationship-key probe deferrals across maintenance restarts; no other table reconstructs a prior timed-out attempt.",
   },
   presentation_screen_states: {
     classification: "backup_required",
@@ -542,6 +586,7 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "postgres_relation_key_probe_memory",
   "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;

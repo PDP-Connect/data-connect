@@ -19,6 +19,7 @@
  * owner-facing copy for the page to show.
  */
 
+import { approvalNotCompleted } from "@pdpp/display";
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
@@ -37,13 +38,13 @@ const OAUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   invalid_request: "This request is no longer valid. Nothing was shared.",
   invalid_scope: "The requested data is no longer available. Nothing was shared.",
   not_found: "This request is no longer available. Nothing was shared.",
-  server_error: "This request could not be completed. Nothing was shared.",
+  server_error: approvalNotCompleted,
   temporarily_unavailable: "This service is temporarily unavailable. Nothing was shared.",
   unauthorized_client: "This app is not allowed to request this data. Nothing was shared.",
   unsupported_response_type: "This app cannot request access in this way. Nothing was shared.",
 };
 
-const GENERIC_FAILURE_MESSAGE = "This request could not be completed. Nothing was shared.";
+const GENERIC_FAILURE_MESSAGE = approvalNotCompleted;
 
 /**
  * The AS writes its owner-facing reasons as one short sentence ("Choose an end
@@ -124,6 +125,7 @@ export async function acceptConsentChallenge(
     accessMode: decision.accessMode,
     clientId,
     grantExpiry: decision.grantExpiry,
+    grantExpiryZone: decision.grantExpiryZone ?? null,
     sources: decision.sources.map((source) => ({
       sourceKey: source.sourceId,
       streams: source.streamNames.map((streamName, index) => {
@@ -139,8 +141,11 @@ export async function acceptConsentChallenge(
 
   return postChallenge(challenge, "accept", {
     access_mode: decision.accessMode,
+    // Only the person's own tick makes this true; the AS refuses an approval without it.
+    confirm_reviewed_decision: decision.confirmed === true,
     decision_digest: decisionDigest,
     grant_expiry: decision.grantExpiry,
+    ...(decision.grantExpiryZone ? { grant_expiry_zone: decision.grantExpiryZone } : {}),
     review_digest: decision.reviewDigest,
     source_id: decision.sources.map((source) => source.sourceId),
     stream: decision.sources.flatMap((source) => source.streamIds),

@@ -14,6 +14,7 @@
  * into the compact catalog shape this page renders.
  */
 
+import { compareNames } from "@pdpp/display/plain-words";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 
 import {
@@ -32,6 +33,7 @@ import {
   type StaticSecretSetupFieldLike,
   staticSecretCredentialCaptureFromManifest,
 } from "pdpp-reference-implementation/connection-setup-plan";
+import type { ConnectorDefinition, ConnectorDefinitionOrigin } from "./connector-definition.ts";
 import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
 import { declaresKey, isSinglePastedKey } from "./credential-setup-kind.ts";
@@ -128,7 +130,14 @@ function catalogManifestFromInstallEntry(entry: ConnectorInstallCatalogEntry): C
     connector_key: entry.connector_key,
     ...(entry.display_name ? { display_name: entry.display_name } : {}),
     runtime_requirements: { bindings: entry.bindings },
-    setup: entry.setup_modality ? { modality: entry.setup_modality } : null,
+    // The declared credential kind travels with the package, so a service that is
+    // not installed yet is named by the same rule as a registered one.
+    setup: entry.setup_modality || entry.credential_kind
+      ? {
+        ...(entry.setup_modality ? { modality: entry.setup_modality } : {}),
+        ...(entry.credential_kind ? { credential_capture: { kind: entry.credential_kind, fields: [] } } : {}),
+      }
+      : null,
   };
 }
 
@@ -201,8 +210,13 @@ export interface OwnerConnectorTemplateLike {
     tier?: "supported" | "preview" | "development" | null;
   } | null;
   registration_status?: string | null;
+  definition_origin?: ConnectorDefinitionOrigin | null;
+  definition_removal?: ConnectorDefinition["removal"] | null;
+  definition_revision?: string | null;
   setup_plan?: {
     catalog_disposition?: string | null;
+    /** The connector's declared credential kind, when it declares credential capture. */
+    credential_kind?: string | null;
     deployment_readiness?: ConnectorSetupDeploymentReadiness | null;
     enrollment_key?: string | null;
     next_step_kind?: string | null;
@@ -340,12 +354,15 @@ export interface ConnectorCatalogEntry {
   refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
+  definition?: ConnectorDefinition | undefined;
   /** Some browser services require saved sign-in details to start. */
   requiresCredentialStorage?: true;
   /** The declared sign-in details consist of one key or token. */
   singlePastedKey?: true;
   /** The declared kind of the sign-in details is a key or token (it may ask for more than that one value). */
   declaresKey?: true;
+  /** The connector's declared credential kind, the one fact the setup words are decided from. */
+  credentialKind?: string;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
@@ -402,16 +419,23 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   requiresCredentialStorage: boolean;
   singlePastedKey: boolean;
   declaresKey: boolean;
+  credentialKind: string | null;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
+  // A package that is not installed yet declares its credential kind with no
+  // fields yet; the declared kind alone still names how it connects.
+  const declaredKind = cleanManifestText(manifest.setup?.credential_capture?.kind)
+    ?? cleanManifestText(manifest.setup?.credential_capture?.credential_kind);
   return {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
     helpUrl: uploadSetup?.helpUrl ?? null,
     requiresCredentialStorage: credentialSetup?.required === true,
     singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
-    declaresKey: credentialSetup !== null && declaresKey(credentialSetup.kind),
+    declaresKey: credentialSetup !== null ? declaresKey(credentialSetup.kind)
+      : declaredKind !== null && declaresKey(declaredKind),
+    credentialKind: credentialSetup?.kind ?? declaredKind,
   };
 }
 
@@ -501,6 +525,7 @@ export function buildConnectorCatalog(
       runbookPath: plan.runbookPath,
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
+      ...(setupCopy.credentialKind ? { credentialKind: setupCopy.credentialKind } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
@@ -516,7 +541,7 @@ export function buildConnectorCatalog(
     }
     entries.push(entry);
   }
-  entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  entries.sort((a, b) => compareNames(a.displayName, b.displayName));
   return entries;
 }
 
@@ -624,6 +649,36 @@ function actionableOwnerActionFromTemplate(
   return { actionable: ownerAgentActionable || ownerSessionBrowserActionable, method, url };
 }
 
+export function connectorDefinitionKey(id: string): string {
+  return canonicalConnectorKey(id);
+}
+
+/** An absent origin on a registered definition is unknown, not built in. */
+export function connectorDefinitionsByKey(templates: readonly OwnerConnectorTemplateLike[]): ReadonlyMap<string, ConnectorDefinition> {
+  const definitions = new Map<string, ConnectorDefinition>();
+  for (const template of templates) {
+    const definition = definitionFromTemplate(template);
+    if (definition) definitions.set(connectorDefinitionKey(definition.connectorId), definition);
+  }
+  return definitions;
+}
+
+function definitionFromTemplate(template: OwnerConnectorTemplateLike): ConnectorDefinition | undefined {
+  const serverId = cleanManifestText(template.connector_id);
+  const key = cleanManifestText(template.connector_key) ?? serverId;
+  if (!key || template.registration_status !== "registered") return undefined;
+  const matchedId = serverId !== null && connectorDefinitionKey(key) === connectorDefinitionKey(serverId);
+  const projectedOrigin = template.definition_origin;
+  const origin = matchedId && (projectedOrigin === "shipped" || projectedOrigin === "added_on_server") ? projectedOrigin : "unknown";
+  const removal = template.definition_removal;
+  const revision = template.definition_revision;
+  // Legacy/inconsistent projections may still describe a registered row, but
+  // may not authorize an action against a different or unidentified definition.
+  const canRemove = matchedId && origin === "added_on_server"
+    && (removal === "available" || removal === "in_use") && typeof revision === "string" && /^sha256:[a-f0-9]{64}$/.test(revision);
+  return { connectorId: matchedId ? serverId : key, origin, ...(canRemove ? { removal, revision } : {}) };
+}
+
 /**
  * Build the live catalog from the authenticated server projection. A template
  * with missing authority fields is dropped rather than reconstructed from a
@@ -648,8 +703,15 @@ export function buildOwnerConnectorCatalog(
     }
   }
 
+  const definitions = connectorDefinitionsByKey(templates);
+  const registered = new Set(manifests.map((manifest) => connectorDefinitionKey(manifest.connector_key ?? manifest.connector_id)));
+  function withRegisteredDefinition(entry: ConnectorCatalogEntry): ConnectorCatalogEntry {
+    const key = connectorDefinitionKey(entry.connectorKey);
+    const definition = definitions.get(key) ?? (registered.has(key) ? { connectorId: entry.connectorKey, origin: "unknown" as const } : undefined);
+    return definition ? { ...entry, definition } : entry;
+  }
   if (templates.length === 0) {
-    return buildConnectorCatalog(availabilityManifests);
+    return buildConnectorCatalog(availabilityManifests).map(withRegisteredDefinition);
   }
 
   const entries: ConnectorCatalogEntry[] = [];
@@ -708,10 +770,12 @@ export function buildOwnerConnectorCatalog(
       supportState,
     });
     const setupCopy = setupCopyFromManifest(manifestForCopy);
+    const definition = definitionFromTemplate(template);
+    const exactKey = canonicalConnectorKey(connectorKey);
     const entry: ConnectorCatalogEntry = {
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
       ...serviceDisplayFromManifest(manifestForCopy),
-      connectorKey: canonicalConnectorKey(connectorKey),
+      connectorKey: exactKey,
       deploymentReadiness,
       displayName: dataSourceServiceName(localManifest ?? { display_name: template.display_name }, connectorKey),
       disposition,
@@ -728,12 +792,19 @@ export function buildOwnerConnectorCatalog(
       readiness: parseConnectorReadiness(template.connector_readiness),
       refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
+      definition: definition && connectorDefinitionKey(definition.connectorId) === exactKey
+        ? definition : { connectorId: exactKey, origin: "unknown" },
       ...(connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
         ? { requiresCredentialStorage: true }
         : {}),
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
+      // A registered template whose manifest is not at hand still carries its
+      // declared kind in the server projection; the words follow the declaration.
+      ...((setupCopy.credentialKind ?? cleanManifestText(setupPlan.credential_kind))
+        ? { credentialKind: setupCopy.credentialKind ?? cleanManifestText(setupPlan.credential_kind)! }
+        : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
@@ -768,9 +839,9 @@ export function buildOwnerConnectorCatalog(
     if (identities.some((identity) => coveredKeys.has(identity))) {
       continue;
     }
-    entries.push(manifestOnlyEntry);
+    entries.push(withRegisteredDefinition(manifestOnlyEntry));
   }
-  entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  entries.sort((a, b) => compareNames(a.displayName, b.displayName));
   return entries;
 }
 

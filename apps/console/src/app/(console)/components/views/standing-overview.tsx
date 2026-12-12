@@ -2,41 +2,40 @@ import { BoundedLoading } from "../bounded-loading.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
 import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
-import type { ReactNode } from "react";
+import { Suspense, type ComponentProps, type ReactNode } from "react";
+import { SourceName } from "../../../../components/source-name.tsx";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "../button.tsx";
 import { Text } from "@pdpp/brand-react";
 import "@pdpp/brand-react/components.css";
-import { cn } from "@pdpp/operator-ui/ui/utils";
 import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
+
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
 import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { homeFullAccessLine } from "./home-copy.ts";
+import { activePendingCodeRunId } from "../../lib/source-status-words.ts";
+import type { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
+import { FailureNotice } from "../failure-notice.tsx";
+import { TryAgainLink } from "../try-again.tsx";
+import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
+import { connectorInstanceIdForConnection } from "../../sources/connection-id.ts";
+import { HomeNeedSync } from "./home-need-sync.tsx";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
 function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
-  const dimensions = size === "large" ? "size-10" : "size-8";
-
-  return (
-    <span
-      aria-hidden="true"
-      className={`${dimensions} inline-flex shrink-0 items-center justify-center rounded-[26%] border border-border bg-muted`}
-    >
-      <ConnectorMark connectorId={iconId} name={name} />
-    </span>
-  );
+  return <ConnectorMark connectorId={iconId} name={name} tileSize={size === "large" ? "subject" : "list"} />;
 }
 
 
@@ -56,67 +55,88 @@ function PageWarning({ href }: { href: string }) {
 }
 
 function ReadFailure({ href, message }: { href: string; message: string }) {
-  return (
-    <Text as="p" className={SECOND_LINE}>
-      {message}{" "}
-      <Link
-        className="text-primary underline-offset-4 hover:underline"
-        href={href}
-      >
-        Try again
-      </Link>
-    </Text>
-  );
+  return <FailureNotice retry={<TryAgainLink href={href} />}>{message}</FailureNotice>;
 }
 
-export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
+// Loaded only when a source is waiting for a code: the code step reads the run on the server, and the
+// tests that render Home outside Next never show one.
+async function HomePendingRunCode(props: ComponentProps<typeof PendingRunCode>) {
+  const { PendingRunCode: CodeStep } = await import("../../syncs/[runId]/pending-run-code.tsx");
+  return <CodeStep {...props} inNeedsRow />;
+}
+
+export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
   return <>
-    {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-    {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+    {/* A failed summary read says so once, in its own notice; the totals warning is only for a summary that did load. */}
+    {data.warning && !data.summaryError ? <PageWarning href={data.deploymentHref} /> : null}
+    {data.summaryError ? <ReadFailure href={data.reloadHref} message={data.summaryShown ? HOME_SUMMARY_NOT_UPDATED : HOME_SUMMARY_NOT_LOADED} /> : null}
   </>;
 }
 
-function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
+function HomeNeedItemRow({ need, notificationOffer }: { need: HomeNeedItem; notificationOffer?: ReactNode }) {
   const second = need.status && need.source ? (
     <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
       <SourceStatusText status={need.status} />
     </span>
   ) : need.detail;
+  const codeRunId = need.source ? activePendingCodeRunId(need.source) : null;
+  const action = need.status?.action;
+  const actionLink = need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null;
   const { identity } = need;
   return (
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
-        name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
+        name={need.heading ?? (need.kind === "approval" ? `${need.name} is asking to read your data` : <SourceName value={need.name} />)}
         second={<>{second}
           {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
+      {codeRunId && need.source ? <div className="rr-g-need-action"><Suspense fallback={actionLink}>
+        <HomePendingRunCode connectionId={connectorInstanceIdForConnection(need.source)} fallback={actionLink} runId={codeRunId} />
+      </Suspense></div> : need.source && action?.kind === "sync_now" ? (
+        <HomeNeedSync
+          connectionId={connectorInstanceIdForConnection(need.source)}
+          connectorId={need.source.connector_id}
+          displayName={need.name}
+          label={action.label}
+          retryOlderItems={action.retryOlderItems}
+        />
+      ) : actionLink}
+      {notificationOffer}
     </NeedListRow>
   );
 }
 
-function homeNeedEntry(need: HomeNeedRow): NeedEntry {
+/** A group can be opened; a single item needs a real visible action. */
+function hasHomeNeedAction(need: HomeNeedRow): boolean {
+  return need.kind === "group" || Boolean(need.actionLabel || (need.source && activePendingCodeRunId(need.source)));
+}
+
+function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined, offer: ReactNode): NeedEntry {
   if (need.kind !== "group") {
-    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
+    return { id: need.id, hasAction: hasHomeNeedAction(need), row: <HomeNeedItemRow need={need} notificationOffer={need.id === offerId ? offer : null} /> };
   }
   return {
     id: need.id,
     kind: need.needKind,
     name: need.name,
     names: need.detail,
+    links: need.items.map((item) => ({ name: item.name, href: item.href })),
+    nameLimit: 2,
     note: need.syncNote,
-    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
+    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} notificationOffer={item.id === offerId ? offer : null} /> })),
   };
 }
 
-export function NeedsBlock({ data }: { data: HomeData }) {
+export function NeedsBlock({ data, notificationOffer, allowPrimary }: { data: HomeData; notificationOffer?: ReactNode; allowPrimary?: boolean }) {
   if (!data.needsVisible) return null;
+  const firstWaiting = data.needs.flatMap((need) => need.kind === "group" ? need.items : [need])
+    .find((item) => item.kind === "waiting_sync");
 
   return (
-    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label={NEEDS_YOU}>
+    <NeedsYou allowPrimary={allowPrimary ?? true} entries={data.needs.map((need) => homeNeedEntry(need, firstWaiting?.id, notificationOffer))} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -129,7 +149,7 @@ export function NeedsBlock({ data }: { data: HomeData }) {
 }
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
-  return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
+  return <Row href={source.href} name={<SourceName value={source.name} />} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
     second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
     time={sourceRecordCountLabel(source.source)} />;
 }
@@ -182,7 +202,7 @@ function SourcesSummary({ data, language }: { data: HomeData; language: string }
   return (
     <RowGroup label="Data sources">
       {data.dataSourceError ? (
-        <ReadFailure href={data.reloadHref} message="Couldn't check your data sources." />
+        <ReadFailure href={data.reloadHref} message="Couldn’t check your data sources." />
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
@@ -193,12 +213,12 @@ function SourcesSummary({ data, language }: { data: HomeData; language: string }
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
+  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead, app.lastLooked ?? null), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
 /** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */
 function leadsWithAssistant(data: HomeData): boolean {
-  return data.appsState === "empty" && data.shownSourceCount > 0 && !data.needsVisible;
+  return data.appsState === "empty" && !data.firstRun && !data.noSources && data.shownSourceCount > 0 && !(data.needsVisible && data.needs.some(hasHomeNeedAction));
 }
 
 export function AppsBlock({ data }: { data: HomeData }) {
@@ -279,7 +299,7 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null, language }: { data: HomeData; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+export function StandingOverview({ data, notificationOffer, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timeZone, timezoneOffset = null, language }: { data: HomeData; notificationOffer?: ReactNode; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timeZone?: string; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title={productPageNames.today}>
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -290,13 +310,25 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
   const addSourceFirst = data.firstRun || data.noSources;
   // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
   const nextStep = addSourceFirst ? { href: data.addSourceHref, label: "Add a data source" } : undefined;
+  const addSourceTone = data.needsVisible && data.needs.some(hasHomeNeedAction) ? "outlined" : "filled";
+  // The empty state's all-clear is a readiness claim, so it stands only when
+  // the server checks say everything is working. A check that needs attention,
+  // a blocked check, or a headline Home could not read uses the Server checks
+  // words for that state instead; adding a source is still offered either way.
+  // A member cannot act on the server checks, so their empty state makes no
+  // readiness claim at all: just the plain no-sources line, with no gap.
+  const emptySummary = data.needsVisible || !data.viewerCanSeeServerChecks
+    ? "No data sources yet"
+    : data.serverChecksHeadline === EVERYTHING_WORKING
+      ? `${needsYouOf("Nothing")} · No data sources yet`
+      : <>{data.serverChecksHeadline ?? CHECKING_DATACONNECT}{" "}<Link className="text-primary underline-offset-4 hover:underline" href={data.deploymentHref}>Check server status</Link></>;
 
   return (
     <ListPage
       action={nextStep ? (
-        <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
+        <Link className={buttonClass({ tone: addSourceTone })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : `${needsYouOf("Nothing")} · No data sources yet`) : activitySlot ?? data.subtitle}
+      summary={addSourceFirst ? emptySummary : activitySlot ?? data.subtitle}
       title={productPageNames.today}
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
@@ -304,9 +336,9 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       {/* One column on a phone, in this order: what needs you, new records, apps, the quiet line, data sources. */}
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
-          <NeedsBlock data={data} />
+          <NeedsBlock data={data} notificationOffer={notificationOffer} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
-          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} timeZone={timeZone} />}
         </div>
         <div className="rr-g-split__aside">
           {appsSlot ?? <AppsBlock data={data} />}

@@ -88,7 +88,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 		const report = provider.getSnapshot().device?.report;
 		if (report?.verdict === "will-not-run") {
 			return {
-				message: `This device can't work out answers. ${report.reason}`,
+				message: `This device can’t work out answers. ${report.reason}`,
 				source: "diagnostic",
 			};
 		}
@@ -132,7 +132,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 		return provider.getModel().status === "ready"
 			? undefined
 			: {
-					message: "Chat's model is still getting ready. Try again in a moment.",
+					message: "Chat’s model is still getting ready. Try again in a moment.",
 					source: "diagnostic",
 				};
 	}

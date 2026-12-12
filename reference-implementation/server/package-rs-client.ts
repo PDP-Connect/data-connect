@@ -1198,9 +1198,10 @@ function mergeSearchEnvelopes(
   const baseBody: JsonObject = isRecord(rawBody) ? { ...rawBody } : {};
   placeSearchHitsInEnvelope(baseBody, limitedHits, totalScanned);
   baseBody.has_more = truncated || childHasMore || baseBody.has_more === true;
-  const { count: _count, count_accuracy: _accuracy, recall: _recall, ...firstChildMeta } = isRecord(baseBody.meta)
-    ? baseBody.meta
-    : {};
+  const firstChildMeta = isRecord(baseBody.meta) ? { ...baseBody.meta } : {};
+  delete firstChildMeta.count;
+  delete firstChildMeta.count_accuracy;
+  delete firstChildMeta.recall;
   baseBody.meta = {
     ...firstChildMeta,
     ...(path === "/v1/search" ? packageSearchRecall(results, dedupedHits.length, Boolean(query.cursor)) : {}),

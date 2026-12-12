@@ -23,8 +23,10 @@
 //   stageOAuthAuthorizationCodeRequest — stage the PKCE authorization code
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
+import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -36,7 +38,7 @@ import type {
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, GRANT_END_DATE_FIELD, GRANT_EXPIRY_ZONE_FIELD, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
@@ -50,6 +52,8 @@ import {
 } from "../hosted-mcp-stream-scope.ts";
 import {
   ActiveBindingLookupError,
+  archivedChoiceWords,
+  type ArchivedEntryWords,
   buildConsentClientDisplay,
   buildHostedMcpConsentChallengeModel,
   buildHostedMcpAuthorizationDetailForConnector,
@@ -58,6 +62,7 @@ import {
   computeHostedMcpPickerReviewDigest,
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
+  consentSentenceName,
   parseAuthorizeAuthorizationDetails,
   renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
@@ -68,6 +73,7 @@ import {
   validateAuthorizePkce,
 } from "./as-consent-ui-helpers.ts";
 import type { FetchClientLogoOptions } from "../client-logo-cache.ts";
+import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import { createConsentChallengeStore, type ConsentChallengeRecord, type ConsentChallengeStore, type NativeConsentReview } from "../stores/consent-challenge-store.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
@@ -157,12 +163,16 @@ function serializeAuthorizeParams(query: Record<string, unknown>): Record<string
  * to, so the caller shows this server's own approval page. Nothing here
  * guesses an address.
  */
-function consentConsoleUrl(challenge: string): string | null {
-  const base = (process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "").trim();
-  if (!base) {
+// The console answers at the address the request came through when the server names that address
+// for it (a held route's published address on a desktop), else at the configured one: the same
+// rule, `publicBase`, that writes the issuer. A fixed configured address sent a browser that signed
+// in through a Temporary address to this computer's loopback console.
+function consentConsoleUrl(challenge: string, publicBase: (configured: string) => string): string | null {
+  const configured = (process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "").trim();
+  if (!configured) {
     return null;
   }
-  const url = new URL("/consent", base);
+  const url = new URL("/consent", publicBase(configured));
   url.searchParams.set("challenge", challenge);
   return url.toString();
 }
@@ -347,6 +357,7 @@ export interface MountAsAuthorizeContext {
     codeChallengeMethod: string;
     deviceCode: string;
     expiresInSeconds: number;
+    issuer?: string | null;
     redirectUri: string;
     state: string | null;
   }) => Promise<void>;
@@ -375,6 +386,8 @@ interface SourceEntryAccumulator {
   }>;
   seenChildKeys: Set<string>;
   sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
+  /** For each source, in order: a chosen archived entry's name and line, as the chooser showed them; else null. */
+  archivedWords: Array<ArchivedEntryWords | null>;
   sourcesWithEmptyStreams: Array<{ connectorId: string; connectionId: string | null; connectorLabel: string }>;
   storageBindings: Array<{ connector_id: string }>;
 }
@@ -456,14 +469,23 @@ async function accumulateSourceEntry(
   // only an enforceable constraint when there is more than one to choose
   // among.
   let active: ConsentPickerBinding[];
+  let archivedChoice: ConsentPickerBinding | null = null;
+  let inventory: readonly ConsentPickerBinding[] = [];
   try {
     active = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
+    // An archived entry (records saved from a removed data source) is grantable only when chosen by its own id.
+    if (connectionId && !active.some((row) => row.connectorInstanceId === connectionId)) {
+      inventory = (await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId })) ?? [];
+      archivedChoice = inventory.find((row) =>
+        row.connectorInstanceId === connectionId && row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId)
+      ) || null;
+    }
   } catch {
     oauthError(res, 500, "server_error", "Unable to verify active connection state");
     return "rejected";
   }
   const activeBindingCount = active.length;
-  if (activeBindingCount === 0) {
+  if (activeBindingCount === 0 && !archivedChoice) {
     oauthError(res, 400, "invalid_request", `No active connection for ${connectorId}`, {
       streams: narrowedStreamNames ?? manifest.streams?.map((stream) => stream.name).filter(Boolean) ?? [],
     });
@@ -472,8 +494,8 @@ async function accumulateSourceEntry(
   let matchedBinding: ConsentPickerBinding | null = null;
   if (connectionId) {
     // Reject silently-pinning a stale connection: the id must still be one
-    // of the connector's currently active bindings.
-    matchedBinding = active.find((row) => row.connectorInstanceId === connectionId) || null;
+    // of the connector's currently active bindings, or one of its archived entries.
+    matchedBinding = active.find((row) => row.connectorInstanceId === connectionId) || archivedChoice;
     if (!matchedBinding) {
       oauthError(res, 400, "invalid_request", `Connection ${connectionId} is not active for ${connectorId}`);
       return "rejected";
@@ -491,7 +513,8 @@ async function accumulateSourceEntry(
   // fan-in. The same value already flows to the package member audit metadata
   // below via acc.connectionIds, so "what the owner saw" and "what is enforced"
   // agree when pinned.
-  const pinnedConnectionId = shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
+  // An archived entry is always pinned: an unpinned grant reads the active data sources only.
+  const pinnedConnectionId = archivedChoice || shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
 
   // Per-stream field/date narrowing, validated against this source's own
   // declaration before it can reach the grant engine. Rejecting here rather
@@ -538,6 +561,7 @@ async function accumulateSourceEntry(
     connector_display_name: manifest.display_name || manifest.name || connectorId,
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
   });
+  acc.archivedWords.push(archivedChoice ? await archivedChoiceWords(connectorId, manifest, inventory, archivedChoice, caps) : null);
   return "added";
 }
 
@@ -767,6 +791,8 @@ async function initiateGrantAndRedirect(
     codeChallengeMethod: pkce.codeChallengeMethod,
     deviceCode: deviceCode as string,
     expiresInSeconds: output.expires_in || 300,
+    // The approval may be answered by the console from loopback; the app must get back the issuer it discovered.
+    issuer: ctx.resolveIssuer(req),
     redirectUri: pkce.redirectUri,
     state: pkce.state,
   });
@@ -793,6 +819,7 @@ async function buildSourceAccumulator(
     decisionSources: [],
     seenChildKeys: new Set(),
     sourceMetadata: [],
+    archivedWords: [],
     sourcesWithEmptyStreams: [],
     storageBindings: [],
   };
@@ -1054,6 +1081,12 @@ interface HostedMcpApprovalLifecycle {
   consumeChallenge: () => Promise<boolean>;
   releaseChallenge: () => Promise<void>;
   saveNativeReview?: (review: NativeConsentReview) => Promise<boolean>;
+  /**
+   * The verdict recorded when the request was parked (`ConsentChallengeRecord.localMcpResource`). The decision runs on
+   * the console's loopback call, where the client's resource and this server's own base differ for a public address, so
+   * it must not be worked out again there. Absent for a challenge parked before it was recorded.
+   */
+  localMcpResource?: boolean | undefined;
 }
 
 interface NativeMcpDecision {
@@ -1065,7 +1098,10 @@ interface NativeMcpDecision {
   sessionIdHash: string | null;
 }
 
-function nativeReviewDuration(accessMode: string, expiresAt: string | null): string {
+function nativeReviewDuration(accessMode: string, expiresAt: string | null, grantExpiry: string, zone: string | null): string {
+  // A picked day says the day it ends, in the zone it was resolved in: UTC unless the page sent the person's zone.
+  const endOfDay = expiresAt ? approvalEndOfDay(grantExpiry, !zone) : "";
+  if (endOfDay) return endOfDay;
   if (expiresAt) {
     const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
     if (sentence) return `${sentence.slice(0, -1)} UTC.`;
@@ -1082,13 +1118,13 @@ async function renderNativeMcpConfirmation(
   ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "oauthError" | "providerName">,
   client: OAuthClient,
   acc: SourceEntryAccumulator,
-  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; redirectUri: string },
+  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; grantExpiryZone: string | null; redirectUri: string },
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
+  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null, decision.grantExpiry, decision.grantExpiryZone);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
-  const keep = approvalCopies(clientDisplay.displayName);
+  const keep = approvalCopies(consentSentenceName(clientDisplay));
   const confirmation: NativeMcpDecision = {
     decisionDigest: decision.digest,
     duration,
@@ -1109,8 +1145,10 @@ async function renderNativeMcpConfirmation(
   const sources = acc.decisionSources.map((source, index) => {
     const meta = acc.sourceMetadata[index]!;
     const service = meta.connector_display_name;
+    const archived = acc.archivedWords[index];
     return {
-      name: meta.display_name ? `${service} · ${meta.display_name}` : service,
+      // A chosen archived entry reads as it did on the chooser: its name, with its line under it.
+      ...(archived ? { line: archived.line, name: archived.name } : { name: meta.display_name ? `${service} · ${meta.display_name}` : service }),
       service,
       streams: source.streams.map(stream => ({
         name: stream.name,
@@ -1176,7 +1214,7 @@ async function buildPackageAndRedirect(
   // produced the same value; and its handler opened with
   // `if (!carriedDigest) return false;`, so omitting the field skipped the
   // check entirely rather than failing.
-  const expiryResult = resolveGrantExpiry(body.grant_expiry, packageAccessMode);
+  const expiryResult = resolveGrantExpiry(body.grant_expiry, packageAccessMode, Date.now(), body[GRANT_EXPIRY_ZONE_FIELD]);
   if ("error" in expiryResult) {
     return ctx.oauthError(res, 400, "invalid_request", expiryResult.error);
   }
@@ -1186,6 +1224,7 @@ async function buildPackageAndRedirect(
     accessMode: packageAccessMode,
     clientId: pkce.clientId,
     grantExpiry,
+    grantExpiryZone: expiryResult.zone ?? null,
     sources: acc.decisionSources,
   });
   // The audit-trail digest over the full resolved authorization_details —
@@ -1193,7 +1232,7 @@ async function buildPackageAndRedirect(
   // minted entries verbatim) and bound into every child grant's `grant.issued`
   // spine event, so "what was resolved" stays reconstructable.
   // Both picker submissions carry resource from the saved OAuth challenge.
-  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.(req))
+  const authorizationDetails = (approval.localMcpResource ?? isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.(req)))
     ? withHostedMcpGrantVersion(acc.authorizationDetails)
     : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({
@@ -1223,6 +1262,7 @@ async function buildPackageAndRedirect(
       digest: resolvedDecisionDigest,
       grant,
       grantExpiry,
+      grantExpiryZone: expiryResult.zone ?? null,
       redirectUri: pkce.redirectUri,
     }, approval.saveNativeReview);
   }
@@ -1249,7 +1289,11 @@ async function issueHostedMcpDecision(
   grant: HostedMcpGrant,
   approval: HostedMcpApprovalLifecycle
 ): Promise<unknown> {
-  // Validate first, then atomically claim the owner-bound transaction before minting.
+  // Validate first, then atomically claim the owner-bound transaction before minting. Every hosted approval
+  // (the review page's confirm, the picker, the console's accept) needs the person's confirmation.
+  if (!isApprovalConfirmed(req.body)) {
+    return ctx.oauthError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
+  }
   if (!(await approval.consumeChallenge())) {
     return;
   }
@@ -1585,10 +1629,14 @@ async function buildChallengeApprovalBody(
     ...scopeInputs,
     access_mode: submitted.access_mode,
     decision_digest: submitted.decision_digest,
+    // The person's confirmation, read by the shared issuer like every other approval's.
+    [APPROVAL_CONFIRMATION_FIELD]: submitted[APPROVAL_CONFIRMATION_FIELD],
     // Carried through so the shared expansion in the approval handler sees it
     // (and refuses it beside either older field) exactly as on the form route.
     grant_duration: submitted.grant_duration,
+    [GRANT_END_DATE_FIELD]: submitted[GRANT_END_DATE_FIELD],
     grant_expiry: submitted.grant_expiry,
+    [GRANT_EXPIRY_ZONE_FIELD]: submitted[GRANT_EXPIRY_ZONE_FIELD],
     review_digest: submitted.review_digest,
     selection,
     stream,
@@ -1650,6 +1698,20 @@ function withIssuerOfRequest<T extends Pick<MountAsAuthorizeContext, "resolveIss
   originalReq: RouteRequest
 ): T {
   return { ...ctx, resolveIssuer: () => ctx.resolveIssuer(originalReq) };
+}
+
+// A decision on a parked request answers with the issuer the client read from discovery, recorded when the request came
+// in (`renderModelInputs.issuer`), not the issuer of the request that carries the decision. The console makes that
+// call from loopback and passes no forwarded proto, so on a held address the call's own issuer is the loopback one, and
+// a client that checks `iss` (RFC 9207) refuses a successful approval. A challenge parked before it was recorded
+// falls back to the deciding request's issuer.
+function withIssuerOfChallenge<T extends Pick<MountAsAuthorizeContext, "resolveIssuer">>(
+  ctx: T,
+  originalReq: RouteRequest,
+  challenge: Pick<ConsentChallengeRecord, "issuer">
+): T {
+  const { issuer } = challenge;
+  return issuer === undefined ? withIssuerOfRequest(ctx, originalReq) : { ...ctx, resolveIssuer: () => issuer };
 }
 
 // ─── Route mount ─────────────────────────────────────────────────────────────
@@ -1770,6 +1832,9 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           createdAt: now,
           expiresAt: now + CONSENT_CHALLENGE_TTL_MS,
           id,
+          // What this request saw: the decision that follows is made by the console from loopback, which sees other values.
+          issuer: ctx.resolveIssuer(req),
+          localMcpResource: isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req)),
           // Source eligibility stays fresh at GET so the review digest can
           // reject drift. These are the request-bound render inputs,
           // including the resolved client identity and trust the owner saw.
@@ -1780,7 +1845,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
             ownerSubjectId,
           },
         });
-        const consoleUrl = consentConsoleUrl(id);
+        const consoleUrl = consentConsoleUrl(id, (configured) => ctx.resolvePublicUrl(req, configured));
         if (consoleUrl) {
           return res.redirect(302, consoleUrl);
         }
@@ -1827,7 +1892,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         if (id) {
           const challenge = await consentChallengeStore.consume(consentScopeFromRequest(req), id, "rejected", null);
           if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
-          return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfRequest(ctx, req));
+          return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfChallenge(ctx, req, challenge));
         }
         return await handleHostedMcpCancel(req, res, ctx);
       } catch (err) {
@@ -1883,7 +1948,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
       };
       if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)) return;
-      return await issueHostedMcpDecision(req, res, withIssuerOfRequest(ctx, req), {
+      return await issueHostedMcpDecision(req, res, withIssuerOfChallenge(ctx, req, challenge), {
         clientId,
         redirectUri,
         codeChallenge: requireAuthorizeString(params, "code_challenge"),
@@ -1931,7 +1996,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         return await handleHostedMcpPackageApproval(
           boundRequest,
           res,
-          withIssuerOfRequest(ctx, req),
+          challenge ? withIssuerOfChallenge(ctx, req, challenge) : withIssuerOfRequest(ctx, req),
           {
             consumeChallenge: async () => {
               if (!challenge) {
@@ -1944,6 +2009,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
               if (id) await releaseApprovalChallenge(boundRequest, id);
             },
             ...(challenge ? {
+              localMcpResource: challenge.localMcpResource,
               saveNativeReview: review => consentChallengeStore.saveNativeReview(consentScopeFromRequest(req), id, review),
             } : {}),
           }
@@ -1993,7 +2059,11 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         challenge.authorizeParams.redirect_uri,
         ctx.clientLogoFetchOptions
       );
-      return res.json(model);
+      // Where several people share this install, the page says whose approval this is, so the wrong
+      // person can say "not you". Alone, there is no one else it could be.
+      const people = createPeopleStore();
+      const [person, howMany] = await Promise.all([people.findBySubject(challenge.ownerSubjectId), people.count()]);
+      return res.json(person && howMany > 1 ? { ...model, approver: { name: person.name } } : model);
     }
   );
 
@@ -2017,9 +2087,10 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         await handleHostedMcpPackageApproval(
           boundRequest,
           response,
-          withIssuerOfRequest(ctx, req),
+          withIssuerOfChallenge(ctx, req, challenge),
           {
             consumeChallenge: () => consumeApprovalChallenge(boundRequest, response, id),
+            localMcpResource: challenge.localMcpResource,
             releaseChallenge: () => releaseApprovalChallenge(boundRequest, id),
           }
         );
@@ -2068,7 +2139,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         await handleHostedMcpCancel(
           { ...req, body: { ...challenge.authorizeParams }, wantsJson: true },
           response,
-          withIssuerOfRequest(ctx, req)
+          withIssuerOfChallenge(ctx, req, challenge)
         );
         const url = redirectUrl();
         if (!url) {

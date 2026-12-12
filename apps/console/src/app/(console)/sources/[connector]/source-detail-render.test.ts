@@ -11,7 +11,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
 import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
-import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
+import type { RefConnectorSummary } from "../../lib/ref-client.ts";
+import { canStartSync, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import * as practice from "./source-page-practice.ts";
@@ -27,10 +28,11 @@ function Link({ children, href, ...props }: React.ComponentProps<"a"> & { href: 
   return createElement("a", { ...props, href }, children);
 }
 
-function IcButton({ children, className, size: _size, variant = "default", ...props }: React.ComponentProps<"button"> & {
+function IcButton({ children, className, variant = "default", ...props }: React.ComponentProps<"button"> & {
   size?: string;
   variant?: string;
 }) {
+  delete props.size;
   return createElement("button", { ...props, className: [className, `variant-${variant}`].filter(Boolean).join(" "), "data-variant": variant, type: props.type ?? "button" }, children);
 }
 
@@ -80,6 +82,10 @@ function IcTimestamp({ value }: { value: string }) {
   return createElement("time", { dateTime: value }, value);
 }
 
+function Caption({ as, children, ...rest }: { as?: string; children?: React.ReactNode } & Record<string, unknown>) {
+  return createElement(as ?? "span", rest, children);
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   return createElement("div", { "data-testid": "shell" }, children);
 }
@@ -105,6 +111,7 @@ mock.module("next/navigation", {
 mock.module("next/link", { namedExports: { default: Link } });
 mock.module("@pdpp/brand-react", {
   namedExports: {
+    Caption,
     IcButton,
     IcInput,
     IcTimestamp,
@@ -211,16 +218,21 @@ function visibleOutsideDetails(dom: JSDOM): string {
   return (document.body.textContent ?? "").replace(/\s+/gu, " ").trim();
 }
 
-test("an archived entry's page names it, says where it came from, and offers no sync, schedule, new account or app", async () => {
+test("an archived entry’s page names it, says where it came from, offers no sync, schedule or new account, and offers an app", async () => {
   const dom = await renderDemo("archive-leftover");
-  const heading = dom.window.document.querySelector("header.rr-g-page__head h1")?.textContent ?? "";
+  const header = dom.window.document.querySelector("header.rr-g-page__head");
+  const heading = header?.querySelector("h1")?.textContent ?? "";
   assert.ok(heading.length > 0 && !heading.includes("cin_"), `the heading is a name, never an id: ${heading}`);
+  // The heading is the service; the account it had is the line under it, as on any source page.
+  assert.equal(heading, "Northwind");
+  assert.ok([...(header?.querySelectorAll("p") ?? [])].some((line) => line.textContent === "scene-account"), "the account is the line under the heading");
   const text = visibleOutsideDetails(dom);
   assert.match(text, /Saved from a data source that was removed\./);
-  // No "Connect an app": the approval chooser does not offer an archived entry, so the page never offers what the server refuses.
-  assert.doesNotMatch(text, /Sync now|\bConnect\b|Needs your action|Add another|Schedule|Set up again|Pause/);
-  assert.equal(dom.window.document.querySelector('a[href="/connect-an-app"]'), null);
+  // "Connect an app": the approval chooser offers an archived entry that holds records, so an app can be given it.
+  assert.doesNotMatch(text, /Sync now|\bConnect\b(?! an app)|Needs your action|Add another|Schedule|Set up again|Pause/);
+  assert.ok(dom.window.document.querySelector('a[href="/connect-an-app"]'), "it offers to connect an app");
   assert.match(text, /Apps that can read this ?No app can read this\./, "it says which apps can read it: here, none");
+  assert.doesNotMatch(text, /No app can read this yet/, "no \"yet\" on an archived entry’s page");
 });
 
 test("unresolved device commands do not offer an empty steps panel", async () => {
@@ -344,6 +356,280 @@ test("technical page keeps the two acknowledgement journeys and original evidenc
   assert.ok(dom.window.document.querySelector('[data-testid="diagnostics-details"]'));
 });
 
+test("the technical page labels a reason the data source gave and DataConnect does not recognise, inside the folded sync details", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "some_new_source_code", retryable: false } };
+  const withReason = { ...model, source: { ...model.source, last_run: failed } };
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: withReason, now: NOW.toISOString() })));
+  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognized-reason"]');
+  assert.equal(line?.textContent, "Reason this data source gave: some_new_source_code");
+  const none = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
+  assert.equal(none.window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
+  // Free text from the data source is never rendered, only a bounded identifier.
+  const prose = { ...model, source: { ...model.source, last_run: { ...failed, connector_error: { message: "the upstream said: boom-7731 for jane@example.test", retryable: false } } } };
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: prose, now: NOW.toISOString() }));
+  assert.doesNotMatch(html, /boom-7731|jane@example|upstream said/);
+  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
+});
+
+// Second step of the row's "Update": the source's own page says why it stopped and holds the one control that runs the update.
+test("the source page of a stop that needs an update holds the update control, once", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
+  const withStop = { ...model, source: { ...model.source, last_run: failed } };
+  const updateDemo = { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: "sha256:" + "b".repeat(64), targetVersion: "1.5.0" };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo, updateReady: true, viewerCanUpdateConnectors: true }));
+  assert.match(html, /can’t read it yet|can’t read it yet/);
+  assert.equal([...html.matchAll(/<button[^>]*aria-label="Update [^"]*"[^>]*>Update<\/button>/g)].length, 1, "one Update control that runs the update");
+  assert.doesNotMatch(html, /<a\b[^>]*>Update<\/a>/, "no second Update that only links");
+});
+
+// Risk: the source page said nothing of a ready update to a member, while Home and the list offered them Update (Dot, #1479).
+test("the source page of a stop that needs an update asks a member to get an admin, with no Update control", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
+  const withStop = { ...model, source: { ...model.source, last_run: failed } };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo: null, updateReady: true, viewerCanUpdateConnectors: false }));
+  assert.match(html, /Ask an admin to update it\./);
+  assert.doesNotMatch(html, />Update<\/(button|a)>/, "no Update a member cannot use");
+});
+
+// The server's admission answer decides whether a manual start exists; the stop's preferred step is only a suggestion.
+type ManualStart = NonNullable<RefConnectorSummary["manual_start"]>;
+const REFUSED: ManualStart = { admitted: false, reason: "provider_pressure_cooldown", until: null };
+async function renderStopPage(connector_error: unknown, { armed, updateReady, manual_start }: { armed: boolean; updateReady?: boolean; manual_start?: RefConnectorSummary["manual_start"] }) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, true);
+  const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } as never;
+  const schedule = armed
+    ? { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() } as never
+    : null;
+  // A source DataConnect starts itself (an account, not a device that pushes), so a manual start is possible at all.
+  const model = { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule, manual_start } } as typeof base;
+  const updateDemo = updateReady ? { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: "sha256:" + "b".repeat(64), targetVersion: "1.5.0" } : null;
+  // The owner reads this page: they may update.
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo, updateReady, viewerCanUpdateConnectors: true }));
+  const document = new JSDOM(html).window.document;
+  const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again|Retry sync)\b/.test(node.textContent?.trim() ?? ""));
+  return { document, manualStarts, text: document.body.textContent ?? "" };
+}
+
+test("the source page of a stop with no hint still offers its retry, so the checks below can fail", async () => {
+  const { manualStarts } = await renderStopPage({ code: "some_new_source_code", retryable: false }, { armed: false });
+  assert.ok(manualStarts.length > 0, "the baseline stop offers a manual start");
+});
+
+test("the source page gives a runtime retry or a not_retriable stop its generic Sync now unless the server refused, armed or not", async () => {
+  const runtime = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "retry_by_runtime" } };
+  const terminal = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } };
+  for (const armed of [true, false]) for (const manual_start of [undefined, { admitted: true as const }]) {
+    const label = `${armed ? "armed" : "no schedule"}, ${manual_start ? "admitted" : "unknown"}`;
+    const retry = await renderStopPage(runtime, { armed, manual_start });
+    assert.match(retry.text, /asked DataConnect to try again later\./, label);
+    assert.equal(/try again on its own/.test(retry.text), armed, label);
+    assert.deepEqual(retry.manualStarts.map((node) => node.textContent?.trim()), ["Sync now"], `runtime retry: the server did not refuse, so the page starts one, ${label}`);
+    const never = await renderStopPage(terminal, { armed, manual_start });
+    assert.match(never.text, /said this sync can.t succeed by trying again\./, label);
+    assert.doesNotMatch(never.text, /try again on its own|next check/, label);
+    assert.deepEqual(never.manualStarts.map((node) => node.textContent?.trim()), ["Sync now"], `not_retriable, ${label}`);
+  }
+  for (const armed of [true, false]) for (const error of [runtime, terminal]) {
+    const refused = await renderStopPage(error, { armed, manual_start: REFUSED });
+    assert.deepEqual(refused.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `refused, ${armed ? "armed" : "no schedule"}`);
+  }
+});
+
+test("a stop that needs an update shows the one Update control, and the generic Sync now whenever the server does not refuse a start", async () => {
+  for (const hint of ["update_selector", "retry_on_connector_upgrade"]) for (const armed of [true, false]) {
+    const error = { code: "some_new_source_code", retryable: false, recovery_hint: { action: hint } };
+    const ready = await renderStopPage(error, { armed, updateReady: true });
+    const updates = [...ready.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update");
+    assert.equal(updates.length, 1, `${hint}: one Update`);
+    // An update being ready does not take the ordinary Sync now away: the server's answer alone decides it.
+    for (const manual_start of [undefined, { admitted: true as const }]) {
+      const beside = await renderStopPage(error, { armed, updateReady: true, manual_start });
+      assert.equal([...beside.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update").length, 1, `${hint}: one Update beside Sync now, ${manual_start ? "admitted" : "unknown"}`);
+      assert.deepEqual(beside.manualStarts.map((node) => node.textContent?.trim()), ["Sync now"], `${hint}: ready Update beside an ordinary Sync now, ${manual_start ? "admitted" : "unknown"}`);
+    }
+    const readyRefused = await renderStopPage(error, { armed, updateReady: true, manual_start: REFUSED });
+    assert.equal([...readyRefused.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update").length, 1, `${hint}: Update stays when the start is refused`);
+    assert.deepEqual(readyRefused.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `${hint}: ready Update, refused start`);
+    // No update is ready: the stop has no step, and the generic start is the server's to give.
+    const none = await renderStopPage(error, { armed, updateReady: false });
+    assert.deepEqual(none.manualStarts.map((node) => node.textContent?.trim()), ["Sync now"], `${hint}: no update ready, nothing refuses a start`);
+    const refused = await renderStopPage(error, { armed, updateReady: false, manual_start: REFUSED });
+    assert.deepEqual(refused.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `${hint}: refused`);
+  }
+});
+
+test("a source the server could not answer for offers no Sync now, with or without an update ready, and the refusal’s time is on the page in words", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const error = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "update_selector" } };
+  for (const armed of [true, false]) for (const updateReady of [false, true]) {
+    const unknown = await renderStopPage(error, { armed, updateReady, manual_start: null });
+    assert.deepEqual(unknown.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `unknown, ${armed ? "armed" : "no schedule"}, update ${updateReady ? "ready" : "not ready"}: nothing promises a start`);
+    assert.equal(canStartSync(coolingModel(null).source), false);
+  }
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const refusal = { admitted: false as const, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 20 * 60_000).toISOString() };
+  const model = coolingModel(refusal);
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
+  const detail = dom.window.document.querySelector('[data-testid="cooldown-detail"]');
+  assert.equal(detail?.textContent, "DataConnect can sync it again in 20 minutes.");
+  const cooling = dom.window.document.querySelector('[data-testid="detail-action-cooldown-wait"]');
+  assert.equal(cooling?.getAttribute("title"), null, "the time is not hidden in a tooltip");
+  assert.doesNotMatch(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.parentElement?.textContent ?? "", new RegExp(refusal.until.slice(0, 16)), "no raw timestamp beside the action");
+});
+
+test("the technical page says a cooldown’s time in the person’s own language", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const refusal = { admitted: false as const, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 20 * 60_000).toISOString() };
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "de-DE", zone: "Europe/Berlin", model: coolingModel(refusal), now: NOW.toISOString() })));
+  assert.equal(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.textContent, "DataConnect can sync it again in 20 Minuten.");
+});
+
+test("an install the server will not run is worded on the technical page, and unverified files are said in the source page's main body with the reinstall button, with no Sync now", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  for (const [reason, expected] of [["connector_install_invalid", /DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./], ["connector_not_installed", /needs to be installed again before it can sync\./]] as const) {
+    const model = coolingModel({ admitted: false, reason, until: null });
+    const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
+    assert.match(dom.window.document.querySelector('[data-testid="reinstall-detail"]')?.textContent ?? "", expected, reason);
+    const page = await renderModelPage(model);
+    assert.deepEqual(page.manualStarts.filter((label) => label !== "Force run anyway"), [], `${reason}: no Sync now`);
+    if (reason === "connector_install_invalid") {
+      assert.match(page.text, expected, "the main body says the files could not be checked");
+      assert.equal([...page.document.querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Reinstall").length, 1, "one button that reinstalls it");
+    }
+  }
+});
+
+async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+  const document = new JSDOM(html).window.document;
+  const manualStarts = [...document.querySelectorAll("button, a")].filter((node) => /^(Sync now|Sync again|Try again|Retry sync)\b/.test(node.textContent?.trim() ?? "")).map((node) => node.textContent?.trim());
+  const resumes = [...document.querySelectorAll("button, a")].filter((node) => /^Resume/.test(node.textContent?.trim() ?? "")).length;
+  return { document, manualStarts, resumes, text: document.body.textContent ?? "" };
+}
+
+test("the source page shows one Early sentence under the name only for a known early tier", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  for (const tier of ["supported", "preview", "development", undefined] as const) {
+    const model = {
+      ...base,
+      manifest: {
+        ...base.manifest,
+        display_name: "Example Source",
+        capabilities: { ...base.manifest.capabilities, public_listing: tier === undefined ? {} : { tier } },
+      },
+    };
+    const { document } = await renderModelPage(model);
+    const notices = [...document.querySelectorAll("header .rr-g-page__intro")]
+      .filter((node) => node.textContent?.includes("is an early data source."));
+    assert.equal(notices.length, tier === "preview" || tier === "development" ? 1 : 0);
+    if (notices[0]) assert.equal(notices[0].textContent, "Example Source is an early data source. It may stop working.");
+  }
+});
+
+// A failure back-off schedules the next automatic attempt; the server still admits a manual start, so the page keeps its Sync now.
+// Only the server's own refusal (`manual_start`, here a provider-pressure cooldown) hides it.
+function coolingModel(manual_start: RefConnectorSummary["manual_start"]) {
+  const base = buildRecoveryDemoModel(16, true);
+  const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error: { code: "upstream_unavailable", message: "x", retryable: true } } as never;
+  const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+  const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+    scheduler_backoff: { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 2, reason_class: "upstream_unavailable" } } as never;
+  return { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, source_kind: "account", last_run, schedule, manual_start } } as typeof base;
+}
+
+test("a source cooling off on an ordinary failure back-off says it retries on its own and still offers Sync now", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  for (const manual_start of [undefined, { admitted: true as const }]) {
+    const backedOff = await renderModelPage(coolingModel(manual_start));
+    assert.match(backedOff.text, /on its own/);
+    assert.equal(canStartSync(coolingModel(manual_start).source), true);
+    assert.ok(backedOff.manualStarts.length > 0, `the server admits a manual start during a failure back-off (${manual_start ? "admitted" : "unknown"})`);
+  }
+});
+
+test("a source the server refuses a manual start offers no Sync now, and offers it again once the server admits one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const refusal = { admitted: false as const, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 20 * 60_000).toISOString() };
+  const refused = await renderModelPage(coolingModel(refusal));
+  assert.match(refused.text, /on its own|slow/);
+  assert.equal(canStartSync(coolingModel(refusal).source), false);
+  assert.deepEqual(refused.manualStarts.filter((label) => label !== "Force run anyway"), []);
+  // The server's answer is what changes the page: the same source, admitted now (the cooldown ended), starts one. The check can fail.
+  const admitted = await renderModelPage(coolingModel({ admitted: true }));
+  assert.ok(admitted.manualStarts.length > 0, "an admitted start is offered");
+});
+
+// A paused schedule: Resume (re-attach) is the schedule's own control and stays; a run-now is a separate decision of the newest stop.
+test("a paused schedule keeps Resume, and a run-now beside it follows the server’s answer, whatever the newest stop suggests", async () => {
+  const paused = (connector_error: unknown, manual_start?: RefConnectorSummary["manual_start"]) => {
+    const base = agreementPractice("schedule-off-failure")!;
+    const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error } as never;
+    // An account DataConnect starts itself, so a run-now is possible at all.
+    return { ...base, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, last_run, manual_start } } as typeof base;
+  };
+  const ordinary = await renderModelPage(paused({ code: "some_new_source_code", retryable: false }));
+  assert.ok(ordinary.resumes > 0, "Resume is offered");
+  assert.ok(ordinary.manualStarts.length > 0, "an ordinary stop keeps the run-now beside Resume");
+  for (const recovery_hint of [{ action: "not_retriable" }, { action: "retry_by_runtime" }]) {
+    const error = { code: "some_new_source_code", retryable: false, recovery_hint };
+    const page = await renderModelPage(paused(error));
+    assert.ok(page.resumes > 0, `${recovery_hint.action}: Resume stays`);
+    assert.ok(page.manualStarts.length > 0, `${recovery_hint.action}: the stop’s hint does not remove the run-now`);
+    const refused = await renderModelPage(paused(error, { admitted: false, reason: "run_already_active", until: null }));
+    assert.ok(refused.resumes > 0, `${recovery_hint.action}: Resume stays when the server refuses a start`);
+    assert.deepEqual(refused.manualStarts, [], `${recovery_hint.action}: the server refused, so no run-now`);
+  }
+});
+
+// A finished sync never says "trying again on its own", so the retry decision of a back-off does not follow it onto the page.
+test("a sync that finished while the schedule is cooling off carries no stop decision: the page offers a manual start again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const cooling = (status: string) => {
+    const base = buildRecoveryDemoModel(16, true);
+    const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+    const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+      scheduler_backoff: { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 2, reason_class: "retry" } } as never;
+    const last_run = { ...base.source.last_run!, status, failure_reason: null, terminal_reason: null, connector_error: null, known_gaps: [] } as never;
+    const source = { ...base.source, source_kind: "account", last_run, schedule, owner_state: { ...base.source.owner_state!, resolver: "system_degraded" } } as typeof base.source;
+    return { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source } as typeof base;
+  };
+  const finished = cooling("succeeded");
+  assert.equal(canStartSync(finished.source), true);
+  assert.doesNotMatch(sourceStatusWords(finished.source, { now: NOW }).words, /on its own/);
+  const page = await renderModelPage(finished);
+  assert.ok(page.manualStarts.length > 0, "the finished sync lets the person start another");
+});
+
+// A completed run never inherits a stop's policy, even when its own recognised gap says a retry is coming.
+test("a sync that finished with a recognised gap while cooling off still offers the base Sync now on the page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const base = buildRecoveryDemoModel(16, true);
+  const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+  const schedule = { ...(base.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
+    scheduler_backoff: { backoff_applied: true, recommended_health_state: "cooling_off", next_run_at: next, consecutive_failures: 1, reason_class: "upstream_unavailable" } } as never;
+  const gap = { kind: "skip_result", stream: "messages", reason: "upstream_unavailable" };
+  const last_run = { ...base.source.last_run!, status: "succeeded_with_gaps", failure_reason: null, terminal_reason: null, connector_error: null, known_gaps: [gap] } as never;
+  const collection_report = [{ stream: "messages", coverage_condition: "retryable_gap", collected: 0 }] as never;
+  // A measured zero held and nothing copied: the gap reaches the main line, so its cause joins the words.
+  const source = { ...base.source, source_kind: "account", stream_records: [{ stream: "messages", last_updated: null, record_count: 0, retained_record_count: 0, count_state: "known" }], last_run, schedule, collection_report, owner_state: { ...base.source.owner_state!, resolver: "healthy" } } as typeof base.source;
+  const model = { ...base, schedule, overview: { ...base.overview, localDeviceProgress: null }, source } as typeof base;
+  const words = sourceStatusWords(source, { now: NOW });
+  assert.match(words.words, /on its own/, "the words still say a retry is coming");
+  assert.equal(canStartSync(source), true);
+  const page = await renderModelPage(model);
+  assert.ok(page.manualStarts.length > 0, "the completed run keeps the base manual start");
+});
+
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);
@@ -413,7 +699,7 @@ test("the technical practice route has its heading, explanation and way back", a
   assert.doesNotMatch(document.body.textContent ?? "", /Back to/);
 });
 
-test("the main device steps keep exactly the technical page's resolved commands", async () => {
+test("the main device steps keep exactly the technical page’s resolved commands", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const { ConnectionDeviceRecoverySteps } = await import("./connection-diagnostics.tsx");
   const { bannedCopyProblems } = await import("../add/banned-copy.ts");
@@ -524,7 +810,7 @@ test("an informational known gap is not described as an unexplained copy failure
   const document = new JSDOM(html).window.document;
   const lines = [...(document.querySelector('[data-testid="raw-source-errors"]')?.querySelectorAll("li") ?? [])]
     .map((line) => line.textContent ?? "");
-  assert.match(lines[0] ?? "", /outside what you've chosen to collect/);
+  assert.match(lines[0] ?? "", /outside what you’ve chosen to collect/);
   assert.match(lines[0] ?? "", /Code: out_of_scope/);
   assert.match(lines[1] ?? "", /turned off in your collection settings/);
   assert.match(lines[1] ?? "", /Code: user_disabled/);
@@ -541,7 +827,7 @@ test("technical details explain when none of the recovery commands can be shown"
   assert.ok(panel);
   assert.equal(panel.querySelector('[data-testid="diagnostics-outbox-remediation-command"]'), null);
   assert.doesNotMatch(panel.textContent ?? "", /Run the commands? below/);
-  assert.match(panel.textContent ?? "", /The commands for this source aren't available on this page\./);
+  assert.match(panel.textContent ?? "", /The commands for this source aren’t available on this page\./);
 });
 
 
@@ -636,7 +922,7 @@ test("settings show one explanation per choice, a narrow number, and only useful
   assert.ok(settings.querySelector('.rr-g-field input[type="number"]'));
   const pending = (await renderDemo("settings-question")).window.document.querySelector("#configuration");
   assert.match(pending?.textContent ?? "", /ChatGPT asked to change this/);
-  assert.ok([...pending?.querySelectorAll("button") ?? []].some((node) => node.textContent === "Don't change"));
+  assert.ok([...pending?.querySelectorAll("button") ?? []].some((node) => node.textContent === "Don’t change"));
 });
 
 
@@ -645,9 +931,16 @@ test("the unmeasured-completeness practice state uses the shared plain sentence 
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("unmeasured-completeness")).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
-  const sync = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Sync now");
-  assert.ok(sync?.closest("section")?.textContent?.includes("Manage"));
-  assert.equal(document.querySelector('[data-testid="source-actions"]')?.textContent?.includes("Sync now") ?? false, false);
+  const syncs = [...document.querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Sync now");
+  assert.equal(syncs.length, 1, "Sync now is offered once");
+  // The sync status and the button that acts on it sit together at the top, before the sections and the Manage rows.
+  const actions = document.querySelector('[data-testid="source-actions"]');
+  assert.ok(actions && syncs[0] && actions.contains(syncs[0]), "Sync now sits with the sync status");
+  const sentence = document.querySelector('[data-testid="source-state-sentence"]');
+  assert.ok(sentence && sentence.compareDocumentPosition(actions) & 4, "the button follows the sentence");
+  const manage = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Manage");
+  assert.ok(manage && actions.compareDocumentPosition(manage) & 4, "the button comes before Manage");
+  assert.equal(manage.textContent?.includes("Sync now"), false, "Manage does not repeat it");
 });
 
 
@@ -656,7 +949,7 @@ test("real-data shapes never expose raw errors or actionless waiting states", as
   assert.doesNotMatch(visibleOutsideDetails(raw), /offset=|refusing_to_advance|machine_failure/);
   assert.match(visibleOutsideDetails(raw), /Not copied: messages/);
   const waiting = await renderDemo("waiting-unknown");
-  assert.match(visibleOutsideDetails(waiting), /The last sync stopped and DataConnect doesn’t know why/);
+  assert.match(visibleOutsideDetails(waiting), /The last sync stopped\. DataConnect couldn’t tell why/);
   assert.ok([...waiting.window.document.querySelectorAll("button")].some((node) => node.textContent === "Try again"));
   const code = await renderDemo("waiting-for-code");
   assert.match(visibleOutsideDetails(code), /Northwind is waiting for a security code\./);
@@ -686,13 +979,13 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.doesNotMatch(document.body.textContent ?? "", /1 records|0 records/);
   assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
   assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
-  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
+  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn’t come/);
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
 });
 
-test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
+test("the title is the source’s name; the account is named under it only when two connections of the source exist", async () => {
   const one = (await renderDemo("long-account-name")).window.document;
-  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
+  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source’s own name, not the connection’s label");
   assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
   assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
   const two = (await renderDemo("two-accounts")).window.document;
@@ -719,14 +1012,22 @@ test("timing and controls follow disconnected, paused and running states", async
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
-  // The header's button and the Manage row (its name, with its sentence as the second line).
-  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 2);
+  // One "Set up again" control: the header's button. The Manage list does not offer a second one.
+  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 1);
   assert.match(visibleOutsideDetails(await renderDemo("status-10")), /Not checked while paused/);
   const running = visibleOutsideDetails(await renderDemo("status-11"));
   assert.equal(running.match(/Syncing now/gu)?.length, 1);
   assert.doesNotMatch(running, /Syncing…/);
 });
 
+
+test("a disconnected source whose older run is still active keeps one Set up again control", async () => {
+  const base = buildRecoveryDemoModel(3, true);
+  const model = { ...base, overview: { ...base.overview, isRunning: true } } as typeof base;
+  const page = await renderModelPage(model);
+  const controls = [...page.document.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again");
+  assert.equal(controls.length, 1, "the header does not draw it while a run is going, so the Manage list does");
+});
 
 test("raw gap evidence stays intact under Raw report on the technical page", async () => {
   const { default: TechnicalPage } = await import("../../data-sources/[connector]/technical/page.tsx");
@@ -738,7 +1039,7 @@ test("raw gap evidence stays intact under Raw report on the technical page", asy
   assert.match(evidence?.textContent ?? "", /machine_failure_/);
 });
 
-test("a computer's report remains collapsed and preserves the bounded original message", async () => {
+test("a computer’s report remains collapsed and preserves the bounded original message", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(16, true);
   const [device] = model.sourceInstances;
@@ -810,7 +1111,7 @@ test("a local gap reason inherited from Object.prototype uses the shared unknown
   const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: { ...model, sourceInstances }, now: NOW.toISOString() }));
   const document = new JSDOM(html).window.document;
   const line = document.querySelector('[data-testid="diagnostics-local-gaps"]')?.textContent ?? "";
-  assert.match(line, /Some records could not be copied, and DataConnect doesn't know why\./);
+  assert.match(line, /Some records could not be copied, and DataConnect doesn’t know why\./);
   assert.match(line, /Code: toString/);
   assert.doesNotMatch(line, /function toString|native code/);
 });
@@ -846,7 +1147,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
   for (const state of ["atlas", "partly-some-lost"]) {
     const dom = await renderDemo(state);
     const row = dom.window.document.querySelector('a[href$="stream=messages"]');
-    assert.doesNotMatch(row?.textContent ?? "", /Didn't come at the last sync/);
+    assert.doesNotMatch(row?.textContent ?? "", /Didn’t come at the last sync/);
     assert.doesNotMatch(row?.textContent ?? "", /Some are not copied/);
   }
 });
@@ -870,7 +1171,7 @@ test("real-shaped count and device practice states preserve positive holdings an
   const text = visibleOutsideDetails(await renderDemo("summary-zero-held"));
   assert.match(text, /44 records/);
   assert.doesNotMatch(text, /Nothing in|\b0 records/);
-  assert.doesNotMatch(text, /can't yet tell whether it got everything/);
+  assert.doesNotMatch(text, /can’t yet tell whether it got everything/);
   const zero = (await renderDemo("device-zero-pending")).window.document;
   assert.doesNotMatch(zero.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", NO_SEND_FAILURE);
   assert.ok(![...zero.querySelectorAll("button")].some((node) => node.textContent === "What to do"));
@@ -962,8 +1263,24 @@ test("a schedule that has not produced a sync for days does not read as if all i
   const { ScheduleSummary } = await import("./source-page.tsx");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T12:00:00.000Z", next_due_at: "2026-11-14T13:00:00.000Z" } as never;
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
-  assert.match(html, /It should check about every hour, but the last successful sync was Nov 14\./);
+  assert.match(html, /It should check about every hour, but the last successful sync was Nov\u00a014\./);
   assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
+});
+
+// Sweep 1210 row 17: the page said "Last synced … It should sync about every hour." under the title and "It should check about
+// every hour, but the last successful sync was …" in the Schedule row. Said once, as the second.
+test("a source far behind its schedule says so once on its page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const model = buildRecoveryDemoModel(17, true);
+  const last = new Date(NOW.getTime() - 2 * 86_400_000).toISOString();
+  const schedule = { ...(model.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", interval_seconds: 3600, active_run_id: null, next_due_at: null, ineligibility_reason: null, last_successful_at: last } as never;
+  const behind = { ...model, schedule, source: { ...model.source, schedule, last_device_sync_at: last } } as typeof model;
+  const page = await renderModelPage(behind);
+  const sentence = page.document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "";
+  assert.match(sentence, /^It should check about every hour, but the last successful sync was /);
+  assert.equal(page.text.split("the last successful sync was").length - 1, 1, "the overdue sentence is on the page once");
+  assert.doesNotMatch(page.text, /It should sync about every hour|Last synced/);
+  assert.ok(page.document.querySelector('a[href="/schedules"]'), "the Schedule row is still there");
 });
 
 test("every required recovery action on the source page is filled; optional ones are not", async (t) => {
@@ -1018,6 +1335,19 @@ test("while a sync runs, Recent syncs lists it first and the page offers Stop", 
   assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Stop"), "Stop is offered");
 });
 
+test("a sync that waits for the person reads Needs you, never In progress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const running = buildRecoveryDemoModel(11);
+  const waiting = { ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: true })) };
+  const page = await renderModelPage(waiting);
+  const section = [...page.document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
+  assert.ok(section, "Recent syncs is listed");
+  assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /Needs you/);
+  assert.doesNotMatch(section.textContent ?? "", /In progress/);
+  const moving = await renderModelPage({ ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: false })) });
+  assert.match(moving.text, /In progress/, "a sync that is moving is still In progress");
+});
+
 // Round 8 B4: the Schedule section takes the fact "the connector is not installed", not the install button's display flag.
 test("the Schedule section is given the real not-installed fact", async () => {
   const { readFileSync } = await import("node:fs");
@@ -1036,7 +1366,8 @@ test("the source page gives the status words and the state sentence the same opt
 test("newest records distinguish an unavailable feed from a confirmed empty feed", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   for (const failed of [true, false]) {
-    const model = { ...buildRecoveryDemoModel(19), newestRecords: [], newestRecordsFailed: failed };
+    const base = buildRecoveryDemoModel(19);
+    const model = { ...base, source: { ...base.source, total_records: 0, total_records_state: "known_zero" as const, stream_records: base.streams.map((stream) => ({ stream: stream.name, record_count: 0, count_state: "known_zero" as const, last_updated: null })) }, newestRecords: [], newestRecordsFailed: failed };
     const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     assert.match(doc.body.textContent ?? "", /Newest records/);
     if (failed) {
@@ -1052,7 +1383,7 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
 // kinds, so the event-time filter matches nothing — but the source HAS records, so Newest
 // records shows them (newest first, in the order the read returned) instead of saying
 // "No records yet." Only a source with zero records is empty.
-test("newest records keeps a source's undated records when the timed kinds hold none", async () => {
+test("newest records keeps a source’s undated records when the timed kinds hold none", async () => {
   const { selectNewestRecords } = await import("./newest-records.ts");
   const declarations = [
     { name: "messages", schema: { properties: { sent: { format: "date-time", x_pdpp_role: "event-time" } } } },
@@ -1072,12 +1403,12 @@ test("Browse records is available only when the source has records", async () =>
   assert.match(visibleOutsideDetails(await renderDemo("status-20")), /Browse records/);
 });
 
-test("kept older kinds are disclosed only in the source's technical details", async () => {
+test("kept older kinds are disclosed only in the source’s technical details", async () => {
   const { ConnectorPageView, SourceTechnicalDetails } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(16, true);
   model.source.older_record_kinds = [{ stream: "previous_messages", record_count: 2 }];
   const technical = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() }));
-  assert.match(technical, /2 older records of kinds this source no longer provides are kept and are not shown\./);
+  assert.match(technical, /2 older records of types this source no longer provides are kept and are not shown\./);
   assert.match(technical, /previous_messages/);
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
@@ -1105,6 +1436,11 @@ test("a set-aside item is worded once, in the Details fold, and ordinary gaps ha
   model.latestKnownGaps = [setAside];
   const page = await sourcePage(model);
   const main = page.window.document;
+  const footerControls = [...main.querySelectorAll(".rr-g-page__foot a, .rr-g-page__foot summary")];
+  const technical = footerControls.filter((node) => node.textContent?.trim() === "Technical details");
+  assert.equal(technical.length, 1, "one Technical details control even when failure notes are present");
+  assert.equal(technical[0]?.tagName, "A");
+  assert.equal(main.querySelector("[data-testid=gap-details]")?.closest("details")?.querySelector("summary")?.textContent, "What went wrong");
   assert.doesNotMatch(visibleOutsideDetails(page), /could not be copied\./, "not in the main area");
   assert.doesNotMatch(main.body.textContent ?? "", new RegExp(`${GONE_WORDS.source}|quarantined|not_retriable`));
   assert.deepEqual(detailSentences(page), ["1 message could not be copied."]);
@@ -1151,7 +1487,7 @@ test("the set-aside sentence in Details follows the open rows, not the latest ru
   assert.deepEqual(detailSentences(await sourcePage(model)), []);
 });
 
-test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
+test("an older last-successful run reads its own gaps, not the newer run’s report", async () => {
   const model = buildRecoveryDemoModel(16, true);
   const run = (run_id: string, known_gaps: unknown[]) => ({ run_id, status: "succeeded", failure_reason: null, terminal_reason: null, event_count: 1, started_at: "2026-11-24T10:00:00Z", finished_at: "2026-11-24T10:01:00Z", first_at: "2026-11-24T10:00:00Z", last_at: "2026-11-24T10:01:00Z", known_gaps });
   model.source.last_run = { ...run("run_new", []), status: "failed", failure_reason: "x" } as never;
@@ -1162,7 +1498,7 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
 });
 
-test("the Details sentence names a kind as its heading does, keeping the service's own name", async () => {
+test("the Details sentence names a kind as its heading does, keeping the service’s own name", async () => {
   const model = buildRecoveryDemoModel(16, true);
   model.connectorId = "usaa";
   model.source.connector_id = "usaa";
@@ -1182,23 +1518,23 @@ test("the Details sentence names a kind as its heading does, keeping the service
 
 // Risk: the source page worded the last successful sync, the next check and the device's last contact in UTC and en-US
 // whatever zone and language the page was asked in.
-test("the schedule section words its times in the page's zone and language", async (t) => {
+test("the schedule section words its times in the page’s zone and language", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { ScheduleSummary } = await import("./source-page.tsx");
   const text = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", scheduleError: null, now: NOW, ...props } as never));
   const overdue = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T03:00:00.000Z", next_due_at: "2026-11-14T04:00:00.000Z" } as never;
-  assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: overdue, sourceInstances: [] }), /the last successful sync was Nov 13\./);
-  assert.match(text({ person: PERSON, schedule: overdue, sourceInstances: [] }), /the last successful sync was Nov 14\./);
-  assert.match(text({ person: { language: "en-GB", zone: "Asia/Tokyo" }, schedule: { ...(overdue as object), last_successful_at: "2026-11-14T20:00:00.000Z" }, sourceInstances: [] }), /the last successful sync was 15 Nov\./);
+  assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: overdue, sourceInstances: [] }), /the last successful sync was Nov\u00a013\./);
+  assert.match(text({ person: PERSON, schedule: overdue, sourceInstances: [] }), /the last successful sync was Nov\u00a014\./);
+  assert.match(text({ person: { language: "en-GB", zone: "Asia/Tokyo" }, schedule: { ...(overdue as object), last_successful_at: "2026-11-14T20:00:00.000Z" }, sourceInstances: [] }), /the last successful sync was 15\u00a0Nov\./);
   const soon = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: new Date(NOW.getTime() - 3_600_000).toISOString(), next_due_at: new Date(NOW.getTime() + 4 * 3_600_000).toISOString() } as never;
   assert.match(text({ person: PERSON, schedule: soon, sourceInstances: [] }), /Next check in 4 hours\./);
   assert.match(text({ person: { language: "de-DE", zone: "Europe/Berlin" }, schedule: soon, sourceInstances: [] }), /Next check in 4 Stunden\./);
   const device = [{ device_display_name: "Home laptop", device_id: "d1", last_heartbeat_at: "2026-11-14T03:00:00.000Z" }] as never;
-  assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov 13\./);
-  assert.match(text({ person: PERSON, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov 14\./);
+  assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov\u00a013\./);
+  assert.match(text({ person: PERSON, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov\u00a014\./);
 });
 
-test("recovery times are worded in the page's zone and language", async (t) => {
+test("recovery times are worded in the page’s zone and language", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);
@@ -1220,11 +1556,11 @@ test("recovery times are worded in the page's zone and language", async (t) => {
     renderedVerdict: null,
     sourceInstances: model.sourceInstances,
   }))).window.document.body.textContent ?? "";
-  assert.match(read({ language: "en-US", zone: "America/Los_Angeles" }), /Last upload Nov 13 · DataConnect there last checked in Nov 13/);
-  assert.match(read(PERSON), /Last upload Nov 14 · DataConnect there last checked in Nov 14/);
+  assert.match(read({ language: "en-US", zone: "America/Los_Angeles" }), /Last upload Nov\u00a013 · DataConnect there last checked in Nov\u00a013/);
+  assert.match(read(PERSON), /Last upload Nov\u00a014 · DataConnect there last checked in Nov\u00a014/);
 });
 
-test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
+test("a source’s page keeps its last count and words it as being recounted while the recount is pending", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const base = buildRecoveryDemoModel(16, false);
   const count = (input: Pick<typeof base.source, "total_records" | "total_records_state">) => {
@@ -1237,4 +1573,89 @@ test("a source's page keeps its last count and words it as being recounted while
   assert.equal(count({ total_records: 3, total_records_state: "known" }), "3 records");
   assert.equal(count(recountRenderCounts.measuredZero), "0 records (being recounted)", "a kept zero is still a kept number");
   assert.equal(count(recountRenderCounts.unobserved), null, "a count never observed shows no count");
+});
+
+
+// Row 33: "No records yet." is a claim about every kind, so it is made only when every kind has a measured zero.
+test("the source page says No records yet only when every count on the page is a measured zero", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(19);
+  const [first, second] = base.streams;
+  assert.ok(first && second);
+  const record = (stream: string, record_count: number | null, count_state: "known" | "known_zero" | "unknown") => ({ stream, record_count, count_state, last_updated: null });
+  const states = [
+    { name: "one kind holds a record, the other is zero", records: [record(first.name, 1, "known"), record(second.name, 0, "known_zero")], says: false },
+    { name: "one kind is zero, the other has no count yet", records: [record(first.name, 0, "known_zero")], says: false },
+    { name: "no kind has a count yet", records: [], says: false },
+    { name: "a kind’s count is not known", records: [record(first.name, null, "unknown"), record(second.name, 0, "known_zero")], says: false },
+    { name: "every kind is a measured zero", records: [record(first.name, 0, "known_zero"), record(second.name, 0, "known_zero")], says: true },
+    { name: "a known positive source total still contradicts a zero for each kind", records: [record(first.name, 0, "known_zero"), record(second.name, 0, "known_zero")], says: false, total: 1 },
+  ];
+  for (const state of states) {
+    const total = state.total ?? 0;
+    const model = { ...base, source: { ...base.source, total_records: total, total_records_state: total ? "known" as const : "known_zero" as const, stream_records: state.records as never }, newestRecords: [], newestRecordsFailed: false };
+    const text = (new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document.body.textContent ?? "").replace(/\s+/gu, " ");
+    assert.equal(/No records yet/.test(text), state.says, state.name);
+    // A heading never stands over nothing: with no sentence to say, "Newest records" is not drawn.
+    assert.equal(/Newest records/.test(text), state.says, `${state.name}: the Newest records heading`);
+  }
+});
+
+// Row 36: one place to open the history of syncs, whether or not a sync is running.
+test("Recent syncs appears once on the source page, running or not", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  for (const demo of ["status-11", "status-17", "status-16"]) {
+    const text = (await renderDemo(demo)).window.document.body.textContent ?? "";
+    assert.ok((text.match(/Recent syncs/g) ?? []).length <= 1, `${demo}: Recent syncs is said at most once`);
+  }
+  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a running sync still lists the history");
+  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a source with past syncs offers the history once");
+});
+
+// Row 37: the panel's heading is the row's own name; the question under it is a different sentence.
+test("the remove panel is headed Remove <name> and asks what happens to the saved records", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(19);
+  const model = { ...base, initialDialog: "disconnect" as const };
+  const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+  const panel = doc.querySelector('[role="alertdialog"]:has(input[name="remove_choice"])');
+  assert.ok(panel, "the remove panel is open");
+  assert.equal(panel.querySelector(".rr-g-value")?.textContent, "What should happen to its saved records?");
+  const heading = panel.closest('[data-testid="danger-zone"]')?.querySelector('[data-row="action"]')?.textContent ?? "";
+  assert.match(heading, /^Remove \S/);
+  assert.notEqual(panel.querySelector(".rr-g-value")?.textContent, `${heading}?`, "the heading is not asked again as a question");
+});
+
+// Risk: the source page took an omitted permission as "allowed" (Dot, #1458).
+test("the source page of a stop that needs an update shows its Update control only when the page says the person may update", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
+  const withStop = { ...model, source: { ...model.source, last_run: failed } };
+  const updateDemo = { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: "sha256:" + "b".repeat(64), targetVersion: "1.5.0" };
+  const updateButtons = (html: string) => [...html.matchAll(/<button[^>]*aria-label="Update [^"]*"[^>]*>Update<\/button>/g)].length;
+  assert.equal(updateButtons(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo, updateReady: true, viewerCanUpdateConnectors: true }))), 1);
+  for (const permission of [{ viewerCanUpdateConnectors: false }, {}]) {
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo: null, updateReady: true, ...permission }));
+    assert.equal(updateButtons(html), 0, JSON.stringify(permission));
+    assert.doesNotMatch(html, />Update<\/(button|a)>/, JSON.stringify(permission));
+    assert.match(html, /Ask an admin to update it\./, JSON.stringify(permission));
+  }
+});
+
+// Sweep row 23: what DataConnect has not checked is said on the data source’s own page, once, and not on a list row.
+test("a data source DataConnect has not checked says so on its own page, once, and a checked one says nothing", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const { definitionOriginNote } = await import("../../lib/connector-definition.ts");
+  const model = buildRecoveryDemoModel(8, false);
+  const render = (originNote: string | null) => new JSDOM(renderToStaticMarkup(
+    createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo: null }),
+  )).window.document;
+  const yours = definitionOriginNote({ origin: "added_on_server", removal: "available" });
+  assert.equal(yours, "You added this data source yourself. DataConnect has not checked it.");
+  const notes = render(yours).querySelectorAll('[data-testid="definition-origin"]');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.textContent, yours);
+  assert.equal(render(definitionOriginNote({ origin: "added_on_server" })).querySelector('[data-testid="definition-origin"]')?.textContent, "An admin added this data source. DataConnect has not checked it.");
+  assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
 });

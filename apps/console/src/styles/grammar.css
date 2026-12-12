@@ -63,6 +63,18 @@
   font-family: var(--font-mono);
   font-size: var(--text-second);
 }
+/* Long ids, addresses and values wrap inside the screen: a word may break anywhere rather than push the page wider. */
+.rr-g-page[data-page-kind="technical"] :is(dd, dt, td, th, li, p, code, kbd, summary) {
+  overflow-wrap: anywhere;
+}
+.rr-g-page[data-page-kind="technical"] .rr-g-label-value-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: theme(--breakpoint-sm)) {
+  .rr-g-page[data-page-kind="technical"] .rr-g-label-value-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
 .rr-g-page[data-page-kind="technical"] pre {
   margin: 0;
   padding: var(--pad-block);
@@ -103,6 +115,10 @@
   font-size: var(--text-crumb);
   line-height: var(--leading-second);
   color: var(--foreground-faint);
+}
+.rr-g-page__trail > span {
+  display: inline-flex;
+  gap: var(--gap-tight);
 }
 .rr-g-page__trail a {
   color: inherit;
@@ -147,6 +163,10 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+  /* The box clips what overhangs it: a title set with negative tracking lost the last stroke of its last letter on a
+     phone. The padding gives that stroke room and the margin takes the room back, so nothing else moves. */
+  padding-inline-end: var(--title-overhang);
+  margin-inline-end: calc(-1 * var(--title-overhang));
   font-size: var(--text-title);
   font-weight: var(--weight-title);
   line-height: var(--leading-title);
@@ -862,6 +882,7 @@ button.rr-g-row {
 }
 .rr-g-copy:focus-within {
 }
+/* Read-only by look: the filled box of .rr-g-code, not the outlined box of a field one types in. */
 .rr-g-copy {
   display: flex;
   align-items: center;
@@ -869,8 +890,8 @@ button.rr-g-row {
   min-width: 0;
   min-height: var(--button-large);
   padding: var(--copy-pad) var(--copy-pad) var(--copy-pad) var(--field-pad-inline);
-  background: var(--background);
-  border: var(--hairline) solid var(--control-border);
+  background: var(--muted);
+  border: var(--hairline) solid transparent;
   border-radius: var(--radius-control);
 }
 .rr-g-copy__value {
@@ -1039,6 +1060,8 @@ button.rr-g-chip:focus-visible {
 .rr-g-steps-path [data-state="current"] > .rr-g-steps-path__number { background: var(--foreground); color: var(--background); }
 .rr-g-steps-path__title { font-size: var(--text-intro); font-weight: var(--weight-title); line-height: var(--row-mark); }
 .rr-g-steps-path [data-state="later"] { color: var(--muted-foreground); }
+/* A failure said inside a step keeps the step's text size; its colour still sets it apart from the step's own lines. */
+.rr-g-steps-path .rr-g-verdict { font-size: var(--text-second); line-height: var(--leading-second); }
 .rr-g-record-figure { display: block; color: var(--foreground); font-size: var(--text-row); }
 .rr-g-record-day { color: var(--muted-foreground); font-size: var(--text-label); padding-block: var(--row-gap); }
 
@@ -1182,6 +1205,8 @@ button.rr-g-chip:focus-visible {
   border: var(--hairline) solid var(--border);
   border-radius: var(--radius);
   padding-inline: var(--pad-block);
+  /* The label has the box's own inset above it, as it has beside it. */
+  padding-block-start: var(--pad-block);
 }
 .rr-g-split .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
 .rr-g-needs-list {
@@ -1201,14 +1226,18 @@ button.rr-g-chip:focus-visible {
   list-style: none;
   border-bottom: var(--hairline) solid var(--border);
 }
+/* A rule runs between the box's entries, never under the last one: the box's own border closes it. */
+.rr-g-needs > .rr-g-group > .rr-g-group__body > .rr-g-needs-list > li:last-child,
+.rr-g-needs > .rr-g-group > .rr-g-group__body > .rr-g-needs-list > li:last-child > .rr-g-need-more > li:last-child { border-bottom: 0; }
+.rr-g-need-names { margin: 0; padding-bottom: var(--row-pad); }
 .rr-g-need-row[data-menu] { padding-right: var(--need-row-menu-clearance); }
-.rr-g-need-row > .rr-g-row { flex: 1 1 var(--need-row-text-width); min-width: 0; }
+.rr-g-need-row > :is(.rr-g-row, .rr-g-need-copy) { flex: 1 1 var(--need-row-text-width); min-width: 0; }
 .rr-g-need-row > .rr-g-need-action { flex: none; margin: 0; max-width: 100%; }
 .rr-g-need-row > .rr-g-need-more { flex: 1 1 100%; }
 @media (max-width: 600px) {
   .rr-g-need-row { padding-bottom: var(--pad-block); }
   .rr-g-need-row[data-menu] { padding-right: 0; }
-  .rr-g-need-row > .rr-g-row { flex-basis: 100%; }
+  .rr-g-need-row > :is(.rr-g-row, .rr-g-need-copy) { flex-basis: 100%; }
   .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
   .rr-g-need-row > .rr-g-need-action,
   .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
@@ -1234,4 +1263,11 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
 
 html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .rr-g-bounded-loading__expired {
   display: none;
+}
+
+.rr-source-name {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
 }

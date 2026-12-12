@@ -150,6 +150,28 @@ test("the source preview and its All apps link count verified sign-ins as one ap
   assert.equal(source.querySelector('a[href="/apps?source=mail"]')?.textContent, "All 3 apps");
 });
 
+test("removal uses the exact source Apps rows and formatted names, excluding another connection", async () => {
+  const { appsReadingSource, presentSourceApps, sourceRemovalAppNames, SourceAppsList } = await import("./source-apps.tsx");
+  const registrations = [
+    claude("one-client-id", "Claude"),
+    claude("another-client-id", "Claude"),
+    registration("another-source-client", {
+      client_name: "Other Reader",
+      sources: [{ ...grant("other-grant", "2026-11-05T00:00:00Z"), source: { kind: "connector", id: "gmail", connector_id: "gmail", connection_id: "other" } }],
+    }),
+  ];
+  const appAccess = appsReadingSource(registrations, new Map([["mail", "Gmail"], ["other", "Other account"]]), "mail");
+  assert.ok(appAccess);
+  const names = sourceRemovalAppNames(presentSourceApps(appAccess, "mail"));
+  const html = renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps: appAccess, connectionId: "mail" }));
+  const document = new JSDOM(html).window.document;
+  assert.deepEqual(names, ["Claude"]);
+  assert.deepEqual(names, [...document.querySelectorAll("a[href^='/apps/'] .rr-g-row__name")].map((row) => row.textContent));
+  assert.doesNotMatch(document.body.textContent ?? "", /one-client-id|Other Reader/);
+  assert.deepEqual(sourceRemovalAppNames(presentSourceApps(appAccess, "unrelated")), []);
+  assert.equal(sourceRemovalAppNames(null), null);
+});
+
 test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {
   const { appsReadingSource } = await import("./source-apps.tsx");
   const reading = [claude("claude-code-client-metadata", "Claude Code")];
@@ -160,7 +182,7 @@ test("an inventory that does not hold this data source cannot say who reads it: 
   assert.equal(appsReadingSource(reading, new Map(), "mail"), null);
 });
 
-test("an archived entry's apps are listed by name, and with none it says so and offers no app", async () => {
+test("an archived entry's apps are listed by name, and with none it says so, with no \"yet\", and offers an app", async () => {
   const { SourceAppsList } = await import("./source-apps.tsx");
   const archived = (apps: ReturnType<typeof groupGrantAccessByApp>) =>
     new JSDOM(renderToStaticMarkup(React.createElement(SourceAppsList, { apps, archived: true, connectionId: "mail", language: "en-US" }))).window.document;
@@ -168,6 +190,7 @@ test("an archived entry's apps are listed by name, and with none it says so and 
   assert.deepEqual([...reading.querySelectorAll('a[href^="/apps/"]')].map((link) => link.querySelector(".rr-g-row__name")?.textContent), ["Claude"]);
   const none = archived([]);
   assert.match(none.body.textContent ?? "", /No app can read this\./);
-  assert.doesNotMatch(none.body.textContent ?? "", /yet|Connect an app/);
-  assert.equal(none.querySelector('a[href="/connect-an-app"]'), null);
+  assert.doesNotMatch(none.body.textContent ?? "", /yet/);
+  // The approval chooser offers an archived entry that holds records, so an app can be given it.
+  assert.ok(none.querySelector('a[href="/connect-an-app"]'), "it offers to connect an app");
 });

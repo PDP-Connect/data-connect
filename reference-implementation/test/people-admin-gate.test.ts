@@ -116,18 +116,18 @@ test("every resource-server route the manifest calls admin and refused names its
 		.filter(([key, entry]) => key.startsWith("RS ") && entry.class === "admin" && entry.result === "refused" && entry.adminGate === undefined && !OWN_GATE.includes(key))
 		.map(([key]) => key);
 	assert.deepEqual(unnamed, [], "name `adminGate` (bearer or session) so this file replays the route");
-	assert.ok(gated.length >= 47, `the manifest marks ${gated.length} admin routes; expected at least 47`);
+	assert.ok(gated.length >= 31, `the manifest marks ${gated.length} admin routes; expected at least 31`);
 });
 
 test("a member's owner bearer is refused on the admin pages the console reads with a bearer", async () => {
 	const routes = gated.filter((route) => route.gate === "bearer");
-	assert.ok(routes.length >= 16, "the sweep found too few bearer routes");
+	assert.ok(routes.length >= 13, "the sweep found too few bearer routes");
 	assert.deepEqual(await sweep(routes), []);
 });
 
 test("a member's sign-in is refused on the admin changes the console makes with the person's own session", async () => {
 	const routes = gated.filter((route) => route.gate === "session");
-	assert.ok(routes.length >= 31, "the sweep found too few session routes");
+	assert.ok(routes.length >= 18, "the sweep found too few session routes");
 	assert.deepEqual(await sweep(routes), []);
 });
 

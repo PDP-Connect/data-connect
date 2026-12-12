@@ -30,6 +30,7 @@ export const RAW_HELPERS: Readonly<Record<string, ReadonlySet<string>>> = {
     "execNamedOn",
     "execDynamicSqlAcknowledged",
     "execOn",
+    "execReturningMany",
     "execReturningOne",
     "getMany",
     "getOne",
@@ -41,7 +42,7 @@ export const RAW_HELPERS: Readonly<Record<string, ReadonlySet<string>>> = {
   "server/db.ts": new Set(["getDb", "initDb"]),
   // Left out on purpose: bootstrap and schema setup (initPostgresStorage, bootstrapPostgresSchema,
   // initExistingPostgresRepairStorage) and catalog-only checks (isPostgresReadIndexValid,
-  // isPostgresSemanticGlobalHnswUsable), which read no person's rows.
+  // isPostgresSemanticInstanceHnswUsable), which read no person's rows.
   "server/postgres-storage.ts": new Set([
     "collectPhysicalFootprint",
     "getPostgresBulkPool",

@@ -3,10 +3,13 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
+
+// The shared type components compile to classic JSX under the test loader, so they find React on the global.
+Object.assign(globalThis, { React });
 
 const REASON = "DataConnect could not finish this yet. The next sync tries again.";
 

@@ -9,11 +9,19 @@ import iconCorpus from "./connector-icons/sanitized-assets.json" with { type: "j
 
 type CorpusEntry = (typeof iconCorpus.entries)[number];
 
+export const LETTER_TILE_KIND = "letter-tile";
+
+export function connectorLetterTile(background?: string | null): ConnectorIconLike {
+  const backgroundColor = hexColorOrNull(background);
+  return { kind: LETTER_TILE_KIND, ...(backgroundColor ? { backgroundColor } : {}) };
+}
+
 /** Validate an SVG mark at the shared display boundary. */
 export function validatedConnectorIcon(
   icon: ConnectorIconLike | null | undefined,
   declaredBackground?: string | null
 ): ConnectorIconLike | null {
+  if (icon?.kind === LETTER_TILE_KIND) return connectorLetterTile(icon.backgroundColor ?? declaredBackground);
   if (icon?.kind !== "inline_svg" || typeof icon.svg !== "string") {
     return null;
   }
@@ -49,6 +57,38 @@ for (const entry of iconCorpus.entries) {
       BUNDLED_ICONS_BY_IDENTITY.set(key, icon);
     }
   }
+}
+
+/** The letter drawn for a connector that has no bundled mark: the first character of its name. */
+export function connectorMarkLetter(name: string): string {
+  return Array.from(name.trim())[0] ?? "?";
+}
+
+/**
+ * What a connector's mark looks like once drawn, as text: its bundled mark, or the letter drawn from its
+ * name (the letter's case does not change the drawing). `ConnectorMark` draws exactly these two things.
+ */
+function drawnMark(connectorKey: string, displayName: string): string {
+  const mark = resolveConnectorIcon(connectorKey);
+  return mark ? `mark:${mark.svg}|${mark.color ?? ""}|${mark.backgroundColor ?? ""}` : `letter:${connectorMarkLetter(displayName).toLowerCase()}`;
+}
+
+/**
+ * The first `limit` connectors whose drawn marks differ, in the order given, so a row of marks never shows
+ * one mark twice: two connectors can share a brand's mark, and two with no mark both draw the first
+ * letter of their names.
+ */
+export function withDistinctMarks<T extends { connectorKey: string; displayName: string }>(connectors: readonly T[], limit: number): T[] {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const connector of connectors) {
+    const identity = drawnMark(connector.connectorKey, connector.displayName);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    kept.push(connector);
+    if (kept.length === limit) break;
+  }
+  return kept;
 }
 
 /** A copy of the bundled corpus indexed by every accepted identity spelling, for callers that layer it. */

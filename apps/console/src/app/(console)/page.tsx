@@ -4,7 +4,7 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { ConnectorMark } from "./components/connector-mark.tsx";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
@@ -24,9 +24,16 @@ import type { PersonDateSettings } from "./history/person-date-context.tsx";
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { dismissSignInHelpNoticeAction } from "./settings/sign-in-help/sign-in-help-actions.ts";
+import { loadSignInHelp } from "./settings/sign-in-help/sign-in-help-data.ts";
+import { SignInHelpNotice } from "./settings/sign-in-help/sign-in-help-notice.tsx";
+import { noticeSentence } from "./settings/sign-in-help/sign-in-help-words.ts";
+import { personDate } from "./history/day-cut.ts";
 import { COULD_NOT_LOAD_PAGE, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
+import { getWebPushConfig } from "./lib/ref-client.ts";
+import { WebPushSettings } from "./components/web-push-settings.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
@@ -42,11 +49,17 @@ import {
 } from "./components/views/standing-view-model.ts";
 import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { readIsInvitedPerson } from "./settings/admin-page-guard.ts";
+import { StayOnNotice } from "./settings/stay-on-notice.tsx";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
+import { readUpdateReadyFor } from "./sources/update-ready-for.ts";
+import { personMayChangeInstall } from "./settings/owner-sessions-data.ts";
+import { withDistinctMarks } from "./lib/resolve-connector-icon.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
+import { extractReadinessInputs } from "./components/deployment-readiness-rows.ts";
+import { observedServerAddress, serverReadinessHeadline } from "./deployment/plain-checks.ts";
 import { todayHomeInputs, type HiddenTodayKind } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
@@ -105,6 +118,12 @@ function listFallback<T>(): ListResponse<T> {
 }
 
 /** Everything the Apps section shows. Home paints before these finish, so they are read on their own. */
+async function WaitingSyncNotificationOffer() {
+  // An optional offer can never keep Needs you from rendering.
+  const config = await getWebPushConfig().catch(() => null);
+  return config?.enabled ? <WebPushSettings config={config} subscriptions={[]} offerOnWait /> : null;
+}
+
 async function readHomeApps(
   ds: typeof liveDashboardDataSource,
   approvals: Promise<ListResponse<PendingApproval>>,
@@ -195,6 +214,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
   }));
 
+  // One admin read: updating connectors for everyone and acting on the
+  // server checks are both the admin's, so both gates take its answer.
+  const isAdmin = await personMayChangeInstall();
   return {
     apps,
     ...(deferSummary ? { summaryRead } : {}),
@@ -203,6 +225,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       hrefs: HREFS,
       now,
       reloadHref: reloadHref(params),
+      updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })),
+      viewerCanUpdateConnectors: isAdmin,
+      viewerCanSeeServerChecks: isAdmin,
     },
   };
 }
@@ -237,7 +262,7 @@ async function HomeApps({ apps, inputs, language, zone, offset, clock }: { apps:
 async function HomeOfferedSources() {
   const offered = await safeRead(
     "offered_sources",
-    async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.slice(0, 5),
+    async () => withDistinctMarks(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows, 5),
     [],
   );
   if (offered.value.length === 0) { return null; }
@@ -321,6 +346,28 @@ async function HomeActivityLine({ apps, records, counts, now, offset, clock, per
   return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock, person })}</>;
 }
 
+/** "The sign-in help link Sam made was used…": shown after a help link was used, until dismissed. Home does not wait for it. */
+async function HomeSignInHelpNotice() {
+  const [signInHelp, dateSettings] = await Promise.all([loadSignInHelp(), readPersonDateSettings()]);
+  if (!signInHelp?.notice) return null;
+  const date = personDate(signInHelp.notice.usedAt * 1000, dateSettings.zone, dateSettings.language);
+  return <SignInHelpNotice dismiss={dismissSignInHelpNoticeAction} sentence={noticeSentence(signInHelp.notice.helperName, date)} />;
+}
+
+/**
+ * The Server checks headline, read only when Home's empty state would say
+ * nothing needs the person. A failed diagnostics read is unknown, not ready:
+ * the caller leaves the headline null and Home uses the checking words.
+ */
+async function readServerChecksHeadline(language: string): Promise<string | null> {
+  const result = await safeRead("server_checks", () => liveDashboardDataSource.getDeploymentDiagnostics(), null);
+  if (result.issue !== null || result.value === null) return null;
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
+  const address = observedServerAddress(requestHeaders.get("x-forwarded-proto"), host);
+  return serverReadinessHeadline(extractReadinessInputs(result.value), address, language);
+}
+
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   contextRead: Promise<HomeContext>;
   timeline: Promise<HomeTimeline>;
@@ -346,8 +393,17 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
-  // Setup words the first step for someone invited to a server another person runs. Unknown reads as not invited.
-  const invited = setup && await readIsInvitedPerson("/").catch((error: unknown) => { rethrowControlFlow(error); return false; });
+  // Setup words the first step for someone invited to a server another person runs. A failed role read is the
+  // error page: it never words Home for an invited person or for an administrator by guess.
+  const invited = setup && await readIsInvitedPerson("/");
+  // The empty state says nothing needs the person only when the server checks
+  // pass, so read that headline before drawing it. Other Home states make no
+  // readiness claim and do not pay for the diagnostics read. A member cannot
+  // act on the server checks, so Home neither reads nor shows them the headline.
+  if (!setup && (data.firstRun || data.noSources) && !data.needsVisible && inputs.viewerCanSeeServerChecks) {
+    inputs = { ...inputs, serverChecksHeadline: await readServerChecksHeadline(language) };
+    data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
+  }
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
   const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
@@ -366,7 +422,9 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   );
   return <>
     <DayCut />
-    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+    <StayOnNotice />
+    {notice ? null : <Suspense fallback={null}><HomeSignInHelpNotice /></Suspense>}
+    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notificationOffer={<Suspense fallback={null}><WaitingSyncNotificationOffer /></Suspense>} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
   </>;
 }
 

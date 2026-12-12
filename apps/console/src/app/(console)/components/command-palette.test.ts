@@ -46,6 +46,9 @@ const OPERATOR_UI_PALETTE_DIR = fileURLToPath(
 const RECORDROOM_SHELL_FILE = fileURLToPath(
   new URL("../../../../../../reference-implementation/vendor/brand-react/src/shell-frame.tsx", import.meta.url)
 );
+const SHARED_MARKS_FILE = fileURLToPath(
+  new URL("../../../../../../reference-implementation/vendor/brand-react/src/approval-marks.ts", import.meta.url)
+);
 const RECORDROOM_SHELL_BRIDGE_FILE = `${HERE}recordroom-shell-with-palette.tsx`;
 const DASHBOARD_PALETTE_PROVIDER_FILE = `${HERE}dashboard-palette-provider.tsx`;
 
@@ -79,7 +82,7 @@ const NAV_LABEL_TRACES_RE = /label:\s*["']Traces["']/;
 const IDENTITY_WORDMARK_RE = /<span className="rr-side__name">\{identity\.name\}<\/span>/g;
 const DATACONNECT_MARK_RE = /<BrandMark \/>/g;
 const RECORDROOM_AS_COPY_RE = />\s*Recordroom\s*</;
-const VERSION_IN_FOOTBLOCK_RE = /className="rr-side__foot"[\s\S]*<span className="rr-side__version">\{version\}<\/span>/;
+const VERSION_IN_FOOT_RE = /rr-side__version/;
 const HEAD_CRUMB_CLASS_RE = /rr-head__crumb/;
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT_RE = /^\s*\/\/.*$/gm;
@@ -92,7 +95,9 @@ const SHELL_JUMP_BUTTON_RE = /<span>Search or jump to…<\/span>/;
 const SHELL_JUMP_KEY_LABEL_RE = /<span className="rr-kbd">\{label\}<\/span>/;
 const SECTION_CHILDREN_RE = /item\.children && item\.section === section/;
 const PRODUCT_IDENTITY_RE = /const identity = DATACONNECT_PRODUCT_IDENTITY/;
-const PRODUCT_MARK_VIEWBOX_RE = /viewBox="120 190 606 452"/;
+// The shell draws the mark from the shared one, and that one owns the viewBox the approval pages use too.
+const PRODUCT_MARK_VIEWBOX_RE = /viewBox=\{NAV_BRAND_MARK\.viewBox\}/;
+const SHARED_MARK_VIEWBOX_RE = /viewBox: "120 190 606 452"/;
 const HOST_BUILD_CRUMB_RE = /\{host\}\s*·\s*\{build\}/;
 
 const TODAY_MENU_HREFS = [
@@ -105,7 +110,7 @@ const TODAY_MENU_HREFS = [
   "/apps",
   "/activity",
   "/notifications",
-  "/server-checks",
+  "/settings/troubleshooting",
   "/device-exporters",
   "/webhooks",
   "/settings",
@@ -256,7 +261,7 @@ test("live shell menu uses the requested five destinations and section children"
     "Notifications",
   ]);
   const destinationLabels = NAV_DESTINATIONS.map(({ label }) => label);
-  for (const label of ["Server checks", "Collectors on your devices", "Webhooks"]) {
+  for (const label of ["Troubleshooting", "Collectors on your devices", "Webhooks"]) {
     assert.ok(destinationLabels.includes(label), `${label} remains a destination`);
   }
   assert.equal(primary.find(({ label }) => label === "Apps")?.href, "/apps");
@@ -306,17 +311,17 @@ test("the owner-visible wordmark and mark are DataConnect", async () => {
   assert.equal(src.match(DATACONNECT_MARK_RE)?.length, 3);
   assert.match(src, PRODUCT_IDENTITY_RE);
   assert.match(src, PRODUCT_MARK_VIEWBOX_RE);
+  assert.match(await readFile(SHARED_MARKS_FILE, "utf8"), SHARED_MARK_VIEWBOX_RE);
   // No owner-visible JSX text node renders the internal component name.
   assert.doesNotMatch(src, RECORDROOM_AS_COPY_RE, "Recordroom must not appear as owner-visible copy");
 });
 
-test("the sidebar footer shows the version without a host crumb", async () => {
+test("the sidebar footer has no version and no host crumb", async () => {
   const raw = await readFile(RECORDROOM_SHELL_FILE, "utf8");
   // Strip comments so documentation that mentions removed copy does not count.
   const src = raw.replace(BLOCK_COMMENT_RE, "").replace(LINE_COMMENT_RE, "");
-  // DIRECTION.md "The frame and the menu": show the version at the bottom.
-  assert.match(src, VERSION_IN_FOOTBLOCK_RE);
-  // DIRECTION.md "The frame and the menu": the footer contains the version, not a host address.
+  // The foot of the side bar is the account control alone; the version is under Updates, not in the frame or a host address.
+  assert.doesNotMatch(src, VERSION_IN_FOOT_RE);
   assert.doesNotMatch(src, HOST_BUILD_CRUMB_RE);
   assert.doesNotMatch(src, HEAD_CRUMB_CLASS_RE, "the header crumb must be removed");
 });
@@ -394,11 +399,11 @@ test("traces route is labeled Activity in the command palette to match the menu"
   );
 });
 
-test("Deployment nav command is present in live mode", () => {
+test("Troubleshooting nav command is present in live mode", () => {
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const deployment = all.find((c) => c.id === "nav-deployment");
   assert.ok(deployment, "nav-deployment must exist");
-  assert.equal(deployment.href, "/server-checks");
+  assert.equal(deployment.href, "/settings/troubleshooting");
 });
 
 test("Notifications nav command is present in live mode", () => {

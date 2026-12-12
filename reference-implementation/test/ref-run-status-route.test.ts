@@ -27,6 +27,7 @@ const TOP_LEVEL_REGEX_2 = /spine exploded/;
  *   - URL-encoded run ids are decoded before lookup.
  */
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
@@ -118,7 +119,7 @@ function makeRes(): TestResponse {
   return res;
 }
 
-const INSTALL_OWNER = personScopeFromOwnerToken({});
+const INSTALL_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 
 function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return {

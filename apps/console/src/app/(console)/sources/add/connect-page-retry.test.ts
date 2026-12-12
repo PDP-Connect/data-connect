@@ -83,7 +83,7 @@ test("an unchecked setup plan offers a button that retries this source check", a
   assert.doesNotMatch(html, /href="\/data-sources\/add\/ynab"/);
 });
 
-test("a ready setup plan opens the source's sign-in route", async () => {
+test("a ready setup plan opens the source’s sign-in route", async () => {
   read = transientRead({
     catalog: [{ ...ynab, deploymentReadiness: { blockers: [], guidance: null, state: "ready" } }],
     catalogTransientlyUnavailable: false,
@@ -129,7 +129,7 @@ test("when the server cannot store keys, a person who is not confirmed to run it
   });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(html, /This server is not set up to store sign-in keys yet\. Ask the person who runs this server\./);
+  assert.match(html, /This server is not set up to store sign-in keys yet\. Ask an admin\./);
   assert.doesNotMatch(html, /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE|Open setup guide/);
 });
 
@@ -152,6 +152,6 @@ test("when the server cannot store keys, the direct setup page keeps the service
 test("a malformed source address shows the unavailable recovery", async () => {
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "%broken" }) }));
-  assert.match(html, /This version of DataConnect can&#x27;t add this data source/);
+  assert.match(html, /This version of DataConnect can’t add this data source/);
   assert.match(html, /Choose another/);
 });

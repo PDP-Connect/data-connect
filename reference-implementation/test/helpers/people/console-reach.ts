@@ -438,7 +438,6 @@ export async function driveSessionForward(world: PeopleWorld): Promise<SessionFo
 	const configClient = await load<{ patchAppConfig(patch: { field: "closeToTray"; value: boolean }, revision: string): Promise<unknown> }>("lib", "app-config-client.ts");
 	const reachability = await load<{ forwardReachability(path: string, body?: Record<string, unknown>): Promise<unknown> }>("settings", "reachability-forward.ts");
 	const accountScope = await load<{ readDashboardOwnerAccountScope(): Promise<unknown> }>("lib", "owner-account-scope.ts");
-	const credentialClient = await load<{ revealOwnerCredential(): Promise<unknown> }>("lib", "owner-credential-client.ts");
 	const quiet = async (run: () => Promise<unknown>) => {
 		try {
 			await run();
@@ -458,7 +457,6 @@ export async function driveSessionForward(world: PeopleWorld): Promise<SessionFo
 		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/app-config" }, run: () => quiet(() => configClient.patchAppConfig({ field: "closeToTray", value: false }, "no-such-revision")) },
 		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/reachability/host-settings" }, run: () => quiet(() => reachability.forwardReachability("/host-settings", { expectedRevision: "no-such-revision", mode: "off", port: null })) },
 		{ entry: null, expect: { method: "GET", origin: "AS", path: "/owner/sessions" }, run: () => quiet(() => accountScope.readDashboardOwnerAccountScope()) },
-		{ entry: null, expect: { method: "GET", origin: "RS", path: "/v1/owner/credential/reveal" }, run: () => quiet(() => credentialClient.revealOwnerCredential()) },
 	];
 	const sent: Record<"A" | "B", ForwardedRequest[]> = { A: [], B: [] };
 	const issuedCsrf: string[] = [];

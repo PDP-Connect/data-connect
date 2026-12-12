@@ -91,7 +91,7 @@ export function clipResult(text: string, limit: number): ClippedResult {
 	}
 	return {
 		shownChars: end,
-		text: `${text.slice(0, end)}\n[result shortened: ${end} of ${text.length} characters shown. Ask for less at a time, or use the tool's own paging, to see more.]`,
+		text: `${text.slice(0, end)}\n[result shortened: ${end} of ${text.length} characters shown. Ask for less at a time, or use the tool’s own paging, to see more.]`,
 		totalChars: text.length,
 	};
 }

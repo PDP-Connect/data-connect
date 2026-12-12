@@ -1,5 +1,4 @@
 # Files in sources that still break "page-font-size", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
-apps/console/src/app/(console)/sources/[connector]/[stream]/columns-menu.tsx 4
 apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx 30
 apps/console/src/app/(console)/sources/[connector]/connection-confirmation.tsx 21
 apps/console/src/app/(console)/sources/[connector]/connection-diagnostics.tsx 55
@@ -8,8 +7,6 @@ apps/console/src/app/(console)/sources/[connector]/rename-connection.tsx 1
 apps/console/src/app/(console)/sources/[connector]/source-page.tsx 29
 apps/console/src/app/(console)/sources/[connector]/source-state-sentence.tsx 2
 apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx 3
-apps/console/src/app/(console)/sources/[connector]/stream-collection-facts.tsx 5
 apps/console/src/app/(console)/sources/[connector]/sync-now-button.tsx 2
 apps/console/src/app/(console)/sources/add/connect-bodies.tsx 4
 apps/console/src/app/(console)/sources/add/connect-parts.tsx 6
-apps/console/src/app/(console)/sources/add/program-connect.tsx 2

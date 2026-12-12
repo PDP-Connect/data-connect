@@ -4,9 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
-import { CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError } from "../lib/connector-implementation.ts";
-import { runConnectionNow, runConnectorNow } from "../lib/operator-runs.ts";
-import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 
 /**
  * Where a failed run-start stopped.
@@ -56,6 +53,11 @@ export async function runConnectorNowAction(
   connectionId?: string | null,
   options: RunConnectorNowOptions = {}
 ): Promise<RunNowResult> {
+  // Loaded here, not at the top: Home and the source pages import this file for the button, and the
+  // server-only modules below must not load wherever that button is rendered outside Next (tests).
+  const { CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError } = await import("../lib/connector-implementation.ts");
+  const { runConnectionNow, runConnectorNow } = await import("../lib/operator-runs.ts");
+  const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
   try {
     const runOptions = { force: options.force === true };
     const body = (await (connectionId
@@ -82,7 +84,7 @@ export async function runConnectorNowAction(
     if (err instanceof ReferenceServerUnreachableError) {
       return {
         message:
-          "Couldn't reach the reference server, so the sync was not started. Check the deployment is running, then retry.",
+          "Couldn’t reach the reference server, so the sync was not started. Check the deployment is running, then retry.",
         ok: false,
         phase: "before_server",
         reached_server: false,
@@ -96,7 +98,7 @@ export async function runConnectorNowAction(
     if (rejection.code === CONNECTOR_NOT_INSTALLED_CODE) {
       return {
         connector_id: rejection.connectorId ?? connectorId,
-        message: "This connector isn't installed on this server yet, so it can't sync.",
+        message: "This data source isn’t installed on this server yet, so it can’t sync.",
         ok: false,
         reason: "connector_not_installed",
       };
@@ -107,7 +109,7 @@ export async function runConnectorNowAction(
     if (rejection.code === "connector_install_invalid" && message.startsWith("Active connector install is invalid for ")) {
       return {
         connector_id: rejection.connectorId ?? connectorId,
-        message: "DataConnect couldn't verify the installed files.",
+        message: "DataConnect couldn’t verify the installed files.",
         ok: false,
         reason: "connector_install_invalid",
       };

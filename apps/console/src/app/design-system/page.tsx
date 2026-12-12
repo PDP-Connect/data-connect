@@ -19,7 +19,8 @@
  * from routing, which is why /_design 404s.)
  */
 
-import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
+import { Band, BandCell, Body, BodyLg, Caption, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
+import { approvalLabels } from "@pdpp/display";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { NEEDS_YOU, needsYouOf, recordsKept } from "@pdpp/display/standing-words";
 import type { Metadata } from "next";
@@ -104,7 +105,7 @@ function GrammarSpecimens() {
     <div style={{ display: "grid", gap: "3rem" }}>
       <Spec name="ListPage" use="A page that lists things (Data sources, Apps, Tokens, Settings). At most one head button: the add.">
         <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary={`3 sources, ${needsYouOf("1")}`} technical="#technical" title="List page">
-          <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group's one optional line under its label.">
+          <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group’s one optional line under its label.">
             <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
             <Row href="#time" name="Link row with a time" second="Second line" time={demoAgo(2 * 3_600_000)} />
             <Row action={<Button tone="outlined">Pause</Button>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
@@ -141,7 +142,7 @@ function GrammarSpecimens() {
       <Spec name="TaskPage" use="Something the person does once (add a source, a setup step, approve a request). The facts to decide are on the page, never folded; one filled button, last; full width only on a phone.">
         <TaskPage
           intro="One sentence about the task."
-          submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">Don't allow</Button></>}
+          submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">{approvalLabels.deny}</Button></>}
           title="Task page"
           trail={navTrail("/apps")}
         >
@@ -153,7 +154,7 @@ function GrammarSpecimens() {
           </RowGroup>
         </TaskPage>
       </Spec>
-      <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row's action.">
+      <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row’s action.">
         <CheckPage technical="#technical" title="Check page" verdict={`${needsYouOf("One thing")}: the background service is stopped.`}>
           <RowGroup label="Checks">
             <Row action={<Button tone="outlined">Start it</Button>} name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} />
@@ -177,7 +178,7 @@ function GrammarSpecimens() {
           <p>Only what you choose to share, with the apps you choose.</p>
         </DocumentPage>
       </Spec>
-      <Spec name="Button" use="Regular (36px) for every button; large (44px) only for a Task's one filled button and the action of a needs-you row. Tone: filled is the page's one main action; outlined for the rest; danger for removal; quiet for a toggle or Show all; link for an action inside a sentence. Width is the label's. A link drawn as a button takes buttonClass({ size, tone }).">
+      <Spec name="Button" use="Regular (36px) for every button; large (44px) only for a Task’s one filled button and the action of a needs-you row. Tone: filled is the page’s one main action; outlined for the rest; danger for removal; quiet for a toggle or Show all; link for an action inside a sentence. Width is the label’s. A link drawn as a button takes buttonClass({ size, tone }).">
         <div className="rr-g-buttons">
           <Button size="large" tone="filled">Large filled</Button>
           <Button size="large" tone="outlined">Large outlined</Button>
@@ -253,7 +254,7 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       style={{
         background: "var(--background)",
         color: "var(--foreground)",
-        flex: 1,
+        flex: "1 1 var(--measure-22)",
         fontFamily: "var(--font-sans)",
         minWidth: 0,
         padding: "2rem",
@@ -347,38 +348,6 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
             </Button>
           </SheetFoot>
         </Sheet>
-      </Section>
-
-      {/* ─── Carbon duplicate ─── */}
-      <Section title="Carbon — server's retained copy (max 2/screen)">
-        <Carbon>
-          <Sheet>
-            <SheetHead>
-              <SheetTitle>Pending consent — Acme Data Corp</SheetTitle>
-              <SheetSerial>req_pending_xyz</SheetSerial>
-            </SheetHead>
-            <SheetBody>
-              <Scope
-                description="Your financial statements and balances."
-                name="read:statements"
-                terms="read · 90 days"
-              />
-              <Scope description="Individual transaction records." name="read:transactions" terms="read · 90 days" />
-              <Scope description="Your name and contact details." name="read:identity" off terms="read · session" />
-            </SheetBody>
-            <SheetFoot>
-              <Copyline>Carbon pressed — your copy stays here</Copyline>
-              <div style={{ display: "flex", gap: "0.5rem" }}>
-                <Button tone="outlined">
-                  Refuse all
-                </Button>
-                <Button tone="filled">
-                  Approve 2 streams
-                </Button>
-              </div>
-            </SheetFoot>
-          </Sheet>
-        </Carbon>
       </Section>
 
       {/* ─── KV block ─── */}
@@ -563,7 +532,7 @@ export default function InkCarbonShowcase() {
       </div>
 
       {/* Two-column: dark | light */}
-      <div style={{ display: "flex", flex: 1 }}>
+      <div style={{ display: "flex", flex: 1, flexWrap: "wrap" }}>
         <ThemePanel label="Dark — operator console (primary)" theme="dark" />
         <div style={{ background: "var(--border-strong)", flexShrink: 0, width: 1 }} />
         <ThemePanel label="Light — paper mode" theme="light" />

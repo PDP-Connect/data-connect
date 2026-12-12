@@ -3,7 +3,7 @@
 
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { isCancelledRunStatus, isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
-import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 
 /**
  * Pure formatting helpers that turn the reference's projected
@@ -22,9 +22,10 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  * without a browser harness.
  */
 
+import { CONNECTOR_INSTALL_INVALID_CODE, connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
 import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
-import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
+import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
 import type {
   DeviceSourceInstance,
   RefCollectionRateSnapshot,
@@ -32,6 +33,7 @@ import type {
   RefCoverageAsOf,
   RefForwardDisposition,
   RefLocalDeviceProgress,
+  RefManualStartAdmission,
   RefRenderedVerdict,
   RefRequiredAction,
   RefSchedule,
@@ -149,7 +151,7 @@ export function summarizeAxisChips(
         ...outbox,
         label: "Saved uploads · evidence unavailable",
         title:
-          "The saved uploads on that computer could not be read right now. This does not mean data was lost. Try again, or open this source's technical details to see the computer's state.",
+          "The saved uploads on that computer could not be read right now. This does not mean data was lost. Try again, or open this source’s technical details to see the computer’s state.",
         value: "evidence unavailable",
       });
     } else {
@@ -230,7 +232,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "blocked on you",
     ownerActionNeeded: true,
     title:
-      "Some data cannot be copied until you act, for example by signing in again. Open this source's alert to fix it.",
+      "Some data cannot be copied until you act, for example by signing in again. Open this source’s alert to fix it.",
     tone: "warning",
     value: "awaiting_owner",
   },
@@ -267,7 +269,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     value: "resumable",
   },
   terminal: {
-    label: "won't backfill",
+    label: "won’t backfill",
     ownerActionNeeded: false,
     title:
       "Some data will not be copied on its own. The source or connector needs a change first. Records already copied stay valid. Open the latest sync to see which types of data are affected.",
@@ -792,16 +794,8 @@ export function resolveRecordCountDisplay(overview: ConnectorOverview): RecordCo
   };
 }
 
-/**
- * The reason code the reference projects onto a `cooling_off` connection when
- * the pause is a cross-run **source-pressure cooldown** (the scheduler is
- * deferring the next automatic attempt because the connection still has pending
- * retryable source-pressure detail gaps), not a failure streak. It is the
- * `reason_class` the reference's `mergeBackoffAndCooldown` stamps when the
- * cooldown governor — not failure back-off — is the sole driver. Connector-
- * agnostic: any connector that defers work under upstream pressure surfaces it.
- */
-const SOURCE_PRESSURE_REASON_CODE = "source_pressure";
+/** The refusal code the controller gives a manual start while a provider-pressure cooldown holds (`ManualStartAdmission.reason`). */
+const PROVIDER_PRESSURE_REFUSAL = "provider_pressure_cooldown";
 
 /**
  * The honest primary action for a records row.
@@ -822,6 +816,7 @@ const SOURCE_PRESSURE_REASON_CODE = "source_pressure";
 export type PrimaryRowAction =
   | { kind: "sync" }
   | { kind: "cooldown_wait"; detail: string; label: string }
+  | { kind: "reinstall_needed"; detail: string }
   | { kind: "device_wait"; detail: string; label: string };
 
 export type SyncActionIdleLabel = "Retry sync" | "Sync now";
@@ -853,7 +848,7 @@ export function syncActionIdleLabel(lastRunStatus: string | null | undefined): S
  */
 export function syncStartFailureLead(phase: "before_server" | "after_server"): string {
   if (phase === "before_server") {
-    return "Couldn't reach the reference server, so the sync did not start.";
+    return "Couldn’t reach the reference server, so the sync did not start.";
   }
   return "The reference server rejected the sync, so it did not start.";
 }
@@ -895,7 +890,7 @@ export interface FailureSummary {
   /** reason_code to show in the fact box, or null when absent. */
   reasonCode: string | null;
   /** Button label for the collapsed expander. */
-  triggerLabel: "What's missing?" | "What's wrong?";
+  triggerLabel: "What’s missing?" | "What’s wrong?";
 }
 
 function renderedActionIsOwnerSatisfiable(action: RefRequiredAction | null): boolean {
@@ -903,7 +898,7 @@ function renderedActionIsOwnerSatisfiable(action: RefRequiredAction | null): boo
 }
 
 function triggerLabelFromRenderedVerdict(verdict: RefRenderedVerdict): FailureSummary["triggerLabel"] {
-  return verdict.channel === "attention" || verdict.pill.tone === "red" ? "What's wrong?" : "What's missing?";
+  return verdict.channel === "attention" || verdict.pill.tone === "red" ? "What’s wrong?" : "What’s missing?";
 }
 
 function deriveRenderedFailureSummary(
@@ -1096,13 +1091,44 @@ export function deriveAutoPausedBanner(
   };
 }
 
+/**
+ * What the server's refusal of a manual start says, in plain words and the shared relative date: its own reason and the
+ * time it gives, or that the connector must be installed again. Null for an answer that is not a refusal and for a reason
+ * these pages have no plain words for. A cooldown with no time promises nothing about a retry.
+ */
+export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null): string | null {
+  if (answer?.admitted !== false) return null;
+  if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (manualStartNeedsInstall(answer)) {
+    return connectorReinstallWords(name ?? "This data source", answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+  }
+  if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
+  const until = answer.until ? new Date(answer.until) : null;
+  return until && until.getTime() > now.getTime()
+    ? `DataConnect can sync it again ${formatRelative(until, now.getTime(), person)}.`
+    : "DataConnect can’t start a sync yet.";
+}
+
 export function derivePrimaryRowAction(input: {
   connectorId: string | null | undefined;
-  health?: RefConnectionHealthSnapshot | null;
+  /**
+   * The server's own admission answer (`ConnectorSummary.manual_start`). This helper infers nothing about a cooldown
+   * from health, backlog or time: it words the refusal the server gave. Absent or `null` is unknown: not a refusal, and
+   * not a promise that a start will work.
+   */
+  manualStart?: RefManualStartAdmission | null;
+  /** The time the refusal's words are said relative to. */
+  now?: Date;
+  /** The name the refusal's words use for the data source. */
+  displayName?: string | null;
+  /** The person's language and zone, for the time the refusal's words name. Left out: the default language and the server's own offset. */
+  language?: string;
+  zone?: PersonZone;
   /** True when the reference has a push-mode local-device progress row for this connection. */
   hasLocalDeviceProgress: boolean;
 }): PrimaryRowAction {
-  const { hasLocalDeviceProgress, health } = input;
+  const { hasLocalDeviceProgress, manualStart } = input;
+  const person = { language: input.language ?? DEFAULT_LANGUAGE, zone: input.zone ?? -(input.now ?? new Date()).getTimezoneOffset() };
   if (hasLocalDeviceProgress) {
     return {
       detail:
@@ -1112,22 +1138,16 @@ export function derivePrimaryRowAction(input: {
     };
   }
 
-  if (health?.state === "cooling_off" && health.reason_code === SOURCE_PRESSURE_REASON_CODE) {
-    return {
-      detail: health.next_attempt_at
-        ? `This source is throttling PDPP, so the next ordinary sync waits until ${health.next_attempt_at}. Captured progress is retained.`
-        : "This source is throttling PDPP, so ordinary sync is paused until the next scheduled retry. Captured progress is retained.",
-      kind: "cooldown_wait",
-      label: "Cooling off",
-    };
+  const reinstall = manualStartNeedsInstall(manualStart)
+    ? manualStartRefusalSentence(manualStart, input.now ?? new Date(), person, input.displayName)
+    : null;
+  if (reinstall) {
+    return { detail: reinstall, kind: "reinstall_needed" };
   }
 
-  const sourcePressureBacklog = health?.detail_gap_backlog;
-  if (sourcePressureBacklog && sourcePressureBacklog.pending > 0) {
-    const gaps = countWords(sourcePressureBacklog.pending, { one: "pending provider-pressure gap", other: "pending provider-pressure gaps" }, DEFAULT_LANGUAGE);
-    const pending = sourcePressureBacklog.pending_is_floor ? `at least ${gaps}` : gaps;
+  if (manualStart?.admitted === false && manualStart.reason === PROVIDER_PRESSURE_REFUSAL) {
     return {
-      detail: `This connection has ${pending}, so ordinary sync may be rejected by the provider-pressure cooldown. Captured progress is retained.`,
+      detail: manualStartRefusalSentence(manualStart, input.now ?? new Date(), person) ?? "DataConnect can’t start a sync yet.",
       kind: "cooldown_wait",
       label: "Cooling off",
     };

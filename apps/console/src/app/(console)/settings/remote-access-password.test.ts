@@ -8,6 +8,7 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import type { requestReachability } from "./reachability-client.ts"
+import { way } from "./remote-access-snapshots.fixture.ts"
 
 const windowCalls: string[] = []
 let passwordWindowAvailable = true
@@ -32,22 +33,8 @@ async function mount(passwordSet: boolean | undefined, hash = "") {
   const request = (async (url: string) => ({
     ok: true,
     data:
-      url.startsWith("/catalog") ? {
-        catalogRevision: "c1",
-        observedAt: "2026-11-18T13:00:00.000Z",
-        schemaVersion: 1,
-        providers: [{
-          providerId: "localhost-run",
-          label: "Temporary address",
-          reach: "internet",
-          transport: "https_tunnel",
-          availability: { session: { reason: "admitted", state: "available" } },
-          configuration: { revision: "r1", actions: [], inputRequirements: [], values: {}, credentials: {} },
-          facts: [],
-          prerequisites: [],
-        }],
-      }
-      : url === "/state" ? { routes: [], reasons: {}, starting: false, ...(passwordSet === undefined ? {} : { passwordSet }) }
+      url.startsWith("/ways") ? { ways: [way("localhost-run:session", "Temporary address")], absent: [] }
+      : url === "/state" ? { route: null, stayOn: null, ...(passwordSet === undefined ? {} : { passwordSet }) }
       : url === "/host-settings" ? { known: false, reason: "unavailable" }
       : url === "/host-capabilities" ? { "host.platform": { known: true, value: "linux" } }
       : {},
@@ -71,8 +58,10 @@ test("the desktop app can set the missing password before remote access is avail
   const screen = await mount(false)
   try {
     const text = screen.container.textContent ?? ""
-    assert.match(text, /Choose your own password for remote access/)
-    assert.match(text, /To turn on remote access, choose your own password first/)
+    assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
+    assert.doesNotMatch(text, /command-line tokens|need to sign in again/)
+    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
+    assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
     assert.doesNotMatch(text, /Turn on remote access/)
     assert.doesNotMatch(text, /Password saved/)
   } finally {
@@ -80,13 +69,37 @@ test("the desktop app can set the missing password before remote access is avail
   }
 })
 
+
+test("initial password setup does not fetch other sign-ins or show a change-password warning", async () => {
+  const realFetch = globalThis.fetch
+  const asked: string[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input))
+    return Response.json({ otherSignIns: "yes" })
+  }) as typeof fetch
+  passwordWindowAvailable = true
+  try {
+    const screen = await mount(false)
+    try {
+      const text = screen.container.textContent ?? ""
+      assert.deepEqual(asked, [])
+      assert.match(text, /An app may ask for this password when you sign in/)
+      assert.doesNotMatch(text, /command-line tokens|need to sign in again/)
+    } finally {
+      await screen.stop()
+    }
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
 test("a browser gets directions to the desktop app instead of a dead-end password button", async () => {
   passwordWindowAvailable = false
   const screen = await mount(false)
   try {
-    assert.match(screen.container.textContent ?? "", /Set a password from the DataConnect app on the computer that runs it\./)
+    assert.match(screen.container.textContent ?? "", /Choose a password in the DataConnect app on the computer that runs it\./)
     assert.equal([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"), false)
-    assert.doesNotMatch(screen.container.textContent ?? "", /Choose your own password for remote access/)
+    assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password/)
   } finally {
     await screen.stop()
   }
@@ -96,7 +109,7 @@ test("with a password set there is no step 1 and step 2 is open", async () => {
   for (const passwordSet of [true, undefined]) {
     const screen = await mount(passwordSet)
     try {
-      assert.doesNotMatch(screen.container.textContent ?? "", /Set a password|Password saved/)
+      assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password|Password saved/)
       assert.match(screen.container.textContent ?? "", /Choose a way/)
       assert.match(screen.container.textContent ?? "", /Temporary address/)
     } finally {
@@ -133,7 +146,7 @@ test("the first render does not read the fragment, so the server and browser mar
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document })
   try {
     const { RemoteAccessSetting } = await import("./remote-access-setting.tsx")
-    const request = (async () => ({ ok: true, data: { routes: [], reasons: {}, starting: false, passwordSet: true } })) as unknown as typeof requestReachability
+    const request = (async () => ({ ok: true, data: { route: null, stayOn: null, passwordSet: true } })) as unknown as typeof requestReachability
     const html = renderToString(createElement(RemoteAccessSetting, { request }))
     assert.doesNotMatch(html, /Password saved/)
   } finally {
@@ -141,7 +154,7 @@ test("the first render does not read the fragment, so the server and browser mar
   }
 })
 
-test("Set password records the return fragment before the native window opens", async () => {
+test("Choose a password records the return fragment before the native window opens", async () => {
   passwordWindowAvailable = true
   windowCalls.length = 0
   const screen = await mount(false)

@@ -5,7 +5,7 @@ import { SCRIPT_ACCESS_LABEL } from "../../../deployment/tokens/script-access-la
 import { developersTrail } from "../../../settings/settings-trail.ts";
 import { requireAdminConsolePage } from "../../../settings/admin-page-guard.ts";
 import { buttonClass } from "../../../components/button.tsx";
-import { IcTimestamp } from "@pdpp/brand-react"
+import { Caption, Eyebrow, IcTimestamp, Title } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
 import { Callout } from "@pdpp/operator-ui/components/primitives"
 import { TechnicalPage } from "../../../components/page-kinds.tsx"
@@ -36,18 +36,18 @@ type ReproduceFormat = "curl" | "cli"
 
 function InlineError({ prefix, message }: { message: string; prefix: string }) {
   return (
-    <p className="pdpp-caption mb-4 text-destructive">
+    <Caption as="p" className="mb-4 text-destructive">
       <span className="font-medium text-destructive">{prefix}:</span>{" "}
       <span>{message}</span>
-    </p>
+    </Caption>
   )
 }
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <pre className="pdpp-caption overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
+    <Caption as="pre" className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
       <code>{children}</code>
-    </pre>
+    </Caption>
   )
 }
 
@@ -66,18 +66,18 @@ function OwnerAgentOnboardingCard({ entrypoint }: { entrypoint: string }) {
     <section className="mb-6 border-b border-border/70 pb-5">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 max-w-3xl">
-          <p className="pdpp-eyebrow text-muted-foreground">
+          <Eyebrow as="p" className="text-muted-foreground">
             Recommended owner-agent path
-          </p>
-          <h2 className="pdpp-title mt-1 text-foreground">
+          </Eyebrow>
+          <Title as="h2" className="mt-1 text-foreground">
             Let the local agent complete onboarding
-          </h2>
-          <p className="pdpp-caption mt-2 text-muted-foreground">
+          </Title>
+          <Caption as="p" className="mt-2 text-muted-foreground">
             Use this for a trusted local agent. The agent starts from the public
             entrypoint, opens the browser approval flow, and writes the owner
             credential directly to its local state. No bearer needs to be pasted
             into chat or copied out of the dashboard.
-          </p>
+          </Caption>
         </div>
         <Link
           className={buttonClass({ tone: "outlined" })}
@@ -95,7 +95,7 @@ function OwnerAgentOnboardingCard({ entrypoint }: { entrypoint: string }) {
           value={command}
         />
       </div>
-      <p className="pdpp-caption mt-3 text-muted-foreground">
+      <Caption as="p" className="mt-3 text-muted-foreground">
         The CLI stores the credential under{" "}
         <code className="font-mono">
           ~/.pdpp/owner-agents/&lt;host&gt;.json
@@ -103,7 +103,7 @@ function OwnerAgentOnboardingCard({ entrypoint }: { entrypoint: string }) {
         . The assistant can read the top-level{" "}
         <code className="font-mono">access_token</code> for owner-level REST
         reads and should not send it to <code className="font-mono">/mcp</code>.
-      </p>
+      </Caption>
     </section>
   )
 }
@@ -126,11 +126,11 @@ function TranscriptStep({
 }) {
   return (
     <li>
-      <div className="pdpp-caption mb-1 inline-flex items-baseline gap-2 text-muted-foreground">
+      <Caption as="div" className="mb-1 inline-flex items-baseline gap-2 text-muted-foreground">
         <span className="font-mono text-foreground">
           {index}. {method} {path}
         </span>
-      </div>
+      </Caption>
       {body ? <CodeBlock>{body}</CodeBlock> : null}
     </li>
   )
@@ -175,21 +175,21 @@ function Transcript({ flow }: { flow: FlowState }) {
 function IntrospectResult({ flow }: { flow: FlowState }) {
   if (!flow.introspection) {
     return (
-      <p className="pdpp-caption text-muted-foreground">
+      <Caption as="p" className="text-muted-foreground">
         This token was not checked.
-      </p>
+      </Caption>
     )
   }
   return (
     <div>
-      <div className="pdpp-caption mb-1 text-muted-foreground">
+      <Caption as="div" className="mb-1 text-muted-foreground">
         POST /introspect · checked{" "}
         {flow.introspectedAt ? (
           <IcTimestamp value={flow.introspectedAt} />
         ) : (
           "Time not available"
         )}
-      </div>
+      </Caption>
       <CodeBlock>{JSON.stringify(flow.introspection, null, 2)}</CodeBlock>
     </div>
   )
@@ -204,7 +204,7 @@ function ReproduceToggle({
 }) {
   const base = `/server-checks/access-for-scripts-and-tools/technical?flow=${encodeURIComponent(flowId)}`
   return (
-    <div className="pdpp-caption inline-flex gap-1 rounded-md border border-border p-0.5">
+    <Caption as="div" className="inline-flex gap-1 rounded-md border border-border p-0.5">
       <Link
         className={`rounded px-2 py-0.5 ${format === "curl" ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}
         href={`${base}&reproduce=curl`}
@@ -219,7 +219,7 @@ function ReproduceToggle({
       >
         pdpp CLI
       </Link>
-    </div>
+    </Caption>
   )
 }
 
@@ -250,7 +250,7 @@ function ReproduceBlock({
 }
 
 function InlineNotice({ message }: { message: string }) {
-  return <p className="pdpp-caption mb-4 text-muted-foreground">{message}</p>
+  return <Caption as="p" className="mb-4 text-muted-foreground">{message}</Caption>
 }
 
 // Owner bearers and the routine MCP scoped-grant flow are two separate paths
@@ -267,12 +267,12 @@ function OwnerScopeCallout() {
       title="Use this for operator and trusted-agent access only"
       tone="warning"
     >
-      <p className="pdpp-caption text-callout-warning-fg/80">
-        Owner-agent credentials are owner bearers — they grant the operator's
+      <Caption as="p" className="text-callout-warning-fg/80">
+        Owner-agent credentials are owner bearers — they grant the operator’s
         full read access to <code className="font-mono">/v1/*</code>. Use them
         for the operator themselves, for CLI tools and scripts you wrote, and
         for trusted local agents that run on your behalf.
-      </p>
+      </Caption>
       <p className="pdpp-caption mt-2 text-callout-warning-fg/80">
         Ordinary MCP clients (Claude, ChatGPT, third-party agents) should
         connect through the OAuth scoped-grant flow at{" "}
@@ -306,9 +306,9 @@ function FlowInspector({
     <details className="rounded-md border border-border bg-card/30">
       <summary className="rr-g-text-body cursor-pointer select-none px-4 py-3 font-medium">
         Show manual bearer wire details
-        <span className="pdpp-caption ml-2 text-muted-foreground">
+        <Caption className="ml-2 text-muted-foreground">
           (real RFC 8628 wire — inspect, debug, or replay outside the dashboard)
-        </span>
+        </Caption>
       </summary>
       <div className="space-y-6 border-border/70 border-t p-5">
         {flow.lastError ? (
@@ -316,19 +316,19 @@ function FlowInspector({
         ) : null}
 
         <section>
-          <h3 className="pdpp-eyebrow mb-3">Wire transcript</h3>
+          <Eyebrow as="h3" className="mb-3">Wire transcript</Eyebrow>
           <Transcript flow={flow} />
         </section>
 
         <section>
-          <h3 className="pdpp-eyebrow mb-3">Verify</h3>
+          <Eyebrow as="h3" className="mb-3">Verify</Eyebrow>
           <IntrospectResult flow={flow} />
         </section>
 
         {examples ? (
           <section>
             <div className="mb-3 flex items-baseline justify-between gap-3">
-              <h3 className="pdpp-eyebrow">Reproduce out-of-band</h3>
+              <Eyebrow as="h3">Reproduce out-of-band</Eyebrow>
               <ReproduceToggle flowId={flow.flowId} format={format} />
             </div>
             <ReproduceBlock examples={examples} format={format} />
@@ -399,13 +399,13 @@ export default async function DeploymentTokensPage({
           <OwnerAgentOnboardingCard entrypoint={entrypoint} />
           <OwnerScopeCallout />
           <section>
-            <h3 className="pdpp-eyebrow mb-2">Manual/debug bearer</h3>
-            <p className="pdpp-caption text-muted-foreground">
+            <Eyebrow as="h3" className="mb-2">Manual/debug bearer</Eyebrow>
+            <Caption as="p" className="text-muted-foreground">
               Use this for debugging a script you control or inspecting the
               sign-in steps. Each access token is a freshly registered OAuth
               client. Revoke it to remove that client and its active
               credentials.
-            </p>
+            </Caption>
           </section>
           {flow ? (
             <FlowInspector examples={examples} flow={flow} format={format} />

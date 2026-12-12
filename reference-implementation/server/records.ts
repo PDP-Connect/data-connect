@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { appendSqliteBrowsePredicate, browseTextRequested } from "./browse-content.ts";
+import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
@@ -9,6 +9,9 @@ import { type FilterField, parseFilterRecordJson } from "./client-request-filter
 import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
+import { placementSqlFor } from "./explore-timeline-substrate.ts";
+import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
+import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
@@ -86,7 +89,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -152,11 +155,12 @@ import {
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
+  applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
-import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -177,6 +181,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
 import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -224,6 +229,7 @@ interface RecordEnvelope {
 interface AttemptStreamFacts {
   consentTimeField?: string | null;
   cursorField?: string | null;
+  eventTimeField?: string | null;
   lexicalFields?: string[];
   primaryKey?: string[];
   semanticFields?: string[];
@@ -361,11 +367,13 @@ interface StoredRecordRow {
 }
 interface VisibleRecordRow {
   emitted_at: string;
+  placement?: RecordPlacement | null;
   rawData: RecordData;
   record_key: string;
   sortPosition: Required<LogicalPosition>;
 }
 interface FetchVisibleRecordsArgs {
+  browsePlacement?: boolean;
   browseText?: boolean;
   compiledFilters?: readonly CompiledFilter[];
   connectorId: string;
@@ -395,6 +403,7 @@ export interface ResponseRecord {
   instance_id?: string;
   meta?: RecordResponseMeta;
   object: "record";
+  placement?: RecordPlacement | null;
   // Logical byte length of this record's current `record_json` (SQLite:
   // LENGTH(CAST(record_json AS BLOB)); Postgres: octet_length(record_json)).
   // Only populated on the single-record-detail read path
@@ -676,6 +685,7 @@ interface PaginationCursor {
   cursor_value?: unknown;
   epoch?: unknown;
   order?: unknown;
+  placementMode?: unknown;
   primary_key?: unknown;
   session?: unknown;
   session_max_version?: number;
@@ -1829,6 +1839,9 @@ export async function ingestRecords(
   }
 }
 
+// Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
+const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+
 /**
  * Runs each changed record's derived index maintenance. A failure is
  * deliberately NOT surfaced back onto `batch.outcomes`: those outcomes were
@@ -1847,7 +1860,34 @@ async function runDeferredRecordIndexes(
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  for (const { record, version } of batch.changedRecords) {
+  // Group neighboring delete work before each upsert. Do not reorder upserts
+  // or move them past deletes: the ordered lane can also carry a startup proof.
+  type Work = Array<(typeof batch.changedRecords)[number]>;
+  const units: Work[] = [];
+  const pendingDeletes = new Map<string, Work>();
+  const flushDeletes = () => {
+    for (const chunk of pendingDeletes.values()) units.push(chunk);
+    pendingDeletes.clear();
+  };
+  for (const entry of batch.changedRecords) {
+    if (!isPostgresStorageBackend() || entry.record.op !== "delete" || !Number.isSafeInteger(entry.version)) {
+      flushDeletes();
+      units.push([entry]);
+      continue;
+    }
+    const stream = entry.record.stream;
+    const chunk = pendingDeletes.get(stream) ?? [];
+    chunk.push(entry);
+    if (chunk.length >= 500) {
+      units.push(chunk);
+      pendingDeletes.delete(stream);
+    } else {
+      pendingDeletes.set(stream, chunk);
+    }
+  }
+  flushDeletes();
+  for (const unit of units) {
+    const { record, version } = unit[0]!;
     const { stream } = record;
     // Storage-lifecycle fence (server/storage-generation.ts), re-checked per
     // record: if storage closed/reinitialized partway through this batch's
@@ -1864,10 +1904,28 @@ async function runDeferredRecordIndexes(
     }
     try {
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
-      await withIndexWork(
-        () => maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration),
-        scheduledGeneration
-      );
+      await withIndexWork(async () => {
+        if (unit.length === 1) {
+          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+        }
+        const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
+        const candidates = unit.map(({ record: item, version: plannedVersion }) => {
+          const recordKey = encodeKey(item.key);
+          maybeRecordIndexFault("after-lexical-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          maybeRecordIndexFault("after-semantic-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          return { recordKey, version: plannedVersion };
+        });
+        for (const candidate of candidates) {
+          await maybeIndexPublishPhase("before-publish-transaction", {
+            connectorInstanceId, expectedVersion: candidate.version, op: "delete", recordKey: candidate.recordKey, stream,
+          });
+        }
+        return withPostgresTransaction(async (client) => {
+          assertCurrentStorageGeneration(scheduledGeneration);
+          await lockConnectorManifestPublication(client, connectorId);
+          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
+        }, { lockConnectorInstanceId: connectorInstanceId });
+      }, scheduledGeneration);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (isCurrentStorageGeneration(scheduledGeneration)) {
@@ -2093,12 +2151,13 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
   }
   const streams: Record<
     string,
-    { consentTimeField?: string | null; cursorField?: string | null; primaryKey?: string[] }
+    { consentTimeField?: string | null; cursorField?: string | null; eventTimeField?: string | null; primaryKey?: string[] }
   > = {};
   for (const [stream, facts] of Object.entries(context.streams)) {
     streams[stream] = {
       ...(facts.consentTimeField === undefined ? {} : { consentTimeField: facts.consentTimeField }),
       ...(facts.cursorField === undefined ? {} : { cursorField: facts.cursorField }),
+      ...(facts.eventTimeField === undefined ? {} : { eventTimeField: facts.eventTimeField }),
       ...(facts.primaryKey === undefined ? {} : { primaryKey: facts.primaryKey }),
     };
   }
@@ -2921,15 +2980,52 @@ async function maintainRecordIndexesWithinPermit(
         assertCurrentStorageGeneration(generation);
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
-        const current = await client.query<{ version: string | number; deleted: boolean }>(
-          `SELECT version, deleted FROM records
-          WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
-          FOR UPDATE`,
-          [connectorInstanceId, stream, recordKey]
+        // Reuse the existing locked read to capture an exact next prefix.
+        // The ordered lane can publish that prefix even if later, distinct
+        // canonical records committed already; startup still sees their debt.
+        const current = await client.query<{
+          version: string;
+          deleted: boolean;
+          verifiedVersion: string | null;
+          verifiedDirtyRevision: string | null;
+          scopeVersion: string | null;
+          scopeDirtyRevision: string | null;
+        }>(
+          `SELECT r.version::text AS version, r.deleted, carry.*
+             FROM records r
+             LEFT JOIN LATERAL (
+               SELECT r.version::text AS "verifiedVersion",
+                      (m.verified_dirty_revision + 1)::text AS "verifiedDirtyRevision",
+                      v.max_version::text AS "scopeVersion", d.revision::text AS "scopeDirtyRevision"
+                 FROM semantic_search_meta m
+                 JOIN version_counter v USING (connector_instance_id, stream)
+                 JOIN search_index_dirty d USING (connector_instance_id, stream)
+                WHERE $4::boolean AND m.connector_instance_id = r.connector_instance_id AND m.stream = r.stream
+                  AND m.verified_through_version = r.version - 1
+                  AND m.verified_dirty_revision >= 0 AND m.verified_dirty_revision < d.revision
+                  AND v.max_version >= r.version AND d.needs_full_check = 0
+                  AND d.revision - m.verified_dirty_revision = v.max_version - m.verified_through_version
+                  AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress s
+                                  WHERE s.connector_instance_id = r.connector_instance_id AND s.stream = r.stream)
+                FOR UPDATE OF m
+             ) carry ON TRUE
+            WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = $3
+            FOR UPDATE OF r`,
+          [connectorInstanceId, stream, recordKey, op !== "delete" && !!computedSemantic && Number.isSafeInteger(expectedVersion)]
         );
-        if (!isRecordStillCurrent(current.rows[0], expectedVersion, op)) {
+        const selected = current.rows[0];
+        if (!isRecordStillCurrent(selected, expectedVersion, op)) {
           return;
         }
+        const startupProof = selected?.verifiedVersion === String(expectedVersion) &&
+          selected.verifiedDirtyRevision !== null && selected.scopeVersion !== null && selected.scopeDirtyRevision !== null
+          ? {
+              verifiedVersion: selected.verifiedVersion,
+              verifiedDirtyRevision: selected.verifiedDirtyRevision,
+              scopeVersion: selected.scopeVersion,
+              scopeDirtyRevision: selected.scopeDirtyRevision,
+            }
+          : undefined;
         if (op === "delete") {
           await lexicalModule.applyLexicalDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
@@ -2951,6 +3047,7 @@ async function maintainRecordIndexesWithinPermit(
             connectorInstanceId,
             recordKey,
             stream,
+            startupProof,
           });
         }
       },
@@ -3870,7 +3967,8 @@ function sqliteTopLevelJsonExpr(field: string): string {
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
 ): void {
   const constraint = effective.timeConstraint;
   if (!constraint) {
@@ -3883,12 +3981,23 @@ function appendSqliteGrantTimeConstraint(
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${julianExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(?)`);
-    whereBinds.push(constraint.since);
+    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(?)`);
-    whereBinds.push(constraint.until);
+    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+  }
+}
+
+export function appendSqliteGrantVisibilityClauses(
+  whereParts: string[],
+  whereBinds: BindValue[],
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
+): void {
+  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective, placeholder);
+  if (effective.resources && effective.resources.length > 0) {
+    const placeholders = effective.resources.map((resource) => placeholder(whereBinds.push(resource)));
+    whereParts.push(`record_key IN (${placeholders.join(", ")})`);
   }
 }
 
@@ -4085,12 +4194,7 @@ function fetchVisibleRecordRowsInMemory({
   // without ORDER BY / LIMIT / cursor-seek.
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
@@ -4148,14 +4252,7 @@ function buildPaginatedSqlParts(
   const ordering = sqliteRecordOrder(manifestStream, order);
   const selectParts = ["record_key", "record_json", "emitted_at"];
 
-  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
-  const whereBinds: BindValue[] = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  const { whereBinds, whereParts } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
 
   let seekSql = "";
   const seekBinds: BindValue[] = [];
@@ -4168,26 +4265,73 @@ function buildPaginatedSqlParts(
   return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, whereBinds, whereParts };
 }
 
-function fetchVisibleRecordRowsPaginated({
-  connectorId,
-  connectorInstanceId,
-  browseText,
-  stream,
-  effective,
-  manifestStream,
-  manifestStreams,
-  compiledFilters = [],
-  cursorPosition,
-  limit,
-  order,
-}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope) {
+  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
+  const whereBinds: BindValue[] = [connectorInstanceId, stream];
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
+  return { whereBinds, whereParts };
+}
+
+/**
+ * One read of the page statement: what it selects, how it orders and seeks, and how a stored row becomes a page row.
+ * An ordinary page is one pass. Placement order is two: the dated rows, then the undated ones, so each keyset uses its
+ * own index; the undated group always comes last.
+ */
+interface SqlitePagePass {
+  orderByParts: string[];
+  rowOf(row: StoredRecordRow & { has_event_time?: number; placement_at?: string | null }, rawData: RecordData): VisibleRecordRow;
+  seekBinds: BindValue[];
+  seekSql: string;
+  selectParts: string[];
+}
+
+function placementPasses(cursorPosition: Required<LogicalPosition> | null, order: PageOrder): SqlitePagePass[] {
+  const expression = placementSqlFor("placed");
+  const cmp = order === "ASC" ? ">" : "<";
+  const key = cursorPosition?.primary_key[0];
+  const at = cursorPosition?.cursor_value;
+  const passes: SqlitePagePass[] = [];
+  for (const dated of [true, false]) {
+    if (dated && cursorPosition && at === null) continue;
+    const seek = dated && typeof at === "string" && typeof key === "string"
+      ? { clause: `AND (${expression}, record_key) ${cmp} (?, ?)`, binds: [at, key] }
+      : !dated && at === null && typeof key === "string"
+        ? { clause: `AND record_key ${cmp} ?`, binds: [key] }
+        : { clause: "", binds: [] };
+    passes.push({
+      orderByParts: dated ? [`${expression} ${order}`, `record_key ${order}`] : [`record_key ${order}`],
+      rowOf: (row, rawData) => ({
+        emitted_at: row.emitted_at,
+        placement: recordPlacement(row.placement_at ?? null, Boolean(row.has_event_time)),
+        rawData,
+        record_key: row.record_key,
+        sortPosition: { cursor_value: row.placement_at ?? null, primary_key: [row.record_key] },
+      }),
+      seekBinds: seek.binds,
+      seekSql: `AND ${expression} IS ${dated ? "NOT " : ""}NULL ${seek.clause}`,
+      selectParts: ["record_key", "record_json", "emitted_at", `${expression} AS placement_at`, "semantic_time <> '' AS has_event_time"],
+    });
+  }
+  return passes;
+}
+
+// Person scope: the connection this read names is chosen by the route before the read runs.
+// `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
+// `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
+// placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
+function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+  const {
+    connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
+    manifestStreams, compiledFilters = [], cursorPosition, limit, order,
+  } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
   // this for freshly-registered connectors (see auth.js), but stale DB rows
   // predating the guardrail can still slip through — this keeps assistant-
-  // critical browsing working rather than 500-ing.
+  // critical browsing working rather than 500-ing. Placement order does not
+  // sort by the cursor field, so it never needs the fallback.
   const sqlSupport = classifyCursorFieldSqlSupport(manifestStream);
-  if (!sqlSupport.supported) {
+  if (!(browsePlacement || sqlSupport.supported)) {
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
@@ -4204,19 +4348,26 @@ function fetchVisibleRecordRowsPaginated({
     });
   }
 
-  const { selectParts, whereBinds, whereParts, seekBinds, seekSql, orderByParts } = buildPaginatedSqlParts(
-    connectorInstanceId,
-    stream,
-    manifestStream,
-    effective,
-    cursorPosition,
-    order
-  );
+  const paginated = browsePlacement
+    ? undefined
+    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order);
+  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective);
+  const passes: SqlitePagePass[] = paginated
+    ? [{
+        orderByParts: paginated.orderByParts,
+        rowOf: (row, rawData) => ({
+          emitted_at: row.emitted_at,
+          rawData,
+          record_key: row.record_key,
+          sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
+        }),
+        seekBinds: paginated.seekBinds,
+        seekSql: paginated.seekSql,
+        selectParts: paginated.selectParts,
+      }]
+    : placementPasses(cursorPosition, order);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
-
-  const whereSqlPart = `WHERE ${whereParts.join(" AND ")} ${seekSql}`;
-  const orderBySql = `ORDER BY ${orderByParts.join(", ")}`;
 
   // --- SQL LIMIT strategy ---
   // Request filters run in JS after SQL, so a fixed SQL window could end
@@ -4224,36 +4375,36 @@ function fetchVisibleRecordRowsPaginated({
   // With request filters, read without a limit: iterate() streams rows and
   // the loop stops after `limit + 1` matches. SQLite treats LIMIT -1 as none.
   const hasRequestFilters = compiledFilters && compiledFilters.length > 0;
-  const sqlLimit = hasRequestFilters ? -1 : limit + 1;
 
-  const sql = `
-    SELECT ${selectParts.join(", ")}
-    FROM records
-    ${whereSqlPart}
-    ${orderBySql}
-    LIMIT ?
-  `;
-
-  // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources
-  // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
   const collected: VisibleRecordRow[] = [];
   let scanned = 0;
 
-  for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow>(sql, [...whereBinds, ...seekBinds, sqlLimit])) {
-    scanned += 1;
-    const rawData = parseStoredRecordData(row.record_json);
-    if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
-      continue;
+  for (const pass of passes) {
+    const sql = `
+      SELECT ${pass.selectParts.join(", ")}
+      FROM records
+      WHERE ${whereParts.join(" AND ")} ${pass.seekSql}
+      ORDER BY ${pass.orderByParts.join(", ")}
+      LIMIT ?
+    `;
+    const sqlLimit = hasRequestFilters ? -1 : limit + 1 - collected.length;
+
+    // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources
+    // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
+    for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow & { has_event_time?: number; placement_at?: string | null }>(
+      sql, [...whereBinds, ...pass.seekBinds, sqlLimit]
+    )) {
+      scanned += 1;
+      const rawData = parseStoredRecordData(row.record_json);
+      if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
+        continue;
+      }
+      collected.push(pass.rowOf(row, rawData));
+      if (collected.length > limit) {
+        break;
+      }
     }
-    collected.push({
-      emitted_at: row.emitted_at,
-      rawData,
-      record_key: row.record_key,
-      sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
-    });
-    if (collected.length > limit) {
-      break;
-    }
+    if (collected.length > limit) break;
   }
 
   const hasMore = collected.length > limit;
@@ -4273,6 +4424,7 @@ function buildResponseRecord(
     emitted_at: row.emitted_at,
     id: row.record_key,
     object: "record",
+    ...(row.placement !== undefined && { placement: row.placement }),
     stream,
   };
   decorateRecordWithConnectionIdentity(record, identity);
@@ -4666,11 +4818,12 @@ function parsePageCursor(str: string): PaginationCursor | null {
   return decoded;
 }
 
-function encodeRecordsPageCursor(position: LogicalPosition | null | undefined, order: PageOrder): string {
+function encodeRecordsPageCursor(position: LogicalPosition | null | undefined, order: PageOrder, placementMode?: PlacementMode): string {
   return encodeCursor({
     cursor_value: position?.cursor_value ?? null,
     kind: "page",
     order,
+    ...(placementMode && { placementMode }),
     primary_key: position?.primary_key || [],
     session: "records",
   });
@@ -5164,8 +5317,14 @@ async function buildPagedRecordsPage({
   positions: LogicalPosition[];
   response: ListResponse;
 }> {
+  const browsePlacement = browsePlacementRequested(requestParams);
+  if (paginationCursor) {
+    if (browsePlacement) requireCursorPlacement(paginationCursor, "placed");
+    else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
+  }
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
+    browsePlacement,
     browseText: browseTextRequested(requestParams),
     compiledFilters,
     connectorId,
@@ -5207,7 +5366,7 @@ async function buildPagedRecordsPage({
     if (!lastRow) {
       throw new Error("[records] non-empty record page has no terminal row");
     }
-    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order);
+    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined);
   }
 
   const countOutcome = computeGradedRecordCount({
@@ -6500,15 +6659,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
-          exec(referenceQueries.recordsDeleteDeleteBlobBindingsByStream, [connectorInstanceId, stream]);
-          // Reclaim blobs the binding delete above just orphaned. Refcount-gated
-          // (see delete-blobs-by-stream.sql) because content-addressed blob rows
-          // are shared across connections and the FK cascades. Postgres parity:
-          // the same pair runs in `postgresDeleteAllRecordsForConnector` -- but
-          // only the Postgres arm keys candidates on the just-unbound ids; this
-          // arm still keys on the first uploader. See the KNOWN GAP note in
-          // `deleteConnectionRecordRowsSqlite`.
-          exec(referenceQueries.recordsDeleteDeleteBlobsByStream, [connectorInstanceId, stream]);
+          deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
         }
         crashPoint("connector-teardown:before-commit");
       });
@@ -6635,9 +6786,12 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
             // THIS delete unbound (above), not to rows this instance uploaded:
             // content addressing means the last connection to release a shared
             // row is often not the one that created it.
-            await deleteUnreferencedBlobsPostgres(
+            await applyStoredByDeltasPostgres(
               client,
-              unbound.rows.map((row) => row.blob_id)
+              await deleteUnreferencedBlobsPostgres(
+                client,
+                unbound.rows.map((row) => row.blob_id)
+              )
             );
           },
           { lockConnectorInstanceId: connectorInstanceId }
@@ -6830,19 +6984,11 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   const count = countRow?.count || 0;
   exec(referenceQueries.recordsDeleteDeleteRecordChangesByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteVersionCounterByInstance, [connectorInstanceId]);
-  exec(referenceQueries.recordsDeleteDeleteBlobBindingsByInstance, [connectorInstanceId]);
-  // Blob rows are content-addressed and can have a binding from a sibling
-  // connection. The registered delete query removes only unreferenced rows,
-  // after this connection's bindings are gone, so the sibling binding remains
-  // valid under SQLite's blob_bindings foreign key.
-  //
-  // KNOWN GAP (Postgres arm repaired, SQLite arm not): candidates are keyed on
-  // `blobs.connector_instance_id`, which names the FIRST uploader of globally
-  // content-addressed bytes. A row this connection was the LAST to reference
-  // but did not upload is left with zero bindings and no way to ever be seen
-  // again. Repairing this needs a returning-many read primitive the bounded
-  // `lib/db.ts` layer does not expose yet.
-  exec(referenceQueries.recordsDeleteDeleteBlobsByInstance, [connectorInstanceId]);
+  deleteSqliteBlobBindingsAndOrphans(connectorInstanceId);
+  // A blob this connection stored that another still binds stays stored: hand it on, bytes first, so it is still
+  // counted once (see hand-on-shared-blobs-by-instance.sql).
+  exec(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance, [connectorInstanceId, connectorInstanceId]);
+  exec(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
   return count;
@@ -6851,7 +6997,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
 /**
  * Reclaim only locked candidates, with a fresh reference snapshot per batch.
  *
- * `unboundBlobIds` is the set of blobs whose bindings THIS delete just removed,
+ * `candidateBlobIds` is the set of blobs whose bindings THIS delete just removed,
  * captured by the caller's `DELETE ... RETURNING blob_id`. Candidates must be
  * keyed on that set rather than on `blobs.connector_instance_id`: `blobs` is
  * globally content-addressed, so the row records whichever connection uploaded
@@ -6861,14 +7007,24 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
  * never see again, and nothing else in the codebase collects orphans. Keying on
  * the unbound set reclaims exactly the bytes this delete stranded, whoever
  * uploaded them.
+ *
+ * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), so one ordered
+ * pass locks every blob the delete touches before the hand-on chooses heirs (see `deleteConnectionRecordRowsPostgres`).
+ * Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
+ *
+ * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it. The debit is
+ * returned, and the caller applies it in this same transaction with `applyStoredByDeltasPostgres`: that connection may still be live (it stopped binding the blob earlier), and the server total and
+ * its person's Storage page count what it holds. A holder that is not a person's live connection has no figure a
+ * page reads, so it is left to the next full measurement.
  */
-async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBlobIds: string[]): Promise<void> {
-  if (unboundBlobIds.length === 0) {
-    return;
+async function deleteUnreferencedBlobsPostgres(client: PostgresClient, candidateBlobIds: string[]): Promise<StoredByDeltas> {
+  const released: StoredByDeltas = new Map();
+  if (candidateBlobIds.length === 0) {
+    return released;
   }
   // Deterministic lock order across concurrent connection deletes that unbind
   // an overlapping shared row: both take `blobs` rows in ascending blob_id.
-  const orderedBlobIds = [...new Set(unboundBlobIds)].sort();
+  const orderedBlobIds = [...new Set(candidateBlobIds)].sort();
   // Match the store's admission budget even for caller-owned transactions that
   // did not acquire an instance advisory lock. SET LOCAL ends at COMMIT/ROLLBACK.
   await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
@@ -6879,7 +7035,7 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
     while (hasMore) {
       const batch = orderedBlobIds.slice(offset, offset + batchSize);
       if (batch.length === 0) {
-        return;
+        break;
       }
       // The FK takes KEY SHARE when a writer adds a binding. Wait here, then
       // check references in a NEW READ COMMITTED statement so committed writers
@@ -6894,26 +7050,109 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
       );
       const blobIds = candidates.rows.map((row) => row.blob_id);
       if (blobIds.length > 0) {
-        await client.query(
-          `DELETE FROM blobs
-          WHERE blob_id = ANY($1::text[])
-            AND NOT EXISTS (
-              SELECT 1 FROM blob_bindings WHERE blob_bindings.blob_id = blobs.blob_id
-            )`,
+        const reclaimed = await client.query<{ connector_id: string; connector_instance_id: string; size_bytes: string }>(
+          `WITH reclaimed AS (
+             DELETE FROM blobs
+              WHERE blob_id = ANY($1::text[])
+                AND NOT EXISTS (
+                  SELECT 1 FROM blob_bindings WHERE blob_bindings.blob_id = blobs.blob_id
+                )
+             RETURNING connector_id, connector_instance_id, size_bytes
+           )
+           SELECT reclaimed.connector_id, reclaimed.connector_instance_id, reclaimed.size_bytes
+             FROM reclaimed
+             JOIN connector_instances ci ON ci.connector_instance_id = reclaimed.connector_instance_id
+            WHERE ci.owner_subject_id IS NOT NULL`,
           [blobIds]
         );
+        for (const row of reclaimed.rows) {
+          addStoredByDelta(released, row.connector_instance_id, row.connector_id, -Number(row.size_bytes));
+        }
       }
       offset += batchSize;
       hasMore = offset < orderedBlobIds.length;
     }
   } catch (err) {
-    if ((err as { code?: string } | null)?.code === "55P03") {
-      // A row lock on a shared blob, not the writer gate: it is not known to end, so it is never `connector_instance_busy`.
-      throw new StorageLockTimeoutError({ cause: err });
+    throw storageLockTimeoutFrom(err);
+  }
+  return released;
+}
+
+/** Changes to connections' stored-by figures (`blob_owned_bytes`), by connector_instance_id, applied together. */
+type StoredByDeltas = Map<string, { connectorId: string; bytes: number }>;
+
+function addStoredByDelta(deltas: StoredByDeltas, connectorInstanceId: string, connectorId: string, bytes: number): void {
+  const entry = deltas.get(connectorInstanceId) ?? { connectorId, bytes: 0 };
+  entry.bytes += bytes;
+  deltas.set(connectorInstanceId, entry);
+}
+
+/**
+ * Apply stored-by changes in ascending connector_instance_id, one row each, after every blob lock is held. Two deletes
+ * that change the same connections' figures then lock those rows in the same order, so neither can hold one row while
+ * waiting for a row the other holds.
+ */
+async function applyStoredByDeltasPostgres(client: PostgresClient, deltas: StoredByDeltas): Promise<void> {
+  try {
+    for (const connectorInstanceId of [...deltas.keys()].sort()) {
+      const { connectorId, bytes } = deltas.get(connectorInstanceId) ?? { connectorId: "", bytes: 0 };
+      if (bytes !== 0) {
+        // biome-ignore lint/performance/noAwaitInLoops: one transaction client; each figure in order.
+        await applyRetainedSizeDeltaWithin(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], {
+          blobOwnedBytesDelta: bytes,
+          connectorId,
+          connectorInstanceId,
+        });
+      }
     }
-    throw err;
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
   }
 }
+
+function storageLockTimeoutFrom(err: unknown): unknown {
+  // A row lock on a shared blob or a size row, not the writer gate: it is not known to end, so it is never
+  // `connector_instance_busy`.
+  return (err as { code?: string } | null)?.code === "55P03" ? new StorageLockTimeoutError({ cause: err }) : err;
+}
+
+/**
+ * PostgreSQL's hand-on of the blobs a deleted connection stored that another connection still binds (see
+ * hand-on-shared-blobs-by-instance.sql for the rule). The reclaim before it has locked these blobs, and this runs as a
+ * NEW READ COMMITTED statement, so it sees every delete it waited for: a connection deleted meanwhile no longer binds
+ * the file and cannot be its heir. A new binding needs a key-share lock on its blob, so none lands until commit.
+ * One statement, so one heir decision serves both the move of the blob's holder and the credit it returns for the
+ * heir's stored-by figure: a person's connection before an ownerless one, then by connector_instance_id. The credit
+ * is returned, not written, so the caller applies it with the reclaim's debits in one order. Only a person's
+ * connection is credited, as only theirs are debited: an ownerless holder has no figure a page reads.
+ */
+const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
+     SELECT bl.blob_id, bl.size_bytes
+       FROM blobs bl
+      WHERE bl.connector_instance_id = $1
+        AND EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)
+   ), heirs AS (
+     SELECT held.blob_id, held.size_bytes, heir.connector_instance_id, heir.connector_id
+       FROM held
+      CROSS JOIN LATERAL (
+        SELECT b.connector_instance_id, b.connector_id
+          FROM blob_bindings b
+          LEFT JOIN connector_instances ci ON ci.connector_instance_id = b.connector_instance_id
+         WHERE b.blob_id = held.blob_id
+         ORDER BY CASE WHEN ci.owner_subject_id IS NULL THEN 1 ELSE 0 END, b.connector_instance_id
+         LIMIT 1
+      ) heir
+   ), moved AS (
+     UPDATE blobs SET connector_instance_id = heirs.connector_instance_id, connector_id = heirs.connector_id
+       FROM heirs
+      WHERE blobs.blob_id = heirs.blob_id
+     RETURNING blobs.connector_instance_id, blobs.connector_id, blobs.size_bytes
+   )
+   SELECT moved.connector_instance_id, moved.connector_id, SUM(moved.size_bytes) AS bytes
+     FROM moved
+     JOIN connector_instances ci ON ci.connector_instance_id = moved.connector_instance_id
+    WHERE ci.owner_subject_id IS NOT NULL
+    GROUP BY moved.connector_instance_id, moved.connector_id`;
 
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
@@ -6931,15 +7170,32 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
   // on that set, not on `blobs.connector_instance_id` — see
-  // `deleteUnreferencedBlobsPostgres`.
-  const unbound = await client.query<{ blob_id: string }>(
-    "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id",
+  // `deleteUnreferencedBlobsPostgres`. The blobs this connection stored join it,
+  // so the reclaim locks every blob the hand-on below may move in one ordered pass.
+  const touched = await client.query<{ blob_id: string }>(
+    `WITH unbound AS (DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id)
+     SELECT blob_id FROM unbound
+     UNION
+     SELECT blob_id FROM blobs WHERE connector_instance_id = $1`,
     [connectorInstanceId]
   );
-  await deleteUnreferencedBlobsPostgres(
+  const storedBy = await deleteUnreferencedBlobsPostgres(
     client,
-    unbound.rows.map((row) => row.blob_id)
+    touched.rows.map((row) => row.blob_id)
   );
+  // A shared blob this connection stored is handed on, as in the SQLite arm (SQLite's single writer cannot interleave
+  // its statements). The reclaim above locked it; this fresh statement chooses each heir once, so the heir is a
+  // connection that still binds the file once every delete it waited for has committed, and the source credited with
+  // a file's bytes is the one that becomes its holder. The reclaim's debits and these credits are applied together,
+  // in connector_instance_id order, after every blob lock is held.
+  const credits = await client.query<{ bytes: string; connector_id: string; connector_instance_id: string }>(
+    SHARED_BLOB_HAND_ON_POSTGRES_SQL,
+    [connectorInstanceId]
+  );
+  for (const credit of credits.rows) {
+    addStoredByDelta(storedBy, credit.connector_instance_id, credit.connector_id, Number(credit.bytes));
+  }
+  await applyStoredByDeltasPostgres(client, storedBy);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;
@@ -7922,7 +8178,7 @@ function malformedFanInToken(): Error & { code: string } {
 }
 
 function parseFanInState(internalCursor: string): Record<string, unknown> {
-  let state: unknown = null;
+  let state: unknown;
   try {
     state = JSON.parse(internalCursor);
   } catch {
@@ -9156,16 +9412,8 @@ function getRealWorldTimeBounds() {
   return { earliest, latest };
 }
 
-// Compute the SEMANTIC time (when the thing happened) to stamp on a record at
-// ingest. Resolves the stream's manifest consent_time_field (preferred) then
-// cursor_field, reads that field from the record `data`, and coerces it
-// epoch-aware. Yields SEMANTIC_TIME_UNKNOWN (empty string) when no semantic
-// field is declared or the value is missing/unparseable: an unknown date is
-// stored as ABSENT rather than backfilled with ingest time, which would record
-// "I do not know when this happened" as "it happened now" and be
-// indistinguishable downstream from a real timestamp. Readers COALESCE to
-// emitted_at, so the merged-timeline sort still degrades gracefully. Loads the
-// manifest via the same query getManifestConsentTimeField uses.
+// Device attempts use their pinned declaration. Other ingest uses the
+// registered stream. An absent event leaves first-copy placement to the reader.
 function computeIngestSemanticTime(
   connectorId: string,
   streamName: string,
@@ -9176,10 +9424,7 @@ function computeIngestSemanticTime(
     return SEMANTIC_TIME_UNKNOWN;
   }
   if (attemptStreamFacts) {
-    return (
-      firstSemanticTimeValue(data, [attemptStreamFacts.consentTimeField, attemptStreamFacts.cursorField]) ??
-      SEMANTIC_TIME_UNKNOWN
-    );
+    return semanticTimeForStorage(data, attemptStreamFacts);
   }
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
@@ -9194,16 +9439,11 @@ function computeIngestSemanticTime(
   const stream = Array.isArray(manifest?.streams)
     ? manifest.streams.find((candidate) => candidate?.name === streamName)
     : null;
-  if (!stream) {
-    return SEMANTIC_TIME_UNKNOWN;
-  }
-  // consent_time_field is the declared semantic/authored time; cursor_field is
-  // the incremental sort field (often the same authored time). Prefer the former.
-  const fields = [stream.consent_time_field, stream.cursor_field].filter(
-    (field, index, candidates): field is string =>
-      typeof field === "string" && field !== "" && candidates.indexOf(field) === index
-  );
-  return firstSemanticTimeValue(data, fields) ?? SEMANTIC_TIME_UNKNOWN;
+  return semanticTimeForStorage(data, {
+    consentTimeField: stream?.consent_time_field,
+    cursorField: stream?.cursor_field,
+    eventTimeField: declaredRecordEventTimeField(stream),
+  });
 }
 
 /**
@@ -9268,8 +9508,7 @@ function isRepairableSemanticTime(stored: string | null, emittedAt: string | nul
  * by the same code rather than by an estimator that can drift from the writer.
  */
 function planSemanticTimeRepairs(
-  connectorId: string,
-  facts: AttemptStreamFacts & { stream: string },
+  facts: SemanticTimeStreamFacts,
   rows: readonly unknown[],
   mode: SemanticTimeBackfillMode
 ): { repairable: number; toAbsence: number; toSemanticDate: number; updates: SemanticTimeRepairUpdate[] } {
@@ -9285,7 +9524,7 @@ function planSemanticTimeRepairs(
     }
     repairable += 1;
     const data = JSON.parse((row as { record_json: string }).record_json);
-    const semanticTime = computeIngestSemanticTime(connectorId, facts.stream, data, facts);
+    const semanticTime = semanticTimeForStorage(data, facts);
     if (semanticTime === (currentSemanticTime ?? SEMANTIC_TIME_UNKNOWN)) {
       continue;
     }
@@ -9304,6 +9543,7 @@ function planSemanticTimeRepairs(
 export interface SemanticTimeStreamFacts {
   readonly consentTimeField: string | null;
   readonly cursorField: string | null;
+  readonly eventTimeField?: string | null | undefined;
   readonly stream: string;
 }
 
@@ -9316,6 +9556,7 @@ export function semanticTimeStreamFacts(stream: unknown): SemanticTimeStreamFact
   return {
     consentTimeField: typeof declared.consent_time_field === "string" ? declared.consent_time_field : null,
     cursorField: typeof declared.cursor_field === "string" ? declared.cursor_field : null,
+    eventTimeField: declaredRecordEventTimeField(declared as Parameters<typeof declaredRecordEventTimeField>[0]),
     stream: declared.name,
   };
 }
@@ -9397,7 +9638,7 @@ export function sqliteRepairSemanticTimesPage(
       input.afterRecordKey,
       input.pageRows
     );
-    const plan = planSemanticTimeRepairs(connectorId, facts, rows, "drift");
+    const plan = planSemanticTimeRepairs(facts, rows, "drift");
     writeSemanticTimes(connectorInstanceId, facts.stream, plan.updates);
     const lastRecordKey = (rows.at(-1) as { record_key: string } | undefined)?.record_key ?? null;
     if (lastRecordKey !== null) {
@@ -9478,7 +9719,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
         // Planned first, applied second, so a dry run walks exactly the code
         // that a real run would and reports what it would have written —
         // rather than a separate estimator that can drift from the writer.
-        const plan = planSemanticTimeRepairs(connectorId, facts, rows, mode);
+        const plan = planSemanticTimeRepairs(facts, rows, mode);
         streamOutcomes.push({
           connectorInstanceId,
           examined: rows.length,

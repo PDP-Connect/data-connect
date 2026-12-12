@@ -16,10 +16,6 @@ import { describeError } from "./describe-error.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { requireOneClickConsentApproval } from "./pending-consent-review.ts";
 
-function asForm(body: Record<string, string>): string {
-  return new URLSearchParams(body).toString();
-}
-
 function readBody(res: Response): Promise<unknown> {
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
@@ -91,7 +87,7 @@ async function fetchAs(path: string, init: RequestInit): Promise<Response> {
  * `request_uri` it received back. Distinct from the /_ref/approvals path,
  * which projects only the opaque `approval_id`.
  */
-export async function approveConsentRequest(requestUri: string) {
+export async function approveConsentRequest(requestUri: string, confirmed: boolean) {
   const reviewResponse = await fetchAs("/consent/review", {
     body: JSON.stringify({
       request_uri: requestUri,
@@ -109,6 +105,8 @@ export async function approveConsentRequest(requestUri: string) {
   const response = await fetchAs("/consent/approve", {
     body: JSON.stringify({
       approval_review_revision: review.revision,
+      // Only the person's own tick on "This is what I want to share." makes this true; the AS refuses without it.
+      confirm_reviewed_decision: confirmed,
       request_uri: review.requestUri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -120,6 +118,15 @@ export async function approveConsentRequest(requestUri: string) {
   return readStagedConsentBody(response, "Consent approval");
 }
 
+/**
+ * A refusal ends in the authorization server's redirect to the app's return address, carrying
+ * `access_denied`. That redirect belongs to the person's browser, and the refusal is already recorded when
+ * it is sent: following it here would contact the app from this process and report the app's page as ours.
+ */
+function isRefusalRedirect(response: Response): boolean {
+  return response.status === 302 || response.status === 303;
+}
+
 export async function denyConsentRequest(requestUri: string) {
   const response = await fetchAs("/consent/deny", {
     body: JSON.stringify({
@@ -127,7 +134,11 @@ export async function denyConsentRequest(requestUri: string) {
     }),
     headers: { "Content-Type": "application/json" },
     method: "POST",
+    redirect: "manual",
   });
+  if (isRefusalRedirect(response)) {
+    return { denied: true };
+  }
   if (!response.ok) {
     throw new Error(`Consent denial failed (${response.status}).`);
   }
@@ -151,7 +162,7 @@ export function appAuthorizationResponse(location: string | null): string {
   }
   const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isThisDeviceHost(url.hostname));
   if (!(allowedScheme && url.searchParams.get("code"))) {
-    throw new Error("consent approval redirected somewhere other than the app's authorization response");
+    throw new Error("consent approval redirected somewhere other than the app’s authorization response");
   }
   return url.toString();
 }
@@ -160,14 +171,14 @@ export async function approvePendingApproval(input: {
   kind: "consent" | "owner_device";
   approvalId: string;
   approvalReviewRevision?: string;
+  /** True only when the person ticked "This is what I want to share." on the review they pressed Allow on. */
+  confirmed?: boolean;
   requestUri?: string;
   userCode?: string | null;
-  subjectId?: string;
 }) {
   if (!input.approvalId) {
     throw new Error(`${input.kind} approval requires approval_id`);
   }
-  const subjectId = input.subjectId || "owner_local";
 
   if (input.kind === "consent") {
     if (!(input.requestUri && input.approvalReviewRevision)) {
@@ -180,6 +191,8 @@ export async function approvePendingApproval(input: {
     const response = await fetchAs("/consent/approve", {
       body: JSON.stringify({
         approval_review_revision: input.approvalReviewRevision,
+        // Only the person's own tick makes this true; the AS refuses an approval without it.
+        confirm_reviewed_decision: input.confirmed === true,
         request_uri: input.requestUri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -201,13 +214,13 @@ export async function approvePendingApproval(input: {
   if (!input.userCode?.trim()) {
     throw new Error("Enter the code your device shows to allow this request");
   }
+  // JSON, like the consent calls: the server asks a form post for a CSRF token this caller does not hold.
   const response = await fetchAs("/device/approve", {
-    body: asForm({
+    body: JSON.stringify({
       approval_id: input.approvalId,
-      subject_id: subjectId,
       user_code: input.userCode.trim(),
     }),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/json" },
     method: "POST",
   });
   const body = await readBody(response);
@@ -221,12 +234,10 @@ export async function denyPendingApproval(input: {
   kind: "consent" | "owner_device";
   approvalId: string;
   userCode?: string | null;
-  subjectId?: string;
 }) {
   if (!input.approvalId) {
     throw new Error(`${input.kind} denial requires approval_id`);
   }
-  const subjectId = input.subjectId || "owner_local";
 
   if (input.kind === "consent") {
     const response = await fetchAs("/consent/deny", {
@@ -235,7 +246,11 @@ export async function denyPendingApproval(input: {
       }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
+      redirect: "manual",
     });
+    if (isRefusalRedirect(response)) {
+      return { denied: true };
+    }
     const body = await readBody(response);
     if (!response.ok) {
       throw new Error(describeError(body, `consent denial failed (${response.status})`));
@@ -244,11 +259,10 @@ export async function denyPendingApproval(input: {
   }
 
   const response = await fetchAs("/device/deny", {
-    body: asForm({
+    body: JSON.stringify({
       approval_id: input.approvalId,
-      subject_id: subjectId,
     }),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/json" },
     method: "POST",
   });
   const body = await readBody(response);

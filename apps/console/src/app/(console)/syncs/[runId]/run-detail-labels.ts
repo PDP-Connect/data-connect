@@ -10,6 +10,7 @@
  * string through a default case.
  */
 
+import { describeSyncDetailTerminalLabel } from "@pdpp/display/run-status";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import type {
   AssistanceOwnerAction,
@@ -72,22 +73,7 @@ export function describeAssistanceResponseContract(contract: AssistanceResponseC
  * out landing straight in the page header.
  */
 export function describeTerminalRunStatus(status: NonNullable<TerminalRunStatus>): string {
-  switch (status) {
-    case "succeeded":
-      return "succeeded";
-    case "succeeded_with_gaps":
-      return "succeeded with gaps";
-    case "failed":
-      return "failed";
-    case "cancelled":
-      return "cancelled";
-    case "deferred":
-      return "deferred";
-    default: {
-      const _exhaustive: never = status;
-      throw new Error(`Unhandled terminal run status ${_exhaustive}`);
-    }
-  }
+  return describeSyncDetailTerminalLabel(status);
 }
 
 const CHECKPOINT_STAT_LABELS: Record<string, string> = {

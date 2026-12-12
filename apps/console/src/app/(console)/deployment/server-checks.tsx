@@ -5,8 +5,7 @@
 
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
-import Link from "next/link";
-import { CHECKING_DATACONNECT, checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { CHECKING_DATACONNECT, checksHeadline, observedServerAddress, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -57,7 +56,7 @@ export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
           if (row.action === "Restart DataConnect.") {
             return (
               <Row expanded={restart} key={row.id ?? row.name} label="check" name={row.name} onClick={() => setRestart(!restart)} second={second}>
-                {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}
+                {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, restart that service.</p> : null}
               </Row>
             );
           }
@@ -178,7 +177,11 @@ function statusWords(status: ReadinessRow["status"]): { label: string; sentence:
 
 const subscribeToAddress = () => () => {};
 function useBrowserOrigin(): string | null {
-  return useSyncExternalStore(subscribeToAddress, () => window.location.origin, () => null);
+  return useSyncExternalStore(
+    subscribeToAddress,
+    () => observedServerAddress(window.location.protocol.slice(0, -1), window.location.host),
+    () => null,
+  );
 }
 
 function useRefreshTokenProbe(skip = false): RefreshTokenProbe {

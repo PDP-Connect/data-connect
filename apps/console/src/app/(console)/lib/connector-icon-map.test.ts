@@ -33,6 +33,56 @@ test("projects pinned upstream marks by exact connector key and canonical ID", a
   assert.equal(icons["https://registry.pdpp.dev/connectors/github"], icons.github);
 });
 
+test("keeps a bundled mark when only one explicit template identity is covered", async () => {
+  const bundled = iconCorpus.entries[0];
+  assert.ok(bundled);
+  const byKeyId = "https://catalog.example/connectors/template-only";
+  const byIdKey = "template-only";
+  const projected = await buildConnectorIconMap(
+    [],
+    [
+      { connector_id: byKeyId, connector_key: bundled.connector_key },
+      { connector_id: bundled.connector_id, connector_key: byIdKey },
+    ]
+  );
+
+  assert.equal(projected[byKeyId]?.svg, bundled.svg);
+  assert.equal(projected[byIdKey]?.svg, bundled.svg);
+  assert.equal(projected[bundled.connector_key]?.svg, bundled.svg);
+});
+
+test("does not replace distinct bundled marks when the two template identities are both covered", async () => {
+  const [byId, byKey] = iconCorpus.entries;
+  assert.ok(byId && byKey && byId.svg !== byKey.svg);
+  const projected = await buildConnectorIconMap(
+    [],
+    [{ connector_id: byId.connector_id, connector_key: byKey.connector_key }]
+  );
+  assert.equal(projected[byId.connector_id]?.svg, byId.svg);
+  assert.equal(projected[byKey.connector_key]?.svg, byKey.svg);
+});
+
+test("conflicting explicit template aliases use the generic mark without removing their bundled marks", async () => {
+  const [first, second] = iconCorpus.entries;
+  assert.ok(first && second && first.svg !== second.svg);
+  const alias = "https://catalog.example/connectors/ambiguous";
+  const warn = mock.method(console, "warn", () => undefined);
+  try {
+    const projected = await buildConnectorIconMap(
+      [],
+      [
+        { connector_id: alias, connector_key: first.connector_key },
+        { connector_id: alias, connector_key: second.connector_key },
+      ]
+    );
+    assert.equal(projected[alias], undefined);
+    assert.equal(projected[first.connector_key]?.svg, first.svg);
+    assert.equal(projected[second.connector_key]?.svg, second.svg);
+  } finally {
+    warn.mock.restore();
+  }
+});
+
 test("maps the existing underscore spelling to its hyphenated connector identity", async () => {
   const icons = await buildConnectorIconMap([], []);
   assert.deepEqual(icons.apple_photos, icons["apple-photos"]);
@@ -49,7 +99,8 @@ test("preserves the valid inline owner-template mark over the pinned asset", asy
 
 test("a template mark beats a manifest's fallback mark but not the manifest's own", async () => {
   const bundled = await resolveManifestDisplayMark({ connector_id: "github", connector_key: "github" }, "/nonexistent");
-  assert.equal(bundled.source, "bundled");
+  assert.equal(bundled.source, undefined);
+  assert.equal(bundled.icon?.kind, "letter-tile");
   const withFallback = await buildConnectorIconMap(
     [{ connector_id: "github", connector_key: "github", icon: bundled.icon, resolvedIconSource: bundled.source }],
     [{ connector_id: "github", connector_key: "github", icon: INLINE_TEMPLATE_MARK }]

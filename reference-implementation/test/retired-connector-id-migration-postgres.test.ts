@@ -336,3 +336,41 @@ if (POSTGRES_URL) {
     // Declared so a skipped run is visible rather than silently absent.
   });
 }
+
+test("PostgreSQL connector rename never transfers origin to an existing definition", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set",
+}, async () => {
+  assert.ok(POSTGRES_URL);
+  await withTempDb(POSTGRES_URL, async (url) => {
+    await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+    const pool = getPostgresPool();
+    for (const id of [
+      "apple_photos",
+      "claude_code", "claude-code",
+      "google_messages", "google-messages",
+      "google_takeout", "google-takeout",
+    ]) await seedConnector(pool, id);
+    await pool.query(`INSERT INTO connector_definition_origins (connector_id, origin) VALUES
+      ('apple_photos', 'added_on_server'),
+      ('claude_code', 'added_on_server'), ('claude-code', 'shipped'),
+      ('google_messages', 'shipped'), ('google-messages', 'added_on_server'),
+      ('google_takeout', 'added_on_server')`);
+    const client = await pool.connect();
+    try {
+      await migrateRenamedConnectorIdsPostgres(client);
+      const { rows } = await client.query(
+        `SELECT c.connector_id, o.origin FROM connectors c
+         LEFT JOIN connector_definition_origins o USING (connector_id) ORDER BY c.connector_id`
+      );
+      assert.deepEqual(rows, [
+        { connector_id: "apple-photos", origin: "added_on_server" },
+        { connector_id: "claude-code", origin: "shipped" },
+        { connector_id: "google-messages", origin: "added_on_server" },
+        { connector_id: "google-takeout", origin: null },
+      ]);
+      assert.equal((await migrateRenamedConnectorIdsPostgres(client)).changedRows, 0);
+    } finally {
+      client.release();
+    }
+  });
+});

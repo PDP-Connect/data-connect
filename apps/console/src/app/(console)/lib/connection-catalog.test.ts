@@ -12,9 +12,11 @@
  *   3. drift from the binding-derived modality the backend intent route uses.
  */
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
+import { readShippedManifests } from "../../../../../../reference-implementation/test/helpers/shipped-manifests.ts";
 import {
   browserBoundRunbookEntries,
   browserCollectorEntries,
@@ -44,7 +46,7 @@ import {
   connectorInstallRowModel,
   connectorLookupKey,
 } from "./connector-install-presentation.ts";
-import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isEarlyConnectorTier } from "./source-setup-development.ts";
 import {
   browserBoundWithStoredCredentials,
   isRunnableAddOffer,
@@ -106,7 +108,6 @@ const DATA_PORTABILITY_SEPARATE_RE = /separate from Google Maps Timeline Import/
 const TIMELINE_API_DISTINCTION_RE = /not exposed by Google's documented Data Portability API/i;
 const TIMELINE_NO_SIGN_IN_RE = /no Google account sign-in is used/i;
 const GOOGLE_DEPLOYMENT_BLOCKER_RE = /GOOGLE_DATAPORTABILITY_CLIENT_ID/;
-const PROVIDER_BROWSER_GUIDANCE_RE = /provider's browser/;
 const OWNER_INTENT_URL_RE = /\/v1\/owner\/connections\/intents$/;
 const LIVE_VALIDATION_RE = /live validation/i;
 const NOT_YET_SHIPPED_RE = /does not yet ship/i;
@@ -119,16 +120,9 @@ function canonicalKeyFromManifestId(connectorId: string): string {
 }
 
 async function loadCommittedManifests(): Promise<CatalogManifestLike[]> {
-  const manifestsDir = resolveCommittedManifestsDirForTests();
-  const files = await readdir(manifestsDir);
-  const jsonFiles = files.filter((file) => file.endsWith(".json"));
-  const parsed = await Promise.all(
-    jsonFiles.map(async (file) => {
-      const raw = await readFile(`${manifestsDir}/${file}`, "utf8");
-      return JSON.parse(raw) as CatalogManifestLike;
-    })
-  );
-  return parsed.filter((m) => m.connector_id);
+  return readShippedManifests()
+    .map(({ manifest }) => manifest as CatalogManifestLike)
+    .filter((manifest) => manifest.connector_id);
 }
 
 function ownerTemplate(
@@ -585,8 +579,12 @@ test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe ne
   // deliberately curated subset (see its own package.json) vendored for
   // @pdpp/local-collector's build only, not a general-purpose mirror of the
   // full @pdpp/polyfill-connectors package, and does not carry this file.
-  const staticSecretInjectionModule = "@pdpp/polyfill-connectors/static-secret-injection";
-  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(staticSecretInjectionModule);
+  // The reference implementation declares the package, so pnpm links it only
+  // into that package: resolve from there, as way-selection.test.ts does for gozar.
+  const staticSecretInjectionPath = createRequire(
+    new URL("../../../../../../reference-implementation/package.json", import.meta.url)
+  ).resolve("@pdpp/polyfill-connectors/static-secret-injection");
+  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(pathToFileURL(staticSecretInjectionPath).href);
   for (const key of ["steam", "jellyfin", "apple-contacts"]) {
     const entry = catalog.find((e) => e.connectorKey === key);
     assert.ok(entry, `${key} must be in the catalog`);
@@ -1691,7 +1689,9 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   assert.equal(entry.publicTier, "unknown");
   assert.notEqual(sourceSetupStatus(entry).label, "In development");
   assert.notEqual(publicTierLabel(entry.publicTier), "In development");
-  assert.equal(filterCatalogForDevelopmentVisibility([entry], false).length, 1, "unknown is not hidden as development");
+  assert.equal(isEarlyConnectorTier(entry.publicTier), false, "an unknown tier is not evidence of Early or development");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], false), [], "unknown is not offered as Supported");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], true), [], "Early only adds a known preview or development tier");
 });
 
 test("the catalog retains a template whose settings could not be checked", () => {
@@ -1700,7 +1700,7 @@ test("the catalog retains a template whose settings could not be checked", () =>
   const entry = buildOwnerConnectorCatalog([], [unchecked])[0];
   assert.ok(entry);
   assert.equal(entry.deploymentReadiness.state, "unchecked");
-  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+  assert.equal(sourceSetupGuidance(entry), "Couldn’t check this source’s setup. Try again.");
 });
 
 test("catalog entries exposed to setup pages take the name the source's manifest supplies", () => {

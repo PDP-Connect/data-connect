@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { countWords, formatCount, joinList } from "./plain-words.ts";
+import { countForm, countWords, formatCount, joinList, joinListWithoutSerialComma } from "./plain-words.ts";
 
 test("counts group digits in the requested language", () => {
   assert.equal(formatCount(1204, "en-US"), "1,204");
@@ -43,4 +43,21 @@ test("an empty item in a list is dropped, never written as a gap", () => {
   assert.equal(joinList(["A", "", "B"], "en-US"), "A and B");
   assert.equal(joinList(["A", "  ", "B", ""], "en-US"), "A and B");
   assert.equal(joinList(["", ""], "en-US"), "");
+});
+
+test("standalone count forms use the same grammar without inserting a number", () => {
+  const english = { one: "record", other: "records" };
+  for (const value of [0, 1, 1.25, 2, -1, Number.NaN]) {
+    assert.equal(countForm(value, english), value === 1 ? english.one : english.other);
+    assert.equal(countWords(value, english, "de-DE"), `${formatCount(value, "de-DE")} ${countForm(value, english)}`);
+  }
+  const french = { one: "enregistrement", other: "enregistrements" };
+  assert.equal(countForm(0, french, "fr"), french.one);
+  assert.equal(countForm(2, french, "fr"), french.other);
+});
+
+test("the list without a serial comma keeps the language's conjunction and drops only the last comma", () => {
+  assert.equal(joinListWithoutSerialComma(["Gmail", "Slack", "Notion"], "en-US"), "Gmail, Slack and Notion");
+  assert.equal(joinListWithoutSerialComma(["Gmail", "Slack"], "en-US"), "Gmail and Slack");
+  assert.equal(joinListWithoutSerialComma(["Smith, Jones", "Slack", "Notion"], "en-US"), "Smith, Jones, Slack and Notion");
 });

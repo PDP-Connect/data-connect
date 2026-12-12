@@ -541,6 +541,11 @@ CREATE TABLE IF NOT EXISTS connectors (
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE IF NOT EXISTS connector_definition_origins (
+  connector_id TEXT PRIMARY KEY REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  origin TEXT NOT NULL CHECK (origin IN ('shipped', 'added_on_server'))
+);
+
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
 -- accepted content is still protected from equivocation.
@@ -554,6 +559,13 @@ CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
 CREATE TABLE IF NOT EXISTS connector_installs (
   connector_id TEXT PRIMARY KEY,
   record_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+  state_key TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL,
+  version INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
 
@@ -1222,7 +1234,17 @@ CREATE TABLE IF NOT EXISTS people (
   last_signed_in_at  INTEGER,
   removed_at         INTEGER,
   paused_at          INTEGER,
-  purged_at          INTEGER
+  purged_at          INTEGER,
+  -- Admin help (people-sign-in-help.ts): off unless the person turns it on. The revision goes up on every
+  -- change, and a help link is bound to the revision it was made under. The notice names the used link whose
+  -- "Sam reset your sign-in" notice the person has not dismissed yet. The device hash is the SHA-256 of a
+  -- secret kept in the browser where the person turned help on: a link works only there. The origin is the
+  -- address that browser used then (its cookie belongs to that address), so a link is made on it.
+  sign_in_help_on            INTEGER NOT NULL DEFAULT 0,
+  sign_in_help_revision      INTEGER NOT NULL DEFAULT 0,
+  sign_in_help_notice_link_id TEXT,
+  sign_in_help_device_hash   TEXT,
+  sign_in_help_origin        TEXT
 );
 
 -- A pause has no deletion date. Removal starts the seven-day retention window.
@@ -1251,15 +1273,28 @@ CREATE TABLE IF NOT EXISTS people_oidc_config (
   tested_session_id_hash TEXT,
   tested_until BIGINT,
   tested_name TEXT,
-  tested_contact TEXT
+  tested_contact TEXT,
+  -- The groups the test sign-in sent, kept apart until Enable links the tested account (R26).
+  tested_groups_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_identities (
   issuer TEXT NOT NULL,
   oidc_subject TEXT NOT NULL,
   person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  -- The client registration the link was made under. A provider can give each client its own subject for a person, so a
+  -- link counts only while this is the active configuration's client.
+  client_id TEXT,
   -- The service's email for this person, else its username. Shown under their name in People.
   contact TEXT,
+  -- The person's picture from the service: the claim URL it came from, its image type, and the bytes (base64,
+  -- so the same column serves both storage backends). Kept when the claim disappears or a fetch fails.
+  picture_url TEXT,
+  picture_content_type TEXT,
+  picture_base64 TEXT,
+  -- The service's latest name for this person, kept even while their own typed name is shown, so they can
+  -- go back to it. Null until a sign-in through the service gives one.
+  name TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -1273,6 +1308,86 @@ CREATE TABLE IF NOT EXISTS people_invites (
   idempotency_key_hash TEXT,
   closed_at  INTEGER
 );
+
+-- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
+-- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
+-- The rule belongs to the service at issuer: under another address it reads as invite-only.
+CREATE TABLE IF NOT EXISTS people_oidc_admission (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  issuer TEXT NOT NULL,
+  rule TEXT NOT NULL CHECK (rule IN ('invite', 'groups', 'anyone')),
+  groups_json TEXT NOT NULL DEFAULT '[]',
+  groups_claim TEXT NOT NULL DEFAULT 'groups',
+  updated_at TEXT NOT NULL
+);
+
+-- The groups the service sent at a person's last sign-in through it, replaced at each one (capped when read),
+-- with the registration (address and client) that read them.
+CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
+  person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  -- The service account that signed in, and the configuration that ran it: read back only while both are current.
+  oidc_subject TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  groups_json TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+);
+
+-- People who joined through the rule rather than an invitation. noticed_at: when an admin first opened People after.
+CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
+  person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL,
+  noticed_at TEXT,
+  -- The groups their sign-in carried when they joined, from this account under this configuration: what "No longer
+  -- in" compares with, while both are still the person's link.
+  groups_json TEXT,
+  oidc_subject TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  -- The service's name when they joined: "Joined through" says it, whatever the service is called or replaced by later.
+  service TEXT NOT NULL
+);
+
+-- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
+-- accept, clears the row.
+CREATE TABLE IF NOT EXISTS people_oidc_not_let_back (
+  issuer TEXT NOT NULL,
+  oidc_subject TEXT NOT NULL,
+  name TEXT NOT NULL,
+  removed_at TEXT NOT NULL,
+  PRIMARY KEY (issuer, oidc_subject)
+);
+
+-- Recent sign-ins through the service that were not let in: 7 days and 20 rows at most. who is a hash of the
+-- service's address and the person's ID there, so one person trying again is one row; issuer is that
+-- address, and only the active service's rows are shown.
+CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
+  who TEXT PRIMARY KEY,
+  issuer TEXT NOT NULL,
+  name TEXT,
+  reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'groups_unreadable', 'not_let_back')),
+  rule_groups_json TEXT NOT NULL DEFAULT '[]',
+  at TEXT NOT NULL
+);
+
+-- One-use links an admin makes for a person who turned on admin help (people-sign-in-help.ts). Only the
+-- SHA-256 of the link's token is kept. A link works once, until expires_at, and only while the person is
+-- active with help on at help_revision and the helper is an active admin. ended_at is set when it is
+-- cancelled before use; the rows are the Activity history of both people.
+CREATE TABLE IF NOT EXISTS people_sign_in_help_links (
+  link_id       TEXT PRIMARY KEY,
+  token_hash    TEXT NOT NULL UNIQUE,
+  person_id     TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  helper_id     TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  help_revision INTEGER NOT NULL,
+  issued_at     INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  used_at       INTEGER,
+  ended_at      INTEGER,
+  ended_reason  TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('turned_off', 'replaced', 'access_ended', 'admin_role_removed', 'restored'))
+);
+CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_person ON people_sign_in_help_links(person_id);
+CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_helper ON people_sign_in_help_links(helper_id);
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
@@ -1885,7 +2000,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   created_at            TEXT NOT NULL,
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
-  consumed_at           TEXT
+  consumed_at           TEXT,
+  issuer                TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -2896,6 +3012,23 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
   updated_at     TEXT NOT NULL,
   PRIMARY KEY (identity_group, logical_key)
 );
+
+CREATE TABLE IF NOT EXISTS connector_definition_app_settings (
+  identity_group TEXT NOT NULL,
+  logical_key TEXT NOT NULL,
+  connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  PRIMARY KEY (identity_group, logical_key),
+  FOREIGN KEY (identity_group, logical_key) REFERENCES provider_app_config(identity_group, logical_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS connector_definition_removals (
+  id TEXT PRIMARY KEY,
+  actor_person_id TEXT REFERENCES people(person_id) ON DELETE SET NULL,
+  display_name TEXT NOT NULL,
+  occurred_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_connector_definition_removals_history
+  ON connector_definition_removals(occurred_at DESC, id DESC);
 `;
 
 /** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
@@ -2993,6 +3126,23 @@ function rekeyRecordRejectionReplayKeys(scope: SystemScope, raw: SqliteDatabase)
       row.receipt_id
     );
   }
+}
+
+/**
+ * Links made before they carried a client id keep none. Nothing stored says which client made them (a person taken out
+ * while the household changed client and put back looks like one never taken out), so each is proven later, by its
+ * person signing in through the service under the active client.
+ */
+function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT");
+}
+
+/**
+ * Approvals that were waiting when this column arrived have no recorded issuer; answering them falls back to the
+ * issuer of the request that finishes them, as before.
+ */
+function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -4229,9 +4379,37 @@ interface LocalDeviceMigrationContext {
   upsertInstance: SqliteStatement;
 }
 
-interface LocalDeviceMigrationIdentity {
+interface LocalDeviceMigrationBinding {
   bindingKey: string;
   connectorKey: string;
+  representative: LocalDeviceSourceRow;
+  updatedAt: string;
+}
+
+function groupLocalDeviceMigrationRows(rows: LocalDeviceSourceRow[]) {
+  const groups = new Map<string, LocalDeviceMigrationBinding>();
+  return rows.map((row) => {
+    const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
+    const connectorKey = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
+    const key = JSON.stringify([row.owner_subject_id, connectorKey, bindingKey]);
+    const updatedAt = row.updated_at || row.created_at || "";
+    const existing = groups.get(key);
+    if (existing) {
+      // Keep the same last row the ordered sweep used to leave behind, but
+      // only project that row's binding onto the shared connection.
+      existing.representative = row;
+      if (updatedAt > existing.updatedAt) {
+        existing.updatedAt = updatedAt;
+      }
+      return { binding: existing, row };
+    }
+    const binding = { bindingKey, connectorKey, representative: row, updatedAt };
+    groups.set(key, binding);
+    return { binding, row };
+  });
+}
+
+interface LocalDeviceMigrationIdentity {
   currentInstanceId: string | null;
   existingBindingInstanceId: string | null;
   legacyInstanceId: string | null;
@@ -4240,10 +4418,9 @@ interface LocalDeviceMigrationIdentity {
 
 function resolveLocalDeviceMigrationIdentity(
   context: LocalDeviceMigrationContext,
-  row: LocalDeviceSourceRow
+  row: LocalDeviceSourceRow,
+  { bindingKey, connectorKey }: LocalDeviceMigrationBinding
 ): LocalDeviceMigrationIdentity | null {
-  const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
-  const connectorKey: string = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
   const oldConnectorId = legacyLocalDeviceConnectorId(row.connector_id, row.source_instance_id);
   const legacyRows = context.legacyInstanceRows.all<ConnectorInstanceIdRow>(
     oldConnectorId,
@@ -4305,17 +4482,22 @@ function resolveLocalDeviceMigrationIdentity(
     }
   }
 
-  return { bindingKey, connectorKey, currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
+  return { currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
 }
 
-function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, row: LocalDeviceSourceRow): number {
+function migrateLocalDeviceConnectorRow(
+  context: LocalDeviceMigrationContext,
+  row: LocalDeviceSourceRow,
+  binding: LocalDeviceMigrationBinding
+): number {
+  const { bindingKey, connectorKey, representative } = binding;
   const sourceBinding = {
-    device_id: row.device_id,
+    device_id: representative.device_id,
     kind: "local_device",
-    local_binding_name: row.local_binding_id,
-    source_instance_id: row.source_instance_id,
+    local_binding_name: representative.local_binding_id,
+    source_instance_id: representative.source_instance_id,
   };
-  const identity = resolveLocalDeviceMigrationIdentity(context, row);
+  const identity = resolveLocalDeviceMigrationIdentity(context, row, binding);
   if (!identity) {
     return 0;
   }
@@ -4324,35 +4506,39 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
     identity.currentInstanceId ||
     identity.existingBindingInstanceId ||
     identity.legacyInstanceId ||
-    canonicalConnectorInstanceId(row.owner_subject_id, identity.connectorKey, "local_device", identity.bindingKey);
+    canonicalConnectorInstanceId(row.owner_subject_id, connectorKey, "local_device", bindingKey);
   const createdAt = row.created_at || context.now;
-  const updatedAt = row.updated_at || context.now;
+  const updatedAt = row.updated_at || row.created_at || binding.updatedAt || context.now;
   const displayName = row.display_name || row.local_binding_id || row.connector_id;
+  const needsSourceBackfill = identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== connectorKey;
+  // A bound, undated legacy row does not create a newer timestamp simply by booting.
+  const projectedUpdatedAt =
+    binding.updatedAt || (needsSourceBackfill || !identity.existingBindingInstanceId ? updatedAt : "");
   const status = row.status === "revoked" ? "revoked" : "active";
   const manifest = stableJson({
-    connector_id: identity.connectorKey,
+    connector_id: connectorKey,
     display_name: displayName,
     streams: [],
   });
 
-  context.upsertConnector.run(identity.connectorKey, manifest, createdAt);
+  context.upsertConnector.run(connectorKey, manifest, createdAt);
   context.upsertInstance.run(
     resolvedInstanceId,
     row.owner_subject_id,
-    identity.connectorKey,
-    displayName,
+    connectorKey,
+    representative.display_name || representative.local_binding_id || representative.connector_id,
     status,
-    identity.bindingKey,
+    bindingKey,
     stableJson(sourceBinding),
     createdAt,
-    updatedAt,
+    projectedUpdatedAt,
     status === "revoked" ? (row.revoked_at ?? updatedAt) : null
   );
   let backfilledRows = 0;
-  if (identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== identity.connectorKey) {
+  if (needsSourceBackfill) {
     context.updateSourceInstance.run(
       resolvedInstanceId,
-      identity.connectorKey,
+      connectorKey,
       updatedAt,
       row.device_id,
       row.source_instance_id
@@ -4364,7 +4550,7 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
       context.raw,
       table,
       identity.oldConnectorId,
-      identity.connectorKey,
+      connectorKey,
       resolvedInstanceId
     );
   }
@@ -4545,8 +4731,8 @@ function migrateLocalDeviceConnectorInstances(scope: SystemScope, raw: SqliteDat
       upsertInstance,
     };
     let backfilledRows = 0;
-    for (const row of rows) {
-      backfilledRows += migrateLocalDeviceConnectorRow(context, row);
+    for (const { binding, row } of groupLocalDeviceMigrationRows(rows)) {
+      backfilledRows += migrateLocalDeviceConnectorRow(context, row, binding);
     }
     return { backfilledRows, rebuilt: false };
   });
@@ -6871,6 +7057,17 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "connectors", "definition_incarnation", "TEXT");
+  // A fresh definition must not reuse the marker of an identical deleted row.
+  // The schema transaction holds the writer lock while legacy rows get a marker.
+  raw.exec(`
+    UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE definition_incarnation IS NULL;
+    CREATE TRIGGER IF NOT EXISTS connector_definition_incarnation_insert
+    AFTER INSERT ON connectors WHEN NEW.definition_incarnation IS NULL
+    BEGIN
+      UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE connector_id=NEW.connector_id;
+    END;
+  `);
   addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
   addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
@@ -7116,6 +7313,9 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people", "sign_in_help_on", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "people", "sign_in_help_revision", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "people", "sign_in_help_notice_link_id", "TEXT");
   addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
   addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
   // Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
@@ -7123,6 +7323,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
   );
+  addColumnIfMissing(raw, "people", "sign_in_help_device_hash", "TEXT");
+  addColumnIfMissing(raw, "people", "sign_in_help_origin", "TEXT");
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is
@@ -7143,7 +7345,12 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   }
   addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_url", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_content_type", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_base64", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "name", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the
@@ -7260,6 +7467,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
     }
   }).immediate();
   migrateBlobOriginInstanceColumn(scope, raw, opts);
+  // The Storage read seeks blobs by the source that stored them, as PostgreSQL already does.
+  raw.exec("CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id ON blobs(connector_instance_id, blob_id)");
   migrateSemanticSearchInstanceColumns(scope, raw, opts);
   // A legacy vector has no evidence that it was produced from the current
   // normalized input. NULL deliberately forces one guarded refresh.
@@ -7291,22 +7500,33 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   migrateRecordSemanticTimeColumn(raw);
   // Deliberately nullable: existing writes do not prove when a record was first copied.
   addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
+  // SQLite stores the CREATE statement without IF NOT EXISTS. Keep the
+  // already-current definitions rather than rebuilding their index trees on every boot.
+  const existingIndex = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?");
+  for (const [name, tableAndColumns] of [
+    ["idx_records_lookup", "records(connector_instance_id, stream, record_key)"],
+    ["idx_records_version", "records(connector_instance_id, stream, version)"],
+    ["idx_record_changes_record", "record_changes(connector_instance_id, stream, record_key, version)"],
+    ["idx_blob_bindings_record", "blob_bindings(connector_instance_id, stream, record_key)"],
+  ] as const) {
+    const wanted = `CREATE INDEX ${name} ON ${tableAndColumns}`;
+    const current = existingIndex.get<{ sql: string | null }>(name);
+    if (current?.sql === wanted) {
+      continue;
+    }
+    if (current) {
+      raw.exec(`DROP INDEX ${name}`);
+    }
+    raw.exec(wanted);
+  }
   raw.exec(`
-DROP INDEX IF EXISTS idx_records_lookup;
-DROP INDEX IF EXISTS idx_records_version;
-DROP INDEX IF EXISTS idx_record_changes_record;
-DROP INDEX IF EXISTS idx_blob_bindings_record;
-CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(connector_instance_id, stream, record_key);
-CREATE INDEX IF NOT EXISTS idx_records_version ON records(connector_instance_id, stream, version);
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
 CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
   WHERE COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_records_placement_missing ON records(connector_instance_id, stream)
   WHERE deleted = 0 AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_records_canonical_count ON records(connector_instance_id, deleted, stream, emitted_at);
-CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version);
 CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at);
-CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_instance_id, stream, record_key);
 `);
   migrateSchedulerInstanceColumns(scope, raw);
   migrateRunHistoryRename(scope, raw);
@@ -7328,6 +7548,8 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   repairCollectionRunSequencesForeignKey(raw);
   reconcileRunOrderCounters(scope, raw);
   migrateRecordRejectionBytePayload(scope, raw);
+  migratePeopleOidcIdentityClient(raw);
+  migrateOAuthAuthorizationCodeIssuer(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);

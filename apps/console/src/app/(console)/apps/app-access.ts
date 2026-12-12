@@ -10,6 +10,7 @@ import {
   type SourceDisplayInput,
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
+import { requestIdentityUnreadable } from "./request-identity.ts";
 import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
@@ -23,6 +24,7 @@ import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-l
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 import { verifiedPresentationIdentity } from "./app-presentation.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 export interface AppAccess {
   offset?: number;
@@ -36,7 +38,16 @@ export interface AppAccess {
   grantIds: string[];
   hrefId: string;
   lastRead: string | null;
+  /**
+   * The newest time one of this person's approvals of the app asked what it can read (a call that reads no records).
+   * Null or missing: it made none. `lastRead` is about records only and never moves because of this.
+   */
+  lastLooked?: string | null;
   name: string;
+  /** False when the name shown is a stand-in (a host taken from the app's address, or none), not one the app gave. */
+  nameGiven?: boolean;
+  /** A waiting request only: false when this request's own identity could not be read, so nothing is claimed about it. */
+  identityChecked?: boolean;
   neverRead?: boolean;
   pendingId?: string;
   place: string;
@@ -60,6 +71,8 @@ export interface AppAccess {
   stoppedReason: "removed" | "expired" | null;
   /** The host of the https identity DataConnect fetched and checked for this app, or null when nothing was verified. */
   verifiedHost: string | null;
+  /** When all of a verified app's registered web callbacks agree, the place it is registered to return to. */
+  registeredReturnHost?: string;
   verified: boolean;
   /** Each registration behind this row, so a row that joins several can show and remove them one by one. */
   connections?: AppConnection[];
@@ -392,12 +405,14 @@ export function groupGrantAccessByApp(
   for (const registration of registrations) {
     // The console and the owner key are the person's own, not apps: no list of apps has them.
     if (isInternalOwnerClient(registration.client_id)) continue;
-    const suppliedName = registration.client_name.trim();
+    const suppliedName = registration.client_name?.trim() ?? "";
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
     const place = registration.returns_to_this_computer && registration.return_host_from !== "client_id"
       ? "this computer"
       : registration.return_host && registration.return_host_from === "web_redirect" ? canonicalHost(registration.return_host) : "no address given";
+    // A name made from the client id's host is a stand-in: it is shown, but it is not a name the app gave.
+    const nameGiven = name !== "" && registration.client_name_source !== "client_id";
     const origin = verifiedAppOrigin(registration);
     const verifiedHost = origin ? canonicalHost(new URL(origin).host) : null;
     const key = appRowKey(registration, origin !== null, name);
@@ -410,9 +425,11 @@ export function groupGrantAccessByApp(
         hrefId: "",
         lastRead: null,
         name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
+        nameGiven,
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
+        ...(verifiedHost && registration.return_host_from === "web_redirect" && place !== "no address given" ? { registeredReturnHost: place } : {}),
         ...(presentationIdentity ? { presentationIdentity } : {}),
         returnsToThisComputer: registration.returns_to_this_computer === true,
         localSignIns: !origin && Boolean(name && registration.returns_to_this_computer && registration.loopback_return_path),
@@ -429,6 +446,7 @@ export function groupGrantAccessByApp(
       if (name) named.add(key);
     }
     app.clientIds.push(registration.client_id);
+    app.nameGiven = (app.nameGiven ?? true) && nameGiven;
     app.returnsToRegisteredWebAddress = (app.returnsToRegisteredWebAddress ?? true) && registration.return_host_from === "web_redirect";
     const rowSurvives = (row: AppAccess["sourceAccess"][number]): boolean => {
       if (!inventory) return true;
@@ -608,7 +626,10 @@ export function groupGrantAccessByApp(
       clientIds: request.client_id ? [request.client_id] : [],
       grantIds: [],
       hrefId: request.approval_id,
-      name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
+      // This request's own details first. Only when they could not be read, the last name an app really gave: never a stand-in.
+      name: pendingApprovalAppName(request.client ? request.client.display_name : known?.nameGiven ? known.name : null),
+      nameGiven: request.client ? Boolean(request.client.display_name?.trim()) : known?.nameGiven === true,
+      identityChecked: !requestIdentityUnreadable(request),
       place: request.client?.return_host ?? "no address given",
       verified: Boolean(request.client?.verified_domain),
       verifiedHost: request.client?.verified_domain ?? null,
@@ -628,7 +649,7 @@ export function groupGrantAccessByApp(
   return [
     ...waiting,
     ...[...groups.values()].sort(
-      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
     ),
   ];
 }

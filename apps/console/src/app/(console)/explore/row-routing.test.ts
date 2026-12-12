@@ -4,12 +4,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const LIVE_CANVAS_FILE = new URL("./explore-canvas.tsx", import.meta.url);
+const SHARED_RECORD_ROW_FILE = new URL("../components/record-row.tsx", import.meta.url);
+const SHARED_FEED_ROW_RE = /return\s*<RecordRow\b(?=[^>]*\bentry=\{entry\})(?=[^>]*\bhideSource=\{singleSource\})[^>]*\/>/;
+const CONCRETE_RECORD_ROW_HREF_RE = /href=\{dashboardRoutes\.record\(entry\.connectionId \?\? entry\.connectorId, entry\.stream, entry\.recordId\)\}/;
 import { test } from "node:test";
 import { dashboardRoutes, sandboxRoutes } from "@pdpp/operator-ui/components/views/routes";
 
 // Explore brief decision 5: the whole row peeks on desktop and opens the record on a phone.
-const MOBILE_ROW_LINK_RE = /className=\{`\$\{rowClassName\} rr-x-row--mobile`\}[\s\S]{0,80}href=\{detailHref\}/;
-const DESKTOP_ROW_PEEK_BUTTON_RE = /className=\{`\$\{rowClassName\} rr-x-row--desktop`\}[\s\S]{0,240}onClick=\{onSelect\}/;
 // The forbidden meta re-render of the secondary (= rowSecondary, which the shared
 // RecordIdentity cell already shows). Its presence = the double-rendered secondary bug.
 const META_SECONDARY_SNIPPET_RE = /rr-x-row__snippet-text">\{snippet\}/;
@@ -79,20 +80,25 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: mobile tap routes to the full record detail (R4)", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, SHARED_FEED_ROW_RE);
+  assert.match(await readFile(SHARED_RECORD_ROW_FILE, "utf8"), CONCRETE_RECORD_ROW_HREF_RE);
 });
 
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: desktop uses the same record link as the phone", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, SHARED_FEED_ROW_RE);
+  assert.match(await readFile(SHARED_RECORD_ROW_FILE, "utf8"), CONCRETE_RECORD_ROW_HREF_RE);
 });
 
 // Explore brief decision 5: each row has one title, one kind/source line, and one time.
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: shows a single kind/source context line without a match excerpt", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, SHARED_FEED_ROW_RE);
+  const row = await readFile(SHARED_RECORD_ROW_FILE, "utf8");
+  assert.match(row, /exploreRecordSecond\(entry, \{ account: hideSource \? undefined :/);
+  assert.doesNotMatch(row, /rr-x-row__snippet-text|entry\.snippet/);
 });
 
 test("Explore's shared record row routes each same-service account and does not guess a headline", async () => {
@@ -110,6 +116,7 @@ test("Explore's shared record row routes each same-service account and does not 
           connectionId,
           connectorId: "gmail",
           connectionDisplayName: connectionId,
+          sourceName: "Example source",
           stream: "messages",
           recordId: "rec/1",
           displayAt: "2026-11-24T10:00:00Z",
@@ -120,12 +127,18 @@ test("Explore's shared record row routes each same-service account and does not 
             fields: [{ name: "subject", label: "Subject", value: "Guessed headline" }],
           },
         };
-        dom.window.document.body.innerHTML = renderToStaticMarkup(
-          React.createElement(RecordRow, { language: "en-US", entry, now: Date.parse("2026-11-24T12:00:00Z"), zone: 0 }),
-        );
-        const anchor = dom.window.document.querySelector("a");
-        assert.equal(anchor?.getAttribute("href"), `/data-sources/${connectionId}/messages/rec%2F1`);
-        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Guessed headline");
+        for (const hideSource of [false, true]) {
+          dom.window.document.body.innerHTML = renderToStaticMarkup(
+            React.createElement(RecordRow, { language: "en-US", entry, hideSource, now: Date.parse("2026-11-24T12:00:00Z"), zone: 0 }),
+          );
+          const anchor = dom.window.document.querySelector("a");
+          assert.equal(anchor?.getAttribute("href"), `/data-sources/${connectionId}/messages/rec%2F1`);
+          assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Guessed headline");
+          assert.equal(anchor?.querySelector(".rr-g-row__mark") !== null, !hideSource);
+          const context = anchor?.querySelectorAll(".rr-g-record-second");
+          assert.equal(context?.length, 1, "render exactly one kind/source context line");
+          assert.equal(context?.[0]?.textContent?.includes("Example source"), !hideSource);
+        }
       }
     } finally {
       dom.window.close();

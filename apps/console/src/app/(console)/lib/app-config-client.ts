@@ -7,6 +7,8 @@
  * owner-app-config.ts). Changes use the caller’s session and CSRF proof.
  */
 
+import { cache } from "react"
+import { returnedEarlyFeatures, type EarlyFeature, type EarlyFeatureFlags } from "./early-feature-flags.ts"
 import { cookies } from "next/headers"
 import { describeErrorText } from "./describe-error.ts"
 import {
@@ -97,4 +99,21 @@ export async function patchAppConfig(patch: AppConfigPatch, revision: string): P
     method: "POST",
   }) as { data: AppConfig; revision: string }
   return { config: unwrapData(payload) as AppConfig, revision: payload.revision }
+}
+
+const EARLY_FEATURES_PATH = "/v1/owner/early-features"
+
+/** Reuse the authenticated no-store transport and share its answer per server render. */
+export const readEarlyFeatures = cache(async (): Promise<EarlyFeatureFlags | null> => {
+  try {
+    return returnedEarlyFeatures(unwrapData(await appConfigFetch(EARLY_FEATURES_PATH)))
+  } catch {
+    return null
+  }
+})
+
+export async function saveEarlyFeature(feature: EarlyFeature, enabled: boolean): Promise<EarlyFeatureFlags> {
+  return returnedEarlyFeatures(unwrapData(await appConfigFetch(EARLY_FEATURES_PATH, {
+    body: JSON.stringify({ feature, enabled }), method: "POST",
+  })))
 }

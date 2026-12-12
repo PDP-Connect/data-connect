@@ -103,6 +103,7 @@
 import process from "node:process";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -480,6 +481,8 @@ async function runCli(): Promise<void> {
     console.error("--limit-per-stream must be a positive integer");
     process.exit(2);
   }
+
+  await admitOwnerOperationDatabase("record-current-projection-scan-all", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   let exitCode = 0;

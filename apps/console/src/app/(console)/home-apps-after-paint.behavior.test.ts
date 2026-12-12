@@ -9,7 +9,11 @@ Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 // Whether the signed-in person was invited to this server; only setup words read it.
 let invited = false;
-mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => invited } });
+let roleReadFails = false;
+mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => {
+  if (roleReadFails) throw new Error("role read failed");
+  return invited;
+} } });
 // Every test runs as a person who never skipped setup, which is what an owner who just opened Home is: the skip cookie hides the first-paint state under test. Only the test of the skip itself sets it.
 let setupSkipped = false;
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
@@ -72,7 +76,7 @@ async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false;
+  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false; roleReadFails = false;
   summaryFail = false;
   summaryReads = 0;
   markSummaryStarted = () => {};
@@ -103,9 +107,10 @@ async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default
   const home = suspense.props.children;
   const fragment = await home.type(home.props);
   const children = fragment.props.children;
-  return Array.isArray(children) ? children[1] : children;
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return Array.isArray(children) ? children.at(-1) : children;
 }
-async function appsHtml(result: any) {
+async function appsHtml(result: Parameters<typeof standing>[0]) {
   const slot = (await standing(result)).props.appsSlot;
   const section = slot.props.children;
   return renderToStaticMarkup(await section.type(section.props));
@@ -198,7 +203,9 @@ test("known source and app rows do not wait for the dataset summary", async () =
       assert.match(after, /Spotify/);
       assert.match(after, /Atlas/);
       if (fail) {
-        assert.match(after, /Couldn’t load the Home summary\./);
+        // The known source rows are on screen, so the failed summary is out of date, not missing.
+        assert.match(after, /Couldn’t update this\./);
+        assert.doesNotMatch(after, /Couldn’t load the Home summary/);
         assert.match(after, /href="\/"[^>]*>Try again/);
       } else {
         assert.doesNotMatch(after, /Couldn’t load the Home summary/);
@@ -358,7 +365,8 @@ test("each person's Home shows only that person's apps", async () => {
   assert.doesNotMatch(second, /Ana/);
 });
 
-const FILLED_LINK = /<a[^>]*class="[^"]*pdpp-btn(?![^"]*pdpp-btn--ghost)[^"]*"[^>]*>[^<]*<\/a>/g;
+// A filled button: the pdpp-btn token without the ghost variant (an outlined Try again is not a primary button).
+const FILLED_LINK = /<a[^>]*class="(?![^"]*pdpp-btn--ghost)[^"]*\bpdpp-btn\b(?!-)[^"]*"[^>]*>[^<]*<\/a>/g;
 
 test("with sources and no apps, the Apps section's own call is the one primary button, to /connect", async () => {
   const { default: Page } = await page;
@@ -422,7 +430,7 @@ async function homeBody(options: { apps: number; fail?: boolean }) {
   await reset();
   appNames = Array.from({ length: options.apps }, (_, index) => `Assistant ${index}`);
   appsFail = options.fail === true;
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   return { result, body: await standing(result) };
 }
 async function homeSetupType() { return (await import("./components/views/home-setup.tsx")).HomeSetup; }
@@ -465,7 +473,7 @@ test("a failed apps read, for a person with data sources, is Today with the coul
 test("with no data source the setup page still shows, with the apps read first", async () => {
   const { default: Page } = await page;
   await reset(); sources = [];
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   assert.equal((await standing(result)).type, await homeSetupType());
 });
 
@@ -479,10 +487,16 @@ test("the setup page is told whether the person was invited to this server", asy
   }
 });
 
+test("when the role read fails, Home gives the error page: never the setup words for an invited person, never an administrator's", async () => {
+  const { default: Page } = await page;
+  await reset(); sources = []; roleReadFails = true;
+  await assert.rejects(standing(await Page({ searchParams: Promise.resolve({}) })), /role read failed/);
+});
+
 test("a person with no data source who skipped setup sees Today with the add-source action", async () => {
   const { default: Page } = await page;
   await reset(); setupSkipped = true; sources = [];
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   assert.equal((await standing(result)).type, await standingOverviewType());
   assert.equal((await standing(result)).props.data.firstRun || (await standing(result)).props.data.noSources, true);
 });

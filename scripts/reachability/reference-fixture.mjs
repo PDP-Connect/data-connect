@@ -1,19 +1,21 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 // Explicit e2e entrypoint. Never imported by the production server.
+//
+// The reference server with remote access on the managed route, over the relay library's own fixture world
+// (the one reachability-stay-on.test.ts runs): the real catalog, consent and route engine, with a synthetic
+// provider whose network effects are answered in this process. Nothing leaves the machine.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { join } from "node:path";
-import { createGozar } from "@tnunamak/gozar";
+import { createServiceVerifier } from "@tnunamak/gozar";
 import { startServer } from "../../reference-implementation/server/index.ts";
-import { projectRoute } from "../../reference-implementation/server/reachability/projection.ts";
-import { ReachabilityService } from "../../reference-implementation/server/reachability/service.ts";
+import { RemoteAccessRoute } from "../../reference-implementation/server/reachability/remote-access-route.ts";
 import { FixtureSecretBackend } from "../../reference-implementation/test/fixtures/reachability/secret-backend.ts";
+import { stayOnWorld } from "../../reference-implementation/test/fixtures/stay-on-world.ts";
 import { requireDiskFloor } from "./disk-floor.mjs";
-import { createSetupRegistry } from "./setup-registry.mjs";
-import { createUnknownRegistry } from "./unknown-registry.mjs";
 
 await requireDiskFloor(process.env, process.cwd(), 110_000_000_000);
 const data = process.env.PDPP_DATA_DIR;
@@ -25,6 +27,10 @@ if (target.hostname !== "127.0.0.1")
 const mode = process.argv[2] ?? "unknown";
 if (!["unknown", "setup"].includes(mode))
 	throw new Error("Unknown fixture mode");
+const rsPort = Number(process.env.RS_PORT);
+if (!Number.isInteger(rsPort) || rsPort < 1)
+	throw new Error("Use the owned e2e harness");
+
 // The desktop app reports its autostart state to the data directory. There is no
 // desktop app here, so report the state it would, or the settings page logs a 500.
 await writeFile(
@@ -37,83 +43,114 @@ await writeFile(
 	}),
 	{ mode: 0o600 },
 );
-let home = join(data, "reachability-home");
+
+const OWNER = "fixture-owner";
+const home = join(data, "reachability-home");
+const stateDir = join(data, "reachability-state");
 await mkdir(home, { recursive: true, mode: 0o700 });
-const backend = new FixtureSecretBackend(),
-	identity = { instanceId: randomUUID(), bootId: randomUUID() };
-const hostCapabilities = Object.fromEntries(
-	[
-		"installer.execute",
-		"privilege.elevate",
-		"secrets.backend",
-		"runtime.attached",
-		"runtime.durable",
-	].map((id) => [id, { known: true, value: id !== "privilege.elevate" }]),
-);
-let registry =
-	mode === "unknown"
-		? await createUnknownRegistry(join(data, "reachability-registry"))
-		: await createSetupRegistry(join(data, "reachability-registry"));
-let gozar = createGozar({
-	manifest: registry.manifest,
-	root: registry.root,
-	secretBackend: backend,
-	identity,
-	hostCapabilities,
-});
-const inventory = await gozar
-	.listProviders({ home, owner: "fixture-owner" })
-	.catch((error) => {
-		throw new Error(
-			`Fixture inventory failed (${error.code}): ${error.message}`,
-		);
-	});
-const provider = inventory.providers[0];
-if (!provider)
-	throw new Error(
-		"No executable fixture provider matches the declared protocol requirements",
-	);
-const query = {
-	schemaVersion: 1,
-	home,
-	owner: "fixture-owner",
-	target: target.host,
-	requirements: {
-		reach: provider.reach,
-		transport: provider.transport === "http" ? "any" : provider.transport,
-		payloadAccess: "allow-provider",
-		address: "any",
-		setup: "allow",
-		protocols: [],
+await mkdir(stateDir, { recursive: true, mode: 0o700 });
+// An attached route's controller talks to the server over a private unix socket. The library keeps it in /tmp
+// unless told where; the harness sandbox's /tmp is not private, so name a private folder inside the data directory.
+const socketDirectory = join(data, "rs");
+await mkdir(socketDirectory, { recursive: true, mode: 0o700 });
+
+// "setup" mode: the way asks the owner for one value before it can be approved.
+const setupActions =
+	mode === "setup"
+		? [
+				{
+					id: "fixture.label",
+					kind: "provide-value",
+					label: "Fixture label",
+					valueLabel: "Label",
+					valueFormat: "text",
+					required: true,
+					digest: "fixture-label-v1",
+					disclosure: {
+						revision: "fixture-v1",
+						text: "Store a non-secret label.",
+						links: [],
+					},
+				},
+			]
+		: undefined;
+// The fact an update to the way adds after the owner approved it: the owner is asked again.
+const changedFacts = [
+	{
+		id: "fixture-changed",
+		label: "Cost details",
+		value: "A cost the owner has not seen.",
+		known: true,
+		group: "cost",
+		affectsConsent: true,
+		source: "https://example.invalid/",
+		asOf: "2026-12-09",
 	},
+];
+// Two releases of the app keep one registry lineage, so the later may replace what the earlier left.
+const lineage = { id: "e2e-fixture-lineage", replaces: [] };
+const embedding = {
+	socketDirectory,
+	identity: { instanceId: randomUUID(), bootId: randomUUID() },
+	secretBackend: new FixtureSecretBackend(),
+	hostCapabilities: Object.fromEntries(
+		[
+			"installer.execute",
+			"privilege.elevate",
+			"secrets.backend",
+			"runtime.attached",
+			"runtime.durable",
+			"runtime.session",
+		].map((id) => [
+			id,
+			{ known: true, value: id !== "privilege.elevate" && id !== "runtime.session" },
+		]),
+	),
 };
-function makeService(currentGozar, currentQuery) {
-return new ReachabilityService(currentGozar, {
-	evidenceSource: "synthetic",
-	query: currentQuery,
-	identity,
-	hostCapabilities,
-	prepare: async () => {
-		if (!process.env.PDPP_OWNER_PASSWORD)
-			throw Object.assign(new Error("password required"), {
-				code: "owner_password_required",
-			});
+
+// A server process's worth of remote access: a world and the route over it. A restart is a release of one
+// and a boot of the next on the same folders, as it is for the real app.
+const generations = [];
+async function bringUp(registryDir, facts) {
+	let route = null;
+	const world = await stayOnWorld({
+		home,
+		registryDir,
+		...(facts ? { facts } : {}),
+		...(setupActions ? { setupActions } : {}),
+		embedding,
+		registryLineage: lineage,
+		// This host runs routes in the server itself (an attached route), as the server row of the real host does,
+		// and offers no session route: that one needs a detached controller process.
+		kinds: ["attached"],
+		acknowledge: async (request) => {
+			if (!route) throw new Error("not up yet");
+			return route.acknowledgeOrigin(request);
+		},
+	});
+	route = new RemoteAccessRoute(world.library, {
+		gate: {
+			prepare: async () => {},
+			currentTarget: async () => `127.0.0.1:${rsPort}`,
+		},
+		owner: OWNER,
+		wayFile: join(stateDir, "remote-access-way.json"),
+	});
+	generations.push({ world, route });
+	return { world, route };
+}
+let current = await bringUp(join(data, "reachability-registry"));
+// The server calls the route that is current, so a restart swaps it without a new server.
+const ownerService = new Proxy(
+	{},
+	{
+		get(_target, key) {
+			const value = current.route[key];
+			return typeof value === "function" ? value.bind(current.route) : value;
+		},
 	},
-	acknowledgeDisconnect: async () => {},
-});
-}
-let service = makeService(gozar, query);
-const ownerService = new Proxy({}, { get(_target, key) {
-  const value = service[key];
-  return typeof value === "function" ? value.bind(service) : value;
-} });
-const retired = [];
-async function fixtureStarts(currentRegistry) {
-  try {
-    const content = await readFile(join(currentRegistry.root, "providers", currentRegistry.specification.id, "events.jsonl"), "utf8");
-    return content.split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(event => event.event === "start").length;
-  } catch (error) { if (error.code === "ENOENT") return 0; throw error; }
-}
+);
+
 const controlToken = randomBytes(32).toString("hex");
 const controls = http.createServer(async (request, response) => {
 	if (request.headers.authorization !== `Bearer ${controlToken}`) {
@@ -121,94 +158,67 @@ const controls = http.createServer(async (request, response) => {
 		return;
 	}
 	try {
-        if (mode === "setup" && registry) {
-            if (request.url === "/reset-setup" && request.method === "POST") {
-                service.closeObservers();
-                const suffix = randomUUID().slice(0, 8);
-                registry = await createSetupRegistry(join(data, `provider-${suffix}`));
-                home = join(data, `home-${suffix}`);
-                await mkdir(home, { mode: 0o700 });
-                gozar = createGozar({ manifest: registry.manifest, root: registry.root, secretBackend: backend, identity, hostCapabilities });
-                service = makeService(gozar, { ...query, home });
-                response.writeHead(204).end();
-                return;
-            }
-            if (request.url === "/setup-world" && request.method === "GET") {
-                response.setHeader("content-type", "application/json");
-                response.end(JSON.stringify(await registry.readWorld()));
-                return;
-            }
-            if (request.url === "/setup-permission" && request.method === "POST") {
-                const current = await registry.readWorld();
-                await registry.updateWorld({ blockedInstructions: !current.blockedInstructions, descriptiveGuidance: true });
-                response.writeHead(204).end();
-                return;
-            }
-            if (request.url === "/verify-setup" && request.method === "POST") {
-                await registry.updateWorld({ grant: "verified" });
-                response.writeHead(204).end();
-                return;
-            }
-        }
-        if (mode === "unknown" && request.url === "/fixture-state" && registry) {
-            response.setHeader("content-type", "application/json");
-            const listed = await gozar.listRoutes({ home, owner: "fixture-owner" });
-            const cleanup = await Promise.all(
-                listed.routes.map(async (route) => (projectRoute(await gozar.routeStatus({ home, handle: route.handle })).cleanup)),
-            );
-            response.end(JSON.stringify({ starts: await fixtureStarts(registry), cleanup }));
-            return;
-        }
-        if (mode === "unknown" && request.url === "/reload-registry" && request.method === "POST" && registry) {
-            if (await fixtureStarts(registry) !== 0) throw new Error("A fixture with started resources cannot be replaced");
-            const next = await createUnknownRegistry(join(data, "reachability-registry-next"), { addedFacts: [registry.addedFact] });
-            const moduleAt = current => join(current.root, "providers", current.specification.id, "index.mjs");
-            if (await readFile(moduleAt(next), "utf8") !== await readFile(moduleAt(registry), "utf8")) throw new Error("A new fact must not change adapter code");
-            service.closeObservers();
-            retired.push({ gozar, home });
-            registry = next;
-            home = join(data, "reachability-home-next");
-            await mkdir(home, { recursive: true, mode: 0o700 });
-            gozar = createGozar({ manifest: next.manifest, root: next.root, secretBackend: backend, identity, hostCapabilities });
-            await gozar.listProviders({ home, owner: "fixture-owner" });
-            service = makeService(gozar, { ...query, home });
-            response.setHeader("content-type", "application/json");
-            response.end(JSON.stringify({ reloaded: true, starts: 0 }));
-            return;
-        }
+		if (request.method === "POST" && request.url === "/relay-status") {
+			// The provider's own answer: while set, the address answers this status and no address can be proven.
+			let body = "";
+			for await (const chunk of request) body += chunk;
+			const { status } = JSON.parse(body || "{}");
+			current.world.relay.status = Number.isInteger(status) ? status : null;
+			response.writeHead(204).end();
+			return;
+		}
+		if (request.method === "POST" && request.url === "/change-facts") {
+			// The app restarts after an update that changed what the way states.
+			await current.route.release(3000);
+			current = await bringUp(
+				join(data, "reachability-registry-changed"),
+				changedFacts,
+			);
+			await current.route.boot();
+			response.writeHead(204).end();
+			return;
+		}
 		response.writeHead(404).end();
 	} catch {
 		response
 			.writeHead(409)
-			.end(JSON.stringify({ error: "fixture-observation-failed" }));
+			.end(JSON.stringify({ error: "fixture-control-failed" }));
 	}
 });
 controls.listen(0, "127.0.0.1");
 await once(controls, "listening");
+
+const servers = await startServer({
+	reachability: {
+		service: ownerService,
+		passwordSet: async () => true,
+		hostCapabilities: embedding.hostCapabilities,
+		serviceVerifier: createServiceVerifier(),
+	},
+	quiet: true,
+});
+// A server given its route does not boot it: the host does, once the listener is up.
+await current.route.boot();
+const way = (await current.route.ways()).ways[0];
+if (!way) throw new Error("The fixture lists no way to turn on");
 await writeFile(
 	join(data, "reachability-browser-plan.json"),
 	JSON.stringify({
 		mode,
-		providerId: provider.providerId,
-		label: provider.label,
-		inputs: provider.configuration.inputRequirements,
+		wayName: way.words.name,
+		changedFact: { label: changedFacts[0].label, value: changedFacts[0].value },
 		controlOrigin: `http://127.0.0.1:${controls.address().port}`,
 		controlToken,
 	}),
 	{ mode: 0o600 },
 );
-const servers = await startServer({
-	reachability: { service: ownerService, usage: () => ({ kind: "attached" }) },
-	quiet: true,
-});
+
 let closing = false;
 async function close() {
 	if (closing) return;
 	closing = true;
-	service.closeObservers();
-	for (const route of (await gozar.listRoutes({ home, owner: "fixture-owner" }))
-		.routes)
-		await gozar.closeRoute({ home, handle: route.handle, mode: "remove" });
+	await current.route.stop().catch(() => undefined);
+	for (const { world } of generations) await world.dispose(rsPort);
 	controls.close();
 	servers.asServer.closeAllConnections();
 	servers.rsServer.closeAllConnections();

@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus, SpineEvent } from "../../../lib/ref-client.ts";
-import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -55,6 +55,8 @@ const hourly: NonNullable<FirstSyncFacts["schedule"]> = {
   interval_seconds: 3600,
   next_due_at: "2026-12-01T14:00:00Z",
 };
+/** One hour before the hourly schedule's next run: the shared armed-schedule rule needs a next run still ahead. */
+const BEFORE_NEXT_RUN = new Date("2026-12-01T13:00:00Z");
 const noCounts: FirstSyncFacts = { kinds: null, schedule: undefined, timelineComplete: true };
 const withOrders: FirstSyncFacts = { kinds: [{ count: 1204, kind: "orders" }, { count: 0, kind: "returns" }], schedule: hourly };
 const expired = { kind: "skip_result", stream: "returns", reason: "session_expired", message: "internal_code: Staged stream state was not committed" };
@@ -136,7 +138,7 @@ test("a deferred or released first sync still waiting never renders a terminal f
   }
 });
 
-test("the requested run never displays the previous run's records or actions", async () => {
+test("the requested run never displays the previous run’s records or actions", async () => {
   const html = await markup(firstSyncOutcome(status(), "Amazon", withOrders, "run_next"));
   assert.match(html, /data-testid="first-sync-running"/);
   assert.doesNotMatch(visibleText(html), /records were copied|1,204|Open records|Technical details/);
@@ -148,7 +150,7 @@ test("a verified empty result, missing evidence, and a failed result read each h
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
-    ["No Amazon records were confirmed.", { action: "retry", label: "Try again" }],
+    ["DataConnect couldn’t confirm that any Amazon records were saved.", { action: "retry", label: "Sync again" }],
     ["We couldn’t show the Amazon result right now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
@@ -165,7 +167,7 @@ test("zero counts, legacy zero yield and missing counts stay unverified without 
     }
   }
   const retry = firstSyncOutcome(status({ setup_kind: "static_secret", setup_state: "first_sync_unverified_zero", credential: presentCredential }), "Amazon", noCounts);
-  assert.deepEqual(retry.primary, { action: "retry", label: "Try again" });
+  assert.deepEqual(retry.primary, { action: "retry", label: "Sync again" });
 });
 
 test("an empty export can be replaced for the same connection", () => {
@@ -242,9 +244,12 @@ test("a positive partial result with missing gap details keeps a visible warning
 
 test("partial: a retry promise needs a runnable schedule, automatic recovery, and no person", () => {
   const expected = "DataConnect will try again when it next checks Amazon.";
-  const result = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [retryable], ...facts });
+  const result = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(status(), "Amazon", { ...withOrders, now: BEFORE_NEXT_RUN, gaps: [retryable], ...facts });
   assert.equal(result({}).note, expected);
   assert.equal(result({}).primary?.label, "Open records");
+  // The same armed rule as every other page: a next run that has passed, or a page that cannot say what time it is, promises nothing.
+  assert.equal(result({ now: new Date("2026-12-01T15:00:00Z") }).note, null);
+  assert.equal(result({ now: undefined }).note, null);
   for (const schedule of [null, undefined, { ...hourly, enabled: false }, { ...hourly, next_due_at: null }, { ...hourly, human_attention_needed: true }, { ...hourly, ineligibility_reason: "policy" }]) {
     assert.equal(result({ schedule }).note, null);
   }
@@ -283,17 +288,28 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   const auth = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "auth_failed" });
   const copy = firstSyncOutcome(failed, "Amazon", { ...noCounts, signedIn: true });
   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
-  assert.deepEqual([auth.title, copy.title, unknown.title], ["Nothing was copied from Amazon.", "Nothing was copied from Amazon.", "Nothing was copied from Amazon."]);
+  assert.deepEqual([auth.title, copy.title, unknown.title], ["Amazon didn’t accept the sign-in.", "Nothing was copied from Amazon.", "Nothing was copied from Amazon."]);
   assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.deepEqual(copy.primary, { action: "retry", label: "Try again" });
-  assert.equal(copy.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
-  assert.equal(auth.note, "Amazon didn't accept the sign-in.");
-  assert.equal(unknown.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
+  assert.equal(copy.note, "DataConnect doesn’t know why it stopped.");
+  assert.equal(auth.note, null, "the heading is the cause, so the note does not say it again");
+  assert.equal(unknown.note, "DataConnect doesn’t know why it stopped.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).note, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
 });
 
-test("the run's typed reason wins over a stale status reason and over text that disagrees with it", () => {
+test("an unexplained stop with no available retry does not promise another sync", async () => {
+  const outcome = firstSyncOutcome(failed, "Amazon", {
+    ...noCounts,
+    manualStart: { admitted: false, reason: "run_already_active", until: null },
+  });
+  assert.ok(outcome.primary && "href" in outcome.primary, "the person can go to the data source, not start another sync");
+  const shown = visibleText(await markup(outcome));
+  assert.match(shown, /DataConnect doesn’t know why it stopped/);
+  assert.doesNotMatch(shown, /Trying again syncs once more/);
+});
+
+test("the run’s typed reason wins over a stale status reason and over text that disagrees with it", () => {
   const stale = { ...failed, last_error: { reason: "auth_failed" } } as unknown as typeof failed;
   const typed = firstSyncOutcome(stale, "Amazon", { ...noCounts, failureReason: "authentication_error" });
   // A DataConnect access fault is not the person's sign-in: no "sign in again", and the save-fault words.
@@ -304,8 +320,8 @@ test("the run's typed reason wins over a stale status reason and over text that 
   assert.notEqual(typed.note, staleOnly.note);
   // Free text from the connector that names a typed-only code cannot stand in for it.
   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
-  // It reads as the connector's own failure, never as the typed sign-in fault it names.
-  assert.equal(spoof.note, "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Amazon. What it recorded is under Technical details.");
+  // The connector gave a code the table has no words for: the page says what the source status says.
+  assert.equal(spoof.note, "The last sync stopped. DataConnect couldn’t tell why.");
   // A connector failure with a message and no code gets the same answer the source status gives it.
   const messageOnly = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: "The export page did not load" });
   assert.equal(messageOnly.note, spoof.note);
@@ -324,9 +340,31 @@ test("a structured service error survives a generic terminal reason without expo
 });
 
 test("a rejected saved key says key and what to check; a rejected password says password", () => {
-  for (const [credential_kind, detail] of [["api_key", /didn't accept that key\. Check that all of the key was copied/], ["username_password", /Check the username and password\./]] as const) {
+  for (const [credential_kind, title, note] of [
+    ["api_key", "Amazon didn’t accept the key.", "Check that all of the key was copied and that it has not expired."],
+    ["username_password", "Amazon didn’t accept the sign-in.", "Check the username and password."],
+  ] as const) {
     const outcome = firstSyncOutcome({ ...failed, setup_kind: "static_secret", credential: { ...presentCredential, credential_kind } }, "Amazon", { ...noCounts, failureReason: "credential_rejected" });
-    assert.match(outcome.note ?? "", detail);
+    // The heading names the cause, not the stage ("Nothing was copied"); the note is what to check, said once.
+    assert.equal(outcome.title, title);
+    assert.equal(outcome.note, note);
+  }
+});
+
+test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
+  const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
+  // Both shapes the failed first sign-in arrives in. Only the connector's own
+  // refusal says "didn't accept"; a needs-reauth stop claims no cause.
+  for (const [facts, title] of [
+    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept the sign-in."],
+    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with the username and password."],
+  ] as const) {
+    const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
+    assert.equal(outcome.title, title);
+    assert.equal(outcome.note, "Check the username and password.");
+    // Back to the filled form for this connection, not a fresh sign-in.
+    assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });
+    assert.doesNotMatch(`${outcome.title} ${outcome.note}`, /asked for a new sign-in|Sign in again/);
   }
 });
 
@@ -442,6 +480,11 @@ test("copying names the service and a paused bookmark names the account", () => 
   const paused = firstSyncOutcome({ ...account, setup_state: "paused" }, "Amazon", noCounts);
   assert.equal(running.title, "Syncing Amazon.");
   assert.equal(paused.title, "Work purchases is paused.");
+  assert.equal(paused.note, "Nothing syncs until you resume it. Your records are kept.");
+  assert.deepEqual(paused.primary, { action: "resume", label: "Resume sync" });
+  const disconnected = firstSyncOutcome({ ...account, setup_state: "revoked" }, "Amazon", noCounts);
+  assert.equal(disconnected.title, "Work purchases was disconnected.");
+  assert.equal(disconnected.note, "Nothing syncs until you set it up again. Your records are kept.");
 });
 
 test("an instance still in setup has no schedule to read, so its page can say what is happening instead of failing", () => {
@@ -498,13 +541,14 @@ test("a failure after some records leads with what was copied; one before any sa
   assert.equal(unproven.title, "Couldn’t sync Amazon.");
 });
 
-test("an unproven first sync says what is known, and what trying again does", () => {
+test("an unproven first sync says what is known, and its button says it syncs again", () => {
   const zero = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const noCount = firstSyncOutcome(status({ setup_state: "first_sync_unverified_missing_counts" }), "Amazon", noCounts);
-  assert.deepEqual([zero.title, noCount.title], ["No Amazon records were confirmed.", "No Amazon records were confirmed."]);
+  assert.deepEqual([zero.title, noCount.title], ["DataConnect couldn’t confirm that any Amazon records were saved.", "DataConnect couldn’t confirm that any Amazon records were saved."]);
   for (const outcome of [zero, noCount]) {
-    assert.match(outcome.note ?? "", /Trying again syncs once more\./);
-    assert.deepEqual(outcome.primary, { action: "retry", label: "Try again" });
+    // The button is the offer; no sentence tells the person what trying again would do.
+    assert.doesNotMatch(outcome.note ?? "", /Trying again|syncs once more/);
+    assert.deepEqual(outcome.primary, { action: "retry", label: "Sync again" });
     assert.equal(outcome.technical?.label, "Technical details");
   }
 });
@@ -562,7 +606,7 @@ test("a cut-off timeline cannot show that nothing was copied", () => {
 
 test("only a verified empty result says nothing was copied; an unproven zero says none were confirmed", () => {
   for (const setup_state of ["first_sync_unverified_zero", "first_sync_zero_yield", "first_sync_unverified_missing_counts"] as const) {
-    assert.equal(firstSyncOutcome(status({ setup_state }), "Amazon", noCounts).title, "No Amazon records were confirmed.");
+    assert.equal(firstSyncOutcome(status({ setup_state }), "Amazon", noCounts).title, "DataConnect couldn’t confirm that any Amazon records were saved.");
   }
   assert.equal(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts).title, "Nothing was copied from Amazon.");
 });
@@ -599,4 +643,155 @@ test("a file import says importing, not syncing, and its headings carry no full 
   assert.equal(headingWords(done.title), "Import complete");
   assert.doesNotMatch(visibleText(await markup(done)), /Import complete\./);
   assert.equal(headingWords("Wait..."), "Wait...");
+});
+
+test("a first sync that stops on a hinted reason keeps the shared sentence, and the retry unless the server refused a manual start", () => {
+  const hinted = (action: string, facts: Partial<FirstSyncFacts> = {}) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action } } as never, ...facts });
+  const ordinary = firstSyncOutcome(failed, "Amazon", noCounts).primary;
+  assert.deepEqual(ordinary, { action: "retry", label: "Try again" });
+  // A block lifts by waiting and a retry may help: the page's own next step stays beside the sentence.
+  const blocked = hinted("upstream_unblock");
+  assert.equal(blocked.note, "Amazon blocked this sync.");
+  assert.deepEqual(blocked.primary, ordinary);
+  // A stop with no button of its own keeps the retry (the server admits a start unless it said otherwise) and links its
+  // preferred recovery on the source's page, one step away.
+  const noButton: ReadonlyArray<[string, string]> = [
+    ["update_selector", "Amazon changed its site, and this data source can’t read it yet."],
+    ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
+    ["not_retriable", "Amazon said this sync can’t succeed by trying again. Nothing for you to do."],
+    ["retry_by_runtime", "Amazon asked DataConnect to try again later."],
+  ];
+  for (const [action, note] of noButton) {
+    for (const manualStart of [undefined, { admitted: true as const }]) {
+      const outcome = hinted(action, { manualStart });
+      assert.equal(outcome.note, note, action);
+      assert.deepEqual(outcome.primary, ordinary, `${action}: the retry stays`);
+      assert.equal(outcome.secondary?.label, "View data source", `${action}: the preferred recovery is one link away`);
+    }
+    // The server refused: no retry anywhere, and the person goes to the source's page, for every stop.
+    const refused = hinted(action, { manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
+    assert.equal(refused.note, `${note} DataConnect can’t start a sync yet.`, action);
+    assert.equal("action" in refused.primary!, false, `${action}: no retry action`);
+    assert.equal(refused.primary!.label, "View data source", action);
+    // No answer is not an admission: no retry, no promise of one, and the page says it cannot tell yet.
+    const unknown = hinted(action, { manualStart: null });
+    assert.equal(unknown.note, `${note} DataConnect can’t tell yet whether a sync can start.`, `${action}: unknown`);
+    assert.equal("action" in unknown.primary!, false, `${action}: unknown offers no retry`);
+    assert.equal(unknown.primary!.label, "View data source", action);
+  }
+  assert.equal("action" in hinted("upstream_unblock", { manualStart: { admitted: false, reason: "run_already_active", until: null } }).primary!, false, "a blocked stop’s retry also follows the answer");
+});
+
+test("a first sync says the retry is coming only while the shared schedule rule says so: armed, unarmed and unavailable", () => {
+  const stopped = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action: "upstream_unblock" } } as never, ...facts });
+  const promise = "Amazon blocked this sync. DataConnect will try again on its own.";
+  // Armed: an enabled automatic schedule with a next run still ahead of the time the facts were read.
+  assert.equal(stopped({ schedule: hourly, now: BEFORE_NEXT_RUN }).note, promise);
+  // Unarmed: no schedule, a paused or ineligible one, one that needs the person, or a next run that has passed.
+  for (const schedule of [null, { ...hourly, enabled: false }, { ...hourly, human_attention_needed: true }, { ...hourly, ineligibility_reason: "policy" }, { ...hourly, next_due_at: null }]) {
+    assert.equal(stopped({ schedule, now: BEFORE_NEXT_RUN }).note, "Amazon blocked this sync.", JSON.stringify(schedule));
+  }
+  assert.equal(stopped({ schedule: hourly, now: new Date("2026-12-01T15:00:00Z") }).note, "Amazon blocked this sync.");
+  // Unavailable: the schedule read failed (undefined), or the page cannot say when it read: no promise either way.
+  assert.equal(stopped({ schedule: undefined, now: BEFORE_NEXT_RUN }).note, "Amazon blocked this sync.");
+  assert.equal(stopped({ schedule: hourly }).note, "Amazon blocked this sync.");
+  // A stop the scheduler resumes whoever started the run (a busy stop) promises it while the schedule is armed ...
+  const busy = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "ingest_endpoint_saturated", ...facts });
+  assert.match(busy({ schedule: hourly, now: BEFORE_NEXT_RUN }).note ?? "", /DataConnect will try again on its own\./);
+  assert.doesNotMatch(busy({ schedule: null, now: BEFORE_NEXT_RUN }).note ?? "", /on its own/);
+  // ... but what started the run is unknown to this page, so a stop that only a scheduled run retries (a save fault) promises nothing.
+  const fault = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "ingest_response_invalid", schedule: hourly, now: BEFORE_NEXT_RUN });
+  assert.doesNotMatch(fault.note ?? "", /on its own/);
+  // A stop that is never retried (the source said no) promises nothing even with the schedule armed.
+  const never = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "x", message: "x", recovery_hint: { action: "not_retriable" } } as never, schedule: hourly, now: BEFORE_NEXT_RUN });
+  assert.doesNotMatch(never.note ?? "", /on its own/);
+});
+
+
+// The server's refusal removes every first-sync control that starts an ordinary manual sync, whichever outcome offers it.
+test("the server’s refusal removes the retry from a stopped, a verified-empty, an unverified-empty and an unexplained failed first sync", () => {
+  const refused = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const startsASync = (outcome: ReturnType<typeof firstSyncOutcome>) => "action" in (outcome.primary ?? {}) && (outcome.primary as { action?: string }).action === "retry";
+  const labels = ["stopped by the person", "verified empty", "unverified zero", "failed with no known cause"];
+  const outcomeWith = (label: string, manualStart: FirstSyncFacts["manualStart"]) => {
+    const facts: FirstSyncFacts = { ...noCounts, ...(manualStart === undefined ? {} : { manualStart }) };
+    switch (label) {
+      case "stopped by the person": return firstSyncOutcome(failed, "Amazon", { ...facts, failureReason: "owner_cancelled" });
+      case "verified empty": return firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", facts);
+      case "unverified zero": return firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", facts);
+      default: return firstSyncOutcome(failed, "Amazon", facts);
+    }
+  };
+  for (const label of labels) {
+    assert.equal(startsASync(outcomeWith(label, refused)), false, `${label}: refused, no retry`);
+    assert.equal(startsASync(outcomeWith(label, { admitted: true })), true, `${label}: admitted, the retry stays`);
+    assert.equal(startsASync(outcomeWith(label, undefined)), true, `${label}: nothing asked (sample data) withholds nothing`);
+    // The server could not say (the read failed, or it left the check for later): nothing promises a start.
+    assert.equal(startsASync(outcomeWith(label, null)), false, `${label}: no answer, no retry`);
+    assert.match(outcomeWith(label, null).note ?? "", /DataConnect can’t tell yet whether a sync can start\./, `${label}: unknown says so`);
+    // The current refusal's own words and time, from the server's answer, not an older stop's explanation.
+    const timed = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+    const facts: FirstSyncFacts = { ...noCounts, manualStart: timed, now: new Date("2026-12-01T13:10:00Z") };
+    const said = (label === "stopped by the person" ? firstSyncOutcome(failed, "Amazon", { ...facts, failureReason: "owner_cancelled" })
+      : label === "verified empty" ? firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", facts)
+      : label === "unverified zero" ? firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", facts)
+      : firstSyncOutcome(failed, "Amazon", facts)).note ?? "";
+    assert.match(said, /DataConnect can sync it again in 20 minutes\./, `${label}: the refusal’s own time`);
+  }
+});
+
+test("a cooldown’s time on a failed first sync is said in the person’s own language and zone", () => {
+  const manualStart = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const german = firstSyncOutcome(failed, "Amazon", { ...noCounts, manualStart, now: new Date("2026-12-01T13:10:00Z"), language: "de-DE", zone: "Europe/Berlin" });
+  assert.match(german.note ?? "", /DataConnect can sync it again in 20 Minuten\./);
+});
+
+test("a draft that has its credential asks the server before it offers Try again, and an install that no longer verifies shows its reason instead", () => {
+  const draft = status({ setup_kind: "static_secret", credential: presentCredential, setup_state: "first_sync_failed", status: "draft" });
+  assert.equal(mayOfferRetry(draft), true, "a draft’s retry is a manual start the server may refuse");
+  assert.equal(mayOfferRetry({ ...draft, running: true }), false, "nothing to retry while it copies");
+  assert.equal(mayOfferRetry({ ...draft, status: "paused" }), false);
+  assert.equal(mayOfferRetry({ ...draft, status: "active" }), true);
+  const refused = firstSyncOutcome(draft, "Amazon", { ...noCounts, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
+  assert.equal("action" in (refused.primary ?? {}) && (refused.primary as { action?: string }).action === "retry", false, "no Try again");
+  assert.match(refused.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
+  const asked = firstSyncOutcome(draft, "Amazon", { ...noCounts, manualStart: { admitted: true } });
+  assert.deepEqual(asked.primary, { action: "retry", label: "Try again" });
+});
+
+test("a repair the stop needs stays the one button, and an install that must be fixed first is said after it", () => {
+  const rejected = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
+  const invalid = withRefusal("connector_install_invalid");
+  assert.equal((invalid.primary as { label?: string }).label, "Check and try again", "the key repair stays the one button");
+  assert.match(String((invalid.primary as { href?: string }).href), /static-secret/, "the repair opens the key form");
+  assert.match(`${invalid.title} ${invalid.note}`, /didn’t accept (that|the) key/, "the cause stays on the page");
+  assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
+  assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");
+  // A cooldown is not an install problem: the repair does not start a sync, and its note stays as it was.
+  const cooling = withRefusal("provider_pressure_cooldown");
+  assert.doesNotMatch(cooling.note ?? "", /installed again/);
+  assert.equal(cooling.note, firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: true } }).note);
+});
+
+test("an install the server will not run says so on a failed first sync, in the current words, with no retry", () => {
+  const facts = (reason: string): FirstSyncFacts => ({ ...noCounts, manualStart: { admitted: false, reason, until: null } });
+  const invalid = firstSyncOutcome(failed, "Amazon", facts("connector_install_invalid"));
+  assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
+  assert.equal("action" in (invalid.primary ?? {}) && (invalid.primary as { action?: string }).action === "retry", false, "no retry");
+  const missing = firstSyncOutcome(failed, "Amazon", facts("connector_not_installed"));
+  assert.match(missing.note ?? "", /Amazon needs to be installed again before it can sync\./);
+});
+
+test("a slow-down on the last try hides no retry once the server admits a manual start, and only the refusal or no answer hides it", () => {
+  const slowed = (manualStart: FirstSyncFacts["manualStart"]) => firstSyncOutcome(failed, "Amazon", {
+    ...noCounts,
+    failureReason: "connector_reported_failed",
+    connectorError: { code: "rate_limited", message: "x", retryable: true } as never,
+    ...(manualStart === undefined ? {} : { manualStart }),
+  });
+  assert.deepEqual(slowed({ admitted: true }).primary, { action: "retry", label: "Try again" });
+  assert.deepEqual(slowed(undefined).primary, { action: "retry", label: "Try again" });
+  assert.notDeepEqual(slowed({ admitted: false, reason: "run_already_active", until: null }).primary, { action: "retry", label: "Try again" });
+  assert.notDeepEqual(slowed(null).primary, { action: "retry", label: "Try again" }, "no answer is not an admission");
 });

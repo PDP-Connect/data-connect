@@ -478,8 +478,12 @@ function implicitForwardedHost(
   if (!trusted || !contract.implicitLoopbackProxy) return undefined
   const host = headerValue(req, "x-forwarded-host")
   const proto = headerValue(req, "x-forwarded-proto")
-  // The bundled console sets this pair. Do not implicitly trust a peer for
-  // other forwarded fields (such as a caller-supplied client IP).
+  // The bundled console's proxy of browser requests sets this pair. Its server
+  // actions send the host without the proto (`forwardingHeadersFor`), so a call
+  // they make is not read as arriving on that host; an answer that names an
+  // address must not depend on it (as-authorize.ts, `withIssuerOfChallenge`).
+  // Do not implicitly trust a peer for other forwarded fields (such as a
+  // caller-supplied client IP).
   return (proto === "http" || proto === "https") && parseRequestHost(host) ? host : undefined
 }
 
@@ -645,10 +649,15 @@ function isPrivateOrLoopbackOriginHost(hostname: string): boolean {
 /**
  * Which of the published origins of the routes this server holds the request
  * arrived for: the request host (or the forwarded host from a trusted proxy)
- * must equal that origin's host and port exactly. Only https origins count.
+ * must equal that origin's host, and its effective port must equal the
+ * origin's. Only https origins count, so a Host without a port and one with
+ * `:443` both mean port 443, while any other port (Funnel's `:8443`) must be
+ * named exactly.
  * A configured reference origin outranks every held route, so this answers
  * null whenever one is set.
  */
+const HTTPS_DEFAULT_PORT = 443
+
 export function publishedOriginForRequest(
   req: ReachabilityRequest,
   contract: ReachabilityContract,
@@ -667,7 +676,7 @@ export function publishedOriginForRequest(
     if (
       origin?.protocol === "https:" &&
       normalizeHostname(stripBrackets(origin.hostname)) === request.hostname &&
-      (origin.port || null) === request.port
+      Number(origin.port || HTTPS_DEFAULT_PORT) === Number(request.port ?? HTTPS_DEFAULT_PORT)
     ) {
       return origin.origin
     }

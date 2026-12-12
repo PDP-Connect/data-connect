@@ -37,6 +37,7 @@ mock.module("../../lib/owner-token.ts", {
   exports: {
     getAsInternalUrl: () => "http://as.test",
     getReferencePublicOrigin: async () => "https://home.example",
+
     referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     toReferencePublicUrl: async (link: string) => link,
     withOwnerSessionCookie: async (init: RequestInit) => init,
@@ -84,6 +85,7 @@ test("the admin's check page reads the first-invite state", async () => {
   answerEvery(200, { invitingAllowed: true, hasOutsideAddress: false, signInName: "sam", object: "first_invite_check" });
   assert.deepEqual(await loadFirstInvite("/settings/people/before-invite"), {
     displayName: null,
+    serviceName: null,
     invitingAllowed: true,
     hasOutsideAddress: false,
     signInName: "sam",

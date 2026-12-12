@@ -21,6 +21,7 @@ import { requestOwnerAccountRecheck } from "../../components/owner-account-reche
 import { navTrail } from "../../components/navigation-trail.ts";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
+import { CHOOSE_PASSWORD } from "../password-prompt.ts";
 import { usePasswordWindow } from "../password-gate.ts";
 import styles from "./before-invite-check.module.css";
 import { checkFirstInvite, claimUnassigned } from "./people-actions.ts";
@@ -64,10 +65,15 @@ export function BeforeInviteCheck({
   // Every answer replaces the typed names with the ones the server saved, so the page never shows a name the
   // server did not keep, and "Make them mine" sends the names the server last checked.
   const [names, setNames] = useState<Names>({
-    displayName: state.displayName ?? "",
+    // While no name is held, the field starts from the service's name for the admin; leaving it unchanged
+    // keeps it the service's on the server, and typing over it makes it their own.
+    displayName: state.displayName || state.serviceName || "",
     signInName: state.signInName ?? "",
   });
   const [checked, setChecked] = useState<Names>();
+  // The admin's own name as the server last said it holds it. This step asks for a name only while it is empty:
+  // a name is chosen once here and changed under Settings, never by this check.
+  const [heldName, setHeldName] = useState(state.displayName ?? "");
   const [left, setLeft] = useState<Left>();
   const [panelOpen, setPanelOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -98,6 +104,7 @@ export function BeforeInviteCheck({
     };
     setNames(saved);
     setChecked(saved);
+    setHeldName(saved.displayName);
     // The name is saved: the account menu reads it again now, not at the next page load.
     requestOwnerAccountRecheck();
     if (outcome.invitingAllowed) {
@@ -124,7 +131,8 @@ export function BeforeInviteCheck({
     }
     setMessage("");
     startTransition(async () => {
-      const outcome = await checkFirstInvite(names.signInName, names.displayName).catch(() => ({
+      // Only while unnamed: a name another tab saved since this page loaded stays, and the answer shows it.
+      const outcome = await checkFirstInvite(names.signInName, names.displayName, true).catch(() => ({
         ok: false as const,
         message: "Couldn’t check. Try again.",
       }));
@@ -156,6 +164,7 @@ export function BeforeInviteCheck({
       if ("changed" in outcome && outcome.changed) {
         // Another page changed the names: show what the server holds; Continue checks them before anything else.
         setNames(outcome.changed);
+        setHeldName(outcome.changed.displayName);
         setChecked(undefined);
         setLeft(undefined);
       }
@@ -169,22 +178,24 @@ export function BeforeInviteCheck({
         <form className="rr-g-form" onSubmit={runCheck}>
           <h2 className={styles.heading}>Choose your sign-in name</h2>
           <p>You type it when you sign in. Your password stays the same, and people here see your name.</p>
-          <Field id="invite-display-name" label="Your name">
-            <Input
-              autoComplete="name"
-              id="invite-display-name"
-              maxLength={100}
-              name="display-name"
-              onChange={event =>
-                setNames(current => ({
-                  ...current,
-                  displayName: event.target.value,
-                }))
-              }
-              required
-              value={names.displayName}
-            />
-          </Field>
+          {heldName === "" ? (
+            <Field help="The invitation shows it." id="invite-display-name" label="Your name">
+              <Input
+                autoComplete="name"
+                id="invite-display-name"
+                maxLength={100}
+                name="display-name"
+                onChange={event =>
+                  setNames(current => ({
+                    ...current,
+                    displayName: event.target.value,
+                  }))
+                }
+                required
+                value={names.displayName}
+              />
+            </Field>
+          ) : null}
           <Field id="invite-sign-in-name" label="Your sign-in name">
             <Input
               autoCapitalize="none"
@@ -214,10 +225,10 @@ export function BeforeInviteCheck({
         </form>
       ) : (
         <div className="rr-g-stack">
-          <h2 className={styles.heading}>Set a password</h2>
-          <p>Choose your own password before inviting someone.</p>
+          <h2 className={styles.heading}>{CHOOSE_PASSWORD}</h2>
+          <p>Choose a password before inviting someone.</p>
           <div className="rr-g-form__submit">
-            <Button onClick={setPassword}>Set a password</Button>
+            <Button onClick={setPassword}>{CHOOSE_PASSWORD}</Button>
           </div>
           {message ? <p role="alert">{message}</p> : null}
         </div>

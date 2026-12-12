@@ -19,6 +19,20 @@ import type { RefConnectorImplementation } from "./ref-client.ts";
 /** The reference error code for a run refused because nothing can run it. */
 export const CONNECTOR_NOT_INSTALLED_CODE = "connector_not_installed";
 
+/** The reference error code for a run refused because the installed files no longer verify. */
+export const CONNECTOR_INSTALL_INVALID_CODE = "connector_install_invalid";
+
+/** True when the server refused a manual start because the connector must be installed again. */
+export function manualStartNeedsInstall(answer: { readonly admitted: boolean; readonly reason?: string } | null | undefined): boolean {
+  return answer?.admitted === false && (answer.reason === CONNECTOR_NOT_INSTALLED_CODE || answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+}
+
+/** What to tell the person when the connector cannot run until it is installed again. */
+export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
+  const installAgain = `${name} needs to be installed again before it can sync.`;
+  return installedFilesInvalid ? `DataConnect couldn’t check ${name}’s files, so it can’t sync. Install it again.` : installAgain;
+}
+
 /**
  * True when the reference confirms there is no runnable install, including
  * while an automatic restore is pending.
@@ -55,8 +69,8 @@ export function connectorInstallActionLabel(displayName: string): string {
 export function connectorInstallFailureCopy(displayName: string, reason: string): string {
   const trimmed = reason.trim();
   return trimmed
-    ? `Couldn't install ${displayName}: ${trimmed.replace(/\.$/, "")}.`
-    : `Couldn't install ${displayName}. Try again, or check the server logs.`;
+    ? `Couldn’t install ${displayName}: ${trimmed.replace(/\.$/, "")}.`
+    : `Couldn’t install ${displayName}. Try again, or check the server logs.`;
 }
 
 /**

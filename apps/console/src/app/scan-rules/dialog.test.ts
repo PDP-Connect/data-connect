@@ -48,7 +48,7 @@ test("source: shared dialogs, unrelated imports and nonmodal layout are not flag
     '<div className="fixed inset-0 bg-transparent" />',
     '<div aria-busy="true" className="fixed inset-0 z-50 flex flex-col bg-background" role="status" />',
     '<div className={"fixed inset-0 z-50 bg-scrim"} role={"status"} />',
-    '<div className="fixed inset-0 z-50 bg-scrim" role="status">Set your password in the other window.</div>',
+    '<div className="fixed inset-0 z-50 bg-scrim" role="status">Choose a password in the other window.</div>',
     '/* <div role="dialog" className="fixed inset-0 z-50" /> */',
     '<div className={/* fixed inset-0 z-50 */ "relative"} />',
   ]) {

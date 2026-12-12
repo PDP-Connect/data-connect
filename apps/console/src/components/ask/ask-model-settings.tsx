@@ -12,7 +12,7 @@ import type {
 } from "../../lib/ask/engine/index.ts";
 import { isCustom, type ModelEntry } from "../../lib/ask/engine/models.ts";
 import { ProgressBar } from "./progress-bar.tsx";
-import { gb } from "./size-words.ts";
+import { downloadedGb, modelDownloadSize } from "./size-words.ts";
 
 const VERDICT_WORDS = {
 	"may-be-slow": "May be slow here",
@@ -195,7 +195,7 @@ export function AskModelSettings({
 								) : null}
 								<span className="block text-muted-foreground text-xs">
 									{mode === "full"
-										? "The server's own descriptions. Most reliable."
+										? "The server’s own descriptions. Most reliable."
 										: "First sentence only. Faster to start on a slow device."}
 								</span>
 							</span>
@@ -287,7 +287,7 @@ function ModelFacts({ entry }: { entry: ModelEntry }) {
 		<>
 			<span className="block">
 				{entry.label}{" "}
-				<span className="text-muted-foreground">({gb(entry.sizeBytes)})</span>
+				<span className="text-muted-foreground">({modelDownloadSize(entry.sizeBytes)})</span>
 				{entry.sha256 ? null : <span className="ml-2 text-xs">unverified</span>}
 			</span>
 			<span className="block text-muted-foreground text-xs">
@@ -323,7 +323,7 @@ function StatusBlock({
 					>
 						{status.kind === "paused"
 							? "Resume download"
-							: `Download (${gb(size)})`}
+							: `Download (${modelDownloadSize(size)})`}
 					</Button>
 					<p className="text-muted-foreground text-xs">
 						Stored in this browser on this device. Nothing downloads until you
@@ -357,7 +357,7 @@ function StatusBlock({
 					<p role={checkingStorage ? "status" : undefined}>
 						{checkingStorage || checkedDownload ? label : `${label}: ${pct}%`}
 						{status.kind === "downloading"
-							? ` (${gb(status.loaded)} of ${gb(size)})`
+							? ` (${downloadedGb(status.loaded)} of ${modelDownloadSize(size)})`
 							: ""}
 					</p>
 					{checkingStorage ? null : (

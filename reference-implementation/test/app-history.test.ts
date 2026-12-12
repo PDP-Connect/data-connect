@@ -177,8 +177,9 @@ async function check(backend: "sqlite" | "postgres") {
       if (!old || (source.last_at ?? "") > (old.last_at ?? "")) app.sources.set(key,{source_id:source.source_id,source_kind:source.source_kind,connection_id:source.connection_id,last_at:source.last_at ?? null});
     }
   }
-  const normalize = (rows: {client_id:string;last_at:string|null;sources:{source_id:string;source_kind:string|null;connection_id:string|null;last_at:string|null}[]}[]) => rows.map(row=>({...row,sources:[...row.sources].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))})).sort((a,b)=>a.client_id.localeCompare(b.client_id));
-  const expected = normalize([...expectedReads.values()].filter(row=>row.last_at).map(row=>({...row,sources:[...row.sources.values()]})));
+  const normalize = (rows: {client_id:string;last_at:string|null;looked_at?:string|null;sources:{source_id:string;source_kind:string|null;connection_id:string|null;last_at:string|null}[]}[]) => rows.map(row=>({...row,sources:[...row.sources].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))})).sort((a,b)=>a.client_id.localeCompare(b.client_id));
+  // Only `app` called a discovery tool (schema, stream list), at 23:30 on the 24th; no other app has looked at what it can read.
+  const expected = normalize([...expectedReads.values()].filter(row=>row.last_at).map(row=>({...row,looked_at:row.client_id==="app"?"2026-11-24T23:30:00.000Z":null,sources:[...row.sources.values()]})));
   for (const client of ["former_app","grant_app","revoked_app","expired_app"]) assert.ok(expected.some(row=>row.client_id===client));
   assert.equal(expected.find(row=>row.client_id==="grant_app")?.last_at,"2026-11-29T12:00:00.000Z");
   assert.ok(!expected.some(row=>["pdpp-polyfill-owner-bootstrap","dataconnect-console"].includes(row.client_id)));

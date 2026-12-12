@@ -29,7 +29,7 @@ test("coverage axis maps all known states to owner-facing words with correct ton
   assert.equal(formatCoverageAxis("retryable_gap").value, "retryable gap");
   assert.equal(formatCoverageAxis("retryable_gap").tone, "warning");
 
-  assert.equal(formatCoverageAxis("terminal_gap").value, "won't backfill");
+  assert.equal(formatCoverageAxis("terminal_gap").value, "won’t backfill");
   assert.equal(formatCoverageAxis("terminal_gap").tone, "danger");
 
   assert.equal(formatCoverageAxis("unavailable").value, "unavailable");

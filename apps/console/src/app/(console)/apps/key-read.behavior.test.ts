@@ -18,6 +18,7 @@ const tokens = [
   { client_id: "second", client_name: null, created_at: "2026-12-02T12:00:00Z", active_token_count: 1 },
 ];
 let data: typeof tokens = [];
+mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { personMayChangeInstall: async () => true } });
 mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps: [], approvals: [] }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
@@ -46,6 +47,6 @@ test("unnamed apps with full access show when each was made", async () => {
   const rows = html.split('href="/server-checks/access-for-scripts-and-tools">').slice(1);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
-  assert.ok(rows[0]?.includes("Made Dec 1"));
-  assert.ok(rows[1]?.includes("Made Dec 2"));
+  assert.ok(rows[0]?.includes("Made Dec\u00a01"));
+  assert.ok(rows[1]?.includes("Made Dec\u00a02"));
 });

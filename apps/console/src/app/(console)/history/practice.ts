@@ -70,7 +70,7 @@ export function appPractice(state: string, offset: number, now = Date.now(), all
   if(state==="seven-fifty") { for(const row of data) {row.reads=225;row.across_sources=0;row.sources=[{source_id:"gmail",source_kind:"connector",connection_id:"practice-source-2",reads:225,records:4500}];} }
   if(state==="console-sign-ins") { changes.push({id:"console-sign-in",trace_id:"console-sign-in",day:personDay(now,offset),at:practiceTime(now,0,offset),client_id:CONSOLE_OWNER_CLIENT_ID,change:"allowed",source_id:null,source_kind:null,connection_id:null}); }
   const empty = state === "empty" || state === "unread";
-  return { mode: "days", identities: [], data: empty || state === "changes" ? [] : state === "app" ? data.filter(row => row.client_id === "practice-app-0") : data, changes: empty ? [] : changes, has_more: false, next_cursor: null };
+  return { mode: "days", identities: [], data: empty || state === "changes" ? [] : state === "app" ? data.filter(row => row.client_id === "practice-app-0") : data, changes: empty ? [] : changes, looks: [], has_more: false, next_cursor: null };
 }
 export function readPractice(state: string, now = Date.now(), offset = -new Date().getTimezoneOffset()): AppHistory {
   if(state==="history-reads" || state==="seven-fifty") {

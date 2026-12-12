@@ -43,6 +43,7 @@ import {
 } from "./oauth-client-auth.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
+import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
@@ -50,6 +51,11 @@ import {
   resolveManifestSensitivity,
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
+import {
+  lockConnectorDefinitionOwnership,
+  recordDefinitionOriginPostgres,
+  recordDefinitionOriginSqlite,
+} from "./connector-definition-store.ts";
 import { lockConnectorManifestPublication } from "./connector-manifest-write-fence.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
@@ -553,6 +559,7 @@ interface OAuthPendingCodeRow extends DbRow {
   grant_id: string | null;
   issued_at: string | null;
   issued_code: string | null;
+  issuer: string | null;
   package_id: string | null;
   redirect_uri: string;
   state: string | null;
@@ -769,11 +776,14 @@ interface OwnerDeviceCodeGuessStore {
 }
 
 interface RegisteredClientStore {
+  clientIdsHeldByOtherPeople: (scope: PersonScope, nowIso: string) => MaybePromise<readonly DbRow[]>;
+  clientIdsHeldByPerson: (scope: PersonScope) => MaybePromise<readonly DbRow[]>;
   countActiveTokensByClientId: (clientId: string) => MaybePromise<DbRow | null>;
   deleteByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
   getByClientId: (clientId: string) => MaybePromise<RegisteredClientRow | null>;
   getByClientIdForOwner: (clientId: string, subjectId: string) => MaybePromise<RegisteredClientRow | null>;
   listByIssuerSubject: (subjectId: string) => MaybePromise<readonly RegisteredClientRow[]>;
+  otherPeopleHoldAccess: (clientId: string, scope: PersonScope, nowIso: string) => MaybePromise<DbRow | null>;
   upsert: (input: {
     clientId: string;
     registrationMode: string;
@@ -890,6 +900,7 @@ interface OAuthCodeStore {
     codeChallengeMethod: string;
     createdAt: string;
     expiresAt: string;
+    issuer: string | null;
   }) => MaybePromise<StoreWriteResult>;
 }
 
@@ -2439,6 +2450,12 @@ async function resolveEligibleInstanceIdsForApproval(
   const explicitIds = Array.from(new Set(streams.flatMap((stream) => stream.instance_ids ?? [])));
   const explicitBindings = await Promise.all(
     explicitIds.map(async (connectorInstanceId) => {
+      // An archived entry the person chose by its own id: their recovered fragment of this service. It is paused for
+      // good, so the active-only resolver below would refuse it; nothing else paused is admitted.
+      const entry = await connectorInstanceStore.get(connectorInstanceId);
+      if (entry?.ownerSubjectId === subjectId && isGrantableArchivedEntry(entry, storageBinding.connector_id)) {
+        return [connectorInstanceId, connectorInstanceId] as const;
+      }
       try {
         const binding = await resolveOwnerConnectorInstanceNamespace({
           allowDefaultAccount: false,
@@ -3677,6 +3694,37 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
         [subjectId]
       )
     ).rows,
+  clientIdsHeldByOtherPeople: async (scope, nowIso) =>
+    (
+      await postgresQuery<DbRow>(
+        `SELECT client_id FROM grants WHERE status = 'active' AND subject_id <> $1
+         UNION SELECT client_id FROM grant_packages WHERE status = 'active' AND subject_id <> $1
+         UNION SELECT client_id FROM tokens WHERE revoked = FALSE AND subject_id <> $1
+           AND (expires_at IS NULL OR expires_at > $2)`,
+        [requirePersonScope(scope).personId, nowIso]
+      )
+    ).rows,
+  clientIdsHeldByPerson: async (scope) =>
+    (
+      await postgresQuery<DbRow>(
+        `SELECT client_id FROM grants WHERE subject_id = $1
+         UNION SELECT client_id FROM grant_packages WHERE subject_id = $1
+         UNION SELECT client_id FROM tokens WHERE subject_id = $1`,
+        [requirePersonScope(scope).personId]
+      )
+    ).rows,
+  otherPeopleHoldAccess: (clientId, scope, nowIso) =>
+    pgOne(
+      `SELECT 1 AS held FROM (
+         SELECT 1 FROM grants WHERE client_id = $1 AND status = 'active' AND subject_id <> $2
+         UNION ALL
+         SELECT 1 FROM grant_packages WHERE client_id = $1 AND status = 'active' AND subject_id <> $2
+         UNION ALL
+         SELECT 1 FROM tokens WHERE client_id = $1 AND revoked = FALSE AND subject_id <> $2
+           AND (expires_at IS NULL OR expires_at > $3)
+       ) held LIMIT 1`,
+      [clientId, requirePersonScope(scope).personId, nowIso]
+    ),
   upsert: ({ clientId, registrationMode, tokenEndpointAuthMethod, clientSecret, persistedMetadataJson, timestamp }) =>
     pgExec(
       `INSERT INTO oauth_clients(
@@ -3705,6 +3753,35 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
     allowUnboundedReadAcknowledged<RegisteredClientRow>(referenceQueries.authOauthClientsListByIssuerSubject, [
       subjectId,
     ]),
+  clientIdsHeldByOtherPeople: (scope, nowIso) => {
+    const personId = requirePersonScope(scope).personId;
+    return allowUnboundedReadAcknowledged<DbRow>(referenceQueries.authOauthClientsClientIdsHeldByOtherPeople, [
+      personId,
+      personId,
+      personId,
+      nowIso,
+    ]);
+  },
+  clientIdsHeldByPerson: (scope) => {
+    const personId = requirePersonScope(scope).personId;
+    return allowUnboundedReadAcknowledged<DbRow>(referenceQueries.authOauthClientsClientIdsHeldByPerson, [
+      personId,
+      personId,
+      personId,
+    ]);
+  },
+  otherPeopleHoldAccess: (clientId, scope, nowIso) => {
+    const personId = requirePersonScope(scope).personId;
+    return getOne(referenceQueries.authOauthClientsOtherPeopleHoldAccess, [
+      clientId,
+      personId,
+      clientId,
+      personId,
+      clientId,
+      personId,
+      nowIso,
+    ]);
+  },
   upsert: ({ clientId, registrationMode, tokenEndpointAuthMethod, clientSecret, persistedMetadataJson, timestamp }) =>
     exec(referenceQueries.authOauthClientsUpsert, [
       clientId,
@@ -3719,6 +3796,23 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
 
 function getRegisteredClientStore() {
   return isPostgresStorageBackend() ? postgresRegisteredClientStore : sqliteRegisteredClientStore;
+}
+
+/**
+ * A client is shared when another person still holds access through it. Deleting it would end that person's access,
+ * which the person deleting it has no standing to do, so the delete is refused until nobody else holds access. The
+ * message names no one and gives no count.
+ */
+async function refuseDeleteWhileOtherPeopleHoldAccess(clientId: string, scope: PersonScope): Promise<void> {
+  if (await getRegisteredClientStore().otherPeopleHoldAccess(clientId, scope, new Date().toISOString())) {
+    throw clientInUseError();
+  }
+}
+
+function clientInUseError(): AuthError {
+  const err: AuthError = new Error("Other people still use this app, so it cannot be deleted yet");
+  err.code = "client_in_use";
+  return err;
 }
 
 const postgresCimdStore: CimdStore = {
@@ -4058,7 +4152,7 @@ async function persistManifestAndAdvanceGenerations(
   const identityOptions = { verifiedSourceDeclaration: options.verifiedSourceDeclaration === true };
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+      await lockConnectorDefinitionOwnership(client);
       await lockConnectorManifestPublication(client, connectorId);
       const activation = await client.query<{ state: string; canonical_manifest_json: string }>(
         "SELECT state, canonical_manifest_json FROM connector_activations WHERE connector_id=$1 FOR SHARE",
@@ -4079,6 +4173,7 @@ async function persistManifestAndAdvanceGenerations(
         previous &&
         canonicalManifestJson(JSON.stringify(previous)) === canonicalManifestJson(persistedManifestJson)
       ) {
+        if (options.replaceAcceptedDigest) await recordDefinitionOriginPostgres(client, connectorId, "shipped");
         return false;
       }
       if (identityMove) {
@@ -4111,6 +4206,9 @@ async function persistManifestAndAdvanceGenerations(
          RETURNING connector_id`,
         [connectorId, persistedManifestJson, nowIso()]
       );
+      if (options.replaceAcceptedDigest || (changed.rowCount ?? 0) > 0) {
+        await recordDefinitionOriginPostgres(client, connectorId, options.replaceAcceptedDigest ? "shipped" : "added_on_server");
+      }
       if (options.queueDerivedRepair) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         const instances = await client.query<{ connector_instance_id: string }>(
@@ -4193,6 +4291,7 @@ async function persistManifestAndAdvanceGenerations(
       existing?.manifest &&
       canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)
     ) {
+      if (options.replaceAcceptedDigest) recordDefinitionOriginSqlite(connectorId, "shipped");
       return false;
     }
     if (identityMove) {
@@ -4258,6 +4357,7 @@ async function persistManifestAndAdvanceGenerations(
       );
     }
     if (existing?.manifest && canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)) {
+      if (options.replaceAcceptedDigest) recordDefinitionOriginSqlite(connectorId, "shipped");
       return false;
     }
     execDynamicSqlAcknowledged(
@@ -4265,6 +4365,7 @@ async function persistManifestAndAdvanceGenerations(
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
       [connectorId, persistedManifestJson, nowIso()]
     );
+    recordDefinitionOriginSqlite(connectorId, options.replaceAcceptedDigest ? "shipped" : "added_on_server");
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
       [connectorId]
@@ -5823,6 +5924,55 @@ export async function listCimdDocuments(scope: PersonScope): Promise<Record<stri
   }));
 }
 
+const CIMD_DOCUMENT_PATH = "/oauth/client-metadata/";
+
+/**
+ * The hosted client document a client id names, or null. This is the one rule for it: the server's lookup of a
+ * client id and the delete of a document both use it, so they cannot disagree about which ids belong to a document.
+ * Only the id's URL path counts (a query string or a second leading slash does not change the document). The origin
+ * is left to the caller: the lookup requires this install's own, the delete cannot know every address it was reached by.
+ */
+export function cimdDocumentIdOfClientId(clientId: string): string | null {
+  let pathname: string;
+  try {
+    pathname = new URL(clientId).pathname;
+  } catch {
+    return null;
+  }
+  return pathname.startsWith(CIMD_DOCUMENT_PATH)
+    ? pathname.slice(CIMD_DOCUMENT_PATH.length).replace(LEADING_SLASH_RE, "")
+    : null;
+}
+
+/**
+ * Whether another person holds access through any client id that resolves to the document, and the acting person's
+ * own client ids that do (plus the request's, when it resolves). The database only lists the ids; each id is
+ * judged here by `cimdDocumentIdOfClientId`.
+ */
+async function clientIdsOfCimdDocument(
+  documentId: string,
+  requestClientId: string | null,
+  scope: PersonScope
+): Promise<{ heldByOthers: boolean; own: string[] }> {
+  const store = getRegisteredClientStore();
+  const names = (row: DbRow): string | null =>
+    typeof row.client_id === "string" && cimdDocumentIdOfClientId(row.client_id) === documentId ? row.client_id : null;
+  const heldByOthers = (await store.clientIdsHeldByOtherPeople(scope, new Date().toISOString())).some(
+    (row) => names(row) !== null
+  );
+  const own = new Set<string>();
+  for (const row of await store.clientIdsHeldByPerson(scope)) {
+    const id = names(row);
+    if (id) {
+      own.add(id);
+    }
+  }
+  if (requestClientId && cimdDocumentIdOfClientId(requestClientId) === documentId) {
+    own.add(requestClientId);
+  }
+  return { heldByOthers, own: [...own] };
+}
+
 export async function deleteCimdDocument(
   documentId: string,
   {
@@ -5839,13 +5989,22 @@ export async function deleteCimdDocument(
     err.code = "not_found";
     throw err;
   }
-  let revokeResult: ClientAccessRevocationResult | null = null;
-  if (clientId) {
-    revokeResult = await revokeClientAccessArtifacts(clientId, {
-      requestId,
-      subscriptionDisableReason: "client_deleted",
-      traceId,
-    });
+  // Check and revoke by the client ids that grants, packages and tokens store for this document, not by the one the
+  // request's address implies: behind another name (or a forged forwarded host) that one names nobody.
+  const { heldByOthers, own: clientIds } = await clientIdsOfCimdDocument(documentId, clientId, scope);
+  if (heldByOthers) {
+    throw clientInUseError();
+  }
+  const revokeResults = new Map<string, ClientAccessRevocationResult>();
+  for (const id of clientIds) {
+    revokeResults.set(
+      id,
+      await revokeClientAccessArtifacts(id, {
+        requestId,
+        subscriptionDisableReason: "client_deleted",
+        traceId,
+      })
+    );
   }
   if (isPostgresStorageBackend()) {
     const result = await pgExec("DELETE FROM cimd_client_documents WHERE document_id = $1", [documentId]);
@@ -5857,12 +6016,14 @@ export async function deleteCimdDocument(
   } else {
     execDynamicSqlAcknowledged("DELETE FROM cimd_client_documents WHERE document_id = ?", [documentId]);
   }
-  if (clientId && revokeResult) {
-    invalidateCimdCache(clientId);
+  // Best effort for callers that only know the document id.
+  invalidateCimdCache(documentId);
+  for (const [id, revokeResult] of revokeResults) {
+    invalidateCimdCache(id);
     await emitSpineEvent({
       actor_id: "pdpp_as",
       actor_type: "authorization_server",
-      client_id: clientId,
+      client_id: id,
       data: {
         disabled_subscription_count: revokeResult.disabledSubscriptionCount,
         document_id: documentId,
@@ -5872,16 +6033,13 @@ export async function deleteCimdDocument(
         revoked_package_count: revokeResult.revokedPackageIds.length,
       },
       event_type: "client.deleted",
-      object_id: clientId,
+      object_id: id,
       object_type: "client",
       request_id: requestId || undefined,
       scenario_id: undefined,
       status: "succeeded",
       trace_id: traceId || undefined,
     });
-  } else {
-    // Best effort for callers that only know the document id.
-    invalidateCimdCache(documentId);
   }
 }
 
@@ -6242,8 +6400,9 @@ export async function deleteRegisteredClient(
   {
     actingSubjectId,
     requestId,
+    scope,
     traceId,
-  }: { actingSubjectId?: string; requestId?: string | null; traceId?: string | null } = {}
+  }: { actingSubjectId?: string; requestId?: string | null; scope: PersonScope; traceId?: string | null }
 ): Promise<{
   revokedGrantIds: string[];
   revokedPackageIds: string[];
@@ -6257,6 +6416,7 @@ export async function deleteRegisteredClient(
   }
 
   await requireOwnerClient(clientId, actingSubjectId);
+  await refuseDeleteWhileOtherPeopleHoldAccess(clientId, scope);
 
   const { revokedGrantIds, revokedPackageIds, revokedOwnerTokenCount, disabledSubscriptionCount } =
     await revokeClientAccessArtifacts(clientId, {
@@ -7273,8 +7433,8 @@ async function resolveCimdClientForGrant(
     try {
       const issuerUrl = new URL(issuerBase);
       const clientUrl = new URL(clientId);
-      if (clientUrl.origin === issuerUrl.origin && clientUrl.pathname.startsWith("/oauth/client-metadata/")) {
-        const docId = clientUrl.pathname.replace("/oauth/client-metadata/", "").replace(LEADING_SLASH_RE, "");
+      const docId = cimdDocumentIdOfClientId(clientId);
+      if (clientUrl.origin === issuerUrl.origin && docId !== null) {
         const localDoc = await getCimdDocumentInstanceWide(docId, systemScope("resolve a client id this server issued"));
         if (!localDoc) {
           const err: AuthError = new Error(`CIMD local document not found for ${clientId}`);
@@ -7347,20 +7507,28 @@ export async function resolveOAuthClient(
  * Enforce CIMD token-endpoint client authentication before consuming a grant.
  * An assertion issuer may supply the client_id when the token request omits it.
  */
+/** The client-visible answer stays one sentence; `reason` is what the token route writes to the server log. */
+function clientAuthenticationFailed(reason: unknown): AuthError {
+  return Object.assign(bindingError("invalid_client", "Client authentication failed"), {
+    reason: typeof reason === "string" ? reason : "assertion_rejected",
+  });
+}
+
 export async function authenticateOAuthTokenClient({
   baseUrl,
   clientAssertion,
   clientAssertionType,
   clientId,
   cimdFetchDependencies,
-  tokenEndpoint,
+  audiences,
 }: {
   baseUrl: string;
   clientAssertion: unknown;
   clientAssertionType: unknown;
   clientId: unknown;
   cimdFetchDependencies?: CimdFetchDependencies;
-  tokenEndpoint: string;
+  /** What a private_key_jwt assertion may name as its audience: this server's token endpoint or issuer. */
+  audiences: readonly string[];
 }): Promise<string | null> {
   const hasAssertion = clientAssertion !== undefined || clientAssertionType !== undefined;
   let resolvedClientId = isNonEmptyString(clientId) ? clientId : null;
@@ -7369,7 +7537,7 @@ export async function authenticateOAuthTokenClient({
   }
   if (!resolvedClientId) {
     if (hasAssertion) {
-      throw bindingError("invalid_client", "Client authentication failed");
+      throw clientAuthenticationFailed("client_unresolved");
     }
     return null;
   }
@@ -7377,7 +7545,7 @@ export async function authenticateOAuthTokenClient({
   const { isCimdClientId } = await import("./cimd.ts");
   if (!isCimdClientId(resolvedClientId)) {
     if (hasAssertion) {
-      throw bindingError("invalid_client", "Client authentication failed");
+      throw clientAuthenticationFailed("assertion_not_expected");
     }
     return resolvedClientId;
   }
@@ -7389,15 +7557,15 @@ export async function authenticateOAuthTokenClient({
       ...(cimdFetchDependencies ? { cimdFetchDependencies } : {}),
     });
   } catch {
-    throw bindingError("invalid_client", "Client authentication failed");
+    throw clientAuthenticationFailed("client_unresolved");
   }
   if (!registeredClient) {
-    throw bindingError("invalid_client", "Client authentication failed");
+    throw clientAuthenticationFailed("client_unresolved");
   }
 
   if (registeredClient.token_endpoint_auth_method === "private_key_jwt") {
     if (clientAssertionType !== OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE) {
-      throw bindingError("invalid_client", "Client authentication failed");
+      throw clientAuthenticationFailed("assertion_type_mismatch");
     }
     try {
       await verifyPrivateKeyJwtClientAssertion({
@@ -7405,16 +7573,16 @@ export async function authenticateOAuthTokenClient({
         clientId: resolvedClientId,
         ...(cimdFetchDependencies ? { dependencies: cimdFetchDependencies } : {}),
         metadata: registeredClient.metadata,
-        tokenEndpoint,
+        audiences,
       });
-    } catch {
-      throw bindingError("invalid_client", "Client authentication failed");
+    } catch (err) {
+      throw clientAuthenticationFailed((err as { reason?: unknown }).reason);
     }
     return resolvedClientId;
   }
 
   if (hasAssertion) {
-    throw bindingError("invalid_client", "Client authentication failed");
+    throw clientAuthenticationFailed("assertion_not_expected");
   }
   return resolvedClientId;
 }
@@ -9949,7 +10117,7 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
   getByDeviceCode: (deviceCode) =>
     pgOne<OAuthPendingCodeRow>(
       `SELECT id, device_code, client_id, redirect_uri, state, status, expires_at,
-              code AS issued_code, grant_id, package_id, token_id, issued_at, consumed_at
+              code AS issued_code, grant_id, package_id, token_id, issued_at, consumed_at, issuer
          FROM oauth_authorization_codes
          WHERE device_code = $1`,
       [deviceCode]
@@ -9984,12 +10152,13 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
     codeChallengeMethod,
     createdAt,
     expiresAt,
+    issuer,
   }) =>
     pgExec(
       `INSERT INTO oauth_authorization_codes(
          id, device_code, client_id, redirect_uri, state, code_challenge,
-         code_challenge_method, status, created_at, expires_at
-       ) VALUES($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)
+         code_challenge_method, status, created_at, expires_at, issuer
+       ) VALUES($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10)
        ON CONFLICT(device_code) DO UPDATE SET
          client_id = excluded.client_id,
          redirect_uri = excluded.redirect_uri,
@@ -10003,10 +10172,11 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
          token_id = NULL,
          created_at = excluded.created_at,
          expires_at = excluded.expires_at,
+         issuer = excluded.issuer,
          issued_at = NULL,
          consumed_at = NULL
        WHERE oauth_authorization_codes.status NOT IN ('issued', 'consumed')`,
-      [id, deviceCode, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, createdAt, expiresAt]
+      [id, deviceCode, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, createdAt, expiresAt, issuer]
     ),
 };
 
@@ -10045,6 +10215,7 @@ const sqliteOAuthCodeStore: OAuthCodeStore = {
     codeChallengeMethod,
     createdAt,
     expiresAt,
+    issuer,
   }) =>
     exec(referenceQueries.authOauthAuthorizationCodesUpsertPending, [
       id,
@@ -10056,6 +10227,7 @@ const sqliteOAuthCodeStore: OAuthCodeStore = {
       codeChallengeMethod,
       createdAt,
       expiresAt,
+      issuer,
     ]),
 };
 
@@ -11550,6 +11722,7 @@ function authorizationCodeDelivery(row: OAuthPendingCodeRow): Record<string, unk
     client_id: row.client_id,
     code: row.issued_code,
     expires_at: row.expires_at,
+    issuer: row.issuer || null,
     redirect_uri: row.redirect_uri,
     state: row.state || null,
   };
@@ -11588,6 +11761,31 @@ export async function pendingOAuthReturnHost(deviceCode: string, clientId: strin
   const row = await getOAuthCodeStore().getByDeviceCode(deviceCode);
   if (row?.client_id !== clientId || row.status !== "pending" || isExpired(row)) return null;
   return knownRedirectHost([row.redirect_uri]);
+}
+
+/** The original callback for an OAuth consent that has been denied by this person. */
+export async function readDeniedOAuthResponse(
+  deviceCode: string,
+  scope: PersonScope
+): Promise<{ issuer: string | null; redirectUri: string; state: string | null } | null> {
+  const pending = await getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: false, surface: "waiting" });
+  if (pending?.status !== "denied" || pending.subject_id !== scope.personId) return null;
+
+  const client = readPendingConsentRequest(pending.params_json)?.client;
+  const clientId = isRecord(client) ? client.client_id : null;
+  if (!isNonEmptyString(clientId)) return null;
+
+  // Authorize checked registration before staging this callback under the
+  // consent's device code. Do not issue a code, or use decision-form fields.
+  const authorization = await getOAuthCodeStore().getByDeviceCode(deviceCode);
+  if (
+    !authorization ||
+    authorization.client_id !== clientId ||
+    authorization.status !== "pending" ||
+    isExpired(authorization) ||
+    !isNonEmptyString(authorization.redirect_uri)
+  ) return null;
+  return { issuer: authorization.issuer ?? null, redirectUri: authorization.redirect_uri, state: authorization.state };
 }
 
 async function issueOrRecoverOAuthAuthorizationCode(
@@ -11660,6 +11858,7 @@ export async function stageOAuthAuthorizationCodeRequest({
   codeChallenge,
   codeChallengeMethod,
   expiresInSeconds = 300,
+  issuer = null,
 }: {
   deviceCode: unknown;
   clientId: unknown;
@@ -11668,6 +11867,8 @@ export async function stageOAuthAuthorizationCodeRequest({
   codeChallenge: unknown;
   codeChallengeMethod: unknown;
   expiresInSeconds?: number;
+  /** The issuer the app discovered; echoed as `iss` when the approval is answered, whichever address answers it. */
+  issuer?: string | null;
 }): Promise<Record<string, unknown>> {
   if (!isNonEmptyString(deviceCode)) {
     throw buildOAuthAuthorizationCodeError("invalid_request", "device_code is required");
@@ -11696,6 +11897,7 @@ export async function stageOAuthAuthorizationCodeRequest({
     deviceCode,
     expiresAt: expiresInIso(expiresInSeconds),
     id: generateId("oac"),
+    issuer: issuer || null,
     redirectUri,
     state: state || null,
   };
@@ -11708,6 +11910,7 @@ export async function stageOAuthAuthorizationCodeRequest({
     deviceCode: row.deviceCode,
     expiresAt: row.expiresAt,
     id: row.id,
+    issuer: row.issuer,
     redirectUri: row.redirectUri,
     state: row.state,
   });
@@ -14183,6 +14386,10 @@ export async function introspect(
   if (!row || row.person_disabled_at !== null) {
     return { active: false };
   }
+  // An owner credential never implies the default owner. A missing subject has no authority.
+  if (row.token_kind === "owner" && !isNonEmptyString(row.subject_id)) {
+    return { active: false };
+  }
 
   if (row.revoked) {
     return {
@@ -14286,6 +14493,14 @@ export async function introspect(
   }
 
   return result;
+}
+
+/** The person a grant belongs to, or null when there is no such grant. */
+export async function getGrantSubjectId(grantId: string): Promise<string | null> {
+  const row = isPostgresStorageBackend()
+    ? await pgOne<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [grantId])
+    : getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+  return isNonEmptyString(row?.subject_id) ? row.subject_id : null;
 }
 
 /**

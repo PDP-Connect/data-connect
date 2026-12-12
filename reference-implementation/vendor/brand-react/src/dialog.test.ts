@@ -74,3 +74,23 @@ test("a closed IcDialog does not render its popup (base-ui owns open state)", ()
   assert.match(html, TRIGGER_LABEL);
   assert.doesNotMatch(html, POPUP_TITLE);
 });
+
+// The phone sheet is one declared mode of the shared popup. It must only act on a narrow screen,
+// so the centered dialog every other caller uses stays exactly as it was.
+test("the phone sheet rule sits inside the narrow-screen query and leaves the base dialog alone", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./components.css", import.meta.url), "utf8");
+  const sheetAt = css.indexOf(".pdpp-dialog--sheet {");
+  assert.ok(sheetAt > 0, "a .pdpp-dialog--sheet rule exists");
+  const queryAt = css.lastIndexOf("@media", sheetAt);
+  assert.match(css.slice(queryAt, sheetAt), /^@media \(max-width: 40rem\) \{\s*$/, "the rule is the first thing in a max-width query");
+  assert.equal(css.slice(sheetAt).match(/\.pdpp-dialog--sheet \{/g)?.length, 1);
+  const sheet = css.slice(sheetAt, css.indexOf("}", sheetAt));
+  assert.match(sheet, /inset: auto 0 0;/);
+  assert.match(sheet, /transform: none;/);
+  const base = css.slice(css.indexOf(".pdpp-dialog {"), css.indexOf("}", css.indexOf(".pdpp-dialog {")));
+  assert.match(base, /top: 50%;/);
+  assert.match(base, /transform: translate\(-50%, -50%\);/);
+  const backdrop = css.slice(css.indexOf(".pdpp-dialog-backdrop {"), css.indexOf("}", css.indexOf(".pdpp-dialog-backdrop {")));
+  assert.match(backdrop, /background: color-mix\(in oklab, var\(--foreground\) 32%, transparent\);/);
+});

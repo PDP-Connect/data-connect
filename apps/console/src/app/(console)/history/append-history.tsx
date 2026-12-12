@@ -3,11 +3,12 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { Button } from "../components/button.tsx";
-import { personDate } from "./day-cut.ts";
+import { personDay, personDayHeading } from "./day-cut.ts";
 import { usePersonDate } from "./person-date-context.tsx";
 export interface HistoryPageChunk { content: ReactNode; next: string | null; firstDay?: string | null }
 export function historyStartLabel(day: string, language: string, now = Date.now()): string {
-  return `History starts ${personDate(day,0,language,now)}.`;
+  // The day headings above this line write days one way; so does this sentence.
+  return `History starts ${personDayHeading(day,language,personDay(now,0).slice(0,4))}.`;
 }
 export function AppendHistory({ initial, load, label }: { initial: HistoryPageChunk; load?: (cursor: string)=>Promise<HistoryPageChunk>; label: "Earlier" | "Show more" }) {
   const [pages,setPages]=useState<(HistoryPageChunk & {key:string})[]>([]);
@@ -19,7 +20,8 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
     try { const page=await load(last.next); setPages(previous=>[...previous,{...page,key:last.next as string}]); }
     catch { setError(true); } finally { setBusy(false); }
   }
-  const actionLabel = error ? "Try again" : label;
+  // "Earlier" alone reads as a heading with nothing under it, so the control that opens earlier days says what it does.
+  const actionLabel = error ? "Try again" : label === "Earlier" ? "Show earlier days" : label;
   const { language } = usePersonDate();
   const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language) : null;
   return (
@@ -29,7 +31,7 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
       {error ? <p role="alert">Couldn’t load more history.</p> : null}
       {last?.next && load ? (
         <div>
-          <Button tone="quiet" disabled={busy} onClick={append} type="button">
+          <Button tone={error || label === "Earlier" ? "outlined" : "quiet"} disabled={busy} onClick={append} type="button">
             {busy ? "Loading…" : actionLabel}
           </Button>
         </div>

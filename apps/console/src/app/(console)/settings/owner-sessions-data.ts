@@ -3,9 +3,12 @@
 
 import "server-only";
 
+import { unstable_rethrow } from "next/navigation";
+
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { isInvitedPerson } from "./invited-person.ts";
 
 export interface OwnerSessionView {
   id: string;
@@ -25,6 +28,7 @@ export interface OwnerBearerView {
 
 export interface OwnerSessionInventory {
   enabled: boolean;
+  /** The server said, in so many words, that owner sign-in is off. A bare 404 (a proxy, a wrong URL) does not say it. */
   isAdmin: boolean;
   sessions: OwnerSessionView[];
   bearers: OwnerBearerView[];
@@ -54,14 +58,33 @@ export async function loadOwnerSessionInventory(returnTo = "/settings"): Promise
     throw new Error(`Could not load owner sessions (${response.status}).`);
   }
   const body = (await response.json()) as {
-    isAdmin?: boolean;
+    isAdmin?: unknown;
     sessions?: OwnerSessionView[];
     bearers?: OwnerBearerView[];
   };
+  // The role is the server's one answer; an answer without it is a failed read, not "not an administrator".
+  if (typeof body.isAdmin !== "boolean") {
+    throw new Error("Could not load owner sessions (no role in the answer).");
+  }
   return {
     enabled: true,
-    isAdmin: body.isAdmin === true,
+    isAdmin: body.isAdmin,
     sessions: Array.isArray(body.sessions) ? body.sessions : [],
     bearers: Array.isArray(body.bearers) ? body.bearers : [],
   };
+}
+
+/**
+ * Whether this person may change the install for everyone, as updating a data source does: the same rule as the
+ * admin pages (`isInvitedPerson`), for a control that hides rather than a page that is not there. A read that fails
+ * answers no, so a member never sees a control they cannot use.
+ */
+export async function personMayChangeInstall(): Promise<boolean> {
+  try {
+    const inventory = await loadOwnerSessionInventory();
+    return !isInvitedPerson(inventory);
+  } catch (cause) {
+    unstable_rethrow(cause);
+    return false;
+  }
 }

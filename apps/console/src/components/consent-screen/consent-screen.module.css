@@ -194,6 +194,9 @@
   font-variant-numeric: tabular-nums;
 }
 .searchEmpty {
+  display: grid;
+  justify-items: start;
+  gap: var(--scale-12);
   padding: var(--scale-12) 0;
   color: var(--muted-foreground);
   font-size: var(--text-body);
@@ -242,6 +245,11 @@
   height: var(--scale-18);
   flex: 0 0 auto;
   accent-color: var(--primary);
+}
+.sourceBoxSpace {
+  width: var(--scale-18);
+  height: var(--scale-18);
+  flex: 0 0 auto;
 }
 .sourceName {
   min-width: 0;
@@ -573,6 +581,7 @@
 .identityWarning { font-size: var(--text-body); color: var(--foreground); }
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
 .decision > p { font-size: var(--text-body); margin: 0; }
+.confirmTick { align-items: center; display: flex; font-size: var(--text-body); gap: var(--scale-8); min-height: var(--scale-44); }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
 .decision form { display: contents; }
 .reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: var(--scale-3); color: var(--primary); }
@@ -629,11 +638,18 @@
    shell leaves (not the whole window, which would push the pinned decision bar below the fold). */
 :global(.rr-content):has(> .page[data-review] :global(.rr-g-page__submit[data-sticky])) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .page[data-review]:has(:global(.rr-g-page__submit[data-sticky])) { flex: 1; height: auto; min-height: 0; }
+/* The pinned bar holds the summary, the tick, the reason and both buttons, so it spends little on air between them: on a
+   phone it must fit inside a third of the window, and it must leave the terms above it in view on a first screen. */
+.page :global(.rr-g-page__submit[data-bar]) { padding-block: 6px; }
+.decision { gap: 4px; }
+.decision > p { font-size: var(--approval-meta-size); line-height: 1.3; }
+.confirmTick { min-height: 30px; }
 /* Keep the short-width decision bar compact in both states. Its measured height must not change when pinning toggles. */
 @media (max-width: 240px) {
   .page :global(.rr-g-page__submit[data-bar]) { padding-block: 0; }
   .decision { gap: 0; }
   .decision > p { font-size: var(--text-small); line-height: var(--scale-16); }
+  .confirmTick { font-size: var(--text-small); line-height: var(--scale-16); }
   .decision :global(.rr-g-buttons) { flex-direction: column; gap: var(--scale-2); }
 }
 .sourceRow { padding-block: var(--scale-4); }
@@ -694,9 +710,14 @@
 .chevron[data-open=true] { transform: rotate(45deg); }
 .sourceHead { align-items: flex-start; cursor: default; }
 .sourceLabel .sourceCount { grid-column: 2; white-space: normal; margin: 0; }
+.sourcePreview { grid-column: 2; color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); overflow-wrap: anywhere; }
 .streamList { border-left: var(--scale-1) solid var(--border); margin-left: 38px; padding-left: var(--scale-16); }
 .streamList[hidden] { display: none; }
+/* Before the page's scripts run, nothing can open a list of types of data, yet Allow posts every type of a ticked
+   source. So until the scripts have run (data-hydrated) the lists and Allow are in the page, drawn as served: a person
+   who presses Allow has seen what it sends. Nothing hides or fades them; the scripts fold the lists once they load. */
 .listHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--scale-8); }
+.sourceCount { color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); }
 .limitSummary { display: block; line-height: var(--leading-second); color: var(--muted-foreground); font-size: var(--approval-meta-size); }
 
 .page :global(button) { min-width: var(--scale-44); }
@@ -721,7 +742,14 @@
    text to the next, as in the editable request. A row that folds keeps its 44px button. */
 .sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)),
 .sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)) .sourceLabel { min-height: 0; }
-.sourceRow[data-review-row] > .streamList { margin-top: var(--scale-16); padding-bottom: var(--scale-4); gap: 0; }
-.sourceRow[data-review-row] .streamRow { min-height: 0; }
+.sourceRow[data-review-row] > .streamList {
+  margin-top: var(--scale-16);
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+  padding-bottom: var(--scale-4);
+  gap: 0;
+}
+.sourceRow[data-review-row] .streamRow { min-height: 0; padding-inline-start: 0; }
 /* The fieldset's own gap already separates its sections; the grammar's margin between two adjacent groups would double it. */
 .page .controls > :global(.rr-g-group) + :global(.rr-g-group) { margin-top: 0; }

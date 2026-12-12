@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -33,7 +33,8 @@ export type ConnectorIconMap = Readonly<Record<string, ConnectorIconLike | null 
 export interface ReviewedConsentInput {
   readonly client?: PendingApprovalClient | null;
   /** True when the approvals list could not be read, as opposed to the request not being on it. */
-  readonly clientUnreadable?: boolean;
+  /** The page could not check who is asking (see requestIdentityUnreadable). */
+  readonly identityUnreadable?: boolean;
   readonly connectorIcons: ConnectorIconMap;
   readonly detail: ConsentApprovalReview;
   readonly nameSource: AppSourceNamer;
@@ -82,7 +83,9 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     return null;
   }
   const display = detail.consent_display;
-  const givenName = input.client?.display_name ?? artifact.client.client_display?.name;
+  // The saved review still holds the name the request gave. That is not a successful check of who is asking, so
+  // nothing on the page presents it as one.
+  const givenName = input.identityUnreadable ? undefined : input.client?.display_name ?? artifact.client.client_display?.name;
   const appName = pendingApprovalAppName(givenName, "This app");
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
@@ -136,6 +139,15 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     : null;
   const verifiedHost = registeredHost && registeredHost === input.client?.verified_domain ? registeredHost : null;
   const trust = verifiedHost ? (input.client?.set_up_on_server === true ? "verified" : "domain") : "unverified";
+  const nameNotice = input.identityUnreadable || givenName?.trim() ? null : unknownAppName;
+  // The retention sentence says what the app promises, so it names the app only when this server vouches for it,
+  // exactly as the headline does.
+  const sentenceName = approvalSentenceName(approvalHeadlineName({
+    name: nameNotice ? null : appName,
+    setUpOnServer: trust === "verified",
+    verifiedHost: trust === "domain" ? verifiedHost : null,
+    checked: !input.identityUnreadable,
+  }));
   const model: ConsentScreenModel = {
     accessMode: { supported: [artifact.access_mode], value: artifact.access_mode },
     challenge: detail.approval_id,
@@ -145,7 +157,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       logo: null,
       monogram: Array.from(appName)[0]?.toUpperCase() ?? "?",
       name: appName,
-      nameNotice: givenName?.trim() ? null : unknownAppName,
+      nameNotice,
       policyLinks,
       returnTo: input.client?.return_host ?? null,
       trust,
@@ -156,7 +168,8 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       declared: true,
       description: artifact.purpose_description ?? "",
     },
-    retention: approvalRetention(appName, artifact.retention),
+    retention: approvalRetention(sentenceName, artifact.retention),
+    afterGrant: approvalHeldDataDisclosure(sentenceName),
     reviewDigest: detail.approval_review_revision,
     sources,
   };
@@ -165,8 +178,9 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: input.clientUnreadable && !input.client ? "Could not check who is asking." : "",
+      claimedName: input.identityUnreadable ? artifact.client.client_display?.name?.trim() || null : null,
       expiresAt: artifact.expires_at,
+      identityChecked: !input.identityUnreadable,
       limits,
       requestUri: detail.request_uri,
     },

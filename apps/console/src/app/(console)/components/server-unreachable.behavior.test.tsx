@@ -3,11 +3,14 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { act, createElement } from "react";
+import React, { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CookieJar, JSDOM } from "jsdom";
 import { test } from "node:test";
+
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
 
 const MARKER_KEY = "pdpp-server-unreachable-launch-v1";
 
@@ -204,7 +207,7 @@ test("self-hosted unreachable copy keeps the URL behind Technical details and li
 test("same-launch reload remains in the first desktop state", async () => {
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-a", marker: "launch-a" });
   assert.match(text(), /DataConnect needs to restart/);
-  assert.doesNotMatch(text(), /DataConnect still can't start/);
+  assert.doesNotMatch(text(), /DataConnect still can’t start/);
   await act(async () => root.unmount());
   dom.window.close();
 });
@@ -212,7 +215,7 @@ test("same-launch reload remains in the first desktop state", async () => {
 test("a new launch that is still unreachable shows the report action", async () => {
   const copied: string[] = [];
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a", onCopy: (report) => copied.push(report) });
-  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /DataConnect still can’t start/);
   assert.match(text(), /Copy report/);
   assert.match(text(), /Part of DataConnect isn.t responding\./);
   assert.doesNotMatch(text(), /<details|Details/);
@@ -233,7 +236,7 @@ test("the second desktop state shows Restart and Copy report together", async ()
     restartViaNavigation: true,
     clipboardError: true,
   });
-  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /DataConnect still can’t start/);
   assert.match(text(), /Restart DataConnect/);
   assert.match(text(), /Copy report/);
   const restart = [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Restart DataConnect");
@@ -249,7 +252,7 @@ test("the second desktop state shows Restart and Copy report together", async ()
 
 test("recovery clears the stored desktop launch marker", async () => {
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a" });
-  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /DataConnect still can’t start/);
   const { clearUnreachableMarker } = await import("./server-unreachable-state.ts");
   await act(async () => clearUnreachableMarker());
   assert.equal(dom.window.document.cookie, "");
@@ -309,4 +312,20 @@ test("copy failure shows a selectable report", async () => {
 test("the copied report includes what failed, the app version, and the operating system", async () => {
   const { unreachableReport } = await import("./server-unreachable-copy.ts");
   assert.equal(unreachableReport("0.7.63-test", "macOS"), "What failed: Part of the app stopped responding.\nApp version: 0.7.63-test\nOS: macOS");
+});
+
+test("the unreachable view is one shared notice whose Try again and Server checks look pressable", async () => {
+  const { buttonClass } = await import("./button.tsx");
+  const { dom, root } = await mount({ desktop: false, launchId: "", url: "http://rs.internal" });
+  const document = dom.window.document;
+  const notice = document.querySelector(".border-destructive\\/30");
+  assert.ok(notice, "drawn in the shared notice box, not its own bordered box");
+  const retry = [...document.querySelectorAll("button")].find((item) => item.textContent === "Try again");
+  assert.ok(retry, "a real Try again button");
+  assert.doesNotMatch(retry.className, /rr-g-btn--quiet/, "not faint text");
+  assert.ok(retry.className.includes(buttonClass({ tone: "outlined" })));
+  const serverChecks = document.querySelector('a[href="/server-checks"]');
+  assert.ok(serverChecks?.className.includes(buttonClass({ tone: "outlined" })), "the link to Server checks is drawn as a button");
+  await act(async () => root.unmount());
+  dom.window.close();
 });

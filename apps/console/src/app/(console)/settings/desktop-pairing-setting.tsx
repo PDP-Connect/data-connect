@@ -80,18 +80,16 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
 
   useEffect(() => {
     if (deadlineMs === null) return
-    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [deadlineMs])
 
   // Drop the secret from memory once it has expired; the panel keeps showing
-  // the "Expired" line.
-  useEffect(() => {
-    if (pairing?.code && remaining <= 0) {
-      setPairing({ ...pairing, code: "", link: "" })
-    }
-  }, [pairing, remaining])
+  // the "Expired" line. Done during the render that sees the expiry, so the
+  // secret is never drawn after it.
+  if (pairing?.code && remaining <= 0) {
+    setPairing({ ...pairing, code: "", link: "" })
+  }
 
   async function create() {
     if (practice) { setError("This is a practice state. No computer was connected."); return }
@@ -152,7 +150,7 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
           ) : null}
           <p className="rr-g-second">
             A code works once and expires in 10 minutes. Paired computers appear
-            under Where you’re signed in and can be signed out there.
+            under Signed-in devices and can be signed out there.
           </p>
         </div>
       ) : null}

@@ -33,7 +33,7 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
   await requireAdminConsolePage("/server-checks/sign-in-apps-for-data-sources");
   const params = await searchParams;
 
-  let groups: ProviderAppConfigGroup[] = [];
+  let groups: ProviderAppConfigGroup[];
   try {
     ({ groups } = await getProviderAppConfig());
   } catch (err) {

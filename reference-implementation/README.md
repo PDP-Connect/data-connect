@@ -167,10 +167,15 @@ sessions and console or owner tokens; app approvals are not ended). A password
 set in `PDPP_OWNER_PASSWORD` stays the first admin's and has no recovery code.
 The way back in for an admin who lost both is a server command, not the
 sign-in page: `reset-owner-password <sign-in-name>` resets that admin's sign-in
-and refuses a person who is not an admin. The server records which person
+and refuses a person who is not an admin. An admin who joined through the
+provider has no sign-in name and no password: `reset-owner-password --person
+<person-id> --new-sign-in-name <name>` finds them by the id People shows, and
+gives them the name with their first password. While `PDPP_OWNER_PASSWORD`
+is set, the command refuses the first admin (change the variable instead) and
+resets any other admin as usual. The server records which person
 adopted the install and refuses to start if `PDPP_OWNER_SUBJECT_ID` names a
-different subject; the error names that command. `GET
-/v1/owner/credential/reveal` is offered only while one person exists. Creating
+different subject; the error names that command. The server never reveals a
+password: there is no reveal route, and a person chooses their own. Creating
 a second person is not available yet; `GET/POST /owner/people/first-invite`
 lets the admin pick their sign-in name and checks that everything on the
 install is theirs first, in one transaction with the mark that allows
@@ -309,8 +314,8 @@ once. The deployment diagnostics say when the next attempt is.
 **Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
 
 ```
-npm run build:relation-key-indexes --workspace=reference-implementation                    # report only
-npm run build:relation-key-indexes --workspace=reference-implementation -- --apply [--field=message_id] [--data-dir=<path on the database volume>]
+pnpm --dir reference-implementation run build:relation-key-indexes                    # report only
+pnpm --dir reference-implementation run build:relation-key-indexes --apply [--field=message_id] [--data-dir=<path on the database volume>]
 ```
 
 It is the same builder, so it has the same guarantees; the default run changes nothing and prints what is missing, the
@@ -603,13 +608,14 @@ metadata, device verification URLs, and PAR authorization URLs.
 The reference server imports built output from the `@pdpp/connector-protocol`
 and `@pdpp/collector-runtime` workspace packages
 (`packages/connector-protocol`, `packages/collector-runtime`). A root-level
-`npm install` builds both automatically via their `prepare` scripts — if you
+`pnpm install` builds both automatically via their `prepare` scripts — if you
 ever see `ERR_MODULE_NOT_FOUND` for one of those packages' `dist/` files (for
-example after `npm install --workspace=<something>` instead of a plain
-`npm install` at the repo root), rebuild them directly:
+example after a partial install instead of a plain
+`pnpm install` at the repo root), rebuild them directly:
 
 ```bash
-npm run build --workspace=packages/connector-protocol --workspace=packages/collector-runtime
+pnpm --dir ../packages/connector-protocol run build
+pnpm --dir ../packages/collector-runtime run build
 ```
 
 Run the server:

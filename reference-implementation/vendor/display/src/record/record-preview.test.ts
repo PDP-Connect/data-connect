@@ -85,7 +85,7 @@ test("builds a role-backed event preview with a UTC time label", () => {
 
   assert.deepEqual(
     { body: preview?.body, eventTime: preview?.eventTime, kind: preview?.kind, title: preview?.title },
-    { body: "Room 1", eventTime: "6:00 PM", kind: "event", title: "Launch" }
+    { body: "Room 1", eventTime: "6:00\u00a0PM", kind: "event", title: "Launch" }
   );
 });
 
@@ -98,7 +98,7 @@ test("keeps the written clock and day of a declared event", () => {
     { starts_at: "event-time", title: "primary-title" }
   );
   assert.equal(preview?.eventAt, startsAt);
-  assert.equal(preview?.eventTime, "12:30 AM");
+  assert.equal(preview?.eventTime, "12:30\u00a0AM");
 });
 
 test("an event-kind record with a declared-but-EMPTY primary-title renders a placeholder, not the id", () => {
@@ -114,7 +114,7 @@ test("an event-kind record with a declared-but-EMPTY primary-title renders a pla
 
   assert.equal(preview?.kind, "event");
   assert.equal(preview?.title, "(no content)");
-  assert.equal(preview?.eventTime, "5:00 PM");
+  assert.equal(preview?.eventTime, "5:00\u00a0PM");
 });
 
 test("builds a role-backed titled preview", () => {
@@ -229,6 +229,15 @@ test("record previews omit page code from generic fields and declared text slots
     markup: { contentMediaType: "text/markdown" },
   });
   assert.equal(rich?.title, markup);
+});
+
+test("record previews show fields declared as plain text but keep declared HTML out", () => {
+  const data = { note: "<div>hello</div>", page: "<div>hello</div>" };
+  const preview = buildRecordPreview("generic", data, undefined, undefined, [], undefined, {
+    note: { contentMediaType: "text/plain; charset=utf-8" },
+    page: { contentMediaType: "text/html" },
+  });
+  assert.deepEqual(preview?.fields?.map(field => field.name), ["note"]);
 });
 
 test("record previews keep messages that mention tags or code in ordinary text", () => {

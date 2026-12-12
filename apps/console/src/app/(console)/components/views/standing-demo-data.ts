@@ -156,7 +156,7 @@ function source(row: number, name: string, overrides: Partial<RefConnectorSummar
           owner_of_state: "owner",
           resolver: "needs_owner",
         },
-        rendered_verdict: verdict("Can't collect", [requiredAction()]),
+        rendered_verdict: verdict("Can’t collect", [requiredAction()]),
         ...overrides,
       };
     case 9:

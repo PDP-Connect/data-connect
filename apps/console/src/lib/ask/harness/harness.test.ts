@@ -660,7 +660,7 @@ test("a server that does not answer is an error, never an empty answer", async (
 	assert.equal(exchange.status, "error");
 	assert.equal(
 		exchange.message,
-		"Couldn't read your records: DataConnect could not be reached.",
+		"Couldn’t read your records: DataConnect could not be reached.",
 	);
 	assert.match(exchange.detail ?? "", /did not answer the initialize request/);
 	assert.match(buildReport(exchange), /Detail: could_not_connect/);
@@ -743,7 +743,7 @@ test("a tool call that cannot connect keeps technical details out of its message
 	assert.equal(step.failureCode, "could_not_connect");
 	assert.equal(
 		exchange.message,
-		"Couldn't read your records: DataConnect could not be reached.",
+		"Couldn’t read your records: DataConnect could not be reached.",
 	);
 	const report = buildReport(exchange);
 	assert.match(report, /Detail: could_not_connect/);
@@ -801,7 +801,7 @@ test("a local model diagnostic is coded and appears only in the report Detail", 
 	const exchange = await ask(harness, "q");
 	const report = buildReport(exchange);
 	assert.equal(exchange.failureCode, "model_error");
-	assert.equal(exchange.message, "Couldn't read your records: something went wrong.");
+	assert.equal(exchange.message, "Couldn’t read your records: something went wrong.");
 	assert.equal(exchange.detail, diagnostic);
 	assert.match(report, new RegExp(`Detail: model_error: ${diagnostic}`));
 	assert.equal(report.split(diagnostic).length - 1, 1);
@@ -826,7 +826,7 @@ test("a model memory limit before the step cap gives a clear recovery instructio
 	} };
 	const { harness } = harnessFor([], fake.fetch, { model });
 	const exchange = await ask(harness, "q");
-	assert.equal(exchange.message, "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+	assert.equal(exchange.message, "The conversation no longer fits in the model’s memory. Clear the thread and ask again.");
 	assert.doesNotMatch(buildReport(exchange), /secret provider prose/);
 });
 
@@ -837,7 +837,7 @@ test("one question at a time", async () => {
 	const pending = first.next();
 	await assert.rejects(() => harness.ask("two").next(), /already running/);
 	await pending;
-	for await (const _ of first) {
+	while (!(await first.next()).done) {
 		// drain
 	}
 });
@@ -954,7 +954,7 @@ test("the instructions say to write dates in words and never print internal ids"
 });
 
 test("the instructions say the records are the person's own and a question about their life is answered by looking", () => {
-	assert.match(DEFAULT_SYSTEM_PROMPT, /person's own records/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /person’s own records/);
 	assert.match(DEFAULT_SYSTEM_PROMPT, /answered by looking in their records first/);
 	assert.match(DEFAULT_SYSTEM_PROMPT, /do not infer or disclose unneeded third-party information/i);
 });

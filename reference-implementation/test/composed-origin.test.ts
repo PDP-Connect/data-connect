@@ -21,7 +21,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
-import { requireConsoleBuild } from "./helpers/console-build.ts";
+import { requireConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -246,42 +246,6 @@ async function startPublicOriginTrap() {
   };
 }
 
-async function waitForConsoleReady(
-  child: ChildProcessByStdio<null, Readable, Readable>,
-  getOutput: () => string,
-  timeoutMs = 20_000
-): Promise<void> {
-  const ready = /Ready in \d+/i;
-  if (ready.test(getOutput())) return;
-  await new Promise<void>((resolve, reject) => {
-    // Exception: the owned Console child can fail to start; this deadline bounds that real process failure.
-    const timer = setTimeout(() => finish(new Error(`Console did not report ready within ${timeoutMs}ms`)), timeoutMs);
-    const onData = () => {
-      if (ready.test(getOutput())) finish();
-    };
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      finish(new Error(`Console exited before ready (code=${code}, signal=${signal})`));
-    const onError = (error: Error) => finish(new Error(`Console failed before ready: ${error.message}`));
-    const finish = (error?: Error) => {
-      clearTimeout(timer);
-      child.stdout.off("data", onData);
-      child.stderr.off("data", onData);
-      child.off("exit", onExit);
-      child.off("error", onError);
-      if (error) reject(error);
-      else resolve();
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.once("exit", onExit);
-    child.once("error", onError);
-    if (child.exitCode !== null || child.signalCode !== null) {
-      onExit(child.exitCode, child.signalCode);
-    }
-    if (ready.test(getOutput())) finish();
-  });
-}
-
 interface StartWebServerOptions {
   asUrl: string;
   rsUrl: string;
@@ -383,7 +347,7 @@ async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBui
       }
 
       ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+      await runCommand("pnpm", ["--dir", "apps/console", "run", "build"], {
         cwd: REPO_ROOT,
         env: {
           ...process.env,
@@ -890,7 +854,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     const approvedGrant = await fetchJson(`${webOrigin}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: reviewRevision,
-        request_uri: stagedRequestBody.request_uri,
+        confirm_reviewed_decision: "1", request_uri: stagedRequestBody.request_uri,
       }),
       headers: {
         Accept: "application/json",

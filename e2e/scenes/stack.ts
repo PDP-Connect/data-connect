@@ -97,7 +97,7 @@ async function waitReady(url: string, child: ReturnType<Launch>, signal: AbortSi
   for (let attempt = 0; attempt < 600; attempt++) {
     signal.throwIfAborted()
     if (child.exitCode !== null || child.signalCode !== null)
-      throw new SceneError("environment", `A server exited during startup:\n${child.diagnostic()}`, "Run: npm --prefix e2e run scenes -- doctor")
+      throw new SceneError("environment", `A server exited during startup:\n${child.diagnostic()}`, "Run: pnpm --dir e2e run scenes doctor")
     try {
       const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(5000) })
       await response.body?.cancel()
@@ -107,7 +107,7 @@ async function waitReady(url: string, child: ReturnType<Launch>, signal: AbortSi
     }
     await delay(200)
   }
-  throw new SceneError("environment", `Timed out waiting for ${url}`, "Run: npm --prefix e2e run scenes -- doctor")
+  throw new SceneError("environment", `Timed out waiting for ${url}`, "Run: pnpm --dir e2e run scenes doctor")
 }
 
 export function consoleBuildId(codeRoot: string): string | null {
@@ -120,7 +120,7 @@ type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
   if (!consoleBuildId(codeRoot))
-    throw new SceneError("environment", `No console build in ${codeRoot}/apps/console/.next`, "Run: npm --prefix e2e run scenes -- doctor --build")
+    throw new SceneError("environment", `No console build in ${codeRoot}/apps/console/.next`, "Run: pnpm --dir e2e run scenes doctor --build")
   const ports = await takePorts(6)
   try {
     return await startStackOn(ports, options, codeRoot)
@@ -223,7 +223,7 @@ async function startStackOn(
       await symlink(join(codeRoot, "apps/console", entry), join(consoleCwd, entry))
   }
   const web = launch(
-    ["--import", clock, join(codeRoot, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
+    ["--import", clock, join(codeRoot, "apps/console/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
     {
       cwd: consoleCwd,
       extraEnv: {

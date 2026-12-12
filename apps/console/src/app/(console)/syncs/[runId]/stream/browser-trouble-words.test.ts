@@ -20,9 +20,11 @@ test("only authored sentences pass; any other text becomes the one generic sente
   for (const raw of ["The browser could not start.", "Something odd happened with sk-live-abc123", "The server said no", "Timeout"]) {
     assert.equal(plainBrowserTrouble(raw), COULDNT_REACH_BROWSER, raw);
   }
-  for (const known of ["The browser isn't available right now.", "This browser session expired. Try again.", "The browser could not start. Try again.", COULDNT_REACH_BROWSER]) {
+  for (const known of ["The browser isn’t available right now.", "This browser session expired. Try again.", "The browser could not start. Try again.", COULDNT_REACH_BROWSER]) {
     assert.equal(plainBrowserTrouble(known), known);
   }
+  // Older code may send the straight-apostrophe spelling; it is accepted and shown curly.
+  assert.equal(plainBrowserTrouble("The browser isn't available right now."), "The browser isn’t available right now.");
 });
 
 
@@ -73,7 +75,7 @@ test("a raw fetch failure from the browser is never shown or spoken", () => {
 test("a failed remote-browser mount reaches the parent, hides Done, and Try again re-mints", async () => {
   const src = await readFile(VIEWER, "utf8");
   assert.match(src, /onMountFailure=\{\(message\) => onStatus\(\{ cause: "network", display: "trouble", troubleMessage: message \}\)\}/);
-  assert.match(src, /onMountFailureRef\.current\?\.\(plainBrowserTrouble\(error\)\)/);
+  assert.match(src, /useEffectEvent\(\(error: string\) => onMountFailure\?\.\(plainBrowserTrouble\(error\)\)\)/);
   assert.match(src, /onClick: \(\) => \{\s*if \(retryPlan\(errorKind\) === "new-session" && onRetry\) \{\s*onRetry\(\);\s*return;/);
   assert.match(src, /function submitInteraction\(data\?: Record<string, string>\) \{\s*if \(browserLost\) return;/);
 });
@@ -84,7 +86,7 @@ test("Try again re-applies the layout for a viewport failure and mints only for 
   const src = await readFile(VIEWER, "utf8");
   assert.match(src, /retryPlan\(errorKind\) === "new-session" && onRetry/);
   assert.match(src, /setErrorKind\("viewport"\)/);
-  assert.match(src, /if \(error && errorKind === "mount"\) onMountFailureRef/);
+  assert.match(src, /if \(error && errorKind === "mount"\) reportMountFailure\(error\)/);
   assert.equal(words.retryPlan?.("viewport"), "same-session");
   assert.equal(words.retryPlan?.("mount"), "new-session");
 });
@@ -102,5 +104,5 @@ test("a lost browser replaces the instruction panel and leaves the corner Stop r
 test("the visible status pill does not wrap", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("./stream-viewer.tsx", import.meta.url), "utf8");
-  assert.match(source, /<span aria-hidden className="pdpp-caption whitespace-nowrap [^"]*">\{visibleStatusLabel/);
+  assert.match(source, /<span aria-hidden className="pdpp-caption whitespace-nowrap [^"]*">\{label\}/);
 });

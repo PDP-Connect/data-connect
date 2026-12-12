@@ -48,7 +48,7 @@ test("run-now distinguishes transport failure from a server rejection", async ()
   const { runConnectorNowAction } = await action;
   nextError = new FakeUnreachableError("network down");
   assert.deepEqual(await runConnectorNowAction("gmail"), {
-    message: "Couldn't reach the reference server, so the sync was not started. Check the deployment is running, then retry.",
+    message: "Couldn’t reach the reference server, so the sync was not started. Check the deployment is running, then retry.",
     ok: false,
     phase: "before_server",
     reached_server: false,

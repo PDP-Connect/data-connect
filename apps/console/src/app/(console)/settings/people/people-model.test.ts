@@ -55,10 +55,11 @@ test("the server's check answer keeps what is not the admin's and what the press
 });
 
 test("space is shown in words a person uses, never in bytes", async () => {
-  const { spaceWords } = await import("./people-model.ts");
-  assert.equal(spaceWords(0), "No data yet");
-  assert.equal(spaceWords(556), "Under 1 MB");
-  assert.equal(spaceWords(1_200_000_000), "1.20 GB");
+  // People and Storage share one rule (settings/space-used-words.ts).
+  const { spaceWords } = await import("../space-used-words.ts");
+  assert.equal(spaceWords(0), "Nothing stored yet");
+  assert.equal(spaceWords(556), "Less than 1 MB");
+  assert.equal(spaceWords(1_200_000_000), "1.2 GB");
 });
 
 test("the signed-in person's row comes first even when an earlier admin is listed before them", async () => {
@@ -67,6 +68,7 @@ test("the signed-in person's row comes first even when an earlier admin is liste
     id,
     current,
     canRestore: false,
+    canHelpSignIn: false,
     name: id,
     signInName: id,
     signInContact: null,

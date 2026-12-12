@@ -39,3 +39,19 @@ test("source: page-list-row allows an explicitly marked list of disclosure sente
   assert.equal(count(`<ul>${items}</ul>`), 1);
   assert.equal(count(`<ul data-prose=""><li>{row.name}</li></ul>`), 1);
 });
+
+test("source: page-list-row exempts only the exact authored Connect steps, not entities or divided wrappers", () => {
+  const connect = "apps/console/src/app/(console)/connect/connect-page.tsx";
+  const steps = `
+<ol className="rr-g-steps">
+  {assistant.steps.map((step) => (
+    <li key={step}>{step.replace("address above", "address below")}</li>
+  ))}
+</ol>`;
+  assert.deepEqual(rule.violations(steps, connect), []);
+  assert.equal(count(steps), 1);
+  assert.equal(rule.violations(steps.replace("key={step}", "key={row.id}"), connect).length, 1);
+  assert.equal(rule.violations(`<>${steps}${steps}\n</>`, connect).length, 2);
+  assert.equal(rule.violations(`<>${steps}\n<ul>{apps.map(app => <li key={app.id}>{app.name}</li>)}</ul>\n</>`, connect).length, 1);
+  assert.equal(rule.violations(`<>${steps}\n<ul className="divide-y"><Row /></ul>\n</>`, connect).length, 1);
+});

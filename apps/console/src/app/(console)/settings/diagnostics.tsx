@@ -4,6 +4,7 @@
 // Plain-words errors with the raw code one click away, and the collapsed
 // Details block that holds host internals. Everything inside `Diagnostics`
 // may show codes and flags; nothing outside it may.
+import { Caption } from "@pdpp/brand-react";
 import { createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -19,6 +20,7 @@ import {
   ReachabilityFailure,
 } from "./reachability-errors.ts";
 import { Button } from "../components/button.tsx";
+import { TRY_AGAIN_LABEL, TryAgain } from "../components/try-again.tsx";
 
 export { ReachabilityFailure };
 
@@ -87,7 +89,7 @@ export function Diagnostics({ children, label = "Details", note, technicalOnly =
   return !technical && technicalOnly ? null : technical ? <div className="grid gap-2" data-diagnostics=""><h4>{label}</h4>{note ? <p>{note}</p> : null}{children}</div> : <div data-diagnostics=""><CopyButton label="Copy details for support" text={supportText(children)} /></div>;
 }
 
-function CopyButton({ label, text }: { label: string; text: string }) {
+export function CopyButton({ label, text }: { label: string; text: string }) {
   const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
   const failure = outcome ? copyFailureLine(outcome) : null;
   return (
@@ -163,9 +165,9 @@ function StatePathsFix({ recover }: { recover: Recover }) {
       {report === null || (fixable && !failed) ? <p className="rr-g-text-body text-muted-foreground" role="status">Repairing folder permissions…</p> : null}
       {unfixable.length > 0 ? (
         <div className="grid gap-2">
-          <p className="pdpp-caption">
-            DataConnect can't change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
-          </p>
+          <Caption as="p">
+            DataConnect can’t change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
+          </Caption>
           <ul className="grid gap-1">
             {unfixable.map((item) => (
               <li key={item.path}>
@@ -175,8 +177,8 @@ function StatePathsFix({ recover }: { recover: Recover }) {
           </ul>
         </div>
       ) : null}
-      {report === "unavailable" ? <p className="pdpp-caption">DataConnect couldn't tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</p> : null}
-      {failed ? <p className="pdpp-caption">Couldn't change the permissions.</p> : null}
+      {report === "unavailable" ? <Caption as="p">DataConnect couldn’t tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</Caption> : null}
+      {failed ? <Caption as="p">Couldn’t change the permissions.</Caption> : null}
       {(unfixable.length > 0 && !fixable) || report === "unavailable" || failed ? (
         <div>
           <Button tone="outlined" onClick={() => void (failed && fixable ? repair() : onRefresh())} type="button">
@@ -210,12 +212,12 @@ export function RemoteAccessFiles({ request }: { request: typeof requestReachabi
   return (
     <>
       <p className="break-words">
-        Remote access files: <code>{files.home}</code>. Removing or resetting DataConnect&apos;s data removes this folder too.
+        Remote access files: <code>{files.home}</code>. Removing or resetting DataConnect’s data removes this folder too.
       </p>
       {files.other ? (
         <p className="break-words">
           A second set of remote access files is at <code>{files.other}</code>. DataConnect kept using the first, which holds this
-          installation&apos;s identity, and did not move it. Remove or rename the second folder, then restart DataConnect.
+          installation’s identity, and did not move it. Remove or rename the second folder, then restart DataConnect.
         </p>
       ) : null}
     </>
@@ -239,10 +241,12 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
   const sentenceEnd = error.message.lastIndexOf(". ");
   const failure = sentenceEnd < 0 ? error.message : error.message.slice(0, sentenceEnd + 1);
   const nextStep = sentenceEnd < 0 ? null : error.message.slice(sentenceEnd + 2);
+  // A next step that only says "Try again." has nothing to press unless it is drawn as the button.
+  const retryOnly = !nextAction && !hasStatePathRecovery && nextStep === `${TRY_AGAIN_LABEL}.`;
   return (
     <div className="rr-g-stack" data-status={recovery.status} role="alert">
       <p className="rr-g-verdict">{failure}</p>
-      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="rr-g-second">{nextStep}</p> : null}
+      {!nextAction && !hasStatePathRecovery && nextStep && !retryOnly ? <p className="rr-g-second">{nextStep}</p> : null}
       {recover && recovery.buttons.some((button) => button.kind === "fix-permissions") ? <StatePathsFix recover={recover} /> : null}
       {/* Buttons are the width of their labels (GRAMMAR.md 5). */}
       <div className="rr-g-buttons">
@@ -251,6 +255,7 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
             {nextAction.label}
           </Button>
         ) : null}
+        {retryOnly ? <TryAgain /> : null}
         {/* A technical page already opens with its own Copy details for support. */}
         {technical ? null : <CopyButton label="Copy details for support" text={text} />}
       </div>

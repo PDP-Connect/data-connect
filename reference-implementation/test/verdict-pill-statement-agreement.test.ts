@@ -65,7 +65,7 @@ const ALL_CLEAR_STATEMENT = "Current and collecting normally.";
 /** Any wording that acknowledges the source is behind. */
 const ACKNOWLEDGES_STALENESS_RE = /not current|refresh|catch it up/i;
 /** The trouble labels that must never sit above the all-clear sentence. */
-const TROUBLE_LABELS = ["Missing data", "Missing optional data", "Some records stuck", "Can't collect"];
+const TROUBLE_LABELS = ["Missing data", "Missing optional data", "Some records stuck", "Can’t collect"];
 
 /**
  * The refresh posture Jellyfin, Notion and Steam actually declare

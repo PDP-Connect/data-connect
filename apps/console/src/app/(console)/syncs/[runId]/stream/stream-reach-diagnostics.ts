@@ -48,12 +48,12 @@ const STREAM_REACH_REASON_SET = new Set<string>(STREAM_REACH_REASONS);
  */
 export const STREAM_REACH_MESSAGE: Record<StreamReachReason, string> = {
   companion_unavailable: "The browser is no longer running. Try again.",
-  invalid_token: "This browser link isn't valid. Try again.",
+  invalid_token: "This browser link isn’t valid. Try again.",
   session_consumed: "This browser was already opened elsewhere. Try again.",
   session_expired: "This browser link expired. Try again.",
-  unknown: "Couldn't open the browser after several tries.",
+  unknown: "Couldn’t open the browser after several tries.",
   unreachable_origin:
-    "Couldn't reach DataConnect. Check your connection, then try again.",
+    "Couldn’t reach DataConnect. Check your connection, then try again.",
 };
 
 function unknownTroubleMessage(probeStatus: number | null): string {
@@ -146,4 +146,17 @@ function classifyReason(probe: StreamReachProbeResult): StreamReachReason {
       // identical generic copy the way this one did.
       return "unknown";
   }
+}
+
+/** Shown when the person who opened the browser signs out while it is still on screen. */
+export const STREAM_SIGNED_OUT_MESSAGE = "You were signed out, so this browser was closed. Sign in to open it again.";
+
+/**
+ * A probe of an already-attached stream that answers 401 means this viewer is no
+ * longer allowed to watch or drive it (the owner session ended). The viewer must
+ * stop its n.eko client then, not keep retrying: n.eko's own reconnector holds
+ * the picture for about 20 seconds.
+ */
+export function streamEndedBySignOut(probe: StreamReachProbeResult): boolean {
+  return probe.probeStatus === 401;
 }

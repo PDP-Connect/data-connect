@@ -9,8 +9,8 @@ import { humanizeFieldLabel } from "../record/field-label.ts";
  *
  * All protocol streams use stable, machine-readable identifiers.
  * The manifest's display.label is the owner-facing presentation.
- * Surfaces always prefer display.label when available, fall back
- * honestly to stream name when absent.
+ * Surfaces prefer a nonblank display.label and otherwise derive readable
+ * words from the stream name. Person-voice labels still require "Your ".
  */
 
 export interface StreamManifestEntry {
@@ -23,8 +23,24 @@ export interface StreamManifestEntry {
   [k: string]: unknown;
 }
 
-export function streamDisplayLabel(streamName: string, streamDecl: StreamManifestEntry | undefined): string {
-  return streamDecl?.display?.label ?? streamName;
+export function streamDisplayLabel(streamName: string, streamDecl: StreamManifestEntry | undefined): string;
+export function streamDisplayLabel(
+  streamName: string,
+  streamDecl: StreamManifestEntry | undefined,
+  voice: "person",
+): string | undefined;
+export function streamDisplayLabel(
+  streamName: string,
+  streamDecl: StreamManifestEntry | undefined,
+  voice?: "person",
+): string | undefined {
+  const declared = streamDecl?.display?.label;
+  const label = typeof declared === "string" ? declared.trim() : "";
+  if (voice === "person") {
+    const prefix = "Your ";
+    return label.startsWith(prefix) ? label.slice(prefix.length) : undefined;
+  }
+  return label || humanizeFieldLabel(streamName);
 }
 
 export function streamDisplayDetail(streamDecl: StreamManifestEntry | undefined): string | undefined {

@@ -276,13 +276,18 @@ export interface MountAsTokenContext {
     clientAssertion: unknown;
     clientAssertionType: unknown;
     clientId: unknown;
-    tokenEndpoint: string;
+    audiences: readonly string[];
   }) => Promise<string | null>;
   oauthError: PdppErrorFn;
   /** Resolves the full base URL for the running AS given the inbound request. */
   resolveBaseUrl: (req: RouteRequest) => string;
-  /** Resolves the advertised token endpoint, which may use a distinct AS issuer. */
-  resolveTokenEndpoint?: (req: RouteRequest) => string;
+  /**
+   * The addresses a client's signed assertion may name as its audience: this server's token endpoint or
+   * issuer, from what the server itself holds (never request headers alone).
+   */
+  resolveClientAssertionAudiences?: (req: RouteRequest) => readonly string[];
+  /** Writes a rejected client authentication to the server log; carries no secret. */
+  logClientAuthenticationFailure?: (fields: { clientId: unknown; code: string; reason: string }) => void;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
 }
 
@@ -388,13 +393,18 @@ export function mountAsToken(app: AppLike, ctx: MountAsTokenContext): void {
           clientAssertion: body?.client_assertion,
           clientAssertionType: body?.client_assertion_type,
           clientId: body?.client_id,
-          tokenEndpoint: ctx.resolveTokenEndpoint?.(req) ?? `${baseUrl.replace(/\/+$/, "")}/oauth/token`,
+          audiences: ctx.resolveClientAssertionAudiences?.(req) ?? [`${baseUrl.replace(/\/+$/, "")}/oauth/token`],
         });
         if (clientId && clientId !== body?.client_id) {
           tokenBody = { ...tokenBody, client_id: clientId };
         }
       } catch (err) {
-        const e = err as { code?: string; message?: string };
+        const e = err as { code?: string; message?: string; reason?: string };
+        ctx.logClientAuthenticationFailure?.({
+          clientId: body?.client_id,
+          code: e.code ?? "invalid_client",
+          reason: e.reason ?? "unknown",
+        });
         return ctx.oauthError(res, 401, e.code ?? "invalid_client", e.message ?? "Client authentication failed");
       }
     }

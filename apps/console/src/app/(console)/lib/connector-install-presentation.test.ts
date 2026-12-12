@@ -227,11 +227,12 @@ test("a connector with no package, no install, and no registration is not instal
   assert.equal(isUninstallableCatalogEntry(entry("slack"), null), false);
 });
 
-test("no package state reads Not packaged yet", () => {
+test("a registered definition with no known origin is not included with the app", () => {
   const none = { catalog: null, installed: null };
   const registered = connectorInstallRowModel({ ...entry("slack"), registrationStatus: "registered" }, none);
   assert.equal(registered.activationState, "not_listed");
-  assert.equal(registered.activationLabel, "Included");
+  assert.equal(registered.activationLabel, "DataConnect has not checked this data source.");
+  assert.equal(connectorInstallRowModel({ ...entry("slack"), definition: { connectorId: "slack", origin: "added_on_server" } }, none).activationLabel, "An admin added this data source. DataConnect has not checked it.");
   assert.equal(registered.action, null);
   assert.notEqual(connectorInstallRowModel(entry("slack"), none).activationLabel, "Not packaged yet");
 });

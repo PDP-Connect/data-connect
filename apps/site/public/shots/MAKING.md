@@ -3,8 +3,8 @@
 Date: 2026-12-08. The pictures are three pages of the app (Today, Explore, Data sources) on the practice scene `site-person`: Sam Reyes, the site's one example person, with 14 invented sources. No real person's data.
 
 ```sh
-npm --prefix e2e run -s scenes -- doctor --build
-npm --prefix e2e run -s scenes -- shoot --scene site-person --size desktop --theme light,dark --device-scale 2 --out <dir>
+pnpm --dir e2e run -s scenes doctor --build
+pnpm --dir e2e run -s scenes shoot --scene site-person --size desktop --theme light,dark --device-scale 2 --out <dir>
 for t in light dark; do
   magick <dir>/shots/site-person--01-home--desktop-$t.png    -resize 2400x -quality 86 -define webp:method=6 today-$t.webp
   magick <dir>/shots/site-person--03-explore--desktop-$t.png -resize 2400x -quality 86 -define webp:method=6 explore-$t.webp

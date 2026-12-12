@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { isExcludedFromRunningSyncList } from "@pdpp/display/run-status";
 import type {
   RefCollectionReportEntry,
   RefConnectionHealthSnapshot,
@@ -33,9 +34,9 @@ const THROTTLING_RE = /throttling/i;
 const UNVERIFIED_ZERO_COPY_RE = /without proving the account was empty/;
 const SERVER_WORK_PROJECTION_RE = /serverWorkGroupHealth|source_work/;
 const RAW_VERDICT_TONE_RE = /rendered_verdict\.pill\.tone|verdict\.pill\.tone/;
+
 const SYNCS_PAGE_SOURCE = readFileSync(new URL("./current-runs.ts", import.meta.url), "utf8");
-const DEFERRED_RUN_NOT_LIVE_RE =
-  /return !\["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"\]\.includes\(run\.status\);/;
+const LIVE_RUN_USES_SHARED_STATUS_SET_RE = /return !isExcludedFromRunningSyncList\(run\.status\);/;
 
 const SYNC_MODEL_SOURCE = readFileSync(new URL("./syncs-model.ts", import.meta.url), "utf8");
 
@@ -290,7 +291,7 @@ test("a genuine blocked connection (no backlog, no next attempt) DOES prompt rec
         rendered_verdict: renderedVerdict({
           channel: "attention",
           forward_statement: "Reconnect this account and collection resumes.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [action()],
         }),
         source_work: "needs_owner",
@@ -600,7 +601,7 @@ test("a draft connection produces a PendingSetupCard, not a SyncGroup or Failure
   assert.ok(card);
   assert.equal(card.connectionId, "cin_draft");
   assert.equal(card.connectorId, "gmail");
-  assert.equal(card.name, "Gmail - owner@example.com");
+  assert.equal(card.name, "Gmail · owner@example.com");
   // Same durable target every other draft surface (Sources row, next-action,
   // source-detail redirect) resolves to.
   assert.equal(card.continueHref, "/connect/status/cin_draft");
@@ -706,7 +707,10 @@ test("browser-capacity deferrals are terminal but not sync failures", () => {
 });
 
 test("syncs overview does not treat browser-capacity deferrals as live runs", () => {
-  assert.match(SYNCS_PAGE_SOURCE, DEFERRED_RUN_NOT_LIVE_RE);
+  // The status set lives in one shared place; the live list must read it, and it must exclude deferrals.
+  assert.match(SYNCS_PAGE_SOURCE, LIVE_RUN_USES_SHARED_STATUS_SET_RE);
+  assert.equal(isExcludedFromRunningSyncList("deferred"), true);
+  assert.equal(isExcludedFromRunningSyncList("started"), false);
 });
 
 test("describeCadence humanizes the schedule interval", () => {
@@ -789,7 +793,7 @@ test("a broken connector does not rewrite a successful last run into a failure",
         rendered_verdict: renderedVerdict({
           channel: "advisory",
           forward_statement: "This connector needs a code fix before it can collect again.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [
             action({
               audience: "maintainer",
@@ -834,7 +838,7 @@ test("failure cards bind terminal gaps to rendered verdict copy, never retryable
         rendered_verdict: renderedVerdict({
           channel: "advisory",
           forward_statement: "This connector needs a code fix before it can collect again.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [
             action({
               audience: "maintainer",
@@ -1036,7 +1040,7 @@ test("failure cards carry shared source-work groups for Runs presentation", () =
         rendered_verdict: renderedVerdict({
           channel: "attention",
           forward_statement: "Reconnect this account and collection resumes.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [
             action({
               cta: "Reconnect this account",
@@ -1107,7 +1111,7 @@ test("syncs ranking only treats attention plus primary owner action as need-your
     rendered_verdict: renderedVerdict({
       channel: "attention",
       forward_statement: "Some data from this source can't be collected.",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [
         action({
           audience: "maintainer",
@@ -1133,7 +1137,7 @@ test("syncs ranking only treats attention plus primary owner action as need-your
     rendered_verdict: renderedVerdict({
       channel: "attention",
       forward_statement: "Reconnect this account and collection resumes.",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [
         action({
           cta: "Reconnect this account",
@@ -1357,7 +1361,7 @@ test("syncs cross-surface: rendered review-card count equals the failure cards b
   const attentionVerdict = renderedVerdict({
     channel: "attention",
     forward_statement: "Reconnect this account and collection resumes.",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     required_actions: [
       action({
         cta: "Reconnect this account",

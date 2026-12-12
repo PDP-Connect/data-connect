@@ -25,7 +25,7 @@ mock.module("../lib/data-source.ts", {
 mock.module("../lib/rs-client.ts", { namedExports: { listConnectorManifests: () => Promise.resolve([]) } });
 mock.module("../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: () => Promise.resolve(0) } });
 mock.module("../apps/load-source-names.ts", {
-  namedExports: { loadSourceNames: () => Promise.resolve(new Map()) },
+  namedExports: { loadSourceInventory: () => Promise.resolve({ names: new Map(), archived: new Set() }), loadSourceNames: () => Promise.resolve(new Map()) },
 });
 mock.module("../apps/app-access.ts", { namedExports: { groupGrantAccessByApp: () => [] } });
 const loader = import("./load-connect.ts");

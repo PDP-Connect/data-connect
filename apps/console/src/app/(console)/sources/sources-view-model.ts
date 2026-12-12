@@ -1,9 +1,9 @@
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { compareNames, countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
-import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
-import { sourceRecordCount } from "../lib/source-record-count.ts";
+import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -34,7 +34,8 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
+import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
+import type { PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -49,7 +50,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -61,18 +62,20 @@ import type {
   RefSchedule,
 } from "../lib/ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
-import { formatSourceRowSchedule } from "../lib/schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence } from "../lib/schedule-words.ts";
+import { isRecentNeed, needingSince } from "../components/views/home-recent.ts";
 import {
   isArchivedSource,
   isRevokedConnector,
   isSetupFailedSource,
   isSetupInProgressConnector,
   projectSourceActionability,
+  sourceInventoryLiveness,
   type SourceOwnerActionCue,
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -165,6 +168,8 @@ export interface SourceInstanceView {
    * `false`, never a guess.
    */
   connectorNotInstalled: boolean;
+  /** The server refused a manual start or could not say (`manual_start` refused or `null`); the one fact that hides the menu's "Sync now". */
+  manualStartWithheld: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -212,6 +217,8 @@ export interface SourceInstanceView {
   setupFailed: boolean;
   /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
   setupUnfinished: boolean;
+  /** First run failed, no run ever completed, and no records are held. */
+  neverCompletedRun?: boolean;
   /** What the person must do, for grouping the "Needs you" lines the way Home does. */
   needKind: NeedKind;
   /** The last run ended in failure, so "stopped" is known and not guessed. */
@@ -220,6 +227,8 @@ export interface SourceInstanceView {
   rowTitle: string;
   /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
   rowLabel: string | null;
+  /** An archived entry's line under its name: what it saved and over which days. Null for every other source. */
+  archiveLine: string | null;
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -239,6 +248,8 @@ export interface SourceInstanceView {
   statusWords: SourceStatusWords;
   /** The schedule label used by the compact list. */
   scheduleLabel: string;
+  /** Wire-backed grouping and age facts; older fixtures may omit them. */
+  listSync?: { at: string | null; scheduled: boolean; overdue: boolean; olderNeed: boolean };
   /** The record count as shown in the list's Records column. */
   recordsLabel: string;
   /** Stream manifest rows for the passport table. */
@@ -384,7 +395,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere) {
+  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
     items.push({ kind: "sync", label: "Sync now" });
   }
   if (instance.manualUploadHref) {
@@ -560,8 +571,9 @@ function streamNamesForSource(
  */
 function formatSourceListFacts(summary: RefConnectorSummary, language: string, streamCountOverride: number | null = null): string {
   const projected = sourceRecordCount(summary);
-  const recordsLabel = projected.count === null
-    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, summary.total_records === 1 ? "record" : "records")
+  const apiTotal = sourceApiTotal(summary);
+  const recordsLabel = projected.count === null || !isTotalRecordsAuthoritative(projected.state)
+    ? formatTotalRecordsLabel(apiTotal.total_records, apiTotal.total_records_state, countForm(apiTotal.total_records, { one: "record", other: "records" }))
     : countWords(projected.count, { one: "record", other: "records" }, language);
   const streamCountRaw = streamCountOverride ?? summary.stream_count ?? summary.streams.length;
   const streamCount = Number.isFinite(streamCountRaw) ? Math.max(0, Math.floor(streamCountRaw)) : 0;
@@ -640,15 +652,24 @@ export function toSourceInstanceView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
+    singleton?: boolean;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
     offset?: number;
+    /** Whether an update is ready for a connector; read by the page only when a stop needs one. Absent means not read. */
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
+    /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
+    viewerCanUpdateConnectors?: boolean;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
   const language = options.language ?? "en-US";
   const recordTotal = sourceRecordCount(summary);
+  const recordsAmount = recordTotal.count ?? recordTotal.countHint ?? 0;
+  const apiTotal = sourceApiTotal(summary);
   const connectionId = summary.connection_id;
   const connectorInstanceId = summary.connector_instance_id ?? null;
   const actionability = projectSourceActionability(summary);
@@ -661,6 +682,9 @@ export function toSourceInstanceView(
   const sourceScope = sourceScopeForSummary(summary, revoked);
   const archived = isArchivedSource(summary);
   const setupFailed = isSetupFailedSource(summary);
+  const neverCompletedRun =
+    !revoked && !archived && summary.status !== "paused" &&
+    summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
   // Modality is persisted server authority. A missing heartbeat must not
   // resurrect remote Sync controls for a local-device connection.
   const isLocalDevicePush = summary.source_kind === "local_device";
@@ -691,7 +715,10 @@ export function toSourceInstanceView(
   });
   const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  const displayName = sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
+  // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
+  const displayName = archived
+    ? archivedEntryName(service, accountLabel)
+    : options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -706,12 +733,18 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
   const { fusedStatus } = actionability;
 
+  const listNeed = needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow });
+  const lastSyncAt = lastSuccessfulSync(summary);
+  const scheduled = summary.schedule?.effective_mode !== "paused" && !summary.schedule?.ineligibility_reason && isScheduled(summary.schedule);
+  const listNow = options.now ?? new Date();
+  const overdue = scheduled && overdueScheduleSentence(service, summary.schedule, listNow, lastSyncAt, { language, zone: options.zone ?? options.offset ?? 0 }) !== null;
+  const olderNeed = statusWordsNow.needsYou && !isRecentNeed(needingSince(summary, listNeed), listNow.getTime());
   const streamsByName = new Map<string, StreamManifestEntry | undefined>();
   if (manifest?.streams) {
     for (const stream of manifest.streams) {
@@ -750,7 +783,7 @@ export function toSourceInstanceView(
 
   const passportFields: SourcePassportField[] = [
     ...(listKind ? [{ k: "type", mono: false, value: kind } satisfies SourcePassportField] : []),
-    { k: "config", mono: true, value: `${sourceStreamNames.length} streams` },
+    { k: "config", mono: true, value: `${sourceStreamNames.length} ${countForm(sourceStreamNames.length, { one: "stream", other: "streams" })}` },
     { k: "auth", value: deriveAuthLine(primaryVerdictAction, isLocalDevicePush, manualUploadHref) },
     { k: "schedule", mono: true, value: formatSchedule(summary.schedule) },
     { k: "last run", mono: true, value: formatLastRun(summary.last_run) },
@@ -761,9 +794,9 @@ export function toSourceInstanceView(
       // raw number, bypassing `total_records_state` entirely — the second
       // of the two concrete authoritative-zero-rendering sites the verdict
       // named on this surface (the list account line above is the first).
-      value: isTotalRecordsAuthoritative(summary.total_records_state)
-        ? formatCount(summary.total_records, language)
-        : formatTotalRecordsLabel(summary.total_records, summary.total_records_state, "records"),
+      value: isTotalRecordsAuthoritative(apiTotal.total_records_state)
+        ? formatCount(apiTotal.total_records, language)
+        : formatTotalRecordsLabel(apiTotal.total_records, apiTotal.total_records_state, "records"),
     },
     { k: "added", mono: true, value: summary.last_successful_run?.first_at ?? null },
   ];
@@ -775,6 +808,7 @@ export function toSourceInstanceView(
     connectorId,
     connectorInstanceId,
     connectorNotInstalled,
+    manualStartWithheld: manualStartWithheld(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
@@ -798,18 +832,26 @@ export function toSourceInstanceView(
     fusedStatus,
     setupFailed,
     // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
-    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
-    needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
+    // A first sync that failed before anything was ever copied has not set the source up either: it is listed
+    // under "Setup unfinished", not counted as an account that needs you.
+    setupUnfinished: !setupFailed && ((isSetupInProgressSource(summary) && !summary.last_run) || neverCompletedRun),
+    neverCompletedRun,
+    needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
-    rowTitle: kind,
-    rowLabel: accountLabel || null,
+    // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
+    rowTitle: archived || options.singleton ? displayName : kind,
+    rowLabel: archived || options.singleton ? null : accountLabel || null,
+    archiveLine: archived
+      ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
+      : null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
     scheduleLabel: formatSourceRowSchedule(summary.schedule),
-    recordsLabel: formatSourceRowRecords(recordTotal.count ?? 0, recordTotal.state, language),
+    listSync: { at: lastSyncAt, scheduled, overdue, olderNeed },
+    recordsLabel: formatSourceRowRecords(recordsAmount, recordTotal.state, language),
     streams,
-    totalRecords: recordTotal.count ?? 0,
+    totalRecords: recordsAmount,
     totalRecordsState: recordTotal.state,
   };
 }
@@ -902,24 +944,60 @@ export function toSourcesView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     manifests?: readonly SourceManifestLike[];
+    inventoryComplete?: boolean;
     language?: string;
     now?: Date;
     offset?: number;
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
+    viewerCanUpdateConnectors?: boolean;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
+  const singletons = soleLiveConnectionIds(summaries, options.inventoryComplete === true, sourceInventoryLiveness);
   return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id),
+    ...viewOptions, accountLabel: labels.get(summary.connection_id), singleton: singletons.has(summary.connection_id),
   }));
+}
+
+export type SourceListSort = "name" | "last-synced";
+
+/** Only live list rows enter the status groups or compete with the page's Add action. */
+export function isActiveSourceListRow(instance: SourceInstanceView): boolean {
+  return !instance.setupFailed && !instance.setupUnfinished && !instance.archived && !instance.revoked;
+}
+
+/** Source-list order: needs before running, then manual, scheduled and device-fed. */
+export function groupSourcesForList(instances: readonly SourceInstanceView[], sort: SourceListSort) {
+  const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[] };
+  for (const instance of instances) {
+    const key = instance.statusWords.needsYou ? "needs" : instance.isRunning ? "running" :
+      instance.isLocalDevicePush ? "device" : instance.listSync?.scheduled ? "scheduled" : "manual";
+    groups[key].push(instance);
+  }
+  const name = (a: SourceInstanceView, b: SourceInstanceView) => compareNames(a.displayName, b.displayName);
+  const at = (item: SourceInstanceView) => {
+    const value = Date.parse(item.listSync?.at ?? "");
+    return Number.isFinite(value) ? value : null;
+  };
+  const newest = (a: SourceInstanceView, b: SourceInstanceView) =>
+    (at(b) ?? -Infinity) - (at(a) ?? -Infinity) || name(a, b);
+  groups.needs.sort(name);
+  groups.running.sort(name);
+  groups.manual.sort((a, b) => (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b));
+  groups.scheduled.sort((a, b) => Number(b.listSync?.overdue ?? false) - Number(a.listSync?.overdue ?? false) || (sort === "last-synced" ? newest(a, b) : name(a, b)));
+  groups.device.sort(name);
+  return groups;
 }
 
 export function orderSourcesForList(instances: readonly SourceInstanceView[]): SourceInstanceView[] {
   return [...instances].sort((a, b) => {
     const priority = (instance: SourceInstanceView) =>
       instance.statusWords.tone === "attention" ? 0 : instance.statusWords.row === 11 ? 1 : 2;
-    return priority(a) - priority(b) || a.displayName.localeCompare(b.displayName);
+    return priority(a) - priority(b) || compareNames(a.displayName, b.displayName);
   });
 }
 

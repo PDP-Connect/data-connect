@@ -44,6 +44,125 @@ export const CANCELLED_RUN_STATUSES: ReadonlySet<string> = new Set(CANCELLED);
 export const DETAIL_STOPPED_RUN_STATUSES: ReadonlySet<string> = new Set(DETAIL_STOPPED);
 
 type Value = string | null | undefined;
+
+/** The Console sync detail labels, after the raw timeline or handle values are mapped. */
+export type SyncDetailTerminalStatus = "succeeded" | "succeeded_with_gaps" | "failed" | "cancelled" | "deferred" | null;
+
+/** The timeline cannot report pre-launch browser-surface endings. */
+type UnsuccessfulSyncTimelineStatus = "failed" | "cancelled" | "abandoned";
+export function isUnsuccessfulSyncTimelineStatus(value: Value): value is UnsuccessfulSyncTimelineStatus {
+  return value === "failed" || value === "cancelled" || value === "abandoned";
+}
+
+/** The run handle also covers browser-surface setup, even before a run starts. */
+export function isNonCompletedSyncHandleEnding(value: Value): boolean {
+  return (
+    isUnsuccessfulSyncTimelineStatus(value) ||
+    value === "deferred" ||
+    value === "expired" ||
+    value === "released" ||
+    value === "surface_failed"
+  );
+}
+
+export function syncDetailStatusFromTimeline(value: Value): SyncDetailTerminalStatus {
+  if (value === "completed") {
+    return "succeeded";
+  }
+  if (value === "cancelled") {
+    return "cancelled";
+  }
+  return isUnsuccessfulSyncTimelineStatus(value) ? "failed" : null;
+}
+
+export function syncDetailStatusFromRunHandle(value: Value): SyncDetailTerminalStatus {
+  const timelineStatus = syncDetailStatusFromTimeline(value);
+  if (timelineStatus !== null) {
+    return timelineStatus;
+  }
+  if (value === "deferred") {
+    return "deferred";
+  }
+  return isNonCompletedSyncHandleEnding(value) ? "failed" : null;
+}
+
+export type NoAssistanceSyncEndedStatus = UnsuccessfulSyncTimelineStatus | "deferred";
+
+/** Keep the specific ended-copy variants; all other handle statuses use the generic failed copy. */
+export function noAssistanceEndingFromRunHandle(value: Value): NoAssistanceSyncEndedStatus {
+  switch (value) {
+    case "cancelled":
+    case "abandoned":
+    case "deferred":
+      return value;
+    default:
+      return "failed";
+  }
+}
+
+type SyncHistoryFallbackOutcome = "finished" | "stopped" | "interrupted" | "could_not_start" | "failed";
+
+/** One-sync history fallback: a completed timeline takes priority over the handle's ending. */
+export function syncHistoryFallbackOutcome(handle: Value, timeline: Value): SyncHistoryFallbackOutcome {
+  if (handle === "completed" || timeline === "completed") {
+    return "finished";
+  }
+  switch (handle) {
+    case "cancelled":
+      return "stopped";
+    case "abandoned":
+      return "interrupted";
+    case "deferred":
+    case "surface_failed":
+      return "could_not_start";
+    default:
+      return "failed";
+  }
+}
+
+export function describeSyncDetailTerminalLabel(status: NonNullable<SyncDetailTerminalStatus>): string {
+  switch (status) {
+    case "succeeded_with_gaps":
+      return "succeeded with gaps";
+    case "succeeded":
+    case "failed":
+    case "cancelled":
+    case "deferred":
+      return status;
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled terminal run status ${exhaustive}`);
+    }
+  }
+}
+
+export function describeSettledSyncDetailStatus(status: SyncDetailTerminalStatus): string {
+  switch (status) {
+    case "cancelled":
+      return "This sync was cancelled.";
+    case "failed":
+      return "This sync did not finish.";
+    case "deferred":
+      return "This sync could not start.";
+    default:
+      return "This sync finished.";
+  }
+}
+
+const EXCLUDED_FROM_RUNNING_SYNC_LIST: ReadonlySet<string> = new Set([
+  "cancelled",
+  "completed",
+  "deferred",
+  "failed",
+  "rejected",
+  "succeeded",
+]);
+
+/** Legacy running-list exclusion policy, not an assertion that every other status is active. */
+export function isExcludedFromRunningSyncList(value: Value): boolean {
+  return typeof value === "string" && EXCLUDED_FROM_RUNNING_SYNC_LIST.has(value);
+}
+
 export function isActiveRunStatus(value: Value): value is (typeof ACTIVE)[number] {
   return typeof value === "string" && ACTIVE_RUN_STATUSES.has(value);
 }
@@ -73,4 +192,50 @@ export function isCancelledRunStatus(value: Value): value is (typeof CANCELLED)[
 }
 export function isDetailStoppedRunStatus(value: Value): value is (typeof DETAIL_STOPPED)[number] {
   return typeof value === "string" && DETAIL_STOPPED_RUN_STATUSES.has(value);
+}
+
+/** Strict persisted statuses; the history writer must not normalize aliases when storing failure facts. */
+export function isPersistedRunSucceeded(value: Value): value is "succeeded" {
+  return value === "succeeded";
+}
+export function isPersistedRunFailed(value: Value): value is "failed" {
+  return value === "failed";
+}
+
+/** The exact canonical failed/cancelled pair; compatibility spellings belong to broader policies. */
+export function isFailedOrCancelledPersistedRunStatus(value: Value): boolean {
+  return isPersistedRunFailed(value) || value === "cancelled";
+}
+
+/** Coverage proof recognizes the historical "success" alias, not "completed" or partial success. */
+export function isCoverageSuccessRunStatus(value: Value): boolean {
+  return isPersistedRunSucceeded(value) || value === "success";
+}
+export function isCoverageFailureRunStatus(value: Value): boolean {
+  return isFailedOrCancelledPersistedRunStatus(value) || value === "abandoned";
+}
+export function classifyCoverageRunStatus(value: Value): "failed" | "succeeded" | null {
+  if (isCoverageSuccessRunStatus(value)) {
+    return "succeeded";
+  }
+  if (isCoverageFailureRunStatus(value)) {
+    return "failed";
+  }
+  return null;
+}
+
+/** Setup history treats these legacy and pre-launch endings as failed, without changing the stored status. */
+export function isSetupHistoryFailureRunStatus(value: Value): boolean {
+  return (
+    isFailedRunStatus(value) ||
+    isCancelledRunStatus(value) ||
+    value === "abandoned" ||
+    value === "errored" ||
+    value === "surface_failed"
+  );
+}
+
+/** Operator run rows tint only the three previously recognized statuses; this is not general badge tone. */
+export function isOperatorRunDangerStatus(value: Value): boolean {
+  return isFailedOrCancelledPersistedRunStatus(value) || value === "rejected";
 }

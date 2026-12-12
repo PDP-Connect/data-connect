@@ -24,7 +24,7 @@ test("the page dims while the desktop password window is open and clears when it
     const scrim = document.querySelector("[data-password-window-scrim]");
     assert.ok(scrim, "the overlay shows");
     assert.match(scrim.className, /\bfixed\b.*\binset-0\b.*\bbg-scrim\b/);
-    assert.equal(scrim.textContent, "Set your password in the other window.");
+    assert.equal(scrim.textContent, "Choose a password in the other window.");
 
     await act(async () => { window.dispatchEvent(new window.Event(PASSWORD_WINDOW_CLOSED_EVENT)); });
     assert.equal(document.querySelector("[data-password-window-scrim]"), null);

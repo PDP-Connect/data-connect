@@ -87,7 +87,11 @@ async function verifyBundledConsoleProviderOrigin() {
 		});
 		const canonical = await provider("vault.example");
 		assert.equal(canonical.statusCode, 200);
-		assert.deepEqual(canonical.json(), { provider: null });
+		// With no active provider the answer still hands the invite page the CSRF token it posts with.
+		const answer = canonical.json();
+		assert.equal(answer.provider, null);
+		assert.equal(typeof answer.csrfToken, "string");
+		assert.deepEqual(Object.keys(answer).sort(), ["csrfToken", "provider"]);
 		const otherAddress = await provider("other.example");
 		assert.equal(otherAddress.statusCode, 400);
 		assert.deepEqual(otherAddress.json().error, {
@@ -156,7 +160,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal((await get(stale.callback, `${admin}; ${stale.browser}`)).status, 409);
 		const badNonce = await authorize(await post("/owner/provider/test", { revision: nextRevision, currentPassword: OWNER_PASSWORD }, admin), "sam", true);
 		assert.equal((await get(badNonce.callback, `${admin}; ${badNonce.browser}`)).status, 400, "a signed ID token with the wrong nonce is refused");
-		assert.deepEqual(await (await get("/owner/provider")).json(), { provider: null });
+		assert.equal(((await (await get("/owner/provider")).json()) as { provider: unknown }).provider, null);
 		assert.equal(await people.count(), 1);
 
 		const revision = (await body<{ draft: { revision: string } }>(await get("/owner/provider/config", admin))).draft.revision;
@@ -308,12 +312,14 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal(refusedLogin.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_session=")), false);
 		assert.equal(await people.count(), 1, "an uninvited subject never creates a person");
 
-		const chooser = /<button[^>]*type="submit"[^>]*name="([^"]+)" value="([^"]+)"[^>]*>Not you\?<\/button>/u.exec(providerFields);
-		assert.ok(chooser, 'ordinary provider sign-in offers a native "Not you?" submit');
+		assert.equal(providerFields.includes("Not you?"), false, "the sign-in page names nobody, so it has no Not you?");
+		const chooser = /<button[^>]*type="submit"[^>]*name="([^"]+)" value="([^"]+)"[^>]*>Use a different account<\/button>/u.exec(await refusedLogin.clone().text());
+		assert.ok(chooser, 'the page for an account nobody invited offers a native "Use a different account" submit');
 		const [, chooserName, chooserValue] = chooser;
 		assert.ok(chooserName && chooserValue);
 		const chooseAccount = await submitLogin(providerAction, { return_to: providerReturnTo, [chooserName]: chooserValue });
-		assert.equal(new URL(location(chooseAccount)).searchParams.get("prompt"), "select_account");
+		// The fixture's discovery lists no prompt values, so the provider shows its sign-in form.
+		assert.equal(new URL(location(chooseAccount)).searchParams.get("prompt"), "login");
 		const selectedAccount = await authorize(chooseAccount, "sam");
 		const selectedLogin = await finishHostedLogin(selectedAccount.callback, selectedAccount.browser);
 		assert.equal(location(selectedLogin), returnTo);
@@ -335,7 +341,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const passwordForm = /action="\/owner\/login"/u;
 		const keptReturnTo = /name="return_to" value="\/settings\?tab=tools"/u;
 		assert.deepEqual({
-			uninvitedAdvice: /Ask whoever manages this server for an invite/u.test(refusedHtml),
+			uninvitedAdvice: /Ask an admin for an invite/u.test(refusedHtml),
 			uninvitedPasswordForm: passwordForm.test(refusedHtml),
 			cancelledAdvice: /sign-in service didn’t finish/iu.test(cancelledHtml),
 			cancelledPasswordForm: passwordForm.test(cancelledHtml),
@@ -344,7 +350,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			failedPasswordReturnTo: keptReturnTo.test(wrongPasswordHtml),
 		}, {
 			uninvitedAdvice: true,
-			uninvitedPasswordForm: true,
+			uninvitedPasswordForm: false,
 			cancelledAdvice: true,
 			cancelledPasswordForm: true,
 			cancelledReturnTo: true,
@@ -368,7 +374,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const machineRefusal = await get(machineCancellation.href, machineAttempt.browser);
 		assert.equal(machineRefusal.status, 400);
 		assert.deepEqual(await machineRefusal.json(), { error: { code: "provider_cancelled" } });
-		const ownership = await post("/owner/people/first-invite", { signInName: "sam" }, admin);
+		const ownership = await post("/owner/people/first-invite", { name: "Sam Rivera", signInName: "sam" }, admin);
 		assert.equal(ownership.status, 200);
 		assert.equal((await body<{ invitingAllowed: boolean }>(ownership)).invitingAllowed, true);
 		const invite = await post("/owner/people/invites", { name: "Maya" }, admin);
@@ -401,7 +407,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const retry = /name="retry" value="([^"]+)"/u.exec(linkedBody)?.[1];
 		assert.ok(retry);
 		const retryResponse = await submitInviteSignIn({ retry }, linked.browser);
-		assert.equal(new URL(location(retryResponse)).searchParams.get("prompt"), "select_account");
+		assert.equal(new URL(location(retryResponse)).searchParams.get("prompt"), "login");
 		const another = await authorize(retryResponse, "maya");
 		assert.equal((await get(another.callback, another.browser)).status, 200);
 		assert.ok(await previewPeopleInvite(token), "choosing a different sign-in leaves the invite usable until confirmation");
@@ -565,7 +571,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal(pausedPage.status, 403);
 		assert.equal(pausedPage.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_session=")), false);
 		const pausedHtml = await pausedPage.text();
-		assert.equal(/Ask whoever manages this server for an invite/u.test(pausedHtml), false, "paused people should get general sign-in help");
+		assert.equal(/Ask an admin for an invite/u.test(pausedHtml), false, "paused people should get general sign-in help");
 		assert.match(pausedHtml, /This sign-in isn’t available/u);
 		assert.match(pausedHtml, passwordForm);
 		const pausedMachine = await authorize(await post("/owner/provider/login", {}), "maya");

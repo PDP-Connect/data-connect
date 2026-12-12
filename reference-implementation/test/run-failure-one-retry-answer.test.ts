@@ -3,13 +3,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveSyncCause, runFailureRetryability } from "../lib/sync-cause.ts";
+import { resolveSyncCause, runFailureRetryability, UNRECOGNISED_REASON_STOP } from "../lib/sync-cause.ts";
 import { buildKnownGap } from "../runtime/connector-gap-bounding.ts";
 import { runRequiresOwnerAuthRepair, shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
 import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
 
-const stopped = "The last sync couldn’t finish. Your records are kept. DataConnect ran into a problem while copying from Northwind. What it recorded is under Technical details.";
-const unknown = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+const unknown = "The last sync stopped. DataConnect couldn’t tell why.";
 
 test("a connector's retryable claim never becomes the run's retry answer", () => {
   const makeGap = (action: string) => buildKnownGap({ kind: "run_failed", reason: "connector_reported_failed", recoveryHint: action });
@@ -34,15 +33,16 @@ test("the technical retry answer comes from the stored gap only", () => {
   assert.equal(runFailureRetryability(undefined), null);
 });
 
-test("typed connector failures name the report without repeating connector-specific text", () => {
+test("typed connector failures with a reason DataConnect has no words for say so, without repeating connector-specific text", () => {
   for (const code of ["example_connector_timeout", "example_no_result"]) {
     const result = resolveSyncCause({
       reason: "connector_reported_failed",
       connector_error: { code, message: "The example service did not return a result." },
     }, "Northwind");
-    assert.equal(result.sentence, stopped);
+    assert.equal(result.sentence, UNRECOGNISED_REASON_STOP);
+    assert.equal(result.unrecognised, true);
     assert.equal(result.needsPerson, false);
-    assert.equal(result.stop?.list(false), "Stopped: couldn’t finish copying.");
+    assert.equal(result.stop?.list(false), UNRECOGNISED_REASON_STOP);
     assert.equal(result.stop?.retry, false);
   }
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed" }, "Northwind").sentence, unknown);

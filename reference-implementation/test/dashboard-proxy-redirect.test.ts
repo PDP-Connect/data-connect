@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
-import { requireConsoleBuild } from "./helpers/console-build.ts";
+import { requireConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -260,6 +260,7 @@ async function startWebServer({
   // `/owner/login` is always reachable through the proxy regardless of
   // the owner-auth flag — same readiness probe used by composed-origin.test.js.
   try {
+    await waitForConsoleReady(child, () => output);
     await waitForHttpStatus(`${webOrigin}/owner/login`, { expectedStatus: 200 });
     return { child, getOutput: () => output };
   } catch (error) {
@@ -304,7 +305,7 @@ async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBui
       }
 
       ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+      await runCommand("pnpm", ["--dir", "apps/console", "run", "build"], {
         cwd: REPO_ROOT,
         env: {
           ...process.env,
@@ -318,27 +319,41 @@ async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBui
   return consoleBuildPromise;
 }
 
-test("proxy redirects unauthenticated clean owner-console hits to /owner/login when owner-auth is enabled", async (t) => {
-  const webPort = await allocatePort();
-  const webOrigin = `http://127.0.0.1:${webPort}`;
+/**
+ * The console's port is picked free and then released, so another test's
+ * server can take it before the console listens. The console then exits
+ * before ready; start the whole stack again on a new port.
+ */
+async function startStackOnFreePort(attempts = 3) {
+  for (let attempt = 1; ; attempt += 1) {
+    const webOrigin = `http://127.0.0.1:${await allocatePort()}`;
+    const server = await startServer({
+      asPort: 0,
+      dbPath: ":memory:",
+      ownerAuthPassword: OWNER_PASSWORD,
+      quiet: true,
+      referenceMode: "composed",
+      referenceOrigin: webOrigin,
+      rsPort: 0,
+    });
+    try {
+      const webServer = await startWebServer({
+        asUrl: `http://127.0.0.1:${server.asPort}`,
+        ownerPassword: OWNER_PASSWORD,
+        rsUrl: `http://127.0.0.1:${server.rsPort}`,
+        webOrigin,
+      });
+      return { server, webOrigin, webServer };
+    } catch (error) {
+      await closeServer(server);
+      const portLost = error instanceof Error && error.message.startsWith("Console exited before ready");
+      if (!portLost || attempt >= attempts) throw error;
+    }
+  }
+}
 
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    ownerAuthPassword: OWNER_PASSWORD,
-    quiet: true,
-    referenceMode: "composed",
-    referenceOrigin: webOrigin,
-    rsPort: 0,
-  });
-  const asUrl = `http://127.0.0.1:${server.asPort}`;
-  const rsUrl = `http://127.0.0.1:${server.rsPort}`;
-  const webServer = await startWebServer({
-    asUrl,
-    ownerPassword: OWNER_PASSWORD,
-    rsUrl,
-    webOrigin,
-  });
+test("proxy redirects unauthenticated clean owner-console hits to /owner/login when owner-auth is enabled", async (t) => {
+  const { server, webOrigin, webServer } = await startStackOnFreePort();
 
   try {
     await t.test("GET / with no cookie -> 307 to /owner/login?return_to=%2F", async () => {

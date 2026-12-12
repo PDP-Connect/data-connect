@@ -12,8 +12,10 @@
  * startServer-internal reach-back (no import from index.js).
  */
 
-import { getRunTerminalEvent } from "../lib/spine.ts";
+import { emitSpineEvent, getRunTerminalEvent } from "../lib/spine.ts";
+import { SCHEDULED_OWNER_WAIT_EVENT } from "../lib/scheduled-owner-waits.ts";
 import { isHealthRelevant as isAttentionHealthRelevant } from "../runtime/attention.ts";
+import { attentionIdFor } from "../runtime/attention-writer.ts";
 import type { ConnectorEnvironmentPolicy } from "../runtime/connector-child-environment.ts";
 import { getScheduleIneligibilityReason, resolveDefaultConnectorPath } from "../runtime/controller.ts";
 import { hasForwardEvidenceDebt, isRecoverableDetailGapRow } from "../runtime/recovery-decision.ts";
@@ -940,6 +942,19 @@ export function createReferenceSchedulerManager({
         const interactionRecord: Interaction = isRecord(interaction) ? interaction : {};
         const connectorDisplayName = buildSchedulerPushText(interactionRecord, interactionRecord).connectorDisplayName;
         const runId = typeof interactionRecord.run_id === "string" ? interactionRecord.run_id : null;
+        const waitConnection = typeof interactionRecord.connector_instance_id === "string" ? interactionRecord.connector_instance_id : null;
+        if (runId && waitConnection) {
+          // Record the fact before notification delivery; never store the prompt or response.
+          try {
+            await emitSpineEvent({
+              event_type: SCHEDULED_OWNER_WAIT_EVENT, run_id: runId,
+              ...(typeof interactionRecord.connector_id === "string" ? { connector_id: interactionRecord.connector_id } : {}),
+              data: { connector_instance_id: waitConnection },
+            });
+          } catch {
+            logger.warn?.("[PDPP] Could not record a scheduled run's owner wait; recommendation remains unknown");
+          }
+        }
         if (runId) {
           try {
             await fanoutPendingInteractionWebPush({
@@ -950,15 +965,19 @@ export function createReferenceSchedulerManager({
               ownerSubjectId,
               // Record the durable notification outcome on the structured
               // attention row the runtime writer just upserted. The attention
-              // id is the runtime writer's default `att_<runId>_<requestId>`
-              // — kept deterministic so the scheduler seam (which does not
-              // own the per-run writer instance) can address it. A non-default
-              // factory is only used by tests, which do not flow through this
-              // production push path.
+              // id is the runtime writer's default id for this connection, run
+              // and request (`attentionIdFor`) — kept deterministic so the
+              // scheduler seam (which does not own the per-run writer
+              // instance) can address it. An interaction that names no
+              // connection records no outcome: the row's id needs one.
               recordOutcome: async ({ state, reason }: { state: string; reason?: string | null }) => {
                 const requestId =
                   typeof interactionRecord.request_id === "string" ? interactionRecord.request_id : null;
-                if (!requestId) {
+                const connectorInstanceId =
+                  typeof interactionRecord.connector_instance_id === "string"
+                    ? interactionRecord.connector_instance_id
+                    : null;
+                if (!(requestId && connectorInstanceId)) {
                   return;
                 }
                 const attentionStore = getDefaultConnectorAttentionStore();
@@ -966,7 +985,7 @@ export function createReferenceSchedulerManager({
                   return;
                 }
                 await attentionStore.recordNotificationOutcomeById({
-                  attentionId: `att_${runId}_${requestId}`,
+                  attentionId: attentionIdFor(connectorInstanceId, runId, requestId),
                   now: new Date().toISOString(),
                   outcome: state,
                   reason: reason || null,

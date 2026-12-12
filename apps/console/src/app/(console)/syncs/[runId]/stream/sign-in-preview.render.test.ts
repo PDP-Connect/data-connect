@@ -18,13 +18,14 @@ mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () =>
 mock.module("../../../components/recordroom-shell-with-palette.tsx", { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("main", { "data-testid": "normal-frame" }, children) } });
 let root: import("react-dom/client").Root;
 let ResolvedSurface: typeof import("./stream-viewer.tsx").ResolvedSurface;
+let StreamSurface: typeof import("./stream-viewer.tsx").StreamSurface;
 let SignInPreview: typeof import("./sign-in-preview.tsx").SignInPreview;
 let LaunchPresentation: typeof import("../../../connect/browser-session/[connectorId]/launch/launch-panel.tsx").LaunchPresentation;
 let FirstSyncBody: typeof import("../../../connect/status/[connectionId]/first-sync-body.tsx").FirstSyncBody;
 let firstSyncOutcome: typeof import("../../../connect/status/[connectionId]/first-sync-outcome.ts").firstSyncOutcome;
 test.before(async () => {
   const { createRoot } = await import("react-dom/client");
-  ({ ResolvedSurface } = await import("./stream-viewer.tsx"));
+  ({ ResolvedSurface, StreamSurface } = await import("./stream-viewer.tsx"));
   ({ SignInPreview } = await import("./sign-in-preview.tsx"));
   ({ LaunchPresentation } = await import("../../../connect/browser-session/[connectorId]/launch/launch-panel.tsx"));
   ({ FirstSyncBody } = await import("../../../connect/status/[connectionId]/first-sync-body.tsx"));
@@ -63,6 +64,23 @@ test("practice draws the real full-screen dialog, controls and panel without a b
   } finally { globalThis.fetch = originalFetch; await render(null); }
 });
 
+test("the button that ends a step follows the step’s kind, not the service", async () => {
+  const cases = [
+    { kind: "manual_action", message: "Finish signing in to Northwind in the page above.", step: /Step 1 of 2: sign in/, button: "I’ve signed in" },
+    { kind: "manual_action", message: "Enter the 6-digit code Northwind sent to your phone, in the page above.", step: /Step 2 of 2: enter the security code/, button: "I’ve entered the code" },
+    { kind: "otp", message: "Enter the 6-digit code Northwind sent to your phone.", step: /Step 2 of 2: enter the security code/, button: "Continue" },
+  ];
+  for (const { kind, message, step, button } of cases) {
+    await render(React.createElement(StreamSurface, { connector: flowPreview.connector, interactionId: "sample-step", interactionKind: kind, interactionMessage: message, interactionRequiresResponse: true, pollForResolution: false, previewState: kind === "otp" ? "browser-code" : "browser-step", runId: "practice-run" }));
+    const panel = dom.window.document.querySelector('form[aria-label="Finish signing in"]');
+    assert.ok(panel, `${kind}: the panel is drawn`);
+    assert.match(panel.textContent ?? "", step, `${kind}: ${message}`);
+    const submit = panel.querySelector('button[type="submit"]');
+    assert.equal(submit?.textContent, button, `${kind}: ${message}`);
+  }
+  await render(null);
+});
+
 test("the shared heading counts sign-in steps only before confirmation and copying", async () => {
   const views = [
     React.createElement(LaunchPresentation, { connectorId: "northwind", displayName: "Northwind", onRetry() {}, state: { starting: true, networkLost: false, error: null } }),
@@ -77,7 +95,7 @@ test("the shared heading counts sign-in steps only before confirmation and copyi
   }
   await render(React.createElement(SignInPreview, { state: "signed-in" }));
   const signedIn = dom.window.document.querySelector("header");
-  assert.equal(signedIn?.querySelector("h1")?.textContent, "You're signed in to Northwind.");
+  assert.equal(signedIn?.querySelector("h1")?.textContent, "You’re signed in to Northwind.");
   assert.doesNotMatch(signedIn?.textContent ?? "", /Step [12] of 2/);
   await render(React.createElement(FirstSyncBody, { connectionId: flowPreview.connectionId, connectorId: "northwind", name: "Northwind", outcome: firstSyncOutcome(previewStatus("copying"), "Northwind", previewFacts("copying")), resumeAction: () => undefined }));
   const copying = dom.window.document.querySelector("header");
@@ -103,7 +121,7 @@ test("all page practice states use honest copy and the plain card has its fallba
   for (const state of previewStates.browser.filter(state => !state.startsWith("browser-") && state !== "stop-question")) {
     await render(React.createElement(SignInPreview, { key: state, state }));
     assert.deepEqual(bannedCopyProblems(dom.window.document.body.innerHTML), [], state);
-    if (state === "card-plain") assert.match(dom.window.document.body.textContent ?? "", /This is Northwind's own sign-in page/);
+    if (state === "card-plain") assert.match(dom.window.document.body.textContent ?? "", /This is Northwind’s own sign-in page/);
     if (state === "approve") assert.match(dom.window.document.body.textContent ?? "", /Northwind app on your phone/);
     if (state === "needs-details-rejected") assert.match(dom.window.document.querySelector('[role="alert"]')?.textContent ?? "", /did not accept those sign-in details/);
   }
@@ -191,7 +209,7 @@ test("the sign-in helper moves from More, and folds to one row that keeps Done",
   assert.equal(zone()?.getAttribute("data-collapsed"), "true");
   assert.equal(zone()?.getAttribute("data-position"), "top", "position is kept while folded");
   const buttons = Array.from(zone()?.querySelectorAll("button") ?? []);
-  assert.ok(buttons.some(node => node.textContent?.trim() === "I've signed in"), "The button stays visible when folded");
+  assert.ok(buttons.some(node => node.textContent?.trim() === "I’ve signed in"), "The button stays visible when folded");
   assert.ok(zone()?.textContent?.includes("Step 1 of 2"), "the step line stays visible when folded");
   await click(byLabel("More"), "More");
   await click(byLabel("Move the sign-in card to the bottom"), "move to bottom");
@@ -199,7 +217,7 @@ test("the sign-in helper moves from More, and folds to one row that keeps Done",
   await render(null);
 });
 
-test("the helper's text area scrolls instead of growing past the screen, and the hidden form is a small pill", async () => {
+test("the helper’s text area scrolls instead of growing past the screen, and the hidden form is a small pill", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("./stream.css", import.meta.url), "utf8");
   assert.match(css, /\[data-slot="interaction"\]\s*\.pdpp-stream-toast-bubble\s*\{[^}]*max-block-size:[^;]*;[^}]*overflow-y:\s*auto/);

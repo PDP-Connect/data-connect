@@ -89,7 +89,7 @@ function resolveImport(from: string, spec: string): string | null {
 const IMPORT = /(?:import|export)\s[^"']*?from\s+["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 
 /** The `.tsx` files a page reaches inside `src`, the page itself first, as absolute paths. */
-export function reach(page: string): string[] {
+export function reach(page: string, omit?: { from: string; to: string }): string[] {
   const seen = new Set<string>();
   const stack = [join(APP, page)];
   while (stack.length) {
@@ -98,7 +98,7 @@ export function reach(page: string): string[] {
     seen.add(file);
     for (const match of readFileSync(file, "utf8").matchAll(IMPORT)) {
       const next = resolveImport(file, match[1] ?? match[2] ?? "");
-      if (next && !NOT_PAGE_CONTENT.test(next)) stack.push(next);
+      if (next && !NOT_PAGE_CONTENT.test(next) && !(file === omit?.from && next === omit?.to)) stack.push(next);
     }
   }
   return [...seen];
@@ -433,16 +433,53 @@ export function filledButtons(source: string): number {
   return Math.max(base, ...overlays);
 }
 
-/** Filled button counts for the base screen and each distinct popup a page can draw. */
-export function pageFilledButtonScreens(page: string): Screens {
-  let pageFilled = 0;
-  const overlayFilled: number[] = [];
-  for (const file of reach(page)) {
-    const screens = filledButtonScreens(readFileSync(file, "utf8"));
-    pageFilled += screens.base;
-    overlayFilled.push(...screens.overlays);
+type FilledButtonReplacement = Readonly<{ file: string; component: string; reason: string }>;
+export const FILLED_BUTTON_REPLACEMENTS: readonly FilledButtonReplacement[] = [
+  { file: "(console)/syncs/[runId]/pending-run-code.tsx", component: "PendingRunCode",
+    reason: "Shows the run’s code form or the ordinary header action, never both." },
+];
+
+function replacementEdge(from: string, to: string, component: string): boolean {
+  const source = readFileSync(from, "utf8");
+  const imports = [...source.matchAll(IMPORT)].filter(m => resolveImport(from, m[1] ?? m[2] ?? "") === to);
+  // Another import from this file, or another imported member, leaves a normal path.
+  const onlyNamed = /^import\s*\{\s*(\w+)(?:\s+as\s+(\w+))?\s*,?\s*\}\s*from\s+/u.exec(imports[0]?.[0] ?? "");
+  if (imports.length !== 1 || onlyNamed?.[1] !== component) return false;
+  const local = onlyNamed[2] ?? component;
+  const uses: boolean[] = [];
+  function visit(node: Node) {
+    if ((isJsxOpeningElement(node) || isJsxSelfClosingElement(node)) && tagName(node) === local) {
+      const value = attribute(node, "fallback")?.initializer;
+      uses.push(!!value && (!isJsxExpression(value) || (!!value.expression && !/^(?:null|undefined|false)$/u.test(value.expression.getText()))));
+    }
+    node.forEachChild(visit);
   }
-  return { base: pageFilled, overlays: overlayFilled };
+  visit(parseTsx(source));
+  return uses.length > 0 && uses.every(Boolean);
+}
+
+/** Filled button counts for the base screen and each distinct popup a page can draw. */
+export function pageFilledButtonScreens(page: string, replacements = FILLED_BUTTON_REPLACEMENTS): Screens {
+  const files = reach(page);
+  const screens = new Map(files.map(file => [file, filledButtonScreens(readFileSync(file, "utf8"))]));
+  const discounted = new Set<string>();
+  let replaced = 0;
+  for (const { file, component } of replacements) {
+    const to = resolve(APP, file);
+    if (!screens.has(to)) continue;
+    const from = files.find(candidate => candidate !== to && replacementEdge(candidate, to, component));
+    if (!from) continue;
+    const normal = new Set(reach(page, { from, to }));
+    const exclusive = files.filter(candidate => !normal.has(candidate));
+    if (exclusive.some(candidate => discounted.has(candidate))) continue;
+    // One action is already counted in the fallback; dialog overlays are independent.
+    if (exclusive.some(candidate => (screens.get(candidate)?.base ?? 0) > 0)) {
+      replaced++;
+      exclusive.forEach(candidate => discounted.add(candidate));
+    }
+  }
+  return { base: [...screens.values()].reduce((sum, item) => sum + item.base, 0) - replaced,
+    overlays: [...screens.values()].flatMap(item => item.overlays) };
 }
 
 /** Whether the page is drawn by one of the four page kinds. */

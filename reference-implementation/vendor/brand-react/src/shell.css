@@ -97,7 +97,7 @@ html:has(.rr-app) {
   color: var(--foreground);
 }
 .rr-side__name {
-  font-size: 15px;
+  font-size: var(--text-body);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -117,14 +117,14 @@ html:has(.rr-app) {
 .rr-side__group {
   padding: 10px 12px 4px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
 .rr-side__group--nested {
   padding: 12px 10px 3px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--foreground-faint);
 }
 .rr-nav-children {
@@ -145,7 +145,7 @@ html:has(.rr-app) {
   /* The primary navigation remains a real touch target, not a decorative control. */
   min-height: 44px;
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--foreground);
   text-align: left;
@@ -206,14 +206,6 @@ html:has(.rr-app) {
   padding: 12px 18px 0;
   border-top: 1px solid var(--border);
 }
-.rr-side__version {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  color: var(--foreground-faint);
-  white-space: nowrap;
-}
 
 .rr-search-button {
   display: flex;
@@ -223,7 +215,7 @@ html:has(.rr-app) {
   padding: 0 10px;
   margin: 12px 12px 4px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--muted-foreground);
   text-align: left;
   cursor: pointer;
@@ -247,6 +239,7 @@ html:has(.rr-app) {
   min-height: 0;
 }
 .rr-head {
+  --rr-phone-header-label-size: 15px;
   display: none;
   box-sizing: border-box;
   flex-shrink: 0;
@@ -264,7 +257,7 @@ html:has(.rr-app) {
   display: none; /* mobile-only; shown ≤860px */
   gap: 10px;
   align-items: center;
-  font-size: 15px;
+  font-size: var(--rr-phone-header-label-size);
   font-weight: 600;
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -282,6 +275,7 @@ html:has(.rr-app) {
 .rr-head__account {
   min-width: 0;
   flex: 0 1 auto;
+  font-size: var(--rr-phone-header-label-size);
 }
 .rr-chrome-btn {
   display: inline-flex;
@@ -290,7 +284,7 @@ html:has(.rr-app) {
   min-height: 30px;
   padding: 5px 10px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -313,7 +307,7 @@ html:has(.rr-app) {
   color: var(--muted-foreground);
   border: 1px solid var(--border);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   border-radius: var(--radius-control);
 }
 .rr-side__theme {
@@ -400,14 +394,14 @@ html:has(.rr-app) {
 }
 .pdpp-dialog.rr-drawer .rr-nav-item {
   padding: 9px 10px;
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .pdpp-dialog.rr-drawer .rr-side__group {
   padding: 10px 12px 4px;
 }
 .pdpp-dialog.rr-drawer .rr-nav-item--child {
   padding: 8px 10px;
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .pdpp-dialog.rr-drawer .rr-search-button {
   margin: 12px 12px 4px;

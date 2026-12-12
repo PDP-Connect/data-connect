@@ -24,12 +24,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConnectorCatalogEntry } from "./connection-catalog.ts";
-import { parseConnectorInstallCatalogResponse } from "./connector-install-contract.ts";
-import { connectorInstallCatalogFixture } from "./connector-install-fixtures.ts";
+import { parseConnectorInstallCatalogResponse, parseConnectorInstallStatusResponse, type ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
+import type { ConnectorInstallLifecycle } from "./connector-install-presentation.ts";
+import { connectorInstallCatalogFixture, connectorInstallStatusFixture } from "./connector-install-fixtures.ts";
 import {
   isRunnableAddOffer,
   sourceSetupAction,
   sourceSetupCardModel,
+  type SourceSetupCardModel,
   sourceSetupGuidance,
   sourceSetupRank,
   sourceSetupRowIsUnavailable,
@@ -384,19 +386,81 @@ test("an unregistered local collector with a package listing still offers Instal
   });
 
   const beforeInstall = sourceSetupCardModel(unproven, { catalog: target, installed: null }, false);
-  assert.equal(beforeInstall.noSetupPath, false);
-  assert.equal(beforeInstall.packageNeedsInstall, true, "the package can be installed");
-  assert.equal(beforeInstall.unavailable, false, "the row stays in the main list");
-  assert.equal(beforeInstall.setupAction, null, "no account setup route exists before registration");
+  assert.deepEqual(beforeInstall, {
+    state: "needs_install",
+    setupPath: "after_package",
+    install: { connectorId: target.connector_id, digest: target.digest },
+  }, "the main list offers only Install until registration");
 
   const registeredUnproven = makeEntry({ ...unproven, registrationStatus: "registered" });
   const afterRegistration = sourceSetupCardModel(registeredUnproven, { catalog: target, installed: null }, false);
-  assert.equal(afterRegistration.unavailable, true, "a registered connector whose manifest claims no proof is not offered");
+  assert.equal(afterRegistration.state, "no_setup_path", "a registered connector whose manifest claims no proof is not offered");
 
   const noListing = sourceSetupCardModel(unproven, null, false);
-  assert.equal(noListing.unavailable, true, "with no package listing there is nothing to install");
+  assert.equal(noListing.state, "no_setup_path", "with no package listing there is nothing to install");
 });
 
+
+test("Add data has exactly one card state and only its own action", () => {
+  const entry = makeEntry({ disposition: "static_secret_connect", publicTier: "supported", setupModality: "static_secret" });
+  const ready = makeEntry({ ...entry, registrationStatus: "registered" });
+  const noSetup = makeEntry({ disposition: "api_network_unsupported", publicTier: "supported" });
+  const target = {
+    bindings: {}, connector_id: "stub-connector", connector_key: "stub-connector", digest: `sha256:${"b".repeat(64)}`,
+    latest: true, tier: "supported", version: "2.0.0",
+  } satisfies ConnectorInstallCatalogEntry;
+  const [prior] = parseConnectorInstallStatusResponse(connectorInstallStatusFixture).data;
+  assert.ok(prior);
+  const installed = { ...prior, connector_id: target.connector_id, digest: `sha256:${"a".repeat(64)}` };
+  const available = { catalog: target, installed: null };
+  const unknown = { ...available, installedStateUnknown: true } as const;
+  const needsRepair = makeEntry({
+    disposition: "browser_bound_runbook",
+    modality: "browser_bound",
+    publicTier: "supported",
+    registrationStatus: "registered",
+    readiness: { action: "repair", browserBound: true, connectorKey: "stub-connector", detail: null, reason: "artifact_invalid" },
+  });
+  const setupAction = { href: "/connect/static-secret/stub-connector", label: "Add account" };
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly entry: ConnectorCatalogEntry;
+    readonly lifecycle: ConnectorInstallLifecycle | null;
+    readonly catalogFailed?: true;
+    readonly expected: SourceSetupCardModel;
+  }> = [
+    { name: "no setup path", entry: noSetup, lifecycle: available, expected: { state: "no_setup_path", setupPath: "absent" } },
+    {
+      name: "known absent package", entry, lifecycle: available,
+      expected: { state: "needs_install", setupPath: "declared", install: { connectorId: target.connector_id, digest: target.digest } },
+    },
+    { name: "installed but unregistered", entry, lifecycle: { catalog: target, installed }, expected: { state: "installed_unregistered", setupPath: "declared" } },
+    { name: "registered and installed", entry: ready, lifecycle: { catalog: target, installed }, expected: { state: "ready", setupPath: "declared", setupAction } },
+    {
+      name: "update available without a setup action", entry: needsRepair, lifecycle: { catalog: target, installed },
+      expected: { state: "update_available", setupPath: "after_package" },
+    },
+    {
+      name: "publishable package is blocked on this host", entry,
+      lifecycle: { ...available, catalog: { ...target, bindings: { network: { available: false } } } },
+      expected: { state: "blocked", setupPath: "declared" },
+    },
+    { name: "failed install status is not a known absence", entry, lifecycle: unknown, expected: { state: "status_unknown", setupPath: "declared" } },
+    { name: "failed status preserves independently registered setup", entry: ready, lifecycle: unknown, expected: { state: "ready", setupPath: "declared", setupAction } },
+    { name: "failed status preserves a manifest-only setup", entry, lifecycle: { ...unknown, catalog: null }, expected: { state: "ready", setupPath: "declared", setupAction } },
+    { name: "failed catalog without an installed package", entry, lifecycle: available, catalogFailed: true, expected: { state: "status_unknown", setupPath: "declared" } },
+    { name: "failed catalog with a registered installed package", entry: ready, lifecycle: { catalog: null, installed }, catalogFailed: true, expected: { state: "ready", setupPath: "declared", setupAction } },
+    { name: "failed package reads do not invent setup", entry: noSetup, lifecycle: unknown, catalogFailed: true, expected: { state: "no_setup_path", setupPath: "absent" } },
+  ];
+
+  for (const fixture of cases) {
+    assert.deepEqual(
+      sourceSetupCardModel(fixture.entry, fixture.lifecycle, fixture.catalogFailed === true),
+      fixture.expected,
+      fixture.name
+    );
+  }
+});
 
 test("a source with unchecked settings has its own non-actionable setup message", () => {
   const entry = makeEntry({
@@ -404,7 +468,7 @@ test("a source with unchecked settings has its own non-actionable setup message"
     disposition: "provider_auth_connect",
     deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" },
   });
-  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
-  assert.equal(sourceSetupStatus(entry).description, "Couldn't check this source's setup. Try again.");
+  assert.equal(sourceSetupGuidance(entry), "Couldn’t check this source’s setup. Try again.");
+  assert.equal(sourceSetupStatus(entry).description, "Couldn’t check this source’s setup. Try again.");
   assert.equal(sourceSetupAction(entry), null);
 });

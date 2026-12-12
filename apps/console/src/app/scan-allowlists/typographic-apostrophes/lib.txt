@@ -1,0 +1,8 @@
+# Files in lib that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/connector-icon-corpus-checks.ts
+apps/console/src/app/(console)/lib/connector-install-contract.ts
+apps/console/src/app/(console)/lib/connector-install-presentation.ts
+apps/console/src/app/(console)/lib/resolve-connector-icon.ts
+apps/console/src/app/(console)/lib/source-setup-presentation.ts
+apps/console/src/lib/oklch-contrast.ts
+apps/console/src/lib/source-scan.ts

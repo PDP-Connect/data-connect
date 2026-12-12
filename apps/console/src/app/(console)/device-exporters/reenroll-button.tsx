@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption, Eyebrow } from "@pdpp/brand-react";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { formatRelative } from "@pdpp/display";
@@ -58,42 +59,42 @@ export function ReenrollButton({
 
     return (
       <div className="mt-3 space-y-3 rounded-md border border-border/80 bg-background/60 p-3">
-        <div className="pdpp-eyebrow text-muted-foreground">New setup code ready</div>
+        <Eyebrow as="div" className="text-muted-foreground">New setup code ready</Eyebrow>
 
         <div>
-          <div className="pdpp-eyebrow text-muted-foreground">1. Set up this device again</div>
-          <p className="pdpp-caption mt-1 text-muted-foreground">
+          <Eyebrow as="div" className="text-muted-foreground">1. Set up this device again</Eyebrow>
+          <Caption as="p" className="mt-1 text-muted-foreground">
             Run on the target device. The response returns <code className="font-mono">device_id</code>,{" "}
             <code className="font-mono">device_token</code>, and <code className="font-mono">source_instance_id</code> —
             save all three, and never log the token.
-          </p>
+          </Caption>
           <div className="mt-2 flex min-w-0 items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2">
-            <code
-              className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground"
+            <Caption as="code"
+              className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground"
               data-testid="reenroll-enroll-command"
             >
               {enrollCommand}
-            </code>
+            </Caption>
             <CopyButton ariaLabel="Copy re-enroll command" value={enrollCommand} />
           </div>
-          <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</p>
+          <Caption as="p" className="mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</Caption>
         </div>
 
         <div>
-          <div className="pdpp-eyebrow text-muted-foreground">2. Start syncing</div>
+          <Eyebrow as="div" className="text-muted-foreground">2. Start syncing</Eyebrow>
           <div className="rounded-md border border-border/70 bg-muted/30 p-3">
             <div className="flex min-w-0 items-baseline justify-between gap-2">
-              <div className="pdpp-caption text-muted-foreground">
+              <Caption as="div" className="text-muted-foreground">
                 <code className="font-mono">{connectorId}</code>
-              </div>
+              </Caption>
               <CopyButton ariaLabel="Copy collector run command" value={fullRunCommand} />
             </div>
-            <pre
-              className="pdpp-caption mt-2 min-w-0 overflow-x-auto whitespace-pre font-mono text-foreground"
+            <Caption as="pre"
+              className="mt-2 min-w-0 overflow-x-auto whitespace-pre font-mono text-foreground"
               data-testid="reenroll-run-command"
             >
               {fullRunCommand}
-            </pre>
+            </Caption>
           </div>
         </div>
       </div>
@@ -104,7 +105,7 @@ export function ReenrollButton({
     <div className="mt-3">
       {state.ok === false ? (
         <div className="mb-2">
-          <p className="pdpp-caption text-destructive">Could not make a new setup code. Try again.</p>
+          <Caption as="p" className="text-destructive">Could not make a new setup code. Try again.</Caption>
           <SupportCopy kind="action_failed" />
         </div>
       ) : null}

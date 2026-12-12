@@ -1,0 +1,5 @@
+# Files in sources that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/connection-config-view-model.ts
+apps/console/src/app/(console)/sources/[connector]/connection-diagnostics.tsx
+apps/console/src/app/(console)/sources/[connector]/rename-connection.tsx
+apps/console/src/app/(console)/sources/add/banned-copy.ts

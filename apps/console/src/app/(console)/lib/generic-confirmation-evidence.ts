@@ -197,9 +197,9 @@ export function pendingLossAcknowledgements(
 }
 
 export function coverageHorizonCandidateDisclosure(candidate: CoverageHorizonCandidate): string {
-  return `The provider marked the ${candidate.stream} history as bounded. Confirming this records a disclosure only; it does not change what is retained or the connection's health.`;
+  return `The provider marked the ${candidate.stream} history as bounded. Confirming this records a disclosure only; it does not change what is retained or the connection’s health.`;
 }
 
 export function lossAcknowledgementCandidateDisclosure(candidate: LossAcknowledgementCandidate): string {
-  return `The backend marked missing ${candidate.stream} data as not retriable. Acknowledging it records your review; it does not recover data or change the connection's health.`;
+  return `The backend marked missing ${candidate.stream} data as not retriable. Acknowledging it records your review; it does not recover data or change the connection’s health.`;
 }

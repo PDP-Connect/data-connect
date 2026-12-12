@@ -17,6 +17,7 @@ import {withCurrentSourceState} from "../syncs/current-source-state.ts";
 import {historyActionLabel,SyncHistoryDays,syncDayProblem} from "../syncs/daily-syncs-view.tsx";
 import {oneSyncPractice} from "../syncs/[runId]/one-sync-model.ts";
 import {syncPractice} from "./practice.ts";
+import {sourceName} from "./source-names.ts";
 import type {HistorySource} from "./source-names.ts";
 mock.module(new URL("../syncs/[runId]/actions.ts",import.meta.url).href,{exports:{cancelRunAction:async()=>({ok:true}),submitRunInteractionAction:async()=>({error:null,status:"success"})}});
 mock.module("server-only",{namedExports:{}});
@@ -48,7 +49,11 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  if(homeRow?.status) { assert.equal(text(<SourceStatusText status={homeRow.status} />),status.words); }
  assert.ok(page.length>0);
  assert.ok(text(history).includes(status.words.replace(/\.$/,"")),"history must print the present short words (a failed day that already says the same cause prints it once)");
- assert.ok(text(sync).includes(status.words),"sync page must print the present short words");
+ // The run's own sentence says "It could not finish. DataConnect couldn’t tell why." once; the source's longer line for the same
+ // unknown cause is not printed beside it (the page's one next step follows). Every other state prints the present short words.
+ const syncText=text(sync);
+ const saysUnknownOnce=/It could not finish\. DataConnect couldn’t tell why\./.test(syncText) && /couldn’t tell why/.test(status.words);
+ assert.ok(syncText.includes(status.words) || saysUnknownOnce,"sync page must print the present short words");
  if(state.startsWith("device")) {
   assert.ok(status.words.startsWith("The computer that holds this data (Practice computer) could not send 4,959 records"),status.words);
   assert.equal(status.action?.label,"What to do");
@@ -57,7 +62,7 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  const expected=status.action?[status.action.label]:[];
  const historyLabels=[...new JSDOM(renderToStaticMarkup(history)).window.document.querySelectorAll("a")].map(link=>link.textContent ?? "").filter(label=>/^Open .+ to /.test(label));
  // The history button opens the data source's page, so it names the step and says it opens the page.
- assert.deepEqual(historyLabels,currentRow.last_outcome==="failed"?expected.map(label=>historyActionLabel(label)):[],"history action must be the current source action, drawn only under a sync that failed");
+ assert.deepEqual(historyLabels,currentRow.last_outcome==="failed"?expected.map(label=>historyActionLabel(label,historySource.serviceName ?? sourceName([historySource],source.connection_id,source.connector_id))):[],"history action must be the current source action, drawn only under a sync that failed");
  assert.deepEqual(labels(sync),expected,"sync page action must be the current source action");
  assert.equal(home.needs.filter(need=>need.kind!=="approval").length,status.needsYou?1:0,"Needs you equals sources whose action is required, including lifecycle recovery");
  assert.equal(syncDayProblem(currentRow),Boolean((historySource as HistorySource & {currentProblem:boolean}).currentProblem),"Only problems uses the current answer");

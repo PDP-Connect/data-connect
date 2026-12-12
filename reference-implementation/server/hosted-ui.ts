@@ -20,9 +20,11 @@
  */
 
 import { readFileSync } from "node:fs";
-import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
+import { NEW_PASSWORD_HINT, NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-password";
+import { HOSTED_UI_FONTS, HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
+import { NAV_BRAND_MARK } from "../vendor/brand-react/src/approval-marks.ts";
 
 export const HOSTED_UI_CSS_PATH = "/__pdpp/hosted-ui.css";
 export const HOSTED_UI_BRAND_MARKER = "data-pdpp-hosted-ui";
@@ -132,26 +134,13 @@ export function renderPdppMark({ size = 28, title = "PDPP", surface = "light" }:
   );
 }
 
-// ─── DataConnect mark (server-side SVG) ──────────────────────────────────────
-// Geometry mirrors apps/console/public/brand/dataconnect-mark.svg so the hosted
-// pages carry the same product mark as the console. Keep in sync
-// (test/hosted-ui-theme-and-mark.test.ts compares the two).
-
-export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_IDENTITY.name } = {}) {
+/** The monochrome mark used by the shared navigation header. */
+export function renderDataConnectMark({ size = NAV_BRAND_MARK.width, title = DATACONNECT_PRODUCT_IDENTITY.name }: { size?: number; title?: string } = {}) {
   const safeTitle = escapeHtml(title);
   const labelAttr = title ? `role="img" aria-label="${safeTitle}"` : 'role="presentation" aria-hidden="true"';
-  return (
-    `<svg class="hosted-ui-mark" viewBox="0 0 832 832" width="${size}" height="${size}" ${labelAttr}>` +
-    '<defs><linearGradient id="hosted-ui-dataconnect-mark-bg" x1="416" x2="416" y1="0" y2="832" gradientUnits="userSpaceOnUse">' +
-    '<stop offset="0.100024" stop-color="#304DC0"/>' +
-    '<stop offset="0.578171" stop-color="#121265"/>' +
-    '<stop offset="0.956731" stop-color="#090939"/>' +
-    "</linearGradient></defs>" +
-    '<rect fill="url(#hosted-ui-dataconnect-mark-bg)" height="832" rx="183" width="832"/>' +
-    '<path d="M188.955 197.596C309.404 197.596 407.047 295.552 407.047 416C407.047 536.449 309.404 634.405 188.955 634.405C187.051 634.405 185.153 634.38 183.262 634.332C161.511 633.772 150.635 633.492 140.716 623.315C130.797 613.137 130.797 599.88 130.797 573.367V258.633C130.797 232.12 130.797 218.864 140.716 208.686C150.636 198.508 161.511 198.229 183.262 197.669C185.154 197.621 187.051 197.596 188.955 197.596Z" fill="white"/>' +
-    '<path d="M657.638 634.404C537.19 634.404 439.547 536.449 439.547 416.001C439.547 295.552 537.19 197.596 657.638 197.596C659.542 197.596 661.44 197.621 663.332 197.669C685.082 198.229 695.958 198.509 705.877 208.686C715.797 218.864 715.797 232.121 715.797 258.634L715.797 573.368C715.797 599.88 715.797 613.136 705.877 623.314C695.957 633.492 685.082 633.772 663.331 634.331C661.44 634.379 659.542 634.404 657.638 634.404Z" fill="white"/>' +
-    "</svg>"
-  );
+  const height = size * NAV_BRAND_MARK.height / NAV_BRAND_MARK.width;
+  const paths = NAV_BRAND_MARK.paths.map(path => `<path d="${path}" fill="currentColor"/>`).join("");
+  return `<svg class="hosted-ui-mark" viewBox="${NAV_BRAND_MARK.viewBox}" width="${size}" height="${height}" ${labelAttr}>${paths}</svg>`;
 }
 
 // ─── Shared CSS ──────────────────────────────────────────────────────────────
@@ -552,6 +541,25 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 
+/* Under a service head the row names only its account, so the name is the row's title. */
+.hosted-ui-option-source[data-grouped="true"] .hosted-ui-connection-name {
+  font-weight: 600;
+  font-size: inherit;
+  color: var(--foreground);
+}
+
+.hosted-ui-option-source[data-grouped="true"] .hosted-ui-connection-name::before {
+  content: none;
+}
+
+.hosted-ui-service-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0.25rem;
+  font-weight: 600;
+}
+
 .hosted-ui-option-meta {
   font-size: 0.75rem;
   line-height: 1.45;
@@ -769,6 +777,24 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border-color: var(--primary);
 }
 
+/* The line under a new-password box: what it takes, and the Show control. */
+.hosted-ui-field-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0;
+}
+.hosted-ui-field-hint button {
+  min-height: 44px;
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+
 .hosted-ui-code {
   display: inline-block;
   font-family: var(--font-mono);
@@ -982,10 +1008,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.hosted-ui-console-page .hosted-ui-mark {
-  width: 28px;
-  height: 28px;
-}
 .hosted-ui-console-page .hosted-ui-footer,
 .hosted-ui-console-page .pdpp-eyebrow {
   display: none;
@@ -1052,8 +1074,9 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-console-page .hosted-ui-consent-pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, max-content));
-  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--gap-inline);
 }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-actions {
   margin-top: 0;
@@ -1148,6 +1171,21 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   gap: 0.5rem;
 }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions {
+  display: grid;
+  align-items: stretch;
+  margin: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions > form {
+  display: flex;
+  flex-direction: column;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > form > .hosted-ui-button,
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions > form > .hosted-ui-button {
+  flex: 1;
+}
+/* The reason Allow is off spans the row on every page that has one, so the two buttons stay a pair beneath it. */
+.hosted-ui-console-page .hosted-ui-consent-pair > [data-approval-foot="reason"] {
+  grid-column: 1 / -1;
   margin: 0;
 }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button[data-variant="ghost"] {
@@ -1178,8 +1216,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
     padding-inline: 0.5rem;
   }
 }
+@media (max-width: 18rem) {
+  .hosted-ui-console-page .hosted-ui-consent-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* The approval actions follow the decision facts in reading order. */
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) { gap: 20px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) { gap: var(--group-gap, var(--gap-stack)); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-warning-title { color: var(--foreground); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(button,summary,a,label) { min-height: 44px; align-content: center; }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
@@ -1197,23 +1240,34 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
 .hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
 
+/* The console's warning: orange words after an orange dot. */
 .hosted-ui-approval-attention {
   display: flex;
   align-items: baseline;
   gap: 0.375rem;
-  color: var(--foreground);
+  margin: 0;
+  color: var(--attention, var(--warning));
 }
 .hosted-ui-approval-attention::before {
   content: "";
   flex: 0 0 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--warning);
+  background: currentColor;
 }
+/* A label and its line sit as close as on the console's page: the gap is the column's, not the paragraphs'. */
+.hosted-ui-consent-identity > p { margin: 0; }
 .hosted-ui-consent-source-mark {
-  width: 2rem;
-  height: 2rem;
-  font-size: 0.8125rem;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--scale-24) + var(--scale-4));
+  height: calc(var(--scale-24) + var(--scale-4));
+}
+.hosted-ui-consent-source-mark > svg {
+  width: 60%;
+  height: 60%;
 }
 [data-approval-field-limit]:empty { display: none; }
 .hosted-ui-approval-copies {
@@ -1256,13 +1310,63 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   margin: 0;
   color: var(--foreground);
 }
+/* The pinned bar holds the summary, the tick, the reason and both buttons, so it spends little on air between them: on a
+   phone it must fit inside a third of the window, and it must leave the terms above it in view on a first screen. */
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair {
+  row-gap: 4px;
+  padding-block: 6px;
+}
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair > :is([data-approval-foot="summary"], [data-approval-foot="reason"]) {
+  font-size: var(--approval-meta-size);
+  line-height: 1.3;
+}
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair > .hosted-ui-source-toggle { min-height: 30px; }
+/* The foot of the server's request and review pages is the same bar, so it is as compact and, while it fits (the script
+   asks the same question the picker's does), it stays at the bottom of the window as the page scrolls. Until the script
+   has measured it, and without scripts, it follows the end of the page. */
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] {
+  row-gap: 4px;
+  padding-block: 6px;
+}
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] > :is([data-approval-foot="summary"], [data-approval-foot="reason"]) {
+  font-size: var(--approval-meta-size);
+  line-height: 1.3;
+}
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] > .hosted-ui-source-toggle { min-height: 30px; }
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar="pinned"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
 /* A decision bar too tall to pin (the script's call: see approvalBarPinned) follows the end of the page, with the
    same summary beside the same buttons. Nothing is fixed, so nothing covers a sentence, and the page scrolls
    whole, so both buttons are reachable at any size or zoom. */
 .hosted-ui-console-page:has([data-approval-bar="flow"]) { block-size: auto; }
 .hosted-ui-console-page:has([data-approval-bar="flow"]) .hosted-ui-picker-scroll { overflow: visible; }
 .hosted-ui-decision-actions[data-approval-bar="flow"] { position: static; }
-.hosted-ui-consent-kinds > [data-approval-note] { margin: 0; }
+/* While the picker's bar is pinned it sits at the bottom of the window itself: no page padding
+   below it (the small-screen page padding would otherwise leave it floating above the bottom,
+   over the end of the scrolling terms), and the scrolling terms keep a bar's height of clearance
+   at their end so a length choice scrolled into view never lands under the bar. The clearance is
+   the most a pinned bar may take: a third of a 390x420 window. */
+.hosted-ui-console-page:has(.hosted-ui-picker-scroll):has([data-approval-bar="pinned"]) {
+  block-size: 100dvh;
+  padding-block-end: 0;
+}
+.hosted-ui-picker-scroll {
+  min-block-size: 0;
+  scroll-padding-block-end: 9rem;
+}
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair[data-approval-bar="pinned"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
+.hosted-ui-consent-kinds > :is([data-approval-note], [data-approval-source-count]) { margin: 0; }
 .hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
 .hosted-ui-consent-source-mark[src] {
   padding: 4px;
@@ -1293,6 +1397,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: var(--approval-row-size);
   line-height: var(--approval-row-leading);
 }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-surface > h2.pdpp-title {
+  margin: 0 0 var(--gap-label);
+  font-size: var(--text-label);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
+}
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-identity [data-authorship="client"] p {
   font-size: var(--approval-intro-size);
   font-weight: var(--approval-intro-weight);
@@ -1317,10 +1428,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-weight: var(--approval-action-weight);
 }
 
-/* Match the console approval's task measure and outlined action, without changing other hosted pages. */
+/* Match the console approval's task measure and outlined action, without changing other hosted pages.
+   The head is never wider than the page's column: wider, it was centred past both edges and the title
+   lost its first letters on a desktop ("sistant wants to read Steam"). Its title wraps instead. */
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head {
   align-self: center;
-  width: min(calc(100vw - 32px), 42rem);
+  width: min(100%, 42rem);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head > .hosted-ui-intro {
   min-width: 0;
@@ -1384,6 +1497,7 @@ export function renderHostedDocument({
 }: HostedDocumentArgs): string {
   const safeTitle = escapeHtml(title);
   const safeThemeChoice = normalizeHostedThemeChoice(themeChoice);
+  const regularFont = HOSTED_UI_FONTS.find(font => font.style === "normal");
   // The mark is an inline SVG with hardcoded fills, not CSS-token-driven, so
   // it can't react to `system` at paint time the way the token sheet does.
   // Only an explicit `dark` choice gets the night palette; `system` and
@@ -1397,6 +1511,7 @@ export function renderHostedDocument({
 <meta name="robots" content="noindex" />
 <title>${safeTitle}</title>
 <link rel="stylesheet" href="${HOSTED_UI_CSS_PATH}" />
+${regularFont ? `<link rel="preload" href="${regularFont.url}" as="font" type="font/ttf" crossorigin="anonymous" />` : ""}
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
 <main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}" aria-labelledby="hosted-ui-page-title">
@@ -1438,7 +1553,7 @@ export function renderBrandHeader({ providerName, productBrand = false }: {
   if (productBrand) {
     return `<header class="hosted-ui-header">
   <a class="hosted-ui-product-link" href="/">
-    ${renderDataConnectMark({ size: 28, title: "" })}
+    ${renderDataConnectMark({ title: "" })}
     <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
   </a>
 </header>`;
@@ -1476,6 +1591,41 @@ export function renderPageIntro({ eyebrow, title, lede }: PageIntroArgs = {}): s
     parts.push(`<p class="pdpp-body-lg">${escapeHtml(lede)}</p>`);
   }
   return `<section class="hosted-ui-intro">${parts.join("\n")}</section>`;
+}
+
+/**
+ * Turns the Show buttons of new-password boxes on. The button is drawn `hidden`, so a browser that runs no
+ * script never shows a control that does nothing; each button is bound once however many boxes a page has.
+ */
+const SHOW_PASSWORD_SCRIPT = `<script>
+(function () {
+  document.querySelectorAll("button[data-show-password]:not([data-bound])").forEach(function (button) {
+    button.setAttribute("data-bound", "");
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      var input = document.getElementById(button.getAttribute("data-show-password"));
+      var show = input.type === "password";
+      input.type = show ? "text" : "password";
+      button.textContent = show ? "Hide" : "Show";
+      button.setAttribute("aria-pressed", String(show));
+    });
+  });
+})();
+</script>`;
+
+/**
+ * A box for choosing a new password on a page the server draws: the label, the box, under it what the
+ * server needs ("At least 15 characters.") and a Show control. The React pages use `NewPasswordField`
+ * (apps/console), which says the same words from the same module, `@pdpp/display/new-password`.
+ */
+export function renderNewPasswordField({ id, name, label }: { id: string; name: string; label: string }): string {
+  const safeId = escapeHtml(id);
+  return `<div class="hosted-ui-field">
+  <label for="${safeId}">${escapeHtml(label)}</label>
+  <input id="${safeId}" type="password" name="${escapeHtml(name)}" minlength="${NEW_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="${safeId}-hint" required />
+  <p class="hosted-ui-field-hint pdpp-caption"><span id="${safeId}-hint">${escapeHtml(NEW_PASSWORD_HINT)}</span><button type="button" data-show-password="${safeId}" aria-controls="${safeId}" aria-pressed="false" hidden>Show</button></p>
+</div>
+${SHOW_PASSWORD_SCRIPT}`;
 }
 
 /**

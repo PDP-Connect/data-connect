@@ -1,7 +1,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { productPageNames } from "@pdpp/display/product-words";
 import { PendingButton } from "../components/pending-button.tsx";
-import { readPersonLanguage, readPersonOffset } from "../history/server-day.ts";
+import { readPersonLanguage, readPersonOffset, readPersonZone } from "../history/server-day.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
@@ -33,7 +33,6 @@ import { StateMark } from "../components/state-mark.tsx";
  * ceremony without a live server. The live path never imports the fixtures
  * when `demo` is absent.
  */
-import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
@@ -48,7 +47,7 @@ import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { listConnectorManifests } from "../lib/rs-client.ts";
+import * as rsClient from "../lib/rs-client.ts";
 import {
   purgeBrowserProfileAction,
   reactivateConnectionAction,
@@ -58,17 +57,23 @@ import {
 } from "../sources/[connector]/actions.ts";
 import { runConnectorNowAction } from "../sources/actions.ts";
 import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "../sources/connector-updates-read.ts";
+import { personMayChangeInstall } from "../settings/owner-sessions-data.ts";
 import { readAddSourceCatalog } from "../sources/add/add-source-catalog-read.ts";
 import { RecordsPagePoller } from "../sources/records-page-poller.tsx";
 import { actionEmphasis } from "../lib/action-emphasis.ts";
 import { SourcesView } from "../sources/sources-view.tsx";
 import {
   buildSourcesRuntimeAdvisory,
+  isActiveSourceListRow,
   type SourcesRuntimeAdvisory,
   toSourcesView,
 } from "../sources/sources-view-model.ts";
+import { readUpdateReadyFor } from "../sources/update-ready-for.ts";
 import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "../sources/updates-ready-model.ts";
 import { buttonClass } from "../components/button.tsx";
+
+/** The moment this request is served; the poller compares the next server read against it. */
+const requestTime = (): number => Date.now();
 
 const SOURCES_PATH = "/data-sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
@@ -103,6 +108,7 @@ export default async function RecordsIndexPage({
   searchParams,
 }: {
   searchParams?: Promise<{
+    source_connector?: string | string[];
     demo?: string;
     error?: string;
     message?: string;
@@ -111,6 +117,9 @@ export default async function RecordsIndexPage({
   }>;
 }) {
   const params = searchParams ? await searchParams : {};
+  const connectorKeys = Array.isArray(params.source_connector) ? params.source_connector : params.source_connector ? [params.source_connector] : [];
+  const afterAccountFilter = (instances: ReturnType<typeof toSourcesView>) => connectorKeys.length === 0 ? instances :
+    instances.filter((instance) => connectorKeys.includes(instance.connectorId) && !instance.revoked && !instance.archived && !instance.setupUnfinished);
   const host = await resolveHost();
   const pageState = parseConnectorSummaryPageState(params);
 
@@ -121,15 +130,16 @@ export default async function RecordsIndexPage({
       "../sources/sources-demo-data.ts"
     );
     const scenario = isSourcesDemoScenario(demoParam) ? demoParam : "mixed";
-    const instances = toSourcesView(buildSourcesDemoSummaries(scenario));
+    const instances = toSourcesView(buildSourcesDemoSummaries(scenario), { inventoryComplete: true });
     const updatesReadyDemo = isUpdatesReadyDemoScenario(demoParam) ? buildUpdatesReadyDemo(demoParam) : undefined;
+    const visible = afterAccountFilter(instances);
     return (
       <RecordroomShellWithPalette host={host}>
-        <SourcesPage notice={`Seeded demo · ${scenario} · fictional data`}>
+        <SourcesPage addAction={addSourceAction(visible)} notice={`Seeded demo · ${scenario} · fictional data`}>
         {/* interactive=false: the demo never reaches a live server, so the
             mutating Sync/Revoke controls are read-only here. */}
         <SourcesView
-          instances={instances}
+            instances={visible}
           interactive={false}
           reactivateAction={reactivateConnectionAction}
           resumeAction={resumeConnectionAction}
@@ -143,13 +153,13 @@ export default async function RecordsIndexPage({
     );
   }
 
-  let manifests: Awaited<ReturnType<typeof listConnectorManifests>>;
+  let manifests: Awaited<ReturnType<typeof rsClient.listConnectorManifests>>;
   let connectorIcons: Awaited<ReturnType<typeof buildConnectorIconMap>>;
   let page: Awaited<ReturnType<typeof fetchSourcesPage>>;
   try {
     const [pageResult, connectorManifests] = await Promise.all([
       fetchSourcesPage(pageState),
-      listConnectorManifests(),
+      rsClient.listConnectorManifests(),
     ]);
     page = pageResult;
     manifests = connectorManifests;
@@ -158,7 +168,7 @@ export default async function RecordsIndexPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette host={host}>
-          <SourcesPage>
+          <SourcesPage addAction={addSourceAction([], true)}>
           <ServerUnreachable />
           </SourcesPage>
         </RecordroomShellWithPalette>
@@ -171,7 +181,7 @@ export default async function RecordsIndexPage({
   if (page.kind !== "ok") {
     return (
       <RecordroomShellWithPalette host={host}>
-        <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
+        <SourcesPage addAction={addSourceAction([], true)} error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
         <ConnectorSummaryPageError basePath={SOURCES_PATH} currentParams={params} subject="data sources" />
         </SourcesPage>
       </RecordroomShellWithPalette>
@@ -180,21 +190,26 @@ export default async function RecordsIndexPage({
 
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
-  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset() });
-  const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
+  // Updating a data source changes it for everyone on the install: only a person who may do that is offered it, here and in each row.
+  const viewerCanUpdateConnectors = await personMayChangeInstall();
+  const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }));
+  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors });
+  const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
   // the records-poller mount invariant.
   const runningCount = summaries.filter(
     (s) => s.last_run !== null && isActiveConnectorRunSummaryStatus(s.last_run.status)
   ).length;
+  const visible = afterAccountFilter(instances);
 
   return (
     <RecordroomShellWithPalette host={host}>
-      <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
-        <RecordsPagePoller readAt={Date.now()} running={runningCount > 0}>
+      <SourcesPage addAction={addSourceAction(visible)} error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
+        <RecordsPagePoller readAt={requestTime()} running={runningCount > 0}>
+          {connectorKeys.length > 0 ? <p>Showing connected accounts for this data source. <Link href={SOURCES_PATH}>Show all data sources</Link></p> : null}
           <SourcesView
-            instances={instances}
+            instances={visible}
             interactive={true}
             pagingInPlay={isPagedRequest(pageState) || page.hasMore}
             reactivateAction={reactivateConnectionAction}
@@ -218,15 +233,23 @@ export default async function RecordsIndexPage({
   );
 }
 
+/** Adding is primary on a usable list without a visible need; a read failure makes it secondary. */
+function addSourceAction(instances: ReturnType<typeof toSourcesView>, readFailed = false) {
+  const hasNeed = instances.some(instance => isActiveSourceListRow(instance) && instance.statusWords.needsYou);
+  // Inactive and filtered-out rows do not compete with this action.
+  const quiet = readFailed || actionEmphasis(hasNeed).optional === "quiet";
+  return <Link className={buttonClass({ tone: quiet ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>{productPageNames.addDataSource}</Link>;
+}
+
 function SourcesPage({
-  quietAdd = false,
+  addAction,
   error,
   message,
   notice,
   purgeRetryId,
   children,
 }: {
-  quietAdd?: boolean;
+  addAction: ReactNode;
   error?: string;
   message?: string;
   notice?: string;
@@ -237,7 +260,7 @@ function SourcesPage({
   return (
     <div className="rr-g-contents" data-pdpp-reference-revision={REFERENCE_REVISION}>
       <ListPage
-        action={<Link className={buttonClass({ tone: quietAdd ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>{productPageNames.addDataSource}</Link>}
+        action={addAction}
         intro={notice}
         title={productPageNames.dataSources}
       >

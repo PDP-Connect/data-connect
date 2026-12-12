@@ -166,7 +166,7 @@ export function AppsGroups({
                 </RowGroup>
               ) : null}
               {foldShown ? (
-                <RowGroup note="Don't recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
+                <RowGroup note="Don’t recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => setSelected(visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>

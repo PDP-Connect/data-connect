@@ -512,3 +512,27 @@ test("a replacement session forgets the previous picture", async () => {
 		clock.reset();
 	}
 });
+
+// A status mark never stands without words: the dot is drawn only beside its visible word.
+test("a live stream shows no unlabelled dot; a state with a word keeps its dot", async () => {
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const draw = (display: string) =>
+		renderToStaticMarkup(React.createElement(viewer.StatusDot, { pictureSeen: true, pictureStalled: false, pictureUnsupported: false, status: { display } as Parameters<typeof viewer.StatusDot>[0]["status"] }));
+	const live = draw("live");
+	assert.doesNotMatch(live, /inline-block h-2 w-2/);
+	assert.match(live, /role="status"/, "the state is still announced");
+	const trouble = draw("trouble");
+	assert.match(trouble, /inline-block h-2 w-2/);
+	assert.match(trouble, /Not connected/);
+});
+
+// A browser that cannot be reached has its cause said once, in the notice. The status beside it says only the state,
+// or a screen reader reads "Couldn't reach the browser" twice (the status and the notice are both announced).
+test("a lost browser is announced as not connected, and its cause only by the notice", async () => {
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { COULDNT_REACH_BROWSER } = await import("./browser-trouble-words.ts");
+	const status = { display: "trouble", troubleMessage: COULDNT_REACH_BROWSER } as Parameters<typeof viewer.StatusDot>[0]["status"];
+	const dot = new JSDOM(renderToStaticMarkup(React.createElement(viewer.StatusDot, { pictureSeen: false, pictureStalled: false, pictureUnsupported: false, status }))).window.document;
+	assert.equal(dot.querySelector('[role="status"]')?.textContent, "Not connected");
+	assert.equal(dot.body.textContent?.includes(COULDNT_REACH_BROWSER.replace(/\.$/, "")), false, "the cause is not in the status");
+});

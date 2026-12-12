@@ -7,8 +7,26 @@
  */
 
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
+import { declaresKey } from "../../lib/credential-setup-kind.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
+
+/** Who is reading a page that tells a person whom to ask. */
+export type AskReader = "member" | "admin" | "unknown";
+
+/**
+ * The one sentence that tells a person whom to ask, decided by who is reading:
+ * a member is told to ask an admin, an admin reads no such sentence, and only a
+ * page that cannot know who is reading says to ask whoever else runs the server.
+ */
+export function askSentence(reader: AskReader): string {
+  switch (reader) {
+    case "member": return `Ask ${adminName()}.`;
+    case "admin": return "";
+    case "unknown": return "If someone else runs this server, ask them.";
+  }
+}
 
 export const connectHeading = (name: string): string => `Connect ${name}`;
 
@@ -25,11 +43,11 @@ export const gettingReadyCopy = {
   installing: (name: string) => `Adding ${name}…`,
   checking: (name: string) => `Checking that ${name} is ready…`,
   failure: {
-    "download-failed": (name: string) => `Couldn't download support for ${name}.`,
-    "install-failed": (name: string) => `Couldn't install support for ${name}.`,
+    "download-failed": (name: string) => `Couldn’t download support for ${name}.`,
+    "install-failed": (name: string) => `Couldn’t install support for ${name}.`,
     "disk-space": () => installFailureCopy.diskSpace,
     "release-changed": () => installFailureCopy.releaseChanged,
-    unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
+    unconfirmed: (name: string) => `DataConnect hasn’t confirmed ${name} is ready.`,
   },
   stillUnconfirmed: "It may still be getting ready. Check again in a moment.",
   retry: "Try again",
@@ -42,7 +60,6 @@ export const signInCopy = {
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string, home: DataHome) =>
     `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
-  detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
   button: connectHeading,
@@ -54,24 +71,34 @@ export const keyCopy = {
   storage: (name: string, home: DataHome) =>
     `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
-  storageNotReadyNext: "Whoever runs this server needs to turn it on.",
+  storageNotReadyNext: askSentence("unknown"),
   getKey: "Get your key",
   pasteKey: "Paste it here",
   button: connectHeading,
 } as const;
 
 export const savedSignInCopy = {
-  picker: signInCopy.detailsStep,
+  picker: "Enter your sign-in details",
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in details yet.",
 } as const;
+
+/**
+ * The one name for how a data source is added, decided from the connector's own
+ * declared credential kind: a declared key or token says so, even beside another
+ * value; any other declared kind (or no declaration) is sign-in details. Every
+ * page that names the way in calls this; no page keeps its own copy of the rule.
+ */
+export const addWayWords = (credentialKind: string | null | undefined): string =>
+  credentialKind && declaresKey(credentialKind) ? keyCopy.picker : savedSignInCopy.picker;
 
 export const fileCopy = {
   lead: (name: string) => `DataConnect does not sign in to ${name}. You download an export from ${name} and give the file to DataConnect.`,
   exportStep: "Export your data",
   chooseStep: "Choose the file",
   button: "Import",
+  chooseFirst: "Choose a file first.",
   checkFirst: "Check the file first",
   alreadyImported: "This export was already imported.",
   nothingNew: "Nothing new was added.",
@@ -184,8 +211,8 @@ export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect
 
 const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
-/** Whoever does not run the server cannot change it: they are told whom to ask, and shown no setup steps. */
-export const askWhoRunsThisServer = "Ask the person who runs this server.";
+/** Whoever is not an admin cannot change the server: they are told whom to ask, and shown no setup steps. */
+export const askAnAdmin = askSentence("member");
 
 /**
  * `youRunThisServer` is the server's own answer about the person asking; anything but a confirmed `true`
@@ -204,28 +231,28 @@ export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, setti
       const notReady = kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady;
       return youRunThisServer
         ? { checkAgain: true, links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }], message: notReady, settings }
-        : { checkAgain: true, links: [], message: `${notReady} ${askWhoRunsThisServer}` };
+        : { checkAgain: true, links: [], message: `${notReady} ${askAnAdmin}` };
     }
     case "browser-host":
-      return { checkAgain: false, links: [chooseAnother], message: `This server can't open the browser ${name} needs.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This server can’t open the browser ${name} needs.` };
     case "host":
-      return { checkAgain: false, links: [chooseAnother], message: `This server can't run ${name} here.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This server can’t run ${name} here.` };
     case "testing":
       return { checkAgain: false, links: [chooseAnother], message: `${name} is still in testing here.` };
     case "unsupported-browser":
-      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't set up browser sign-in for ${name}.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can’t set up browser sign-in for ${name}.` };
     case "unsupported-import":
-      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't import files from ${name}.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can’t import files from ${name}.` };
     case "unsupported":
-      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't add ${name}.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can’t add ${name}.` };
     case "verification":
       return {
         checkAgain: true,
         links: [{ href: "/settings/data-source-updates", label: "Data source updates" }],
-        message: `DataConnect couldn't verify the installed files for ${name}.`,
+        message: `DataConnect couldn’t verify the installed files for ${name}.`,
       };
     case "unchecked":
-      return { checkAgain: true, links: [], message: `Couldn't check whether ${name} can be added.` };
+      return { checkAgain: true, links: [], message: `Couldn’t check whether ${name} can be added.` };
   }
 }
 
@@ -277,6 +304,8 @@ export function acceptedFilesLine(extensions: readonly string[], names: readonly
   return `Accepted: ${accepted || "the file the data source exports"}${size}.`;
 }
 
+// Upload limits match the file manager's binary count (1,024 per unit). Saying "up to 8 GB" instead of
+// "8.6 GB" never promises a file the server refuses, such as one Windows shows as 8.3 GB.
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB"];
   let value = bytes;

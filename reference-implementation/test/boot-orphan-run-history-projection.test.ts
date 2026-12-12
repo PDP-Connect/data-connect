@@ -20,6 +20,8 @@ import Database from "./helpers/sqlite-driver.ts";
 import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
 import { clearCurrentBootEpoch, emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 const CONNECTOR_ID = "acme";
@@ -321,8 +323,8 @@ test("boot reconciliation repairs a run_history row left running against an alre
           `
         INSERT INTO spine_events
           (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-           actor_type, actor_id, object_type, object_id, status, run_id, data_json, version)
-        VALUES (?, 'run.abandoned', ?, ?, 'default', 'trc_seed', 'runtime', ?, 'run', ?, 'abandoned', ?, ?, 'v1')
+           actor_type, actor_id, object_type, object_id, status, run_id, connector_instance_id, data_json, version)
+        VALUES (?, 'run.abandoned', ?, ?, 'default', 'trc_seed', 'runtime', ?, 'run', ?, 'abandoned', ?, ?, ?, 'v1')
         `
         )
         .run(
@@ -332,6 +334,7 @@ test("boot reconciliation repairs a run_history row left running against an alre
           CONNECTOR_ID,
           "run_drift_1",
           "run_drift_1",
+          INSTANCE_ID,
           JSON.stringify({ reason: "controller_terminated_before_run_finished" })
         );
     } finally {
@@ -389,14 +392,19 @@ test("boot reconciliation repairs BOTH connections when two share one run_id", a
       // Two terminal events sharing one occurred_at — also live-observed, and
       // what makes an unordered tie-break non-deterministic.
       const terminalTs = "2026-05-10T13:00:00.000Z";
-      for (const eventId of ["evt_shared_1_abandon_a", "evt_shared_1_abandon_b"]) {
+      const terminalPairs = [
+        ["evt_shared_1_abandon_a", INSTANCE_ID],
+        ["evt_shared_1_abandon_b", SECOND_INSTANCE_ID],
+        ["evt_shared_1_abandon_tie", INSTANCE_ID],
+      ] as const;
+      for (const [eventId, connectionId] of terminalPairs) {
         raw
           .prepare(
             `
           INSERT INTO spine_events
             (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-             actor_type, actor_id, object_type, object_id, status, run_id, data_json, version)
-          VALUES (?, 'run.abandoned', ?, ?, 'default', 'trc_seed', 'runtime', ?, 'run', ?, 'abandoned', ?, ?, 'v1')
+             actor_type, actor_id, object_type, object_id, status, run_id, connector_instance_id, data_json, version)
+          VALUES (?, 'run.abandoned', ?, ?, 'default', 'trc_seed', 'runtime', ?, 'run', ?, 'abandoned', ?, ?, ?, 'v1')
           `
           )
           .run(
@@ -406,6 +414,7 @@ test("boot reconciliation repairs BOTH connections when two share one run_id", a
             CONNECTOR_ID,
             runId,
             runId,
+            connectionId,
             JSON.stringify({ reason: "controller_terminated_before_run_finished" })
           );
       }
@@ -509,3 +518,91 @@ test("boot reconciliation projects the awaiting-owner-interaction reason into ru
     closeDb();
   }
 });
+
+type DriftFixtureQuery = (sql: string, params: readonly (string | null)[]) => Promise<unknown[]>;
+
+async function exerciseTerminalDriftIsolation(query: DriftFixtureQuery, postgres: boolean): Promise<void> {
+  const runId = `run_scope_fixture_${Date.now()}_${Math.round(Math.random() * 1e8)}`;
+  const first = `${runId}_a`;
+  const second = `${runId}_b`;
+  const started = "2026-05-10T12:00:00.000Z";
+  const terminalA = "2026-05-10T13:01:00.000Z";
+  const terminalB = "2026-05-10T13:02:00.000Z";
+  const sql = (source: string) => postgres ? source : source.replace(/::jsonb/gu, "");
+  const addRow = (connectionId: string) => query(sql(`
+    INSERT INTO run_history
+      (run_id, connector_instance_id, connector_id, trigger_kind, source_json,
+       status, known_gaps_json, started_at, records_emitted, attempt)
+    VALUES ($1, $2, 'shared_fixture', 'manual', '{}', 'running', '[]', $3, 3, 1)
+  `), [runId, connectionId, started]);
+  await addRow(first);
+  await addRow(second);
+  const addTerminal = (connectionId: string | null, at: string, reason: string) =>
+    query(sql(`
+      INSERT INTO spine_events
+        (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+         object_type, object_id, status, run_id, connector_instance_id, data_json, version)
+      VALUES ($1, 'run.abandoned', $2, $2, 'default', 'fixture-trace', 'controller', 'fixture-controller',
+        'run', $3, 'abandoned', $3, $4, $5::jsonb, 'v1')
+    `), [`${runId}:${connectionId ?? "unattributed"}`, at, runId, connectionId, JSON.stringify({ reason })]);
+  await addTerminal(null, "2026-05-10T13:00:00.000Z", "unattributed");
+  await addTerminal(first, terminalA, "fixture-a");
+  // No started spine events: isolate the drift repair, not orphan selection.
+  const epoch = await emitControllerBootedAndStashEpoch({ bootEpoch: `${runId}_boot`, controllerId: "fixture-controller" });
+  const readRows = () => query(sql(`
+    SELECT connector_instance_id, status, terminal_reason
+    FROM run_history WHERE run_id = $1 ORDER BY connector_instance_id
+  `), [runId]);
+  assert.equal((await reconcileOrphanedRunsAtBoot(epoch)).repaired, 1);
+  assert.deepEqual((await readRows()).map((row) => ({ ...(row as object) })), [
+    { connector_instance_id: first, status: "abandoned", terminal_reason: "fixture-a" },
+    { connector_instance_id: second, status: "running", terminal_reason: null },
+  ]);
+  await addTerminal(second, terminalB, "fixture-b");
+  assert.equal((await reconcileOrphanedRunsAtBoot(epoch)).repaired, 1);
+  assert.deepEqual((await readRows()).map((row) => ({ ...(row as object) })), [
+    { connector_instance_id: first, status: "abandoned", terminal_reason: "fixture-a" },
+    { connector_instance_id: second, status: "abandoned", terminal_reason: "fixture-b" },
+  ]);
+}
+
+test("SQLite boot drift repair requires a terminal event from the same exact connection", async () => {
+  const dbPath = tempDbPath();
+  initDb(dbPath);
+  const raw = new Database(dbPath);
+  try {
+    await exerciseTerminalDriftIsolation((sql, params) => {
+      // Expand repeated placeholders to positional bindings for the SQLite fixture.
+      const values: (string | null)[] = [];
+      const statement = sql.replace(/\$([1-9][0-9]*)/gu, (_match, index: string) => {
+        values.push(params[Number(index) - 1] ?? null);
+        return "?";
+      });
+      const stmt = raw.prepare(statement);
+      if (statement.trimStart().startsWith("SELECT")) {
+        return Promise.resolve(stmt.all(...values));
+      }
+      stmt.run(...values);
+      return Promise.resolve([]);
+    }, false);
+  } finally {
+    raw.close();
+    closeDb();
+    clearCurrentBootEpoch();
+  }
+});
+
+if (configuredPostgresTestUrl) {
+  const databaseUrl = configuredPostgresTestUrl;
+  test("PostgreSQL boot drift repair requires a terminal event from the same exact connection", async () => {
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl });
+    try {
+      await exerciseTerminalDriftIsolation(async (sql, params) => (await postgresQuery(sql, [...params])).rows, true);
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+      clearCurrentBootEpoch();
+    }
+  });
+}

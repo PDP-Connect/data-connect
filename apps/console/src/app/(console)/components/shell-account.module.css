@@ -22,6 +22,29 @@
 
 .summary::-webkit-details-marker { display: none; }
 
+/* The signed-in person's picture, sized and rounded like the People roster's initials circle. */
+.avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  font-size: var(--text-copy-small);
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--muted);
+  border-radius: 50%;
+}
+.summary .name { margin-right: auto; }
+.avatarPicture {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  object-fit: cover;
+  background: var(--muted);
+  border-radius: 50%;
+}
+
 .summary::after {
   /* The touch-size rule in globals.css makes every summary's ::after an absolute, centred hit area.
      This arrow is drawn in the row, after the name, so it must leave that placement. */
@@ -40,16 +63,24 @@
   .summary { min-height: 44px; }
 }
 
+/* A name is shown whole, or as the first name (shell-account.tsx, FittedName); it never ends in dots. */
 .name {
+  display: block;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
 }
 
+/* The header gives the name the room the brand and the menu button leave: the viewport less the
+   header's side padding (2 x 16px), the brand (about 128px), the gaps (16px, 8px) and the 44px button. */
 .headerName,
 .headerSummary {
-  max-width: clamp(4rem, 24vw, 9rem);
+  max-width: calc(100vw - 14.5rem);
+}
+
+.headerAccount, .headerName {
+  font-size: inherit;
 }
 
 .headerName {
@@ -73,7 +104,7 @@
   right: 0;
   min-width: 9rem;
   background: var(--sidebar);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-control);
   box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
 }

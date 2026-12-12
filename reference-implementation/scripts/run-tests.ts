@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
@@ -16,6 +17,7 @@ import {
   dedicatedPostgresTestUrl,
   isDedicatedPostgresTestDatabaseName,
 } from "../test/helpers/dedicated-postgres-test-url.ts";
+import { ACCOUNTING_REPORTER_FD } from "./child-process-output.ts";
 import { deriveDedicatedPostgresDbNameForFile } from "./dedicated-postgres-db-name.ts";
 import { resolveFileConcurrency } from "./file-concurrency.ts";
 import {
@@ -131,9 +133,10 @@ if (PER_FILE_HARD_TIMEOUT_MS < PER_FILE_IDLE_TIMEOUT_MS) {
 const killedFileDiagnosticsDir = killedFileDiagnosticsRoot();
 const KILLED_FILE_RAW_TAIL_DIR =
   killedFileDiagnosticsDir === undefined ? undefined : join(killedFileDiagnosticsDir, runDirectoryName());
-if (!effectiveArgs.some((arg) => arg === "--test-reporter" || arg.startsWith("--test-reporter="))) {
+const usesAccountingReporter = !effectiveArgs.some((arg) => arg === "--test-reporter" || arg.startsWith("--test-reporter="));
+if (usesAccountingReporter) {
   effectiveArgs.push(
-    `--test-reporter=${fileURLToPath(new URL("./test-accounting/node-reporter.ts", import.meta.url))}`
+    `--test-reporter=${fileURLToPath(new URL("./test-accounting/node-reporter-pipe.ts", import.meta.url))}`
   );
 }
 if (!effectiveArgs.some((arg) => arg === "--import" || arg.startsWith("--import="))) {
@@ -503,22 +506,21 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
       // Own process group: `node --test` runs the file in a descendant, so a
       // timeout or signal must kill the group, not only this child.
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: usesAccountingReporter ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
     });
     activeChildren.add(child);
+    const reporterPipe = child.stdio[ACCOUNTING_REPORTER_FD];
     let outputLine = "";
     let firstTestEventMs: number | undefined;
-    if (reportRunnerTimings) {
-      child.stdout?.on("data", (chunk: Buffer | string) => {
-        if (firstTestEventMs !== undefined) return;
-        outputLine += chunk.toString();
-        const lines = outputLine.split(/\r?\n/);
-        outputLine = lines.pop() ?? "";
-        if (lines.some((line) => /^PDPP_TEST_ACCOUNTING_EVENT \{"type":"test:(?:running|pass|fail)"/.test(line))) {
-          firstTestEventMs = Date.now() - (childStartedAt as number);
-        }
-      });
-    }
+    const onReporterChunk = (chunk: string): void => {
+      if (firstTestEventMs !== undefined) return;
+      outputLine += chunk;
+      const lines = outputLine.split(/\r?\n/);
+      outputLine = lines.pop() ?? "";
+      if (lines.some((line) => /^PDPP_TEST_ACCOUNTING_EVENT \{"type":"test:(?:running|pass|fail)"/.test(line))) {
+        firstTestEventMs = Date.now() - (childStartedAt as number);
+      }
+    };
     if (process.env.PDPP_TEST_SIGNAL_CLEANUP_HANDSHAKE_FOR_TEST === "1") {
       process.stdout.write(
         `PDPP_TEST_SIGNAL_CLEANUP_FILE_STARTED ${JSON.stringify({ file: filePath })}\n`
@@ -533,6 +535,8 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
         hardDeadlineMs: PER_FILE_HARD_TIMEOUT_MS,
         idleBudgetMs: PER_FILE_IDLE_TIMEOUT_MS,
         rawTailDir: KILLED_FILE_RAW_TAIL_DIR,
+        ...(usesAccountingReporter ? { reporterPipe: reporterPipe instanceof Readable ? reporterPipe : null } : {}),
+        ...(reportRunnerTimings ? { onReporterChunk } : {}),
         startedAt,
       }).then(async (outcome) => {
         if (reportRunnerTimings) {
@@ -739,7 +743,9 @@ const summaries: StructuredSummary[] = results.map((result) => {
     return EMPTY_KILLED_SUMMARY;
   }
   try {
-    return structuredNodeSummary(result.output);
+    // A custom or missing reporter cannot produce a canonical receipt. Never
+    // fall back to arbitrary output, including for the last-start diagnostic.
+    return structuredNodeSummary(result.accountingOutput ?? "");
   } catch (error) {
     accountingErrors.push({ error, filePath: result.filePath });
     return EMPTY_KILLED_SUMMARY;

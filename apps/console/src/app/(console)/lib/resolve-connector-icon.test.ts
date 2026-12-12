@@ -13,7 +13,7 @@ import ts from "typescript";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { connectorIconIdentityKeys } from "./connector-icon-identity.ts";
 import corpus from "./connector-icons/sanitized-assets.json" with { type: "json" };
-import { resolveConnectorIcon, resolveSourceIcon } from "./resolve-connector-icon.ts";
+import { resolveConnectorIcon, resolveSourceIcon, withDistinctMarks } from "./resolve-connector-icon.ts";
 
 // The repository test harness transpiles source JSX with the classic runtime.
 Object.assign(globalThis, { React });
@@ -62,7 +62,8 @@ test("ConnectorMark keeps the first-letter fallback for an unknown connector ID"
     createElement(ConnectorMark, { connectorId: "unknown-connector", name: "Example Source" })
   );
   assert.equal(markup.includes("<svg"), false);
-  assert.ok(markup.includes('data-initials="E"'));
+  assert.match(markup, /pdpp-monogram[^>]*>E<\/span>/u);
+  assert.match(markup, /pdpp-connector-icon--list/u);
 });
 
 test("preserves first-party registry aliases without borrowing brands from unrelated URLs", () => {
@@ -162,4 +163,50 @@ test("no two bundled connectors answer to the same identity with different marks
       }
     }
   }
+});
+
+test("withDistinctMarks keeps one connector for each mark and still fills the row from later ones", () => {
+  // Corpus entries that draw the same mark: found in the data, so no connector is named here.
+  const byMark = new Map<string, string[]>();
+  for (const entry of corpus.entries) byMark.set(entry.svg, [...(byMark.get(entry.svg) ?? []), entry.connector_key]);
+  const shared = [...byMark.values()].find((keys) => new Set(keys).size >= 2);
+  assert.ok(shared, "the bundled corpus has two connectors that share a mark");
+  const others = [...byMark.entries()]
+    .filter(([, keys]) => !shared.includes(keys[0] ?? ""))
+    .slice(0, 3)
+    .map(([svg, keys]) => ({ connector_key: keys[0] ?? "", svg }));
+  const [firstShared = "", secondShared = ""] = shared;
+  const rows = [firstShared, secondShared, ...others.map((entry) => entry.connector_key)].map((connectorKey) => ({ connectorKey, displayName: "" }));
+  const kept = withDistinctMarks(rows, 3);
+  assert.deepEqual(kept.map((row) => row.connectorKey), [firstShared, ...others.slice(0, 2).map((entry) => entry.connector_key)]);
+  const marks = kept.map((row) => resolveConnectorIcon(row.connectorKey)?.svg);
+  assert.equal(new Set(marks).size, marks.length, "no mark twice");
+});
+
+test("withDistinctMarks judges a connector with no bundled mark by the letter drawn for it, not by its key", () => {
+  // Neither connector has a bundled mark, so each is drawn as the first letter of its name: "Gamma" and "Garden" draw one mark.
+  const rows = [
+    { connectorKey: "unknown-a", displayName: "Gamma" },
+    { connectorKey: "unknown-b", displayName: "Garden" },
+    { connectorKey: "unknown-c", displayName: "Delta" },
+  ];
+  const kept = withDistinctMarks(rows, 5);
+  assert.deepEqual(kept.map((row) => row.displayName), ["Gamma", "Delta"]);
+  const drawn = kept.map((row) => renderToStaticMarkup(createElement(ConnectorMark, { connectorId: row.connectorKey, name: row.displayName })));
+  assert.equal(new Set(drawn).size, drawn.length, "no mark drawn twice");
+});
+
+test("withDistinctMarks does not count the same letter in a different case as another mark", () => {
+  const rows = [
+    { connectorKey: "unknown-a", displayName: "alpha" },
+    { connectorKey: "unknown-b", displayName: "Alpine" },
+  ];
+  assert.equal(withDistinctMarks(rows, 5).length, 1);
+  const drawn = rows.map((row) => renderToStaticMarkup(createElement(ConnectorMark, { connectorId: row.connectorKey, name: row.displayName })));
+  assert.equal(drawn[0], drawn[1], "the two really are drawn alike, which is why only one is kept");
+});
+
+test("withDistinctMarks keeps connectors with different drawn marks and fills the row up to its limit", () => {
+  const rows = ["Alpha", "Beta", "Gamma", "Delta"].map((displayName, index) => ({ connectorKey: `unknown-${index}`, displayName }));
+  assert.deepEqual(withDistinctMarks(rows, 3).map((row) => row.displayName), ["Alpha", "Beta", "Gamma"]);
 });

@@ -37,7 +37,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { AttentionLifecycle, AttentionRecord } from "../runtime/attention.ts";
-import { type AttentionWriterOptions, createAttentionWriter } from "../runtime/attention-writer.ts";
+import {
+  AttentionConnectionRequiredError,
+  type AttentionWriterOptions,
+  attentionIdFor,
+  createAttentionWriter,
+} from "../runtime/attention-writer.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { getConnectorAttentionProjection, projectConnectorSummaryConnectionHealth } from "../server/ref-control.ts";
@@ -151,6 +156,9 @@ function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
   };
 }
 
+/** The connection the fake admission hands the codex runs below: the default account of the test owner. */
+const admittedCodexConnection = makeDefaultAccountConnectorInstanceId("owner_local", "codex");
+
 /**
  * Minimal admission fixture for `runConnector`'s required `admitRunConnection`
  * callback: echoes back whatever connectorId/connectorInstanceId/ownerSubjectId
@@ -195,6 +203,31 @@ function requireProjection(
 
 // ─── Unit tests ──────────────────────────────────────────────────────────────
 
+test("attention writes require an admitted connection and isolate identical run/request IDs", async () => {
+  const store = createFakeStore();
+  const input = { connectorId: "shared_fixture", runId: "shared-run", store };
+  assert.throws(
+    () => createAttentionWriter(input as unknown as AttentionWriterOptions),
+    { code: "attention_connection_required", name: "AttentionConnectionRequiredError" }
+  );
+  assert.throws(
+    () => createAttentionWriter({ ...input, connectorInstanceId: " " }),
+    AttentionConnectionRequiredError
+  );
+  const a = createAttentionWriter({ ...input, connectorInstanceId: "connection-a" });
+  const b = createAttentionWriter({ ...input, connectorInstanceId: "connection-b" });
+  const prompt = { kind: "manual_action", request_id: "shared-request" };
+  const first = await a.recordInteractionRequest(prompt);
+  const second = await b.recordInteractionRequest(prompt);
+  assert.ok(first);
+  assert.ok(second);
+  assert.notEqual(first, second);
+  assert.deepEqual(store.upsertCalls.map(({ record }) => record.connection_id), ["connection-a", "connection-b"]);
+  assert.equal(await a.resolveByRequestId(prompt.request_id, "success"), true);
+  assert.deepEqual(store.transitionCalls.map(({ attentionId }) => attentionId), [first]);
+  assert.equal(b.attentionIdForRequest(prompt.request_id), second);
+});
+
 test("writer upserts a non-secret INTERACTION with action_target=remote_surface for manual_action", async () => {
   const store = createFakeStore();
   const writer = createAttentionWriter({
@@ -214,13 +247,15 @@ test("writer upserts a non-secret INTERACTION with action_target=remote_surface 
   };
   const attentionId = await writer.recordInteractionRequest(interactionMsg);
 
-  assert.equal(attentionId, "att_run_1_int_1");
+  assert.ok(attentionId);
+  assert.equal(attentionId, writer.attentionIdForRequest("int_1"));
   assert.equal(store.upsertCalls.length, 1);
   // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
   const upsert = store.upsertCalls[0];
   assert.ok(upsert);
   assert.equal(upsert.connectorId, "codex");
   assert.equal(upsert.connectorInstanceId, "cin_codex_a");
+  assert.equal(upsert.record.connection_id, "cin_codex_a");
   assert.equal(upsert.record.action_target, "remote_surface");
   assert.equal(upsert.record.owner_action, "operate_attachment");
   assert.equal(upsert.record.response_contract, "response_required");
@@ -302,10 +337,11 @@ test("resolveByRequestId transitions matching row to resolved on success", async
   const store = createFakeStore();
   const writer = createAttentionWriter({
     connectorId: "codex",
+    connectorInstanceId: "cin_fixture_a",
     runId: "run_4",
     store,
   });
-  await writer.recordInteractionRequest({
+  const originalId = await writer.recordInteractionRequest({
     kind: "otp",
     request_id: "int_resolve",
   });
@@ -316,14 +352,20 @@ test("resolveByRequestId transitions matching row to resolved on success", async
   const resolveTransition = store.transitionCalls[0];
   assert.ok(resolveTransition);
   assert.equal(resolveTransition.to, "resolved");
-  assert.equal(resolveTransition.attentionId, "att_run_4_int_resolve");
+  assert.ok(originalId);
+  assert.equal(resolveTransition.attentionId, originalId);
   // No tracked rows remain.
   assert.equal(writer._trackedForTests().open.size, 0);
 });
 
 test("resolveByRequestId maps timeout -> expired and cancelled -> cancelled", async () => {
   const store = createFakeStore();
-  const writer = createAttentionWriter({ connectorId: "codex", runId: "run_5", store });
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_fixture_a",
+    runId: "run_5",
+    store,
+  });
   await writer.recordInteractionRequest({ kind: "otp", request_id: "int_t" });
   await writer.resolveByRequestId("int_t", "timeout");
   // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
@@ -341,7 +383,12 @@ test("resolveByRequestId maps timeout -> expired and cancelled -> cancelled", as
 
 test("resolveAllOpen drains every tracked row", async () => {
   const store = createFakeStore();
-  const writer = createAttentionWriter({ connectorId: "codex", runId: "run_6", store });
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_fixture_a",
+    runId: "run_6",
+    store,
+  });
   await writer.recordInteractionRequest({ kind: "otp", request_id: "int_a" });
   await writer.recordAssistanceRequest({
     assistance_request_id: "asst_b",
@@ -357,7 +404,12 @@ test("resolveAllOpen drains every tracked row", async () => {
 
 test("resolveAllOpen retains rows when a transient transition failure leaves them durable-open", async () => {
   const store = createFakeStore({ failOnTransition: true });
-  const writer = createAttentionWriter({ connectorId: "codex", runId: "run_transition_retry", store });
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_fixture_a",
+    runId: "run_transition_retry",
+    store,
+  });
   await writer.recordAssistanceRequest({
     assistance_request_id: "asst_retry",
     kind: "approve_in_app",
@@ -372,7 +424,12 @@ test("resolveAllOpen retains rows when a transient transition failure leaves the
 
 test("resolveByRequestId retains tracking when a transient transition failure leaves the row durable-open", async () => {
   const store = createFakeStore({ failOnTransition: true });
-  const writer = createAttentionWriter({ connectorId: "codex", runId: "run_request_retry", store });
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_fixture_a",
+    runId: "run_request_retry",
+    store,
+  });
   await writer.recordAssistanceRequest({
     assistance_request_id: "asst_request_retry",
     kind: "approve_in_app",
@@ -387,9 +444,14 @@ test("resolveByRequestId retains tracking when a transient transition failure le
 
 test("multiple open ASSISTANCE prompts sharing a dedupe key resolve independently", async () => {
   const store = createFakeStore();
-  const writer = createAttentionWriter({ connectorId: "chatgpt", runId: "run_shared", store });
+  const writer = createAttentionWriter({
+    connectorId: "chatgpt",
+    connectorInstanceId: "cin_fixture_a",
+    runId: "run_shared",
+    store,
+  });
 
-  await writer.recordAssistanceRequest({
+  const firstId = await writer.recordAssistanceRequest({
     assistance_request_id: "asst_first",
     kind: "approve_in_app",
     owner_action: "act_elsewhere",
@@ -397,7 +459,7 @@ test("multiple open ASSISTANCE prompts sharing a dedupe key resolve independentl
     response_contract: "none",
     stream: "conversations",
   });
-  await writer.recordAssistanceRequest({
+  const secondId = await writer.recordAssistanceRequest({
     assistance_request_id: "asst_second",
     kind: "approve_in_app",
     owner_action: "act_elsewhere",
@@ -414,8 +476,8 @@ test("multiple open ASSISTANCE prompts sharing a dedupe key resolve independentl
   assert.deepEqual(
     store.transitionCalls.map((call) => [call.attentionId, call.to]),
     [
-      ["att_run_shared_asst_first", "resolved"],
-      ["att_run_shared_asst_second", "cancelled"],
+      [firstId, "resolved"],
+      [secondId, "cancelled"],
     ]
   );
 });
@@ -425,6 +487,7 @@ test("store outage on upsert is non-fatal — writer returns null and resolveByR
   const warnings: string[] = [];
   const writer = createAttentionWriter({
     connectorId: "codex",
+    connectorInstanceId: "cin_fixture_a",
     log: { warn: (m: string) => warnings.push(m) },
     runId: "run_outage",
     store,
@@ -514,7 +577,7 @@ test(
       // Read attention store at the moment the prompt is open. The
       // structured row should already be persisted because the writer
       // upserts before runConnector hands the interaction to onInteraction.
-      pendingProjection = await getConnectorAttentionProjection("codex");
+      pendingProjection = await getConnectorAttentionProjection("codex", { connectorInstanceId: admittedCodexConnection });
       return { request_id: "int_run", status: "success", type: "INTERACTION_RESPONSE" };
     };
 
@@ -577,7 +640,7 @@ test(
 
     // After DONE success, no open rows remain — the writer transitioned
     // the attention to resolved as part of INTERACTION_RESPONSE handling.
-    const postProjection = await getConnectorAttentionProjection("codex");
+    const postProjection = await getConnectorAttentionProjection("codex", { connectorInstanceId: admittedCodexConnection });
     assert.equal(postProjection.unreliable, false);
     assert.equal(postProjection.records.length, 0);
   })
@@ -592,7 +655,9 @@ test(
     // a regression where the structured pathway accidentally suppresses
     // the existing schedule fallback.
     // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-    const records = (await getConnectorAttentionProjection("codex_idle")).records;
+    const records = (await getConnectorAttentionProjection("codex_idle", {
+      connectorInstanceId: makeDefaultAccountConnectorInstanceId("owner_local", "codex_idle"),
+    })).records;
     assert.equal(records.length, 0);
 
     const snapshot = projectConnectorSummaryConnectionHealth({
@@ -722,3 +787,65 @@ test("writer.attentionIdForRequest exposes the deterministic id for the push sea
   assert.equal(writer.attentionIdForRequest("int_lookup"), attentionId);
   assert.equal(writer.attentionIdForRequest("missing"), null);
 });
+
+test("attentionIdFor names the row the writer upserts, and differs per connection", async () => {
+  const store = createFakeStore();
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_codex_a",
+    runId: "run_same",
+    store,
+  });
+  const attentionId = await writer.recordInteractionRequest({
+    kind: "manual_action",
+    request_id: "int_same",
+    stream: "conversations",
+  });
+  assert.equal(attentionId, attentionIdFor("cin_codex_a", "run_same", "int_same"));
+  assert.notEqual(attentionIdFor("cin_codex_b", "run_same", "int_same"), attentionId);
+});
+
+test("attentionIdFor gives a request id with stray whitespace the id the writer stored", async () => {
+  const store = createFakeStore();
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_codex_a",
+    runId: "run_pad",
+    store,
+  });
+  const attentionId = await writer.recordInteractionRequest({
+    kind: "manual_action",
+    request_id: "  int_pad ",
+    stream: "conversations",
+  });
+  assert.equal(attentionId, attentionIdFor("cin_codex_a", "run_pad", "  int_pad "));
+  assert.equal(attentionId, attentionIdFor("cin_codex_a", "run_pad", "int_pad"));
+});
+
+test(
+  "real store path: a push outcome addressed with attentionIdFor lands on the writer's row",
+  withTempDb(async () => {
+    const store = getDefaultConnectorAttentionStore();
+    const connectorInstanceId = "cin_codex_outcome";
+    const writer = createAttentionWriter({
+      connectorId: "codex",
+      connectorInstanceId,
+      runId: "run_outcome",
+      store,
+    });
+    await writer.recordInteractionRequest({
+      kind: "manual_action",
+      request_id: "int_outcome",
+      stream: "conversations",
+    });
+    const updated = await store.recordNotificationOutcomeById({
+      attentionId: attentionIdFor(connectorInstanceId, "run_outcome", "int_outcome"),
+      now: "2026-05-19T12:00:00.000Z",
+      outcome: "sent",
+      reason: null,
+    });
+    assert.equal(updated?.notification_state, "sent");
+    const [row] = await store.listOpenAttentionForConnection({ connectorId: "codex", connectorInstanceId });
+    assert.equal(row?.notification_state, "sent");
+  })
+);

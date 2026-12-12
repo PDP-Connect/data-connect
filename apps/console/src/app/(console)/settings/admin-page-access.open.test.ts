@@ -47,12 +47,21 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     databaseUrl: configuredPostgresTestUrl,
     startClientEventDeliveryWorker: false,
   };
+  // The server records its identity in this database and keeps the matching file in its data folder. The test
+  // restarts the server on the same database, so the data folder must outlive each start, as it does on a real install.
+  const previousDataDir = process.env.PDPP_DATA_DIR;
+  process.env.PDPP_DATA_DIR = join(scratch, "data");
   let reference = await startReference({ ...referenceOptions, ownerAuthPassword: "" });
   let referenceIsOpen = true;
   t.after(async () => {
     if (referenceIsOpen) await reference.stop();
+    if (previousDataDir === undefined) delete process.env.PDPP_DATA_DIR;
+    else process.env.PDPP_DATA_DIR = previousDataDir;
     await rm(scratch, { recursive: true, force: true });
     if (configuredPostgresTestUrl) {
+      // The identity file goes with `scratch`, so the database forgets the identity it pinned; the next test
+      // on this database (the runner gives one database to both page-access files) starts a new server.
+      await sqlAll("UPDATE people_install_state SET instance_identity_fingerprint = NULL WHERE singleton = 1 RETURNING singleton", []);
       const { closePostgresStorage } = await import(`${referenceDir}/server/postgres-storage.ts`) as {
         closePostgresStorage(): Promise<void>;
       };
@@ -110,8 +119,25 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   }
   const password = pageMarkup(await Password({}));
   assert.match(password, /Sign-in is off/);
+  // The only person names themself here with sign-in off, starting from the name the menu shows. The "Your name"
+  // label names exactly one element, and that element is the textbox.
+  const nameControl = (markup: string) => {
+    const view = new JSDOM(markup);
+    try {
+      const { document } = view.window;
+      const label = [...document.querySelectorAll("label")].find((candidate) => candidate.textContent === "Your name");
+      if (!label) return null;
+      const target = label.getAttribute("for") ?? "";
+      const named = document.querySelectorAll(`[id="${target}"]`);
+      const control = named[0] as HTMLInputElement | undefined;
+      return { named: named.length, tag: control?.tagName, type: control?.getAttribute("type"), value: control?.value };
+    } finally {
+      view.window.close();
+    }
+  };
+  assert.deepEqual(nameControl(password), { named: 1, tag: "INPUT", type: "text", value: "Maya Chen" });
   assert.match(password, /href="\/settings\/how-people-sign-in"/);
-  await t.test("with sign-in off, Settings and Password and sign-in offer no password reveal", () => {
+  await t.test("with sign-in off, Settings and My sign-in offer no password reveal", () => {
     assert.doesNotMatch(settings, /Show password/);
     assert.doesNotMatch(password, /Show password|id="owner-password"/);
   });
@@ -131,11 +157,11 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   assert.ok(React.isValidElement(await Updates()));
   const signIn = pageMarkup(await SignIn({ searchParams: Promise.resolve({}) }));
   assert.match(signIn, /Turn on sign-in before setting up a sign-in service/);
-  assert.match(signIn, /href="\/owner\/login"/);
+  assert.match(signIn, /href="\/owner\/login#turn-on-sign-in"/);
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
   const otherManagementPages = [
     () => import("./remote-access/page.tsx"),
-    () => import("../server-checks/page.tsx"),
+    () => import("./troubleshooting/page.tsx"),
     () => import("../server-checks/technical/page.tsx"),
     () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx"),
     () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx"),
@@ -190,18 +216,18 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     await sqlAll(`INSERT INTO people (person_id, subject_id, name, name_source, sign_in_name, created_at, paused_at, removed_at)
       VALUES (?, ?, ?, 'typed', ?, ?, ?, ?) RETURNING person_id`,
     [person.id, person.id, person.name, person.signInName, now, person === paused ? now : null, person === removed ? now : null]);
-    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?) RETURNING person_id",
-      [issuer, person.id, person.id, person.contact]);
+    // A link proven under the active client: People shows the contact of a proven link only (#1168).
+    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact, client_id) VALUES (?, ?, ?, ?, ?) RETURNING person_id",
+      [issuer, person.id, person.id, person.contact, "open-roster-client"]);
   }
   const rosterRead = (cookie?: string) => fetch(`${reference.asUrl}/owner/people?view=management`, {
     headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
   });
   const privateWords = [paused, removed].flatMap(({ name, signInName, contact }) => [name, signInName, contact]);
   const storageFixtures = [
-    // People shows space in words above 1 MB ("1.37 MB") and "Under 1 MB" below it, so each figure is distinct on the page.
-    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 1_370_000, shown: "1.37 MB" },
-    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 2_810_000, shown: "2.81 MB" },
-    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 4_630_000, shown: "4.63 MB" },
+    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 137_000_000, shown: "137 MB" },
+    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 281_000_000, shown: "281 MB" },
+    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 463_000_000, shown: "463 MB" },
   ];
   const connectorId = "https://test.pdpp.dev/connectors/open-people-storage";
   const measuredAt = new Date(now * 1000).toISOString();
@@ -231,21 +257,37 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     assert.deepEqual(Object.keys(roster).sort(), ["invites", "people"]);
     assert.deepEqual(roster.invites, []);
     assert.deepEqual(roster.people.map(({ name, storageBytes }: { name: string; storageBytes: number }) =>
-      ({ name, storageBytes })), [{ name: chosenName, storageBytes: 1_370_000 }]);
-    assert.deepEqual(Object.values(roster.people[0]).filter((value) => typeof value === "number"), [1_370_000]);
+      ({ name, storageBytes })), [{ name: chosenName, storageBytes: 137_000_000 }]);
+    assert.deepEqual(Object.values(roster.people[0]).filter((value) => typeof value === "number"), [137_000_000]);
     const view = new JSDOM(pageMarkup(await People({ searchParams: Promise.resolve({}) })));
     try {
       const { document } = view.window;
       assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
       const text = document.body.textContent ?? "";
-      assert.match(text, /1\.37 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["1", "37"], "no other amount, total, or count is displayed");
+      const withoutMeasurementDate = text.replace(/\s+·\s+measured [A-Za-z]{3} \d{1,2}\b/gu, "");
+      assert.match(withoutMeasurementDate, /137\s+MB/u);
+      assert.deepEqual(withoutMeasurementDate.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
       assert.doesNotMatch(text, /space used by everyone|\b(?:two|three) people\b/i);
     } finally {
       view.window.close();
     }
   });
 
+
+  await t.test("open Storage shows only the administrator’s own figure and no server total", async () => {
+    const { default: Storage } = await import("./storage/page.tsx");
+    const view = new JSDOM(pageMarkup(await Storage()));
+    try {
+      const { document } = view.window;
+      assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
+      const text = document.body.textContent ?? "";
+      const withoutMeasurementDate = text.replace(/\s+·\s+measured [A-Za-z]{3} \d{1,2}\b/gu, "");
+      assert.match(withoutMeasurementDate, /137\s+MB/u);
+      assert.deepEqual(withoutMeasurementDate.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+    } finally {
+      view.window.close();
+    }
+  });
 
   await t.test("open People returns only the administrator and hides retained people and pending invites", async () => {
     await sqlAll("INSERT INTO people_invites (invite_id, token_hash, inviter_id, name, expires_at) VALUES (?, ?, ?, ?, ?) RETURNING invite_id",
@@ -290,9 +332,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   ];
   const { default: NotFound } = await import("../not-found.tsx");
   const { default: ForDevelopers } = await import("./for-developers/page.tsx");
-  const { default: Technical } = await import("./technical/page.tsx");
   const managementLinks = /href="\/(?:settings\/(?:people|data-source-updates|how-people-sign-in|remote-access)|server-checks(?:\/(?:technical|sign-in-apps-for-data-sources|access-for-scripts-and-tools\/technical))?)(?:[?#][^"]*)?"/;
-  const setupLink = /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/;
+  const setupLink = /href="\/owner\/login#turn-on-sign-in">Turn on sign-in to manage this server\.<\/a>/;
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const shellMarkup = (page: React.ReactElement) => renderToStaticMarkup(
     React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never },
@@ -324,11 +365,13 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const password = shellMarkup(await Password({}));
       assert.match(settings, setupLink);
       assert.match(password, setupLink);
+      // "Your name" belongs to the person the menu shows: the only active person, administrator or not. With two
+      // active people or nobody, nobody can be chosen, so there is no field.
+      if (name === "one active person who is not an administrator") assert.equal(nameControl(password)?.tag, "INPUT");
+      else assert.equal(nameControl(password), null);
       const developers = pageMarkup(await ForDevelopers());
       assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
-      const technical = pageMarkup(await Technical());
-      assert.match(technical, /Technical details for Settings/);
-      for (const markup of [settings, password, developers, technical]) {
+      for (const markup of [settings, password, developers]) {
         assert.doesNotMatch(markup, managementLinks);
       }
       for (const path of ["/owner/people", "/owner/people/first-invite"]) {
@@ -369,8 +412,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
         for (const { name, bytes, shown } of storageFixtures) {
           assert.equal(people.find((person) => person.name === name)?.storageBytes, bytes);
           const row = rows.find((row) => row.textContent?.includes(name));
-          assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent?.endsWith(shown)),
-            `${name} shows their own last measured figure of ${shown}`);
+          const measured = [...row?.querySelectorAll("p") ?? []].find((cell) =>
+            cell.textContent?.replace(/\s/gu, " ").includes(`${shown} · measured `)
+          );
+          assert.ok(measured, `${name} shows their own last measured figure, ${shown}, with its date`);
         }
       } finally {
         view.window.close();

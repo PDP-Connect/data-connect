@@ -113,6 +113,7 @@ export interface MountRefAdminContext {
   readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
   /** The MCP address this server publishes (the deployment report's `mcp_resource`), or null when it has none. */
   readonly getMcpResource: () => string | null;
+  readonly resolveSameWifiPaused?: (resource: string | null) => Promise<import("../reachability/lan-pause.ts").DesktopLanPauseReason | undefined>;
   /** Whether this person is an admin of the server (an admin, not a member, sets up the server's address). */
   readonly isServerAdmin: (scope: PersonScope) => Promise<boolean>;
   readonly getPendingApprovalDetail: (approvalId: string, scope: PersonScope) => Promise<RefApprovalDetail | null>;
@@ -151,6 +152,18 @@ const REDIRECT_URI_SEPARATOR_PATTERN = /\s*,\s*/;
 
 function buildClientMetadataUrl(baseUrl: string, documentId: string): string {
   return `${baseUrl.replace(TRAILING_SLASHES_PATTERN, "")}/oauth/client-metadata/${encodeURIComponent(documentId)}`;
+}
+
+// How deleting a hosted client document answers when it cannot go ahead.
+const CIMD_DELETE_REFUSAL_STATUS: Readonly<Record<string, number>> = { client_in_use: 409, not_found: 404 };
+
+function cimdDeleteRefusal(err: unknown): { code: string; message: string; status: number } | null {
+  if (!(err instanceof Error)) {
+    return null;
+  }
+  const code = (err as { code?: string }).code ?? "";
+  const status: number | undefined = CIMD_DELETE_REFUSAL_STATUS[code];
+  return status === undefined ? null : { code, message: err.message, status };
 }
 
 function asBodyObject(body: unknown): Record<string, unknown> {
@@ -472,8 +485,14 @@ export function mountRefServerAddress(app: AppLike, ctx: MountRefAdminContext): 
   app.get("/_ref/server-address", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const youRunThisServer = await ctx.isServerAdmin(ctx.ownerPersonScope(req));
+      const resource = ctx.getMcpResource();
+      const sameWifiPaused = await ctx.resolveSameWifiPaused?.(resource);
       res.set("Cache-Control", "no-store");
-      res.json({ object: "server_address", mcp_resource: ctx.getMcpResource(), you_run_this_server: youRunThisServer });
+      res.json({
+        object: "server_address",
+        you_run_this_server: youRunThisServer,
+        ...(sameWifiPaused ? { same_wifi_paused: sameWifiPaused } : { mcp_resource: resource }),
+      });
     } catch (err) {
       ctx.handleError(res, err);
     }
@@ -642,9 +661,9 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
           object: "cimd_client_metadata_document_deletion",
         });
       } catch (err) {
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        if ((err as { code?: unknown })?.code === "not_found") {
-          ctx.pdppError(res, 404, "not_found", err instanceof Error ? err.message : "CIMD document not found");
+        const refusal = cimdDeleteRefusal(err);
+        if (refusal) {
+          ctx.pdppError(res, refusal.status, refusal.code, refusal.message);
           return;
         }
         ctx.handleError(res, err);

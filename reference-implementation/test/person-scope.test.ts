@@ -14,7 +14,6 @@ import {
   buildSqliteExploreRecordBucketsDeps,
   buildSqliteExploreTimelineDeps,
 } from "../server/explore-timeline-substrate.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-session-constants.ts";
 import {
   detachFromRequest,
   type PersonScope,
@@ -101,7 +100,13 @@ test("a made scope cannot be changed", () => {
 test("each maker resolves the person the way its request path always did", () => {
   assert.equal(personScopeFromOwnerSession({ ownerSession: { sub: "alice" } }, "configured").personId, "alice");
   assert.equal(personScopeFromOwnerSession({ ownerSession: { sub: "" } }, "configured").personId, "configured");
-  assert.equal(personScopeFromOwnerSession({}, null).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  // A session with no subject and no configured owner is refused; it never
+  // acts as the install's default owner, so no scope (and no store call,
+  // receipt or audit row made under one) can follow from it.
+  for (const req of [{}, { ownerSession: null }, { ownerSession: { sub: "" } }, { ownerSession: { sub: "  " } }]) {
+    assert.throws(() => personScopeFromOwnerSession(req, null), { code: "authentication_error" });
+    assert.throws(() => personScopeFromOwnerSession(req, "  "), { code: "authentication_error" });
+  }
 
   assert.equal(
     personScopeFromBearer({
@@ -117,10 +122,15 @@ test("each maker resolves the person the way its request path always did", () =>
     }).personId,
     "token-person"
   );
-  assert.equal(personScopeFromBearer(null).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  // A checked token that names no person is refused; it is never taken for the install owner.
+  for (const tokenInfo of [null, undefined, { subject_id: "" }, { subject_id: null }, { grant: { subject: null } }]) {
+    assert.throws(() => personScopeFromBearer(tokenInfo), { code: "authentication_error" });
+  }
 
   assert.equal(personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } }).personId, "alice");
-  assert.equal(personScopeFromOwnerToken({ tokenInfo: null }).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  for (const request of [{}, { tokenInfo: null }, { tokenInfo: { subject_id: "" } }, { tokenInfo: { subject_id: null } }]) {
+    assert.throws(() => personScopeFromOwnerToken(request), { code: "authentication_error" });
+  }
 });
 
 // Four connections' records: alice's, bob's, one under an owner id that names

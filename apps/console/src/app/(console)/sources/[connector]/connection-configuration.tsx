@@ -317,7 +317,7 @@ function CurrentSettings({
           </dl>
         </div>
       ))}
-      {!revision ? <p className="pdpp-body text-muted-foreground">These are the data source's own defaults.</p> : null}
+      {!revision ? <p className="pdpp-body text-muted-foreground">These are the data source’s own defaults.</p> : null}
       <div>
         <Button tone="outlined" onClick={onEdit} type="button">
           Change settings
@@ -642,7 +642,7 @@ function PendingProposal({
         <Button tone="outlined" disabled={isPending} onClick={() => onConfirm(revision.revision)} type="button">
           {isPending ? "Confirming…" : "Confirm"}
         </Button>
-        <Button tone="outlined" disabled={isPending} onClick={onDecline} type="button">Don't change</Button>
+        <Button tone="outlined" disabled={isPending} onClick={onDecline} type="button">Don’t change</Button>
       </div>
     </div>
   );

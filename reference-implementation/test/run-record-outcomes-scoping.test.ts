@@ -14,6 +14,7 @@
  * PDPP_TEST_POSTGRES_URL names a dedicated test database.
  */
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -40,7 +41,7 @@ const POSTGRES_URL = configuredPostgresTestUrl;
 const RUN = `run_scoping_${Date.now().toString(36)}`;
 const MINE = "cin_scoping_mine";
 const OTHER = "cin_scoping_other";
-const INSTALL_OWNER = personScopeFromOwnerToken({});
+const INSTALL_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 /** The signed-in person the run reads are made for; every run read is for one person. */
 const OWNER = INSTALL_OWNER.personId;
 const PERSON_A = personScopeFromOwnerToken({ tokenInfo: { subject_id: "person_scoping_a" } });

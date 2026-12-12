@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { HOSTED_UI_CSS_PATH } from "../server/hosted-ui.ts";
 import { startServer } from "../server/index.ts";
@@ -156,7 +157,7 @@ function assertHostedShell(html: string): void {
   assert.doesNotMatch(html, /<span class="hosted-ui-wordmark">PDPP<\/span>/, "no protocol wordmark in the header");
   if (html.includes('data-console-style="true"')) {
     assert.match(html, /<span class="hosted-ui-provider" aria-label="DataConnect">DataConnect<\/span>/);
-    assert.match(html, /<svg class="hosted-ui-mark" viewBox="0 0 832 832"/);
+    assert.match(html, /<svg class="hosted-ui-mark" viewBox="120 190 606 452"/);
     assert.doesNotMatch(html, /hosted-ui-footer-attribution/);
   } else {
     assert.match(html, /<span class="hosted-ui-provider" aria-label="Provider">/, "header carries the instance name");
@@ -213,12 +214,13 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /concert-recommendation profile/, "shows purpose");
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
-    assert.match(html, /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/);
+    assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "an app that proved nothing is not named in the headline");
+    assert.match(html, /Says it is Longview\./);
     // server-consent-r4 P1: a known connection is named on the consent screen.
     assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
-    // RAISE-RULES 7: Allow and Don't allow are the two equal cells of one pair, not one cell of a nested pair.
-    assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair">\s*<div class="hosted-ui-consent-pair">/);
+    // RAISE-RULES 7: Allow and Don’t allow are the two equal cells of one pair, not one cell of a nested pair.
+    assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair"[^>]*>\s*<div class="hosted-ui-consent-pair"/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i
@@ -241,7 +243,7 @@ test("hosted-ui: reviewed /consent keeps the same words and folds protocol facts
     const html = await resp.text();
     assert.equal(resp.status, 200);
     // server-consent.md #1 and #2: reviewed approval repeats the owner copy and hides protocol facts.
-    assert.match(html, /Longview wants to read Spotify/);
+    assert.match(html, /An app wants to read Spotify/);
     // message-order-2.md: protocol facts live behind the Technical details foot link.
     assert.doesNotMatch(html, /<summary>Details<\/summary>/);
     assert.match(html, /Technical details<\/a>/);
@@ -303,7 +305,7 @@ test("hosted-ui: /device approval page uses the shared hosted-UI layer", async (
     assert.match(html, /name="_csrf"/);
     assert.match(html, /formaction="\/device\/deny"/);
     assert.match(html, />Allow this device<\/button>/);
-    assert.match(html, />Don't allow<\/button>/);
+    assert.match(html, />Don’t allow<\/button>/);
   });
 });
 
@@ -340,7 +342,7 @@ test("hosted-ui: /consent/approve result page uses the shared hosted-UI layer", 
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         approval_review_revision: reviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
@@ -366,11 +368,14 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     const resp = await fetch(`${asUrl}/consent?request_uri=missing-request`);
     assert.equal(resp.status, 404);
     const html = await resp.text();
-    // server-consent-r3 P3: say the request is unavailable once and give one next step.
-    assert.match(html, /This request is no longer available/);
+    // server-consent-r3 P3: say the request is unavailable once and give one next step. The words are the console's.
+    assert.match(html, /This request couldn’t be loaded\./);
     assert.match(html, /Nothing was shared/);
-    assert.match(html, /Go back to the app and start again\./);
-    assert.equal((html.match(/no longer available/gi) ?? []).length, 1);
+    assert.match(html, /Go back to the app and connect again\./);
+    assert.equal((html.match(/couldn’t be loaded/gi) ?? []).length, 1);
+    assert.doesNotMatch(html, /no longer available|start again/);
+    // A way on, as a control: the page is not a dead end.
+    assert.match(html, /<a class="hosted-ui-button" data-variant="primary" href="\/">Go to Home<\/a>/);
   });
 });
 
@@ -458,12 +463,76 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     const requestUri = await startPendingConsent(asUrl);
     const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const main = await (await fetch(`${asUrl}${path}`)).text();
-    assert.match(main, /Longview wants to read Spotify/);
+    assert.match(main, /An app wants to read Spotify/);
     assert.match(visibleTextOutsideDetails(main), /What it can read/);
     assert.doesNotMatch(main, /<summary>Details<\/summary>/);
     const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();
     assert.match(technical, /Protocol facts/);
     assert.match(technical, /Back to approval/);
     assert.match(technical, /action="\/consent\/review"/);
+  });
+});
+
+/** The facts every server-drawn approval page states beside Allow, in the words of the shared approval list. */
+function approvalPageFacts(html: string) {
+  const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label);
+  return {
+    actions: buttons.filter(label => label === "Allow" || label === "Don’t allow" || /^Allow /.test(label ?? "")),
+    heldData: html.includes("What happens to data it has read"),
+    passingOn: html.includes("is not allowed to pass your data to anyone else"),
+    tick: /<input form="[^"]+" type="checkbox" name="confirm_reviewed_decision" value="1" required \/> This is what I want to share\./.test(html),
+    tickIsHidden: /type="hidden"[^>]*name="confirm_reviewed_decision"|name="confirm_reviewed_decision"[^>]*type="hidden"/.test(html),
+  };
+}
+
+test("hosted-ui: the request page and the reviewed page state the same facts, with the person's tick and two actions", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
+    const request = await (await fetch(`${asUrl}${path}`)).text();
+    await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    const reviewed = await (await fetch(`${asUrl}${path}`)).text();
+    const expected = { actions: ["Allow", "Don’t allow"], heldData: true, passingOn: true, tick: true, tickIsHidden: false };
+    assert.deepEqual(approvalPageFacts(request), expected, "the page drawn before the review");
+    assert.deepEqual(approvalPageFacts(reviewed), expected, "the page drawn after the review");
+    assert.doesNotMatch(request + reviewed, /Allow every data source/);
+  });
+});
+
+test("hosted-ui: Allow on the request page is refused without the tick and approves nothing", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const post = (extra: Record<string, string>) => fetch(`${asUrl}/consent/review`, {
+      body: new URLSearchParams({ request_uri: requestUri, ...extra }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    const refused = await post({});
+    assert.equal(refused.status, 400);
+    const body = (await refused.json()) as { error?: { code?: string; message?: string } };
+    assert.deepEqual([body.error?.code, body.error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
+    const page = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
+    assert.doesNotMatch(page, /name="approval_review_revision"/, "a refused Allow staged no review");
+    const ticked = await post({ confirm_reviewed_decision: "1" });
+    assert.equal(ticked.status, 200);
+    assert.match(await ticked.text(), /name="approval_review_revision"/);
+  });
+});
+
+test("hosted-ui: a client that sends JSON without an Accept header stages the review", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const staged = await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(staged.status, 200, "a JSON body with no Accept header is a client call, not a browser form");
+    const page = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
+    assert.match(page, /name="approval_review_revision"/, "the review is staged");
   });
 });

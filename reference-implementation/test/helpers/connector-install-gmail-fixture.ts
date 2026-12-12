@@ -56,7 +56,8 @@ export const previousGmail = {
   streams: (shippedGmail.streams as Record<string, unknown>[]).map((stream) => {
     if (stream.name !== "messages" && stream.name !== "message_bodies") return stream;
     const { query, ...rest } = stream as { query?: Record<string, unknown> } & Record<string, unknown>;
-    const { search: _search, ...otherQuery } = query ?? {};
+    const otherQuery = { ...query };
+    delete otherQuery.search;
     return {
       ...rest,
       ...(stream.name === "messages" ? { cursor_field: "date" } : {}),
@@ -75,6 +76,7 @@ export const previousGmail = {
 export async function seedMigratedGmail(options: {
   readonly instances: readonly string[];
   readonly recordsPerStream: number;
+  readonly messageDateOffsetMs?: number;
   readonly registered?: Record<string, unknown>;
 }): Promise<void> {
   await registerConnector(options.registered ?? previousGmail, { backfillRetrievalIndexes: false });
@@ -95,7 +97,15 @@ export async function seedMigratedGmail(options: {
           const receivedAt = new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
           const data =
             stream === "messages"
-              ? { id, received_at: receivedAt, snippet: `snippet ${id}`, subject: `subject ${id}` }
+              ? {
+                  ...(options.messageDateOffsetMs === undefined
+                    ? {}
+                    : { date: new Date(Date.parse(receivedAt) + options.messageDateOffsetMs).toISOString() }),
+                  id,
+                  received_at: receivedAt,
+                  snippet: `snippet ${id}`,
+                  subject: `subject ${id}`,
+                }
               : { body_text: `body ${id}`, id, message_received_at: receivedAt };
           const base = values.length * 5;
           values.push(

@@ -12,7 +12,7 @@ import {
   inspectStatePaths,
   isFixable,
 } from "../server/reachability/state-paths.ts";
-import { createReachabilityService } from "../server/reachability/factory.ts";
+import { createRemoteAccessRoute } from "../server/reachability/factory.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { mountOwnerReachability, publicReachabilityError } from "../server/routes/owner-reachability.ts";
 
@@ -234,10 +234,10 @@ test("the routes inspect and fix through the admin guards, and answer with data 
     [guardFunctions.get("admin-session")]);
   assert.ok(guardFunctions.get("token"));
   const call = async (key: string) => {
-    let payload: any;
+    let payload: unknown;
     const response = { setHeader: () => undefined, status: () => response, json: (body: unknown) => ((payload = body), response) };
     await routes.get(key)!({ params: {}, body: {} }, response);
-    return payload;
+    return payload as { data: Awaited<ReturnType<typeof inspectStatePaths>> };
   };
   const read = await call("GET /v1/owner/reachability/state-paths");
   assert.ok(read.data.paths.some((item: { path: string }) => item.path === home));
@@ -253,33 +253,27 @@ test("a group-writable state folder, read through the real Gozar host, answers u
   t.after(done);
   await chmod(home, 0o775);
   const known = (value: unknown) => ({ known: true, value });
-  const service = await createReachabilityService(
+  const service = await createRemoteAccessRoute(
     {
+      forwardHome: home,
       identity: { instanceId: "a".repeat(64), bootId: "boot-1" },
       hostCapabilities: {
         "installer.execute": known(false),
         "privilege.elevate": known(false),
         "runtime.attached": known(true),
         "runtime.durable": known(false),
+        "runtime.session": known(true),
         "secrets.backend": known(true),
       },
       secretBackend: createHostSecretBackend(createSealedSecretBackend(join(home, "custody"))),
     } as never,
     {
-      hostSettings: { read: async () => ({}), apply: async () => ({}) } as never,
-      query: {
-        schemaVersion: 1,
-        home,
-        owner: "owner",
-        requirements: { reach: "this-device", transport: "any", payloadAccess: "allow-provider", address: "any", setup: "allow", protocols: [] },
-        target: "",
-      } as never,
-      prepare: async () => undefined,
-      currentTarget: async () => "127.0.0.1:1",
-      acknowledgeDisconnect: async () => undefined,
-    } as never
+      gate: { prepare: async () => undefined, currentTarget: async () => "127.0.0.1:1" },
+      owner: "owner",
+      wayFile: join(data, "way.json"),
+    }
   );
-  const thrown = await service.inventory().then(() => null, (error: unknown) => error);
+  const thrown = await service.ways().then(() => null, (error: unknown) => error);
   assert.ok(thrown, "the real host refuses an unsafe state folder");
   assert.equal(publicReachabilityError(thrown).code, "unsafe_state_path");
   void data;

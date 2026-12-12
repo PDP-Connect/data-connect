@@ -1,3 +1,4 @@
+import { compareNames } from "@pdpp/display/plain-words";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -66,7 +67,7 @@ export function sourceAppRecency<T extends RankableApp>(
     if (a.lastRead !== b.lastRead) return b.lastRead - a.lastRead;
     const since = (b.since ?? "").localeCompare(a.since ?? "");
     if (since) return since;
-    const name = (a.app.name ?? "").localeCompare(b.app.name ?? "");
+    const name = compareNames(a.app.name ?? "", b.app.name ?? "");
     if (name) return name;
     return (a.app.hrefId ?? "").localeCompare(b.app.hrefId ?? "");
   });

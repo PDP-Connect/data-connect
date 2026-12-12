@@ -5,6 +5,8 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
@@ -25,7 +27,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
-import { StandingOverview } from "./standing-overview.tsx";
+import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
   buildHomeViewModel,
@@ -216,7 +218,7 @@ function statusSource(row: number, name: string, overrides: Partial<RefConnector
           owner_of_state: "owner",
           resolver: "needs_owner",
         },
-        rendered_verdict: verdict("Can't collect", [requiredAction()]),
+        rendered_verdict: verdict("Can’t collect", [requiredAction()]),
         ...overrides,
       };
     case 9:
@@ -447,14 +449,15 @@ test("a damaged request still counts as a need and links to its page, which can 
   assert.ok(row?.kind === "approval", "the damaged request is a Needs you row");
   assert.equal(row.href, row.actionHref);
   assert.match(row.href, /a_damaged/);
-  assert.match(row.detail ?? "", /^This request is damaged, so it can't be allowed\. You can dismiss it\./);
+  assert.match(row.detail ?? "", /^This request is damaged, so it can’t be allowed\. You can dismiss it\./);
   assert.doesNotMatch(row.detail ?? "", /Asks to read/);
 });
 
 // A recorded gap reason is DataConnect's own retry: Home and the Data sources list must not move the source into Needs you.
 test("a source whose only issue is a retryable rate-limit gap with a recorded reason is not in Needs you, on Home or the list", () => {
   const gapSource = (withReason: boolean): RefConnectorSummary => {
-    const { schedule: _none, ...healthy } = statusSource(19, "Library");
+    const healthy: Omit<RefConnectorSummary, "schedule"> & Partial<Pick<RefConnectorSummary, "schedule">> = statusSource(19, "Library");
+    delete healthy.schedule;
     return {
       ...healthy,
       collection_report: [
@@ -520,7 +523,7 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
   const [listed] = toSourcesView([reasoned], { now: NOW });
   assert.equal(listed?.statusWords.needsYou, false, "the Data sources list does not mark it as needing you");
   const home = homeFor(reasoned);
-  assert.deepEqual(home.needs, [], "Home's Needs you is empty");
+  assert.deepEqual(home.needs, [], "Home’s Needs you is empty");
   const without = homeFor(gapSource(false));
   assert.equal(home.subtitle, without.subtitle);
   assert.deepEqual(home.needs, without.needs);
@@ -707,7 +710,22 @@ test("a waiting request from an app that gave no name says who it is, and Review
   assert.deepEqual(byId("a7")?.identity, { title: "Says it is Acme Notes.", address: "No address given.", summary: "Says it is Acme Notes. No address given.", warning: "Approve only if you started this yourself a moment ago." });
 });
 
-test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
+test("a request whose identity could not be read is not named from an earlier stand-in, and says it was not checked", () => {
+  const unread = { ...approval("a4", "https://notes.example/client.json", "2026-11-24T11:57:00Z"), client: null };
+  const reg = {
+    client_id: "https://notes.example/client.json", client_name: "notes.example", client_name_source: "client_id" as const,
+    return_host: "notes.example", return_host_from: "web_redirect" as const, returns_to_this_computer: false,
+    domain_control_verified: false, reads_last_7_days: 0, sources: [],
+  };
+  const rows = buildHomeViewModel({ ...(base({ approvals: [unread], appRegistrations: [reg] })), language: "en-US" }).needs;
+  const row = rows.filter((need) => need.kind !== "group").find((need) => need.id === "approval:a4");
+  assert.equal(row?.name, "An app that gave no name");
+  assert.equal(row?.identity?.title, "An app that gave no name.");
+  assert.equal(row?.identity?.address, "DataConnect can’t tell where you go after you approve.");
+  assert.doesNotMatch(row?.identity?.summary ?? "", /Could not check|notes\.example/);
+});
+
+test("a waiting request’s app name is shortened when very long and treated as missing when blank", () => {
   const long = { ...approval("a6", "cli_long", "2026-11-24T11:57:00Z"), client: { display_name: "A".repeat(500), registered_at: null, return_host: null, verified_domain: null } };
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
   const rows = buildHomeViewModel({ ...(base({ approvals: [long, blank] })), language: "en-US" }).needs;
@@ -779,7 +797,7 @@ test("Home names a waiting request from the app name in its grants read", () => 
   assert.equal(data.needs.find((need) => need.kind === "approval")?.name, "Listening recap");
 });
 
-test("each seeded sample's counts agree with its own rows", () => {
+test("each seeded sample’s counts agree with its own rows", () => {
   for (const scenario of ["calm", "alarm", "decide"] as const) {
     const inputs = buildDemoInputs(scenario, HREFS);
     const rows = inputs.sourcePage.sources.filter((source) => setupAttemptVisibility(source) !== "hide");
@@ -826,7 +844,7 @@ test("archived, disconnected, setup-failed and needs-you rows stay out of the da
   assert.equal(data.dataSources[0]?.href, HREFS.source((sources[4] as RefConnectorSummary).connection_id));
 });
 
-test("an archived entry is not a connected data source in Home's counts, but its records still count", () => {
+test("an archived entry is not a connected data source in Home’s counts, but its records still count", () => {
   const healthy = statusSource(20, "Healthy");
   const archived = statusSource(1, "Removed data source");
   const home = (sources: RefConnectorSummary[]) =>
@@ -1169,7 +1187,7 @@ test("a failed source in Needs you says what happens next, with the same cause s
   const failed = statusSource(20, "Steam", {
     last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: unavailable } as never,
     owner_state: { ...HEALTHY_STATE, owner_of_state: "maintainer", resolver: "blocked_maintainer" },
-    rendered_verdict: verdict("Can't collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
   });
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [failed] } })), language: "en-US" });
   const need = data.needs[0];
@@ -1177,6 +1195,29 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(need.status?.words, "Steam was not available.");
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
+  const noop = () => undefined;
+  const router = { refresh: noop } as NonNullable<React.ContextType<typeof AppRouterContext>>;
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: router },
+    React.createElement(NeedsBlock, { data })));
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector('button[aria-label="Try again for Steam"]')?.textContent, "Try again");
+  assert.ok(![...document.querySelectorAll("a")].some((link) => link.textContent?.trim() === "Try again"));
+});
+
+// Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
+test("a stop only an update fixes is under Needs you with Update for an admin, and asks a member to get an admin", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (viewerCanUpdateConnectors: boolean) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, viewerCanUpdateConnectors, language: "en-US" });
+  const admin = home(true).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  const member = home(false);
+  assert.equal(member.needs.find((need) => need.name === "Steam"), undefined, "not under Needs you for a member");
+  assert.match(JSON.stringify(member.dataSources), /Ask an admin to update it\./);
+  assert.doesNotMatch(JSON.stringify(member), /"actionLabel":"Update"/);
 });
 
 test("a source that is only waiting for a sync has no next-step line", () => {
@@ -1184,7 +1225,7 @@ test("a source that is only waiting for a sync has no next-step line", () => {
   assert.equal(data.needs[0]?.syncNote, null);
 });
 
-test("the first-run logo row shows only services this install's catalog offers, at most five", () => {
+test("the first-run logo row shows only services this install’s catalog offers, at most five", () => {
   const offered = ["amazon", "chase", "github", "steam", "venmo", "ynab"].map((key) => ({ connectorKey: key, displayName: key }));
   const data = buildHomeViewModel({ ...(base({ offeredSources: offered, sourcePage: { hasMore: false, kind: "ok", sources: [] } })), language: "en-US" });
   assert.deepEqual(data.offeredSources.map((entry) => entry.iconId), ["amazon", "chase", "github", "steam", "venmo"]);
@@ -1196,9 +1237,11 @@ test("Home does not claim the totals could not be checked when they came from a 
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
+  assert.equal(complete.summaryShown, true, "a complete source read leaves a summary on screen");
   const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
   assert.equal(paged.warning, true);
+  assert.equal(paged.summaryShown, false, "with no total there is no summary to call stale");
 });
 
 // Round 11 (F1): an empty Data sources list never contradicts the count or the Needs you rows.
@@ -1242,13 +1285,29 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   const { applyAppReading } = await import("../../apps/app-reading.ts");
   const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
   const inputs = base({grants:[grant("a","Atlas")]});
-  const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
+  const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",looked_at:null,sources:[]}];
   const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
   const app = projectedApps.find(row=>row.name==="Atlas")!;
   const home = buildHomeViewModel({ ...(withApps(inputs,{projectedApps})), language: "en-US" }).apps.find(row=>row.name==="Atlas")!;
   assert.equal(app.lastRead,lastReads[0]!.last_at);
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime(),PERSON));
   assert.equal(home.reads,appReadsPhrase(app));
+});
+test("Home says an app looked at what it can read, and keeps 'never read' for an app that made no call", async () => {
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const { applyAppReading } = await import("../../apps/app-reading.ts");
+  const { appHomeReadingLine } = await import("../../apps/app-access-words.ts");
+  const inputs = base({grants:[grant("a","Atlas"),grant("b","Beacon")]});
+  const lastReads = [{client_id:"Atlas",last_at:null,looked_at:"2026-11-24T11:30:00.000Z",sources:[]}];
+  const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads,NOW.getTime()));
+  const apps = buildHomeViewModel({ ...(withApps(inputs,{projectedApps})), language: "en-US" }).apps;
+  const atlas = apps.find(row=>row.name==="Atlas")!;
+  const beacon = apps.find(row=>row.name==="Beacon")!;
+  assert.equal(atlas.lastRead,null);
+  assert.equal(atlas.lastLooked,"30 minutes ago");
+  assert.equal(appHomeReadingLine(atlas.reads,atlas.lastRead,atlas.lastLooked ?? null),`${atlas.reads} · looked at what it can read 30 minutes ago · no records read yet`);
+  assert.equal(beacon.lastLooked ?? null,null);
+  assert.equal(appHomeReadingLine(beacon.reads,beacon.lastRead,beacon.lastLooked ?? null),`${beacon.reads} · has not read anything yet`);
 });
 test("Home counts apps the way Apps does: each verified document is an app, and a lookalike stays apart", async () => {
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
@@ -1445,6 +1504,23 @@ test("Home names the first two sources in a group, then how many more", () => {
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
 });
 
+test("Home omits a saved caption only when its inventory proves a single live account", () => {
+  const office = statusSource(20, "Parcel service - Office", {
+    connection_id: "parcel-office",
+    connector_id: "parcel",
+    connector_display_name: "Parcel service",
+    status: "active",
+  });
+  const other = { ...office, connection_id: "parcel-home", display_name: "Parcel service - Home" };
+  const model = (sources: RefConnectorSummary[], hasMore: boolean) => buildHomeViewModel(
+    { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
+  );
+  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
+  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service · Office");
+  assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
+    new Set(["Parcel service · Home", "Parcel service · Office"]));
+});
+
 test("Home distinguishes collector accounts in the same Needs you group", () => {
   const sources = ["Parcel service - Laptop", "Parcel service - Office"].map((name, index) =>
     statusSource(8, name, {
@@ -1454,7 +1530,7 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
       source_kind: "local_device",
     }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
-  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
+  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
@@ -1591,8 +1667,8 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
 
 test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
-  assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week's need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources", line: "2 data sources have been waiting more than a week" }]);
+  assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" }]);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
@@ -1606,7 +1682,7 @@ test("a need is recent for exactly seven days, and a request is dated by when it
   const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
   assert.deepEqual(home.olderNeeds, [
-    { href: "/sources", line: "1 data source has been waiting more than a week" },
+    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
     { href: "/apps", line: "1 request has been waiting more than a week" },
   ], "one line per kind, each linking to the page that lists that kind, so the request can be reached");
   const requestOnly = homeOf([], { approvals: [approval("a-old", "Northstar", ago(10))] });
@@ -1697,7 +1773,7 @@ test("with neither an app read nor a new record today the subtitle is the counts
   assert.equal(homeActivityLine({ ...input, apps: null, records: { partial: false, records: 5, sources: 2 } }), "5 new records today from 2 data sources.");
 });
 
-test("the subtitle names two sources read at once, counts more, and without the person's day reads the last 24 hours", () => {
+test("the subtitle names two sources read at once, counts more, and without the person’s day reads the last 24 hours", () => {
   const at = new Date(NOW.getTime() - 5 * 60_000).toISOString();
   const line = (sources: string[], readAt = at, offset: number | null = 0) => {
     const inputs = base({ grants: sources.map((source) => readingGrant("ChatGPT", source, readAt)) });
@@ -1707,7 +1783,7 @@ test("the subtitle names two sources read at once, counts more, and without the 
   assert.equal(line(["Slack", "Gmail", "Notion"]), "ChatGPT read 3 of your data sources 5 minutes ago.");
   assert.equal(line(["Slack"], ago(0.125), null), "ChatGPT read your Slack 3 hours ago.");
   assert.equal(line(["Slack"], ago(1.25), null), "counts", "30 hours ago is not today");
-  assert.equal(line(["Slack"], ago(0.7), 0), "counts", "yesterday's evening is not today for a person at UTC");
+  assert.equal(line(["Slack"], ago(0.7), 0), "counts", "yesterday’s evening is not today for a person at UTC");
 });
 
 test("the subtitle names an app only when every grant and trace was read", () => {
@@ -1758,7 +1834,7 @@ test("source: on a wide screen the apps stay in the second column while the lead
 
 // Risk: Home's server renderer held the viewer's clock and language but worded a time in UTC and en-US, so a read on the
 // evening of Nov 29 in Los Angeles was written as Nov 30. Oracle: the Home model the page builds, for a viewer's own zone.
-test("Home words an app's last read in the viewer's own day and language, on both app paths", async () => {
+test("Home words an app’s last read in the viewer’s own day and language, on both app paths", async () => {
   const { buildAppPractice } = await import("../../apps/app-practice.ts");
   const now = new Date("2026-12-08T20:00:00Z");
   const projected = buildAppPractice("five").apps[0]!;
@@ -1770,20 +1846,20 @@ test("Home words an app's last read in the viewer's own day and language, on bot
     buildHomeViewModel({ ...base({ grants: [readingGrant("ChatGPT", "Slack", lastRead)] }), language, now, zone }).apps[0]?.lastRead;
   for (const words of [fromProjection, fromGrants]) {
     // West of UTC: 03:00Z on Nov 30 is still Nov 29 in Los Angeles. The UTC viewer keeps Nov 30.
-    assert.equal(words("2026-11-30T03:00:00Z", "en-US", "America/Los_Angeles"), "Nov 29", words.name);
-    assert.equal(words("2026-11-30T03:00:00Z", "en-US", -480), "Nov 29", `${words.name} fixed offset`);
-    assert.equal(words("2026-11-30T03:00:00Z", "en-US", 0), "Nov 30", `${words.name} UTC viewer`);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", "America/Los_Angeles"), "Nov\u00a029", words.name);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", -480), "Nov\u00a029", `${words.name} fixed offset`);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", 0), "Nov\u00a030", `${words.name} UTC viewer`);
     // East of UTC, in that viewer's language: 20:00Z on Nov 30 is already Dec 1 in Tokyo.
-    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", "Asia/Tokyo"), "1 Dec", `${words.name} east`);
-    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", 0), "30 Nov", `${words.name} east, UTC viewer`);
+    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", "Asia/Tokyo"), "1\u00a0Dec", `${words.name} east`);
+    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", 0), "30\u00a0Nov", `${words.name} east, UTC viewer`);
     // Inside seven days it is still a distance, not a date.
     assert.equal(words("2026-12-08T18:00:00Z", "en-GB", "Asia/Tokyo"), "2 hours ago", `${words.name} recent`);
   }
   // No request zone: the reported clock's zone speaks, as the day cut does.
-  assert.equal(fromProjection("2026-11-30T03:00:00Z", "en-US", undefined, { offset: -480, timeZone: "America/Los_Angeles" }), "Nov 29");
+  assert.equal(fromProjection("2026-11-30T03:00:00Z", "en-US", undefined, { offset: -480, timeZone: "America/Los_Angeles" }), "Nov\u00a029");
 });
 
-test("the subtitle words a read that is today for the viewer as today's hours, not as UTC's yesterday", () => {
+test("the subtitle words a read that is today for the viewer as today’s hours, not as UTC’s yesterday", () => {
   // 21:00Z on Dec 8 is 06:00 on Dec 9 in Tokyo, 3.5 hours before now. A UTC reading calls it "yesterday".
   const now = new Date("2026-12-09T00:30:00Z").getTime();
   const apps = homeAppGroups(appsReadsOf(base({ grants: [readingGrant("ChatGPT", "Slack", "2026-12-08T21:00:00Z")] })), now);
@@ -1792,4 +1868,40 @@ test("the subtitle words a read that is today for the viewer as today's hours, n
     homeActivityLine({ apps, records: null, counts: "counts", now, offset: 540, clock: { offset: 540, timeZone: "Asia/Tokyo" }, person: tokyo }),
     "ChatGPT read your Slack 3 hours ago.",
   );
+});
+
+// Risk: Home offered Update to a member, whose press the server refuses; an omitted permission must mean no (Dot, #1458).
+test("Home offers Update for a stop only an update fixes to an admin, and to nobody whose permission is not given", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (permission: { viewerCanUpdateConnectors?: boolean }) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, ...permission, language: "en-US" });
+  const admin = home({ viewerCanUpdateConnectors: true }).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  for (const permission of [{ viewerCanUpdateConnectors: false }, {}]) {
+    const model = home(permission);
+    assert.equal(model.needs.find((need) => need.name === "Steam"), undefined, `not under Needs you: ${JSON.stringify(permission)}`);
+    assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
+  }
+});
+
+// Risk: Home's empty state showed the server-checks headline and its link to a
+// member, who cannot act on either; an omitted permission must mean no.
+test("Home's empty state shows the server-checks headline only to an admin", () => {
+  const headline = "A server check needs attention";
+  const render = (permission: { viewerCanSeeServerChecks?: boolean }) => renderToStaticMarkup(React.createElement(StandingOverview, {
+    language: "en-US",
+    data: buildHomeViewModel({ ...(base({ serverChecksHeadline: headline })), language: "en-US", ...permission }),
+  }));
+  const admin = render({ viewerCanSeeServerChecks: true });
+  assert.match(admin, /A server check needs attention/);
+  assert.match(admin, /Check server status/);
+  for (const permission of [{ viewerCanSeeServerChecks: false }, {}]) {
+    const member = render(permission);
+    assert.doesNotMatch(member, /A server check needs attention/, JSON.stringify(permission));
+    assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
+    assert.match(member, /No data sources yet/, JSON.stringify(permission));
+  }
 });

@@ -1,0 +1,1 @@
+# Files in apps-connect that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.

@@ -111,7 +111,7 @@ function freshnessSlot(note: string | null, hasEverSucceeded: boolean): string |
  * without (`freshnessSlot` strips the period), which is exactly what an owner
  * reported on 2026-08-23:
  *
- *   Can't collect · Freshness has not been measured yet. · Freshness has not been measured yet
+ *   Can’t collect · Freshness has not been measured yet. · Freshness has not been measured yet
  *
  * Stripping here rather than changing what `deriveRenderedSourceStatus` returns
  * keeps that function's contract intact for its single-slot consumers. Only an

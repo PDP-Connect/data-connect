@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react"
+import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password"
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -11,31 +13,36 @@ import {
   changeOwnerPasswordAction,
   requestDesktopOwnerPasswordChangeAction,
 } from "./owner-password-actions.ts"
-import { OwnerCredentialSetting, PER_PERSON_SIGN_IN } from "./owner-credential-setting.tsx"
+import { CHOOSE_PASSWORD } from "./password-prompt.ts"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
+import { passwordHasControl } from "./owner-password-control.ts"
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
+import { NewPasswordField } from "../components/new-password-field.tsx";
+
+/** Said wherever a password is changed once two or more people share the install. */
+export const PER_PERSON_SIGN_IN = "Each person signs in with their own password."
 
 /**
  * The one "Owner password" section. `source` comes from the RI
- * (`loadOwnerPasswordSource`). For "desktop", the DataConnect keychain holds
- * the password: reveal it for another device, or set a new one through the
- * native window. `canReveal` is true only in the desktop's own webview.
+ * (`loadOwnerPasswordSource`). For "desktop", the password is chosen or changed
+ * in the native window, and is never shown. `inDesktopApp` is true only in the
+ * desktop's own webview.
  */
 export function OwnerPasswordSetting({
-  canReveal = false,
-  credentialRevealPeopleAllowed = true,
+  inDesktopApp = false,
+  severalPeople = false,
   passwordSet = true,
   source,
   practice = false,
 }: {
   practice?: boolean
-  canReveal?: boolean
-  /** The server's `credential_reveal_people_allowed`: false once there are two or more people; shows the per-person sentence instead of a reveal button. */
-  credentialRevealPeopleAllowed?: boolean
+  inDesktopApp?: boolean
+  /** The server's `several_people`: true once there are two or more people; adds the per-person sentence. */
+  severalPeople?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
-  source: OwnerPasswordSource
+  source: Exclude<OwnerPasswordSource, "provider">
 }) {
   const router = useRouter()
   const [currentPassword, setCurrentPassword] = useState("")
@@ -49,21 +56,21 @@ export function OwnerPasswordSetting({
   const submitting = useRef(false)
 
   useEffect(() => {
-    if (source !== "desktop" || !canReveal || practice) return
+    if (source !== "desktop" || !inDesktopApp || practice) return
     function onPasswordWindowClosed() {
       router.refresh()
     }
     window.addEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
     return () => window.removeEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
-  }, [canReveal, practice, router, source])
+  }, [inDesktopApp, practice, router, source])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting.current) return
     if (practice) { setMessage("This is a practice state. Your password is unchanged."); return }
     setMessage(null)
-    if (Array.from(newPassword).length < 15) {
-      setMessage("Use at least 15 characters for the new password.")
+    if (Array.from(newPassword).length < NEW_PASSWORD_MIN_LENGTH) {
+      setMessage(NEW_PASSWORD_TOO_SHORT)
       return
     }
     if (newPassword !== confirmation) {
@@ -122,23 +129,28 @@ export function OwnerPasswordSetting({
     }
   }
 
-  if (source === "env") {
-    return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
-  }
-
-  if (source === "desktop" && !canReveal && credentialRevealPeopleAllowed) {
-    return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
+  if (!passwordHasControl({ inDesktopApp, severalPeople, source })) {
+    return source === "env"
+      ? <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
+      : (
+        <p className="rr-g-second">
+          {passwordSet
+            ? "You chose a password. Change it in the DataConnect app on the computer that runs it."
+            : "You haven’t chosen a password yet. Choose one in the DataConnect app on the computer that runs it."}
+        </p>
+      )
   }
 
   if (source === "desktop") {
     return (
       <div className="rr-g-stack">
-        {credentialRevealPeopleAllowed ? (
+        {severalPeople ? (
+          <p className="rr-g-second">{PER_PERSON_SIGN_IN} To change yours, choose Change password.</p>
+        ) : (
           <p className="rr-g-second">
-            {passwordSet ? "You chose this password." : "You haven’t set a password. You can use the one DataConnect made to sign in from another device."}
+            {passwordSet ? "You chose this password." : "You haven’t chosen a password yet. DataConnect asks for one when you turn on remote access."}
           </p>
-        ) : null}
-        {canReveal || !credentialRevealPeopleAllowed ? <OwnerCredentialSetting practice={practice} revealPeopleAllowed={credentialRevealPeopleAllowed} /> : null}
+        )}
         {message ? (
           <p className="rr-g-second" role="status">
             {message}
@@ -149,7 +161,7 @@ export function OwnerPasswordSetting({
           onClick={() => void requestDesktopChange()}
           type="button"
         >
-          {busy ? "Opening…" : passwordSet ? "Change password" : "Set a password"}
+          {busy ? "Opening…" : passwordSet ? "Change password" : CHOOSE_PASSWORD}
         </Button>
       </div>
     )
@@ -157,10 +169,8 @@ export function OwnerPasswordSetting({
 
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
-      {credentialRevealPeopleAllowed ? null : <p className="rr-g-second">{PER_PERSON_SIGN_IN}</p>}
       <p className="rr-g-second">
-        Use at least 15 characters. This browser stays signed in. Your other
-        devices are signed out.
+        This browser stays signed in. Your other devices are signed out.
       </p>
       {message ? (
         <p className="rr-g-second" role="status">
@@ -168,37 +178,33 @@ export function OwnerPasswordSetting({
         </p>
       ) : null}
       <Field id="owner-current-password" label="Current password">
-        <input
+        <IcInput
           autoComplete="current-password"
           id="owner-current-password"
           onChange={event => setCurrentPassword(event.target.value)}
           required
           type="password"
+          unstyled
           value={currentPassword}
         />
       </Field>
-      <Field id="owner-new-password" label="New password">
-        <input
-          autoComplete="new-password"
-          id="owner-new-password"
-          minLength={15}
-          onChange={event => setNewPassword(event.target.value)}
-          required
-          type="password"
-          value={newPassword}
-        />
-      </Field>
-      <Field id="owner-confirm-password" label="Confirm new password">
-        <input
-          autoComplete="new-password"
-          id="owner-confirm-password"
-          minLength={15}
-          onChange={event => setConfirmation(event.target.value)}
-          required
-          type="password"
-          value={confirmation}
-        />
-      </Field>
+      <NewPasswordField
+        id="owner-new-password"
+        label="New password"
+        minLength={NEW_PASSWORD_MIN_LENGTH}
+        onChange={event => setNewPassword(event.target.value)}
+        required
+        value={newPassword}
+      />
+      <NewPasswordField
+        hint={false}
+        id="owner-confirm-password"
+        label="Confirm new password"
+        minLength={NEW_PASSWORD_MIN_LENGTH}
+        onChange={event => setConfirmation(event.target.value)}
+        required
+        value={confirmation}
+      />
       <div className="rr-g-form__submit">
         <Button tone="filled" disabled={busy} type="submit">
           {busy ? "Changing…" : "Change password"}

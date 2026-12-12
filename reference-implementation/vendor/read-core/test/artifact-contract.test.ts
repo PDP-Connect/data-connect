@@ -35,7 +35,7 @@ test("the exact Node floor is an explicit matrix artifact gate", async () => {
   const matrixScript = await readFile(new URL("../scripts/verify-node-22.14.ts", import.meta.url), "utf8");
   assert.equal(
     manifest.scripts["verify:node-22.14"],
-    "npm run build && node --experimental-strip-types scripts/verify-node-22.14.ts"
+    "pnpm run build && node --experimental-strip-types scripts/verify-node-22.14.ts"
   );
   assert.equal(manifest.main, undefined);
   assert.match(matrixScript, execPathPattern);

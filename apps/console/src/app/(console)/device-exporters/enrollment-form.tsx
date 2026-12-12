@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SupportCopy } from "../components/support-copy.tsx";
-import { IcInput } from "@pdpp/brand-react";
+import { Body, Caption, Eyebrow, IcInput } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { Field } from "../components/field.tsx";
@@ -76,7 +76,7 @@ export function EnrollmentForm({
           <IcInput id="collector-binding" name="local_binding_name" placeholder="personal-laptop" required />
         </Field>
         <Field id="collector-display" label="Device name">
-          <IcInput id="collector-display" name="display_name" placeholder="the owner's laptop" />
+          <IcInput id="collector-display" name="display_name" placeholder="the owner’s laptop" />
         </Field>
         <input name="expires_in_seconds" type="hidden" value="900" />
         <div className="rr-g-form__submit">
@@ -88,21 +88,21 @@ export function EnrollmentForm({
 
       {state.ok === false ? (
         <div className="mt-3">
-          <p className="pdpp-caption text-destructive">Could not create a setup code. Try again.</p>
+          <Caption as="p" className="text-destructive">Could not create a setup code. Try again.</Caption>
           <SupportCopy kind="action_failed" />
         </div>
       ) : null}
       {state.ok === true && enrollCommand && runCommand ? (
         <div className="mt-4 space-y-3 rounded-md border border-border/80 bg-background/60 p-3">
           <div>
-            <div className="pdpp-eyebrow text-muted-foreground">Setup code</div>
+            <Eyebrow as="div" className="text-muted-foreground">Setup code</Eyebrow>
             <div className="mt-1 flex min-w-0 items-center gap-2">
-              <code className="pdpp-body min-w-0 break-all font-mono text-foreground">
+              <Body as="code" className="min-w-0 break-all font-mono text-foreground">
                 {state.code.enrollment_code}
-              </code>
+              </Body>
               <CopyButton ariaLabel="Copy setup code" value={state.code.enrollment_code} />
             </div>
-            <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</p>
+            <Caption as="p" className="mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</Caption>
           </div>
 
           <div className="mt-3">
@@ -110,7 +110,7 @@ export function EnrollmentForm({
 
           {requirements ? (
             <section className="rounded-md border border-attention/40 bg-attention/10 px-3 py-2">
-              <h2 className="pdpp-eyebrow">What this needs</h2>
+              <Eyebrow as="h2">What this needs</Eyebrow>
               <ul className="rr-g-group__body">
                 {requirements.tools.map((tool) => (
                   <li key={tool.name}>
@@ -131,31 +131,31 @@ export function EnrollmentForm({
           ) : null}
 
           <div>
-            <div className="pdpp-eyebrow text-muted-foreground">1. Enroll the device that has the data</div>
-            <p className="pdpp-caption mt-1 text-muted-foreground">
+            <Eyebrow as="div" className="text-muted-foreground">1. Enroll the device that has the data</Eyebrow>
+            <Caption as="p" className="mt-1 text-muted-foreground">
               Run this <code className="font-mono">@pdpp/local-collector</code> command on the device with the data. It
               exchanges the code for a credential and prints it as JSON: save the{" "}
               <code className="font-mono">device_id</code>, <code className="font-mono">device_token</code>, and{" "}
               <code className="font-mono">source_instance_id</code> values it returns &mdash; you will pass them to the
               next command. Never log or paste the token anywhere else.
-            </p>
+            </Caption>
             <div className="mt-2 flex min-w-0 items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2">
-              <code
-                className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground"
+              <Caption as="code"
+                className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground"
                 data-testid="collector-enroll-command"
               >
                 {enrollCommand}
-              </code>
+              </Caption>
               <CopyButton ariaLabel="Copy @pdpp/local-collector enroll command" value={enrollCommand} />
             </div>
           </div>
 
           <div>
-            <div className="pdpp-eyebrow text-muted-foreground">2. Start syncing</div>
-            <p className="pdpp-caption mt-1 text-muted-foreground">
+            <Eyebrow as="div" className="text-muted-foreground">2. Start syncing</Eyebrow>
+            <Caption as="p" className="mt-1 text-muted-foreground">
               Use the three values from step 1's output. The collector resumes from its saved state, so running it again
               is safe.
-            </p>
+            </Caption>
             <div className="mt-2 space-y-2">
               {(() => {
                 const fullCommand = [
@@ -167,20 +167,20 @@ export function EnrollmentForm({
                 return (
                   <div className="rounded-md border border-border/70 bg-muted/30 p-3">
                     <div className="flex min-w-0 items-baseline justify-between gap-2">
-                      <div className="pdpp-caption text-muted-foreground">
+                      <Caption as="div" className="text-muted-foreground">
                         <code className="font-mono">{state.code.connector_id}</code>
-                      </div>
+                      </Caption>
                       <CopyButton
                         ariaLabel={`Copy @pdpp/local-collector run command for ${state.code.connector_id}`}
                         value={fullCommand}
                       />
                     </div>
-                    <pre
-                      className="pdpp-caption mt-2 min-w-0 overflow-x-auto whitespace-pre font-mono text-foreground"
+                    <Caption as="pre"
+                      className="mt-2 min-w-0 overflow-x-auto whitespace-pre font-mono text-foreground"
                       data-testid={`collector-run-command-${state.code.connector_id}`}
                     >
                       {fullCommand}
-                    </pre>
+                    </Caption>
                   </div>
                 );
               })()}
@@ -209,20 +209,20 @@ export function EnrollmentForm({
                     return (
                       <div className="rounded-md border border-border/70 bg-muted/30 p-3" key={connectorId}>
                         <div className="flex min-w-0 items-baseline justify-between gap-2">
-                          <div className="pdpp-caption text-muted-foreground">
+                          <Caption as="div" className="text-muted-foreground">
                             <code className="font-mono">{connectorId}</code>
-                          </div>
+                          </Caption>
                           <CopyButton
                             ariaLabel={`Copy @pdpp/local-collector run command for ${connectorId}`}
                             value={fullCommand}
                           />
                         </div>
-                        <pre
-                          className="pdpp-caption mt-2 min-w-0 overflow-x-auto whitespace-pre font-mono text-foreground"
+                        <Caption as="pre"
+                          className="mt-2 min-w-0 overflow-x-auto whitespace-pre font-mono text-foreground"
                           data-testid={`collector-run-command-${connectorId}`}
                         >
                           {fullCommand}
-                        </pre>
+                        </Caption>
                       </div>
                     );
                   }

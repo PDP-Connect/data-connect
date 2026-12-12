@@ -1,0 +1,2 @@
+# Files in syncs-history that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/history/technical-details-guard.ts

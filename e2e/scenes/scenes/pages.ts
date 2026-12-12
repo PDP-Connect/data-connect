@@ -95,7 +95,7 @@ export const pageScenes = [
       { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } },
     ],
     pages: [{
-      expect: "Couldn't check your data sources.",
+      expect: "Couldn’t check your data sources.",
       failRead: "^/_ref/connectors[?].*sources_visibility=1",
       name: "home",
       path: "/",
@@ -276,7 +276,8 @@ export const pageScenes = [
     id: "add-file-rejected",
     journey: "add-source",
     pages: [{
-      expect: "This file doesn’t match the format of a supported export from Strava.",
+      also: ["You chose: activities.csv"],
+      expect: "This isn’t a Strava account export.",
       file: { mimeType: "text/csv", name: "activities.csv", text: "Date,Description\n2026-11-24,Practice ride\n" },
       path: "/connect/manual-upload/strava",
       press: "Import",
@@ -299,7 +300,7 @@ export const pageScenes = [
       { expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
       { expect: "Google Calendar", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
-    steps: [{ register: ["google_calendar"] }, { enableDeveloperMode: true }],
+    steps: [{ register: ["google_calendar"] }, { enableEarlyFeature: "Data sources still in development" }],
     title: "Add a data source: experimental source search and a missing sign-in app",
   }),
   defineScene({
@@ -336,7 +337,7 @@ export const pageScenes = [
   defineScene({
     id: "add-signin-form-submitted",
     journey: "add-source",
-    pages: [{ expect: "Venmo", name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 8,
     steps: [
       { register: ["venmo"] },
@@ -377,21 +378,22 @@ export const pageScenes = [
     id: "settings-sections",
     journey: "settings",
     pages: [
-      { expect: "Password", name: "sign-in", path: "/settings/password-and-sign-in" },
+      { expect: "My sign-in", name: "sign-in", path: "/settings/password-and-sign-in" },
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
-      { expect: "Experimental data sources", name: "legacy-developer-mode", path: "/settings#developer-mode" },
+      { expect: "Data sources still in development", name: "legacy-developer-mode", path: "/settings#developer-mode" },
       { expect: "Tokens", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
-      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Technical details for Settings", name: "technical", path: "/settings/technical" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "technical", path: "/settings/technical" },
       { expect: "Collectors", name: "collectors", path: "/device-exporters" },
       { expect: "Webhooks", name: "webhooks", path: "/webhooks" },
-      { expect: "Server", name: "server", path: "/server-checks" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "server", path: "/server-checks" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "troubleshooting", path: "/settings/troubleshooting" },
       { expect: "Sign-in apps", name: "provider-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
     ],
     step: 2,
-    steps: [],
+    steps: [{ enableEarlyFeature: "Data sources that copy from your own devices" }],
     title: "Settings: each section as it loads on a fresh server",
   }),
   defineScene({
@@ -421,7 +423,13 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/apps" }],
+    // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
+    pages: [{
+      actions: [{ name: "1 app no longer has access", role: "button" }],
+      also: ["No app can read your data now.", { in: "No longer have access", text: "Scene Assistant" }],
+      expect: "Scene Assistant",
+      path: "/apps",
+    }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
     title: "Apps that can read: the owner revoked an app's access",

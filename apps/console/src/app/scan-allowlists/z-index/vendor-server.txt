@@ -6,4 +6,3 @@ reference-implementation/vendor/operator-ui/src/components/ui/tooltip.tsx
 reference-implementation/vendor/operator-ui/src/components/views/deployment-diagnostics-view.tsx
 reference-implementation/vendor/operator-ui/src/components/views/list-with-peek.tsx
 reference-implementation/vendor/operator-ui/src/components/views/search-view.tsx
-reference-implementation/vendor/operator-ui/src/ui/dialog.tsx

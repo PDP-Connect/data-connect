@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalCopies, approvalDuration, approvalLabels, approvalPurpose, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalDuration, approvalLabels, approvalPurpose, unverifiedAppWarning } from "@pdpp/display";
 
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
 import type { MountAsConsentContext } from "../server/routes/as-consent.ts";
@@ -212,7 +212,8 @@ function makeResponse(): {
 function makeRequest(accept: "html" | "json") {
 	return {
 		accepts: () => accept,
-		body: { request_uri: "request-uri" },
+		// A page's Allow carries the person's tick.
+		body: { confirm_reviewed_decision: "1", request_uri: "request-uri" },
 		is: () => false,
 		query: { request_uri: "request-uri" },
 		readAuthority: SIGNED_IN,
@@ -477,7 +478,7 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
-		assert.match(first, /From Jan 1, 2026 onward/);
+		assert.match(first, /From Jan\u00a01,\u00a02026 onward/);
 		assert.match(second, /Playlists/);
 		assert.match(second, /Fields: Title/);
 		assert.doesNotMatch(second, /Saved tracks|Fields: Artist|2026-01-01/);
@@ -769,7 +770,7 @@ test("single final approve requires browser confirmation while deny stays indepe
  type Tick = {form:Form|null;checked:boolean};
  const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string)=>{window:{document:{querySelector<T>(selector:string):T|null};close():void}}};
  const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
- const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>`<form action="${a.action}">${(a.hidden||[]).map(h=>`<input type="hidden" name="${h.name}" value="${h.value}">`).join("")}<button>${a.label}</button></form>`).join("")};
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}">${a.hidden.map(h=>`<input type="hidden" name="${h.name}" value="${h.value}">`).join("")}<button>${a.label}</button></form>`).join("")};
  const dom=new JSDOM(renderPendingGrantConsentHtml(PENDING,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]));
  try {
   const doc=dom.window.document,allow=doc.querySelector<Form>('form[action="/consent/approve"]')!,deny=doc.querySelector<Form>('form[action="/consent/deny"]')!;
@@ -781,6 +782,69 @@ test("single final approve requires browser confirmation while deny stays indepe
  } finally {dom.window.close();}
 });
 
+
+test("Allow is greyed with its reason directly above the buttons until the confirmation is ticked", async () => {
+ const {createRequire}=await import("node:module");
+ type El = {disabled:boolean;hidden:boolean;checked:boolean;textContent:string|null;nextElementSibling:El|null;tagName:string;querySelector(selector:string):El|null;dispatchEvent(event:unknown):boolean};
+ type Win = {document:{readyState:string;querySelector(selector:string):El|null};addEventListener(type:string,listener:()=>void):void;Event:new(type:string,options:{bubbles:boolean})=>unknown;close():void};
+ const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string,options:{runScripts:string})=>{window:Win}};
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}"><button>${a.label}</button></form>`).join("")};
+ const {window}=new JSDOM(renderPendingGrantConsentHtml(PENDING,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]),{runScripts:"dangerously"});
+ try {
+  const doc=window.document;
+  // The page wires Allow once it has been read in full.
+  if (doc.readyState!=="complete") await new Promise<void>(resolve=>window.addEventListener("load",resolve));
+  const allow=doc.querySelector('#hosted-ui-final-review button[type="submit"]')!;
+  const tick=doc.querySelector('[name="confirm_reviewed_decision"]')!;
+  const reason=doc.querySelector("[data-approval-confirm-reason]")!;
+  assert.equal(allow.disabled,true,"unticked: Allow cannot be pressed");
+  assert.equal(reason.hidden,false);
+  assert.equal(reason.textContent,approvalConfirmFirst);
+  assert.equal(reason.tagName,"P");
+  assert.equal(reason.querySelector("a"),null,"the reason is not a link");
+  assert.equal(reason.nextElementSibling?.querySelector('button[type="submit"]'),allow,"the reason sits directly above the buttons");
+  tick.checked=true;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+  assert.equal(allow.disabled,false,"ticked: Allow can be pressed");
+  assert.equal(reason.hidden,true);
+  tick.checked=false;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+  assert.equal(allow.disabled,true,"unticked again: Allow is greyed again");
+  assert.equal(reason.hidden,false);
+ } finally {window.close();}
+});
+
+test("on a request page Allow waits for the person's tick too, and the tick is a field of the form Allow submits", async () => {
+ const {createRequire}=await import("node:module");
+ type El = {disabled:boolean;hidden:boolean;checked:boolean;form:{id:string}|null;dispatchEvent(event:unknown):boolean};
+ type Win = {document:{readyState:string;querySelector(selector:string):El|null};addEventListener(type:string,listener:()=>void):void;Event:new(type:string,options:{bubbles:boolean})=>unknown;close():void};
+ const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string,options:{runScripts:string})=>{window:Win}};
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}"><button>${a.label}</button></form>`).join("")};
+ const single=Object.fromEntries(Object.entries(structuredClone(PENDING)).filter(([key])=>key!=="review"&&key!=="reviewRevision"));
+ const batch={
+  batch:true,
+  request:{client:{client_id:"example-client",client_display:{name:"Example App"}},selection:{}},
+  cards:[{index:0,resolvedStreams:[{name:"saved_tracks"}],source:{id:"source-a",kind:"connector"}}],
+ };
+ for (const [label,pending,formId] of [["one data source",single,"hosted-ui-request-allow"],["several data sources",batch,"hosted-ui-batch-per-source-form"]] as const) {
+  const {window}=new JSDOM(renderPendingGrantConsentHtml(pending as never,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]),{runScripts:"dangerously"});
+  try {
+   const doc=window.document;
+   if (doc.readyState!=="complete") await new Promise<void>(resolve=>window.addEventListener("load",resolve));
+   const tick=doc.querySelector(`[name="confirm_reviewed_decision"]`)!;
+   const allow=doc.querySelector(`button[type="submit"][data-variant="primary"]`)!;
+   const reason=doc.querySelector("[data-approval-confirm-reason]")!;
+   assert.equal(tick.form?.id,formId,`${label}: the tick is a field of the form Allow submits`);
+   assert.equal(allow.disabled,true,`${label}: unticked, Allow cannot be pressed`);
+   assert.equal(reason.hidden,false,`${label}: the reason shows while Allow is off`);
+   tick.checked=true;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+   assert.equal(allow.disabled,false,`${label}: ticked, Allow can be pressed`);
+   assert.equal(reason.hidden,true,`${label}: the reason goes with the grey`);
+   tick.checked=false;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+   assert.equal(allow.disabled,true,`${label}: unticked again, Allow is grey again`);
+  } finally {window.close();}
+ }
+});
 
 test("legacy stored training affirmation loads without offering or claiming training authority", async () => {
   const pending = structuredClone(PENDING);
@@ -863,7 +927,7 @@ test("both single-source pages show the five facts before Allow", async () => {
     const before = String(response.body).replace(/<details\b[\s\S]*?<\/details>/gu, "").split(/<button[^>]*>Allow<\/button>/u);
     assert.equal(before.length, 2);
     const visible = before[0]!.replace(/<[^>]*>/gu, " ");
-    for (const word of [approvalLabels.read, approvalLabels.duration, approvalLabels.after, approvalDuration("single_use"), approvalCopies("Listening Tools"), unverifiedAppWarning]) {
+    for (const word of [approvalLabels.read, approvalLabels.duration, approvalLabels.after, approvalDuration("single_use"), approvalCopies("This app"), unverifiedAppWarning]) {
       assert.ok(visible.includes(word), word);
     }
     for (const fact of [/Listening Tools/, /Spotify/, /Saved tracks/i, /may keep what it has already read/]) {
@@ -903,9 +967,11 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
     const visible = String(response.body).split(/<button[^>]*>Allow<\/button>/u)[0]!
       .replace(/<details\b[\s\S]*?<\/details>/gu, "").replace(/<[^>]*>/gu, " ");
     const expected = [client.client_display.name, approvalLabels.duration,
-      approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("Listening Tools"),
-      approvalLabels.read, "Spotify", "Personal", "Saved tracks",
-      "Fields: Artist", "1 specific record", "Jan 1, 2026", "Work", "Playlists"];
+      approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("This app"),
+      // #1769: the initial page's one source list is "Choose data sources" (types under each source);
+      // the final reviewed page still heads that list with approvalLabels.read ("What it can read").
+      final ? approvalLabels.read : "Choose data sources", "Spotify", "Personal", "Saved tracks",
+      "Fields: Artist", "1 specific record", "Jan\u00a01,\u00a02026", "Work", "Playlists"];
     let previous = -1;
     for (const fact of expected) {
       const position = visible.indexOf(fact, previous + 1);
@@ -964,7 +1030,8 @@ test("the staged batch summary updates mixed durations and retention after exclu
 
 test("the server page states the app's purpose as the console does, falling back to its purpose code", async () => {
   const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
-  const app = "example-client";
+  // The client is not verified, so the purpose sentence says "This app", as the headline says "An app".
+  const app = "This app";
   const coded = structuredClone(PENDING);
   const described = structuredClone(PENDING);
   assert.ok(coded.review?.version === "reference.approval-review.v1" && described.review?.version === "reference.approval-review.v1");
@@ -975,9 +1042,10 @@ test("the server page states the app's purpose as the console does, falling back
     return html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("hosted-ui-consent-kinds"));
   };
   // Inside "Who is asking", after the trust line and the warning, as on the console screen.
-  assert.ok(facts(coded).includes(`<p class="pdpp-caption">${app} says this is for: to personalize what it shows you.</p>`), facts(coded));
+  assert.ok(facts(coded).includes(`<p class="pdpp-caption">${app} says it wants your data to personalize what it shows you.</p>`), facts(coded));
   assert.doesNotMatch(facts(coded), /https:\/\/pdpp\.dev\/purpose/);
-  assert.doesNotMatch(facts(PENDING), /says this is for:|data_access/);
+  assert.doesNotMatch(facts(PENDING), /says it wants your data|says: |data_access/);
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
+  assert.doesNotMatch(facts(described), /example-client says/, "the claimed name is not the subject of the purpose sentence");
 });

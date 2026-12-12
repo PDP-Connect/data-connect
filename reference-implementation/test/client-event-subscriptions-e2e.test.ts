@@ -34,6 +34,7 @@ import { getSubscriptionSummary } from "../server/stores/client-event-subscripti
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -127,7 +128,7 @@ async function approveClientGrant(asUrl: string, connectorId: string, streamName
   const approved = await fetchJson<ApprovedGrant>(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: review.body.approval_review_revision,
-      request_uri: par.request_uri,
+      confirm_reviewed_decision: "1", request_uri: par.request_uri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -665,6 +666,7 @@ test("trusted owner-agent event subscriptions deliver signed hints and are revok
     const deleted = await deleteRegisteredClient(registered.client_id, {
       actingSubjectId: ownerSubjectId,
       requestId: "req_owner_agent_sub_delete",
+      scope: scopeFor(ownerSubjectId),
       traceId: "tr_owner_agent_sub_delete",
     });
     assert.equal(deleted.disabledSubscriptionCount, 1);

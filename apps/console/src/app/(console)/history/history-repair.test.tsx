@@ -14,31 +14,32 @@ import { buildHomeViewModel } from "../components/views/standing-view-model.ts";
 import { syncPractice } from "./practice.ts";
 test("expired sign-in nested beneath generic run failure keeps its known action",()=>{
   const cause=resolveSyncCause({reason:"connector_reported_failed",connector_error:{code:"service_session_inactive",cause_chain:[{message:"The authenticated session is no longer active."}]}},"Northwind");
-  assert.deepEqual(cause,{sentence:"Northwind asked for a new sign-in.",action:"Sign in again",known:true,needsPerson:true});
+  assert.deepEqual(cause,{sentence:"Northwind asked for a new sign-in.",action:"Sign in again",known:true,needsPerson:true,newSignInAsked:true});
   assert.equal(resolveSyncCause({reason:"unknown",error:"machine_failure_code=123"},"Northwind").known,false);
 });
 test("same failed-sync evidence gives every current surface the history cause and action",()=>{
   const source=buildSourcesDemoSummaries("mixed")[0]!;
   for(const [reason,sentence,label] of [
     ["session_expired","Northwind asked for a new sign-in.","Sign in again"],
-    ["auth_failed","Northwind didn't accept the sign-in.","Sign in again"],
-    ["assistance_timed_out","The sign-in wasn't finished.","Try again"],
+    ["auth_failed","Northwind didn’t accept the sign-in.","Sign in again"],
+    ["assistance_timed_out","The sign-in wasn’t finished.","Try again"],
     ["surface_start_failed","DataConnect could not start its browser.",null],
     ["rate_limited","Northwind asked DataConnect to slow down.",null],
-    ["auth_blocked","Northwind didn't let DataConnect sign in.","Sign in again"],
+    ["auth_blocked","Northwind didn’t let DataConnect sign in.","Sign in again"],
     ["static_secret_credential_unavailable","DataConnect could not find the saved sign-in details for Northwind.","Sign in again"],
     ["headed_browser_unavailable","DataConnect could not start its browser.",null],
     ["ingest_http_error","DataConnect could not save the copies because its storage refused them.",null],
     ["connector_protocol_violation","DataConnect could not use the copy from Northwind.",null],
     ["ECONNREFUSED","DataConnect could not reach everything it needed to sync Northwind.",null],
     ["launch_failed","DataConnect could not start this sync.",null],
+    ["implementation_changed_before_launch","DataConnect could not start this sync.",null],
     ["controller_restarted","DataConnect restarted before the sync finished.",null],
     ["queued_before_upgrade","DataConnect was updated while this sync was waiting, so it did not run.","Try again"],
     ["run_timed_out","DataConnect stopped the sync because it took too long.",null],
     ["connector_exit_without_done","The sync stopped before it reported a result.",null],
     ["stream_collection_failed","DataConnect could not copy some records from Northwind.","Try again"],
-    ["venmo_login_incomplete_after_submit","The sign-in wasn't finished.","Try again"],
-    ["unknown","The last sync stopped and DataConnect doesn’t know why. Your records are kept.","Try again"],
+    ["venmo_login_incomplete_after_submit","The sign-in wasn’t finished.","Try again"],
+    ["unknown","The last sync stopped. DataConnect couldn’t tell why.","Try again"],
   ] as const) {
     const shared={...source,display_name:"Northwind",connector_display_name:"Northwind",last_run:{...source.last_run!,status:"failed",failure_reason:reason},owner_state:{...source.owner_state!,resolver:"system_degraded" as const}};
     const history=resolveSyncCause({reason},"Northwind");
@@ -175,7 +176,7 @@ test("a failed day never joins a cause that needs the person to a wait on the ma
   const base={...fixture.history.data[0]!,ran:1,failed:1,last_outcome:"failed" as const,could_not_start:0,missing:undefined,evidence:{reason:"session_expired",error:null,connector_error:null}};
   const maintainers=syncDaySentence({...base,currentState:"Now: Waiting on a fix from the DataConnect maintainers."},"Venmo");
   assert.equal(maintainers,"Failed: Venmo asked for a new sign-in");
-  const same=syncDaySentence({...base,currentState:"Now: Venmo asked for a new sign-in. See Venmo for the next step."},"Venmo");
+  const same=syncDaySentence({...base,currentState:"Now: Venmo asked for a new sign-in."},"Venmo");
   assert.equal(same,"Failed: Venmo asked for a new sign-in");
   const different=syncDaySentence({...base,evidence:{reason:"rate_limited",error:null,connector_error:null},currentState:"Now: Venmo asked for a new sign-in."},"Venmo");
   assert.match(different,/ · Now: Venmo asked for a new sign-in\.$/);
@@ -200,7 +201,7 @@ test("a failed day says the cause once when Failed and Now say the same thing", 
   const fixture = syncPractice("mixed", 0);
   if (fixture.history.mode !== "days") { throw Error("mode"); }
   const base = fixture.history.data[1]!;
-  const row = { ...base, last_outcome: "failed" as const, failed: 1, cause: "session_expired", evidence: undefined, currentState: "Now: Northwind asked for a new sign-in. See Northwind for the next step." } as Parameters<typeof syncDaySentence>[0];
+  const row = { ...base, last_outcome: "failed" as const, failed: 1, cause: "session_expired", evidence: undefined, currentState: "Now: Northwind asked for a new sign-in." } as Parameters<typeof syncDaySentence>[0];
   const sentence = syncDaySentence(row, "Northwind");
   assert.equal(sentence.match(/asked for a new sign-in/g)?.length, 1, sentence);
   assert.doesNotMatch(sentence, /Now:/);

@@ -6,14 +6,10 @@
 import { Input } from "@pdpp/operator-ui/ui/input";
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation"
-import { useCallback, useState, useSyncExternalStore, useTransition } from "react"
+import { useCallback, useState, useTransition } from "react"
 import { ConnectorMark } from "../../components/connector-mark.tsx"
 import type { ConnectorLocalSource } from "../../lib/connector-install-contract.ts"
-import {
-  getDeveloperModeServerSnapshot,
-  getDeveloperModeSnapshot,
-  subscribeToDeveloperMode,
-} from "../../lib/source-setup-development.ts"
+import { useDevelopmentSources } from "../../lib/early-features-context.tsx"
 import {
   addConnectorLocalSourceAction,
   reloadConnectorLocalSourceAction,
@@ -171,11 +167,7 @@ export function LocalConnectorSourcesPanel({
   connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>
   sources: readonly ConnectorLocalSource[]
 }) {
-  const developerMode = useSyncExternalStore(
-    subscribeToDeveloperMode,
-    getDeveloperModeSnapshot,
-    getDeveloperModeServerSnapshot,
-  )
+  const developerMode = useDevelopmentSources()
   const router = useRouter()
   const [sourcePath, setSourcePath] = useState("")
   const [isPending, startTransition] = useTransition()

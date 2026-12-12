@@ -21,7 +21,7 @@ export function readinessBlockNote(readiness: ConnectorReadiness | null | undefi
     case "inspection_unavailable":
       return "The installed connector could not be checked right now. Retry in a moment.";
     case "catalog_unavailable":
-      return "The connector catalog could not be reached, so this connector's availability is unknown. Retry in a moment.";
+      return "The connector catalog could not be reached, so this connector’s availability is unknown. Retry in a moment.";
     case "catalog_loading":
       return "DataConnect is still checking the list of services.";
     case "not_implemented":
@@ -35,7 +35,7 @@ export function readinessBlockNote(readiness: ConnectorReadiness | null | undefi
     default: {
       // biome-ignore lint/suspicious/noUnusedExpressions: Keep the compile-time check and tolerate newer wire reasons.
       readiness.reason satisfies never;
-      return "DataConnect couldn't check whether this source can be added.";
+      return "DataConnect couldn’t check whether this source can be added.";
     }
   }
 }

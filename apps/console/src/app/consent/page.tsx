@@ -18,8 +18,7 @@
  */
 
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
-import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
+import { getReferencePublicOrigin } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
 import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
@@ -28,9 +27,15 @@ import { resolveConsentDemoState } from "@/components/consent-screen/consent-scr
 import type {
   ConsentActionResult,
   ConsentDecision,
-  ConsentScreenModel,
 } from "@/components/consent-screen/consent-screen-model.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
+import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
+import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { navTrail } from "@/app/(console)/components/navigation-trail.ts";
+import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
+import { loadChallenge } from "./load-challenge.ts";
+import { RefreshOnFocus } from "./refresh-on-focus.tsx";
+import { TechnicalRequest } from "./technical-request.tsx";
 
 // A consent decision is per-request and carries the requesting client's
 // identity; it must never be indexed, cached, or followed.
@@ -41,25 +46,6 @@ export const metadata: Metadata = {
 // The model reflects the owner's connections at the moment they look, and a
 // challenge is single-use. Nothing here may come from a cache.
 export const dynamic = "force-dynamic";
-
-async function loadChallenge(challenge: string): Promise<ConsentScreenModel | null> {
-  const response = await referenceFetch(
-    `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`,
-    {
-      ...(await withOwnerSessionCookie({ headers: { accept: "application/json" } })),
-      cache: "no-store",
-    }
-  );
-  // Unknown, expired, and already-consumed are one answer from the AS, and
-  // one answer here: this decision is no longer available to make.
-  if (response.status === 404) {
-    return null;
-  }
-  if (!response.ok) {
-    throw new Error(`Consent challenge fetch failed (${response.status})`);
-  }
-  return (await response.json()) as ConsentScreenModel;
-}
 
 export default async function ConsentPage({
   searchParams,
@@ -81,7 +67,7 @@ export default async function ConsentPage({
     const { buildHostedMcpHeldDataDisclosure } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
     const basicDemoModel = buildConsentDemoModel(demo);
     const demoModel = { ...basicDemoModel, afterGrant: buildHostedMcpHeldDataDisclosure(basicDemoModel.client.name) };
-    async function acceptDemoAction(_decision: ConsentDecision): Promise<ConsentActionResult> {
+    async function acceptDemoAction(): Promise<ConsentActionResult> {
       "use server";
       return demo === "picker-error" ? {ok:false,message:"This request has expired. Go back to the app and connect again."} : { ok: true, redirectUrl: "" };
     }
@@ -91,7 +77,7 @@ export default async function ConsentPage({
     }
     if (demo === "review" || demo === "review-unverified") {
       const { buildConsentDemoReviewFacts } = await import("@/components/consent-screen/consent-screen-demo.ts");
-      async function demoForm(_formData: FormData): Promise<void> {
+      async function demoForm(): Promise<void> {
         "use server";
       }
       return (
@@ -122,13 +108,11 @@ export default async function ConsentPage({
   // that preserves the challenge across the login round trip.
   await verifyDashboardSession(challenge ? `/consent?challenge=${encodeURIComponent(challenge)}` : "/consent");
 
-  if (!challenge) {
-    notFound();
-  }
+  if (!challenge) return <ConsentUnavailable kind="unavailable" />;
   const model = await loadChallenge(challenge);
-  if (!model) {
-    notFound();
-  }
+  // The AS collapses an unknown, expired and already-answered challenge into one 404, so this page cannot tell them
+  // apart. It says one plain thing for all three, and offers no link back: nothing here has verified one.
+  if (!model) return <ConsentUnavailable kind="unavailable" />;
 
   // Bound here so the challenge id and client identity travel with the action
   // itself and are never re-read from a form field the browser could alter.
@@ -141,13 +125,46 @@ export default async function ConsentPage({
     "use server";
     return rejectConsentChallenge(challenge);
   }
+  // The same two choices as plain form posts, for a browser whose scripts have not loaded.
+  async function allowForm(formData: FormData): Promise<void> {
+    "use server";
+    await acceptConsentForm(challenge, formData);
+  }
+  async function denyForm(): Promise<void> {
+    "use server";
+    await denyConsentForm(challenge);
+  }
 
   const [origin, { manifests }] = await Promise.all([getReferencePublicOrigin(), loadGrantConnectorManifests()]);
   const presentedModel = withConsentStreamPresentation(model, manifests);
+  // The request as sent lives on its own page. Inline it would be sent with every visit, and the page's first bytes
+  // cross whatever link the person has.
+  const offered = pickerSources(presentedModel.sources);
+  const consentHref = `/consent?challenge=${encodeURIComponent(challenge)}`;
+  if (params.technical === "1") {
+    return (
+      <TechnicalPage title="Technical details" trail={navTrail("/apps", { href: consentHref, label: "Permission request" }, { label: "Technical details" })}>
+        <TechnicalRequest value={{ ...presentedModel, sources: pickerSources(presentedModel.sources) }} />
+      </TechnicalPage>
+    );
+  }
   return (
     <>
-      <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
-      <ConsentScreen acceptAction={acceptAction} model={presentedModel} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />
+      {offered.length === 0 ? <RefreshOnFocus /> : null}
+      {/* With nothing to choose from there is nothing to choose, so the way to choose elsewhere is not offered. */}
+      {offered.length > 0 ? <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript> : null}
+      {/* Keyed by what is offered: when a source arrives and the page is read again, the choices start from it. */}
+      <ConsentScreen
+        key={offered.map(source => source.id).join("|")}
+        acceptAction={acceptAction}
+        allowFormAction={allowForm}
+        dataConnectAddress={origin ?? undefined}
+        denyFormAction={denyForm}
+        model={presentedModel}
+        problem={pickProblemMessage(typeof params.problem === "string" ? params.problem : undefined) ?? undefined}
+        rejectAction={rejectAction}
+        technicalHref={`${consentHref}&technical=1`}
+      />
     </>
   );
 }

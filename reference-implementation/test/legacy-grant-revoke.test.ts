@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { createServer, type RequestListener } from "node:http"
 import test from "node:test"
 import express from "express"
-import { revokeGrant, requirePersistedGrantState } from "../server/auth.ts"
+import { getGrantSubjectId, revokeGrant, requirePersistedGrantState } from "../server/auth.ts"
 import { closeDb, getDb, initDb } from "../server/db.ts"
 import {
   bootstrapPostgresSchema,
@@ -116,7 +116,8 @@ for (const sourcePresent of [true, false])
         handleError: (res, err) => {
           ;(res as { status: (status: number) => { json: (body: unknown) => void } }).status(500).json({ error: String(err) })
         },
-        introspect: async () => ({ active: true, pdpp_token_kind: "owner" }),
+        getGrantSubjectId,
+        introspect: async () => ({ active: true, pdpp_token_kind: "owner", subject_id: "owner" }),
         pdppError: (res, status, code, message) =>
           (res as { status: (status: number) => { json: (body: unknown) => void } }).status(status).json({ code, message }),
         revokeGrant,

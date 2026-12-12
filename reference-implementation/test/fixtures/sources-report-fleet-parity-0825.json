@@ -6066,7 +6066,7 @@
       },
       "forward_statement": "Some data from this source can't be collected.",
       "pill": {
-        "label": "Can't collect",
+        "label": "Can’t collect",
         "tone": "red"
       },
       "progress": {
@@ -17176,7 +17176,7 @@
       },
       "forward_statement": "Some data from this source can't be collected.",
       "pill": {
-        "label": "Can't collect",
+        "label": "Can’t collect",
         "tone": "red"
       },
       "progress": {
@@ -18071,7 +18071,7 @@
       },
       "forward_statement": "Some data from this source can't be collected.",
       "pill": {
-        "label": "Can't collect",
+        "label": "Can’t collect",
         "tone": "red"
       },
       "progress": {
@@ -21500,7 +21500,7 @@
       },
       "forward_statement": "The server cannot read the collector's last state from that host. Run the local collector again there.",
       "pill": {
-        "label": "Can't collect",
+        "label": "Can’t collect",
         "tone": "red"
       },
       "progress": {

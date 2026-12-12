@@ -43,11 +43,11 @@ test("what came back is said as found, empty or failed, never as ok for an error
 	assert.equal(resultWords(step({ text: "" })), "Nothing came back");
 	assert.equal(
 		resultWords(step({ failureCode: "unknown", isError: true, text: "boom" })),
-		"Couldn't read your records: something went wrong.",
+		"Couldn’t read your records: something went wrong.",
 	);
 	assert.equal(
 		resultWords(step({ failureCode: "unknown", isError: true, text: "" })),
-		"Couldn't read your records: something went wrong.",
+		"Couldn’t read your records: something went wrong.",
 	);
 	assert.equal(resultWords(step({ status: "running" })), null);
 });
@@ -57,7 +57,7 @@ test("a failed call uses the closed failure wording and never exposes the error 
 		resultWords(
 			step({ failureCode: "server_error", failureStatus: 500, isError: true, text: "private body" }),
 		),
-		"Couldn't read your records: the server had a problem.",
+		"Couldn’t read your records: the server had a problem.",
 	);
 });
 

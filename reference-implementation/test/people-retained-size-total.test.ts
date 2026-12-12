@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { writeTransaction } from "../lib/db.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
-import { ingestRecord } from "../server/records.ts";
+import { deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, ingestRecord } from "../server/records.ts";
 import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -16,8 +17,11 @@ import {
   listPersonRetainedBytes,
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeTop,
+  listRetainedSizeTop,
   markRetainedSizeConnectionDirty,
+  readServerStoredBytes,
   rebuildRetainedSize,
+  reconcileDirtyRetainedSize,
   reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -27,6 +31,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/people-retained-size";
 const NOW = "2026-05-20T12:00:00.000Z";
+const TOP_RANK_WRITE_FAILURE = /retained_ranking_fixture|fixture ranking write failure/u;
 const rosterScope = systemScope("test the signed-in administrator’s full People roster");
 type Dialect = "sqlite" | "postgres";
 const manifest = { connector_id: CONNECTOR_ID, streams: [], version: "1.0.0" };
@@ -133,6 +138,13 @@ async function contract(dialect: Dialect) {
     ["person_without_connections", "person_without_connections", "No connections", 0]);
   const emptyOwner = personScopeFromCheckedSubject("person_without_connections", "read_authority");
   assert.deepEqual(await listPersonRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
+  // One person's scope, as the People list with sign-in off reads it, while someone else holds nonzero storage and
+  // someone has no source at all: only that person's own figure comes back, from both halves of the query.
+  assert.deepEqual(
+    await listPersonRetainedBytes(personScopeFromCheckedSubject("person_zero", "read_authority")),
+    new Map([["person_zero", 0]]),
+    "another person's nonzero storage and a person with no sources stay out",
+  );
   const measuredRow = await storedSize(dialect, "cin_people_a");
   assert.ok(measuredRow?.measured_at);
 
@@ -249,6 +261,54 @@ async function blobOwnerMarker(dialect: Dialect) {
   await check("after a full rebuild");
   await reconcilePersonalRetainedSize(scope, {});
   await check("after a reconcile");
+}
+
+/**
+ * A source stored a file, then stopped using it; a second source still used the same bytes. Deleting the second
+ * source deletes the file, so the first source's stored-by figure loses its bytes, in SQLite as in PostgreSQL.
+ */
+async function reclaimDebitsFormerUploader(dialect: Dialect) {
+  await insertConnector(dialect);
+  await seedConnection(dialect, "cin_u_stored", "person_u");
+  await seedConnection(dialect, "cin_u_last", "person_u2");
+  await exec(
+    dialect,
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised, measured_at, measured_bytes,
+       blob_owned_bytes, generation, measured_generation)
+     VALUES (?, ?, 0, 1, ?, 0, ?, 1, 1), (?, ?, 0, 1, ?, 0, 0, 1, 1)`,
+    ["cin_u_stored", CONNECTOR_ID, NOW, 130, "cin_u_last", CONNECTOR_ID, NOW]
+  );
+  await exec(dialect,
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES(?, ?, ?, 'items', 'k', 'text/plain', 100, 'abc')",
+    ["blob_u_shared", CONNECTOR_ID, "cin_u_stored"]);
+  await exec(dialect,
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES(?, ?, ?, 'items', 'kept', 'text/plain', 30, 'def')",
+    ["blob_u_kept", CONNECTOR_ID, "cin_u_stored"]);
+  await exec(dialect,
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, 'items', 'k')",
+    ["blob_u_shared", CONNECTOR_ID, "cin_u_last"]);
+  await exec(dialect,
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, 'items', 'kept')",
+    ["blob_u_kept", CONNECTOR_ID, "cin_u_stored"]);
+
+  if (dialect === "postgres") {
+    await withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client as never, "cin_u_last"));
+  } else {
+    writeTransaction(() => deleteConnectionRecordRowsSqlite("cin_u_last"));
+  }
+
+  const select = "SELECT blob_id FROM blobs WHERE connector_instance_id = ";
+  const left = dialect === "postgres"
+    ? (await postgresQuery<{ blob_id: string }>(select + "$1", ["cin_u_stored"])).rows
+    : getDb().prepare(select + "?").all<{ blob_id: string }>("cin_u_stored");
+  assert.deepEqual(left.map((row) => row.blob_id), ["blob_u_kept"], "the file no source uses is deleted");
+  const ownedSelect = "SELECT blob_owned_bytes, dirty FROM retained_size_connection WHERE connector_instance_id = ";
+  const owned = dialect === "postgres"
+    ? (await postgresQuery<{ blob_owned_bytes: string; dirty: number }>(ownedSelect + "$1", ["cin_u_stored"])).rows[0]
+    : getDb().prepare(ownedSelect + "?").get<{ blob_owned_bytes: number; dirty: number }>("cin_u_stored");
+  assert.equal(Number(owned?.blob_owned_bytes), 30, "the source that stored it no longer counts its bytes");
+  assert.equal(Number(owned?.dirty), 0, "an exact change, not a recount");
+  assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 30);
 }
 
 async function streamTotal(dialect: Dialect, id: string): Promise<number> {
@@ -510,6 +570,57 @@ async function lostPublishSignalsRetry(dialect: Dialect) {
   assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_l"), await streamTotal(dialect, "cin_l"));
 }
 
+async function failedTopRefreshKeepsPublishedRanking(dialect: Dialect) {
+  await insertConnector(dialect);
+  const a = "cin_top_a";
+  const b = "cin_top_b";
+  await seedConnection(dialect, a, "person_a");
+  await seedConnection(dialect, b, "person_b");
+  const save = (id: string, value: string) =>
+    ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: id }, {
+      stream: "items",
+      key: "row",
+      data: { id: "row", value },
+      emitted_at: NOW,
+    });
+  assert.equal((await save(a, "small")).accepted, true);
+  assert.equal((await save(b, "larger fixture".repeat(4))).accepted, true);
+  await rebuildRetainedSize();
+  const filter = { scope: "connection", measure: "total_retained_bytes", limit: 2 } as const;
+  const personalB = personScopeFromCheckedSubject("person_b", "owner_session");
+  const previous = await listRetainedSizeTop(filter);
+  const previousForB = await listPersonalRetainedSizeTop(personalB, filter);
+  assert.deepEqual(previous.map((row) => row.connector_instance_id), [b, a]);
+  assert.deepEqual(previousForB.map((row) => row.connector_instance_id), [b]);
+
+  // The failure comes after the materializer attempts to replace the old rows.
+  // This injected failure exists only in the disposable databases.
+  if (dialect === "postgres") {
+    await postgresQuery(
+      `ALTER TABLE retained_size_top_rows ADD CONSTRAINT retained_ranking_fixture
+       CHECK (connector_instance_id <> 'cin_top_a') NOT VALID`
+    );
+  } else {
+    getDb().exec(`CREATE TEMP TRIGGER retained_ranking_fixture BEFORE INSERT ON retained_size_top_rows
+      WHEN NEW.connector_instance_id = 'cin_top_a' BEGIN SELECT RAISE(ABORT, 'fixture ranking write failure'); END`);
+  }
+
+  try {
+    const personalA = personScopeFromCheckedSubject("person_a", "owner_session");
+    await reconcilePersonalRetainedSize(personalA);
+    assert.deepEqual(await listPersonalRetainedSizeTop(personalB, filter), previousForB);
+    await assert.rejects(() => reconcileDirtyRetainedSize(rosterScope), TOP_RANK_WRITE_FAILURE);
+    assert.deepEqual(await listRetainedSizeTop(filter), previous, "failed replacement preserves both published ranks");
+    assert.deepEqual(await listPersonalRetainedSizeTop(personalB, filter), previousForB);
+  } finally {
+    if (dialect === "postgres") {
+      await postgresQuery("ALTER TABLE retained_size_top_rows DROP CONSTRAINT retained_ranking_fixture");
+    } else {
+      getDb().exec("DROP TRIGGER retained_ranking_fixture");
+    }
+  }
+}
+
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
   initDb(":memory:");
   try {
@@ -538,9 +649,341 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
   );
 });
 
+/** A connection's stored-by row, measured and clean, holding `owned` bytes of files it stored. */
+async function seedMeasuredRow(id: string, owned: number): Promise<void> {
+  await postgresQuery(
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised, measured_at, measured_bytes,
+       blob_owned_bytes, generation, measured_generation)
+     VALUES ($1, $2, 0, 1, $3, 0, $4, 1, 1)`,
+    [id, CONNECTOR_ID, NOW, owned]
+  );
+}
+
+async function ownedRow(id: string): Promise<{ blob_owned_bytes: string; dirty: number }> {
+  const { rows } = await postgresQuery<{ blob_owned_bytes: string; dirty: number }>(
+    "SELECT blob_owned_bytes, dirty FROM retained_size_connection WHERE connector_instance_id = $1",
+    [id]
+  );
+  assert.ok(rows[0], id);
+  return rows[0];
+}
+
+/**
+ * A reclaimed file's debit to its holder's stored-by figure carries no stream. If that debit fails, the delete still
+ * commits (the file is gone), so the holder's row must say its figure needs a recount, not stay clean and wrong.
+ */
+async function failedOwnedDebitLeavesWitness() {
+  await insertConnector("postgres");
+  await seedConnection("postgres", "cin_w", "person_w");
+  await seedMeasuredRow("cin_w", 100);
+  await postgresQuery(`CREATE FUNCTION refuse_owned_change() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.blob_owned_bytes <> OLD.blob_owned_bytes THEN RAISE EXCEPTION 'summary row busy'; END IF;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER refuse_owned_change BEFORE UPDATE ON retained_size_connection
+    FOR EACH ROW EXECUTE FUNCTION refuse_owned_change()`);
+  await withPostgresTransaction((client) =>
+    applyRetainedSizeDeltaWithin(client, { blobOwnedBytesDelta: -40, connectorId: CONNECTOR_ID, connectorInstanceId: "cin_w" })
+  );
+  await postgresQuery("DROP TRIGGER refuse_owned_change ON retained_size_connection");
+  const row = await ownedRow("cin_w");
+  assert.equal(Number(row.blob_owned_bytes), 100, "the debit did not apply");
+  assert.equal(Number(row.dirty), 1, "so the connection is marked for a recount, in the same transaction");
+}
+
+/**
+ * Deleting the source that stored a shared file hands it on: its bytes are credited to one source and the file's
+ * holder moves to a source. A publication that lands while the hand-on runs (here a trigger adds a binding from a
+ * source that sorts first, right after the credit) must not split those two: the source credited is the new holder.
+ */
+async function handOnUsesOneHeir() {
+  await insertConnector("postgres");
+  await seedConnection("postgres", "cin_x", "person_x");
+  await seedConnection("postgres", "cin_h0", "person_h0");
+  await seedConnection("postgres", "cin_h1", "person_h1");
+  await seedMeasuredRow("cin_h0", 0);
+  await seedMeasuredRow("cin_h1", 0);
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_x', $1, 'cin_x', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  await postgresQuery(
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_x', $1, 'cin_h1', 'items', 'k')",
+    [CONNECTOR_ID]
+  );
+  await postgresQuery(`CREATE FUNCTION late_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key)
+        VALUES ('blob_x', NEW.connector_id, 'cin_h0', 'items', 'late') ON CONFLICT DO NOTHING;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER late_binding AFTER UPDATE ON retained_size_connection
+    FOR EACH ROW WHEN (NEW.connector_instance_id = 'cin_h1') EXECUTE FUNCTION late_binding()`);
+  await withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client as never, "cin_x"));
+  await postgresQuery("DROP TRIGGER late_binding ON retained_size_connection");
+  const { rows } = await postgresQuery<{ connector_instance_id: string }>(
+    "SELECT connector_instance_id FROM blobs WHERE blob_id = 'blob_x'"
+  );
+  const holder = rows[0]?.connector_instance_id;
+  assert.ok(holder, "the shared file is still stored");
+  const credited = (await Promise.all(["cin_h0", "cin_h1"].map(async (id) => [id, Number((await ownedRow(id)).blob_owned_bytes)] as const)))
+    .filter(([, bytes]) => bytes > 0);
+  assert.deepEqual(credited, [[holder, 50]], "the source credited with the file is the one that now holds it");
+}
+
+/** A connection delete in its own transaction, with the backend that runs it, so a test can watch that one wait. */
+function startDelete(connectorInstanceId: string): { done: Promise<void>; pid: Promise<number> } {
+  let reportPid!: (pid: number) => void;
+  const pid = new Promise<number>((resolve) => {
+    reportPid = resolve;
+  });
+  const done = withPostgresTransaction(async (client) => {
+    const { rows } = await (client as unknown as { query: (sql: string) => Promise<{ rows: { pid: number }[] }> }).query(
+      "SELECT pg_backend_pid() AS pid"
+    );
+    reportPid(Number(rows[0]?.pid));
+    await deleteConnectionRecordRowsPostgres(client as never, connectorInstanceId);
+  });
+  // The test awaits it; this only keeps an early assertion failure from leaving an unhandled rejection behind.
+  done.catch(() => undefined);
+  return { done, pid };
+}
+
+/** Wait (checking every 10 ms, up to 5 s) until that one backend waits for a lock. */
+async function waitUntilWaitingForLock(pid: number, message: string): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
+    const { rows } = await postgresQuery<{ wait_event_type: string | null }>(
+      "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
+      [pid]
+    );
+    if (rows[0]?.wait_event_type === "Lock") {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(message);
+}
+
+/**
+ * The heir is chosen after the file's lock is held, from what is committed then. Source A stored a file but no longer
+ * uses it; B and C still do, and B sorts first. B's delete locks the file (C still uses it, so it stays) and has not
+ * committed when A's delete reaches its hand-on and waits for that lock. Once B commits, B no longer uses the file, so
+ * A's hand-on must give it to C, not to B.
+ */
+async function handOnSkipsHeirDeletedWhileWaiting() {
+  await insertConnector("postgres");
+  for (const [id, person] of [["cin_a", "person_a"], ["cin_b", "person_b"], ["cin_c", "person_c"]] as const) {
+    await seedConnection("postgres", id, person);
+    await seedMeasuredRow(id, 0);
+  }
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_s', $1, 'cin_a', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  for (const id of ["cin_b", "cin_c"]) {
+    await postgresQuery(
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_s', $1, $2, 'items', 'k')",
+      [CONNECTOR_ID, id]
+    );
+  }
+  let releaseB!: () => void;
+  const bMayCommit = new Promise<void>((resolve) => {
+    releaseB = resolve;
+  });
+  let bHoldsTheLock!: () => void;
+  const bLocked = new Promise<void>((resolve) => {
+    bHoldsTheLock = resolve;
+  });
+  const deleteB = withPostgresTransaction(async (client) => {
+    await deleteConnectionRecordRowsPostgres(client as never, "cin_b");
+    bHoldsTheLock();
+    await bMayCommit;
+  });
+  try {
+    await bLocked;
+    const a = startDelete("cin_a");
+    // Commit B only once A's own delete is waiting for a lock, so A has already started that statement.
+    await waitUntilWaitingForLock(await a.pid, "A's delete waits for the file B's delete has locked");
+    releaseB();
+    await deleteB;
+    await a.done;
+  } finally {
+    releaseB();
+    await deleteB.catch(() => undefined);
+  }
+  const { rows } = await postgresQuery<{ connector_instance_id: string }>(
+    "SELECT connector_instance_id FROM blobs WHERE blob_id = 'blob_s'"
+  );
+  assert.equal(rows[0]?.connector_instance_id, "cin_c", "the file goes to the one source that still uses it");
+  assert.equal(Number((await ownedRow("cin_c")).blob_owned_bytes), 50, "and that source is credited with it");
+  assert.equal(Number((await ownedRow("cin_b")).blob_owned_bytes), 0, "the source deleted meanwhile is not");
+}
+
+/**
+ * Two removals that change the same two sources' figures in opposite roles both finish. X's removal reclaims a file P
+ * stored (P loses it) and hands on a file X stored to Q (Q gains it); Y's removal does the reverse. Each removal's
+ * figure changes are applied in one order of sources, so neither can hold one source's figure while waiting for the
+ * other's. A gate holds X right after it has changed P's figure, until Y waits for a lock.
+ */
+async function oppositeRemovalsBothFinish() {
+  await insertConnector("postgres");
+  const owned = { cin_p: 10, cin_q: 30, cin_x: 20, cin_y: 40 } as const;
+  for (const [id, bytes] of Object.entries(owned)) {
+    await seedConnection("postgres", id, `person_${id}`);
+    await seedMeasuredRow(id, bytes);
+  }
+  const blobs = [
+    ["blob_a", "cin_p", 10, ["cin_x"]],
+    ["blob_b", "cin_x", 20, ["cin_q"]],
+    ["blob_c", "cin_q", 30, ["cin_y"]],
+    ["blob_d", "cin_y", 40, ["cin_p"]],
+  ] as const;
+  for (const [blobId, holder, size, binders] of blobs) {
+    await postgresQuery(
+      "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES($1, $2, $3, 'items', 'k', 'text/plain', $4, $1)",
+      [blobId, CONNECTOR_ID, holder, size]
+    );
+    for (const binder of binders) {
+      await postgresQuery(
+        "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES($1, $2, $3, 'items', 'k')",
+        [blobId, CONNECTOR_ID, binder]
+      );
+    }
+  }
+  await postgresQuery(`CREATE FUNCTION hold_after_p_loses() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.connector_instance_id = 'cin_p' AND NEW.blob_owned_bytes < OLD.blob_owned_bytes THEN
+        PERFORM pg_advisory_xact_lock(4071);
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER hold_after_p_loses AFTER UPDATE ON retained_size_connection
+    FOR EACH ROW EXECUTE FUNCTION hold_after_p_loses()`);
+  let openGate!: () => void;
+  const gateOpens = new Promise<void>((resolve) => {
+    openGate = resolve;
+  });
+  let gateHeld!: () => void;
+  const gateIsHeld = new Promise<void>((resolve) => {
+    gateHeld = resolve;
+  });
+  const gate = withPostgresTransaction(async (client) => {
+    await (client as unknown as { query: (sql: string) => Promise<unknown> }).query("SELECT pg_advisory_xact_lock(4071)");
+    gateHeld();
+    await gateOpens;
+  });
+  try {
+    await gateIsHeld;
+    const x = startDelete("cin_x");
+    await waitUntilWaitingForLock(await x.pid, "X's removal stops at the gate after changing P's figure");
+    const y = startDelete("cin_y");
+    await waitUntilWaitingForLock(await y.pid, "Y's removal waits for a figure X holds");
+    openGate();
+    const [xResult, yResult] = await Promise.allSettled([x.done, y.done]);
+    assert.deepEqual(
+      [xResult.status, yResult.status],
+      ["fulfilled", "fulfilled"],
+      `both removals finish: ${[xResult, yResult].map((r) => (r.status === "rejected" ? String(r.reason) : "ok")).join(", ")}`
+    );
+  } finally {
+    openGate();
+    await gate.catch(() => undefined);
+    await postgresQuery("DROP TRIGGER hold_after_p_loses ON retained_size_connection");
+  }
+  const { rows } = await postgresQuery<{ blob_id: string; connector_instance_id: string }>(
+    "SELECT blob_id, connector_instance_id FROM blobs ORDER BY blob_id"
+  );
+  assert.deepEqual(rows.map((row) => [row.blob_id, row.connector_instance_id]), [["blob_b", "cin_q"], ["blob_d", "cin_p"]]);
+  assert.equal(Number((await ownedRow("cin_p")).blob_owned_bytes), 40, "P lost its reclaimed file and gained Y's");
+  assert.equal(Number((await ownedRow("cin_q")).blob_owned_bytes), 20, "Q lost its reclaimed file and gained X's");
+}
+
+/**
+ * A removal hands a shared file on, but the new holder's credit fails (a trigger refuses it). The removal still
+ * finishes and the holder is marked for a recount; until then the server's total must not show a figure that is
+ * missing the file.
+ */
+async function failedCreditTotalWaits() {
+  await insertConnector("postgres");
+  await seedConnection("postgres", "cin_gone", "person_gone");
+  await seedConnection("postgres", "cin_keeps", "person_keeps");
+  await seedMeasuredRow("cin_gone", 50);
+  await seedMeasuredRow("cin_keeps", 0);
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_f', $1, 'cin_gone', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  await postgresQuery(
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_f', $1, 'cin_keeps', 'items', 'k')",
+    [CONNECTOR_ID]
+  );
+  const total = () => readServerStoredBytes(systemScope("test: the server's stored total"));
+  assert.equal(await total(), 50);
+  await postgresQuery(`CREATE FUNCTION refuse_credit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.connector_instance_id = 'cin_keeps' AND NEW.blob_owned_bytes > OLD.blob_owned_bytes THEN
+        RAISE EXCEPTION 'summary row busy';
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER refuse_credit BEFORE UPDATE ON retained_size_connection
+    FOR EACH ROW EXECUTE FUNCTION refuse_credit()`);
+  try {
+    await withPostgresTransaction(async (client) => {
+      await deleteConnectionRecordRowsPostgres(client as never, "cin_gone");
+      // The removal also drops the source's own size row (the store does this with the instance row).
+      await (client as unknown as { query: (sql: string) => Promise<unknown> }).query(
+        "DELETE FROM retained_size_connection WHERE connector_instance_id = 'cin_gone'"
+      );
+    });
+  } finally {
+    await postgresQuery("DROP TRIGGER refuse_credit ON retained_size_connection");
+  }
+  const keeps = await ownedRow("cin_keeps");
+  assert.equal(Number(keeps.blob_owned_bytes), 0, "the credit did not apply");
+  assert.equal(Number(keeps.dirty), 1, "so the new holder waits for its recount");
+  assert.equal(await total(), null, "and the total says it is being worked out, not 0");
+}
+
+/**
+ * The server's total adds each owned source's maintained figures. A source marked for a recount (what a failed size
+ * change, a bulk delete or a reset leaves) may hold wrong figures, so the total is not known until the recount: it
+ * says "Working out the size", never a figure that may be too low. The recount clears the mark and the total returns.
+ */
+async function totalWaitsForRecount(dialect: Dialect) {
+  await insertConnector(dialect);
+  for (const [id, owned] of [["cin_t1", 100], ["cin_t2", 50]] as const) {
+    await seedConnection(dialect, id, `person_${id}`);
+    await exec(
+      dialect,
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised, measured_at, measured_bytes,
+         blob_owned_bytes, generation, measured_generation)
+       VALUES (?, ?, 0, 1, ?, 0, ?, 1, 1)`,
+      [id, CONNECTOR_ID, NOW, owned]
+    );
+  }
+  const total = () => readServerStoredBytes(systemScope("test: the server's stored total"));
+  assert.equal(await total(), 150);
+  await exec(dialect, "UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = ?", ["cin_t2"]);
+  assert.equal(await total(), null, "a source waiting for its recount makes the total unknown");
+  await exec(dialect, "UPDATE retained_size_connection SET dirty = 0 WHERE connector_instance_id = ?", ["cin_t2"]);
+  assert.equal(await total(), 150, "the recount brings it back");
+}
+
+/** A server with no data source stores nothing: its total is a known 0, not "never measured". */
+async function freshServerTotal() {
+  assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 0);
+}
+
 for (const [name, body] of [
+  ["a fresh server's total is 0", freshServerTotal],
+  ["the server's total waits while an owned source awaits its recount", totalWaitsForRecount],
   ["a normal reconcile publishes a full measurement", normalPath],
+  ["a failed top-ranking refresh preserves both previously published ranks", failedTopRefreshKeepsPublishedRanking],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
+  ["deleting the last source to use a file takes it off the figure of the source that stored it", reclaimDebitsFormerUploader],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
   ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],
   ["a bounded call that loses its publish reports work left, and its retry brings the size up to date", lostPublishSignalsRetry],
@@ -567,6 +1010,35 @@ for (const [name, body] of [
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         try {
           await body("postgres");
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  });
+}
+
+for (const [name, body] of [
+  ["a failed stored-by debit marks the connection for a recount", failedOwnedDebitLeavesWitness],
+  ["a shared file's hand-on credits the source that becomes its holder", handOnUsesOneHeir],
+  ["a shared file's hand-on skips a source whose delete committed while it waited", handOnSkipsHeirDeletedWhileWaiting],
+  ["two removals that change the same sources' figures in opposite roles both finish", oppositeRemovalsBothFinish],
+  ["a removal whose hand-on credit fails leaves the server's total unknown until the recount", failedCreditTotalWaits],
+] as const) {
+  // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of
+  // a delete, and its size deltas run inside the write's own transaction with no separate fallback.
+  test(`${name} (PostgreSQL)`, {
+    skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
+  }, async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      { closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl, databaseName: `pdpp_people_size_${Date.now().toString(36)}` },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          await body();
         } finally {
           await closePostgresStorage();
           closeDb();

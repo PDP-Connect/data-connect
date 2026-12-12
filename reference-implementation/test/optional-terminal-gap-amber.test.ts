@@ -21,7 +21,7 @@
  * The three-way distinction is preserved deliberately — `optional` is NOT
  * folded into `required`:
  *
- *   required          + terminal_gap  -> red   ("Can't collect")
+ *   required          + terminal_gap  -> red   ("Can’t collect")
  *   optional          + terminal_gap  -> amber ("Missing optional data")   <- NEW
  *   optional          + retryable_gap -> unchanged (green; the next ordinary
  *                                       run still fills it, so ambering it
@@ -103,7 +103,7 @@ test("required stream with a terminal gap stays red", () => {
     stream({ coverage: "terminal_gap", priority: "required", stream_id: "attachments" }),
   ]);
   assert.equal(v.pill.tone, "red", "a load-bearing stream lost forever is a red source");
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
 });
 
 // ─── Case 2: optional + terminal -> amber "Missing optional data" (NEW) ─────
@@ -124,7 +124,7 @@ test("optional (collect-intent) stream with a terminal gap ambers as Missing opt
 test("an optional terminal gap does not escalate the source to red", () => {
   const v = verdictFor([stream({ coverage: "terminal_gap", priority: "optional", stream_id: "attachments" })]);
   assert.equal(v.pill.tone, "amber", "optional is still NOT required — it ambers, it does not go red");
-  assert.notEqual(v.pill.label, "Can't collect");
+  assert.notEqual(v.pill.label, "Can’t collect");
 });
 
 test("a required terminal gap dominates an optional one (worst-wins is preserved)", () => {
@@ -133,7 +133,7 @@ test("a required terminal gap dominates an optional one (worst-wins is preserved
     stream({ coverage: "terminal_gap", priority: "required", stream_id: "messages" }),
   ]);
   assert.equal(v.pill.tone, "red");
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
 });
 
 // ─── Case 3: optional + RETRYABLE -> unchanged (must NOT amber) ─────────────

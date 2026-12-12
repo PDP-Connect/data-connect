@@ -26,6 +26,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitSpineEvent } from "../../../lib/spine.ts";
+import { SCHEDULED_OWNER_WAIT_EVENT } from "../../../lib/scheduled-owner-waits.ts";
 import {
 	approveGrant,
 	getPendingConsent,
@@ -666,6 +667,8 @@ export interface PeopleWorldOptions {
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
+	/** The address the server is reached at from outside right now, as configured; a test changes it between requests. */
+	readonly configuredPublicAddress?: () => string | null;
 	readonly connectorInstallService?: NonNullable<Parameters<typeof startServer>[0]>["connectorInstallService"];
 	readonly credentialCaptureTest?: boolean;
 	/** Quiesce unrelated evidence writers before this world seeds data for byte-for-byte route replay. */
@@ -814,6 +817,7 @@ export async function startPeopleWorld(
 				}
 			: {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
+		...(options.configuredPublicAddress ? { configuredPublicAddress: options.configuredPublicAddress } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
 		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
 		...(options.autostartStore ? { autostartStore: options.autostartStore } : {}),
@@ -911,5 +915,38 @@ export async function startPeopleWorld(
 	} catch (error) {
 		await close();
 		throw error;
+	}
+}
+
+/**
+ * Three scheduled syncs of a person's connection that each waited on that person, through the
+ * events the scheduler writes, so the scheduled-waits read has the connection to answer with.
+ */
+export async function seedScheduledOwnerWaits(person: Pick<Person, "id" | "connectorId" | "connectionId">): Promise<void> {
+	for (const n of [1, 2, 3]) {
+		const runId = `run_people_${person.id}_scheduled_wait_${n}`;
+		await emitSpineEvent({
+			actor_id: person.connectorId,
+			actor_type: "runtime",
+			data: {
+				boot_epoch: BOOT_EPOCH,
+				connection_id: person.connectionId,
+				connector_instance_id: person.connectionId,
+				seq: 1,
+				source: { id: person.connectorId, kind: "connector" },
+				trigger_kind: "scheduled",
+			},
+			event_id: `evt_${runId}_started`,
+			event_type: "run.started",
+			object_id: runId,
+			object_type: "run",
+			run_id: runId,
+			status: "started",
+		});
+		await emitSpineEvent({
+			data: { connector_instance_id: person.connectionId },
+			event_type: SCHEDULED_OWNER_WAIT_EVENT,
+			run_id: runId,
+		});
 	}
 }

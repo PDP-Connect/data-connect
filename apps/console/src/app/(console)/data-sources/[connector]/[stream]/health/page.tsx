@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { readPersonLanguage } from "../../../../history/server-day.ts";
 import { navTrail } from "../../../../components/navigation-trail.ts";
-import { humanizeFieldLabel } from "@pdpp/display";
+import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { TechnicalPage } from "../../../../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../../../../components/row.tsx";
 import Link from "next/link";
@@ -18,10 +19,8 @@ import {
   type StreamHealth,
   streamHealth,
 } from "../../../../lib/rs-client.ts";
-import {
-  connectorInstanceIdForConnection,
-  resolveConnectionForRecordsRoute,
-} from "../../../../sources/connection-route.ts";
+import { connectorInstanceIdForConnection } from "../../../../sources/connection-id.ts";
+import { resolveConnectionForRecordsRoute } from "../../../../sources/connection-route.ts";
 import { readHealthIconCatalog } from "../../../../sources/[connector]/[stream]/health/health-icon-read.ts";
 import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../../../../sources/lib/relationships.ts";
@@ -52,6 +51,7 @@ export default async function StreamHealthPage({
   let connectionId = routeId;
   let sourceLabel = routeId;
   let connectorIcon: ConnectorManifest["icon"] = null;
+  let kind = sourceRecordLabel(streamName);
   try {
     const connection = await resolveConnectionForRecordsRoute(routeId);
     if (!connection) {
@@ -72,6 +72,7 @@ export default async function StreamHealthPage({
       }),
     ]);
     connectorIcon = manifests ? findManifestForConnectorId(manifests, connectorId)?.icon ?? null : null;
+    kind = sourceRecordLabel(streamName, manifests ? findManifestForConnectorId(manifests, connectorId)?.streams : undefined);
     health = streamHealthResult;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
@@ -95,6 +96,7 @@ export default async function StreamHealthPage({
           connectionId={connectionId}
           connectorId={connectorId}
           connectorIcon={connectorIcon}
+          kind={kind}
           sourceLabel={sourceLabel}
           streamName={streamName}
         />
@@ -109,6 +111,7 @@ export default async function StreamHealthPage({
       connectorId={connectorId}
       connectorIcon={connectorIcon}
       health={health}
+      kind={kind}
       language={await readPersonLanguage()}
       sourceLabel={sourceLabel}
       streamName={streamName}
@@ -124,6 +127,7 @@ function StreamHealthReport({
   connectorId,
   connectorIcon,
   health,
+  kind,
   language,
   sourceLabel,
   streamName,
@@ -132,6 +136,7 @@ function StreamHealthReport({
   connectorId: string;
   connectorIcon: ConnectorManifest["icon"];
   health: StreamHealth;
+  kind: string;
   language: string;
   sourceLabel: string;
   streamName: string;
@@ -142,7 +147,6 @@ function StreamHealthReport({
   const absent = fields.filter((field) => field.declared && !field.present).map((field) => field.name);
   const missing = fields.filter((field) => field.present && field.nullCount > 0);
   const present = fields.filter((field) => field.present && field.nullCount === 0).map((field) => field.name);
-  const kind = humanizeFieldLabel(streamName);
 
   return (
     <RecordroomShellWithPalette>
@@ -192,34 +196,36 @@ function StreamHealthUnavailable({
   connectionId,
   connectorId,
   connectorIcon,
+  kind,
   sourceLabel,
   streamName,
 }: {
   connectionId: string;
   connectorId: string;
   connectorIcon: ConnectorManifest["icon"];
+  kind: string;
   sourceLabel: string;
   streamName: string;
 }) {
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage title={`Technical details for ${humanizeFieldLabel(streamName)}`} trail={navTrail("/data-sources", { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { href: `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`, label: humanizeFieldLabel(streamName) }, { label: "Technical details" })} intro={
+      <TechnicalPage title={`Technical details for ${kind}`} trail={navTrail("/data-sources", { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { href: `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`, label: kind }, { label: "Technical details" })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>
           </span>
         }>
       <div className="border-border/70 border-y py-4">
-        <p className="pdpp-caption text-foreground">
-          Couldn’t check what arrived for {humanizeFieldLabel(streamName)}.
-        </p>
-        <p className="pdpp-caption mt-2 text-muted-foreground">
+        <Caption as="p" className="text-foreground">
+          Couldn’t check what arrived for {kind}.
+        </Caption>
+        <Caption as="p" className="mt-2 text-muted-foreground">
           Open{" "}
           <Link className="underline underline-offset-2" href={`/data-sources/${encodeURIComponent(connectionId)}`}>
             this data source
           </Link>{" "}
           to see what it has now.
-        </p>
+        </Caption>
       </div>
       </TechnicalPage>
     </RecordroomShellWithPalette>

@@ -20,7 +20,7 @@
 
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
 import { RECOVERED_FRAGMENT_BINDING } from "./recovered-fragment.ts";
-import { sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
+import { personDisplayName, sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
 import type {
 	FenceTransaction,
 	PeopleStore,
@@ -145,6 +145,7 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	connector_instance_tombstones: "history of deleted sources, grants nothing",
 	connector_lifecycle_locks: "owner_token is a lock holder, not a person",
 	manual_upload_artifacts: "scoped by connector_instance_id, which is a source (checked)",
+	oauth_authorization_codes: "issuer is the sign-in server address the app discovered, not a person; the code's person is its grant's (checked)",
 	owner_device_code_guesses: "a wrong-code counter for one person's device approvals; it holds no data the upgrade moves",
 	pairwise_as_instance_authority: "derived from grants (checked)",
 	pairwise_as_instance_authority_versions: "derived from grants (checked)",
@@ -155,6 +156,11 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	pairwise_identity_root_keys: "issuer is the server",
 	pairwise_trusted_client_sectors: "issuer is the server",
 	people: "the people themselves",
+	people_oidc_admission: "who can join through the sign-in service; issuer names the service, not a person",
+	people_oidc_last_groups: "the groups a sign-in service sent for an existing person, by foreign key; owns no data",
+	people_oidc_not_let_back: "service identities of removed people that the join rule keeps out; grants nothing",
+	people_oidc_rule_joins: "how an existing person joined, by foreign key, with the service account they joined as; owns no data",
+	people_oidc_turned_away: "recent sign-ins the join rule did not let in; issuer names the service, and nobody here is named",
 	people_oidc_config: "the household provider configuration; its test proof references an existing person",
 	people_oidc_identities: "a sign-in method references an existing person by foreign key and owns no data",
 	people_install_state: "records which person adopted the install; it is the identity, not an authority",
@@ -188,7 +194,9 @@ const SCHEDULE_ROOT = {
 
 /**
  * Connection ids that have records, and the connector of one record under each, found with index probes per id
- * instead of reading every record.
+ * instead of reading every record. The ORDER BY on the per-id lookup follows the unique
+ * (connector_instance_id, stream, record_key) index: with LIMIT 1 alone, PostgreSQL's generic plan scans the whole
+ * table for a connection whose rows sit late in it (over 90 s on ten million records, where this takes 36 ms).
  */
 export const DISTINCT_RECORD_SOURCES = `
   WITH RECURSIVE ids(id) AS (
@@ -197,7 +205,8 @@ export const DISTINCT_RECORD_SOURCES = `
     SELECT (SELECT min(connector_instance_id) FROM records WHERE connector_instance_id > ids.id)
       FROM ids WHERE ids.id IS NOT NULL
   )
-  SELECT id, (SELECT connector_id FROM records WHERE records.connector_instance_id = ids.id LIMIT 1) AS connector_id
+  SELECT id, (SELECT connector_id FROM records WHERE records.connector_instance_id = ids.id
+      ORDER BY connector_instance_id, stream, record_key LIMIT 1) AS connector_id
     FROM ids WHERE id IS NOT NULL`;
 
 interface RecordSource {
@@ -407,10 +416,31 @@ export interface FirstInviteOptions {
 	readonly checkpoint?: (step: FirstInviteStep) => void | Promise<void>;
 	/** The name people see for the admin. Saved with the sign-in name, before the check passes. */
 	readonly displayName?: string;
+	/**
+	 * Save `displayName` only while the admin still has no name of their own: the page asked for one because it
+	 * showed none, and a name chosen since, in another tab, stays. The answer then carries the stored name.
+	 */
+	readonly onlyIfUnnamed?: boolean;
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
+/**
+ * Save the name the check was sent, twice as a parameter. A value that is exactly the linked service's latest
+ * name (the page prefilled it and the admin left it) stays the service's (`provider`), so it keeps following
+ * the service; anything else is the admin's own (`typed`).
+ */
+const SAVE_CHECKED_NAME = `UPDATE people SET name = ?, name_source = CASE WHEN EXISTS (
+	SELECT 1 FROM people_oidc_identities i
+	JOIN people_oidc_config c ON c.slot = 'active' AND c.issuer = i.issuer AND c.client_id = i.client_id
+	WHERE i.person_id = people.person_id AND i.name = ?
+) THEN 'provider' ELSE 'typed' END WHERE subject_id = ?`;
+/** No name of their own: what personDisplayName reads as none, the install's placeholder. */
+const ONLY_WHILE_UNNAMED = " AND name_source = 'default'";
+const READ_STORED_NAME = "SELECT name, name_source FROM people WHERE subject_id = ?";
+type StoredName = { name: string | null; name_source: PersonRecord["nameSource"] };
+/** The admin's own name as stored, or "" while they have none. */
+const storedName = (row: StoredName | undefined) => (row ? (personDisplayName({ name: row.name ?? "", nameSource: row.name_source }) ?? "") : "");
 /**
  * True (a count of 1) on a server that has only ever had this one person: removed and purged people count. Only
  * there can nobody but the admin own what the check finds, so only there is anything made theirs. The check runs
@@ -456,7 +486,7 @@ export async function runFirstInviteCheck(
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
 				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
 			}
-			if (options.displayName) tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
+			if (options.displayName) tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, options.displayName, admin.subjectId]);
 			let ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			let claimed = 0;
 			const firstOwnerOnly = Number(tx.query<{ n: number }>(FIRST_OWNER_ONLY)[0]?.n) === 1;
@@ -474,7 +504,8 @@ export async function runFirstInviteCheck(
 			}
 			const plan = !ownership.passed && firstOwnerOnly ? planFrom((sql, params = []) => tx.query<Record<string, unknown>>(sql, [...params]), admin.subjectId) : null;
 			const offered = plan !== null && !planIsEmpty(plan);
-			return { claimOffered: offered, claimPlan: offered ? plan : null, claimed, displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+			const named = tx.query<StoredName>(READ_STORED_NAME, [admin.subjectId])[0];
+			return { claimOffered: offered, claimPlan: offered ? plan : null, claimed, displayName: options.onlyIfUnnamed ? storedName(named) : options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
 	}
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
@@ -507,7 +538,7 @@ export async function runFirstInviteCheck(
 			]);
 		}
 		if (options.displayName) {
-			await tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
+			await tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, options.displayName, admin.subjectId]);
 		}
 		await checkpoint("name_saved");
 		let ownership = await checkOwnership(tx, admin.subjectId);
@@ -525,11 +556,12 @@ export async function runFirstInviteCheck(
 		}
 		const plan = !ownership.passed && firstOwnerOnly ? await readPlan(tx, admin.subjectId) : null;
 		const offered = plan !== null && !planIsEmpty(plan);
+		const named = options.onlyIfUnnamed ? (await tx.query<StoredName>(READ_STORED_NAME, [admin.subjectId]))[0] : undefined;
 		return {
 			claimOffered: offered,
 			claimPlan: offered ? plan : null,
 			claimed,
-			displayName: options.displayName || (stored?.name ?? ""),
+			displayName: options.onlyIfUnnamed ? storedName(named) : options.displayName || (stored?.name ?? ""),
 			invitingAllowed: ownership.passed,
 			kind: "ok",
 			ownership,
@@ -692,7 +724,8 @@ async function adoptRemovedSources(tx: FenceTransaction, adminSubject: string): 
  * days), and a data source row lost since then leaves records only the one-person reading rule shows. That rule ends
  * when a second person exists, so this runs first, while the records are still provably the one person's. With two
  * or more people rows it writes nothing: never assign an owner once ownership is uncertain. Running it again changes
- * nothing. Called by redeemPeopleInvite for every way to join.
+ * nothing. Called (settleBeforeFirstMemberOf in stores/people-store.ts) before every way to join: password
+ * invitation, invitation through the service, rule join.
  */
 export async function settleBeforeFirstMember(people: PeopleStore): Promise<number> {
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {

@@ -25,7 +25,7 @@ import {
   TERMINAL_SETUP_DISPOSITION_COPY,
 } from "@pdpp/display";
 import { resolveSyncCause, RETRY_AFTER_FAILURE_LABEL } from "./sync-cause.ts";
-import { connectionDisplayName } from "./connection-display-name.ts";
+import { connectionDisplayName, type SourceInventoryLiveness } from "./connection-display-name.ts";
 import { deriveFailureSummary, type FailureSummary } from "./connection-evidence.ts";
 import type { FormattedNextAction } from "./next-action.ts";
 import type {
@@ -219,6 +219,15 @@ export function isRevokedConnector(connector: RefConnectorSummary): boolean {
   return isRevokedSource(connector);
 }
 
+/** Missing lifecycle evidence cannot establish a singleton or exclude another account. */
+export function sourceInventoryLiveness(connector: RefConnectorSummary): SourceInventoryLiveness {
+  if (isArchivedSource(connector) || isRevokedSource(connector) || isSetupFailedSource(connector)
+    || connector.status === "draft") {
+    return "not_live";
+  }
+  return connector.status === "active" || connector.status === "paused" ? "live" : "unknown";
+}
+
 export function isPausedConnector(connector: RefConnectorSummary): boolean {
   return isPausedSource(connector);
 }
@@ -263,6 +272,7 @@ export function verdictRequiresOwnerNow(verdict: RefRenderedVerdict | null | und
 
 /** The one owner-facing CTA label for a draft, not-yet-ingested connection. */
 export const SETUP_IN_PROGRESS_CTA_LABEL = "Continue setup";
+export const FINISH_CONNECTING_FIRST_SYNC = "Finish connecting this source to start its first sync.";
 
 /**
  * A draft connection's `rendered_verdict` carries no lifecycle concept (see
@@ -501,7 +511,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
     return itemFromConnector(connector, "needsOwner", {
       actionLabel: SETUP_IN_PROGRESS_CTA_LABEL,
       statusLabel: needsYouInSentence,
-      what: "Finish connecting this source to start its first sync.",
+      what: FINISH_CONNECTING_FIRST_SYNC,
     });
   }
 

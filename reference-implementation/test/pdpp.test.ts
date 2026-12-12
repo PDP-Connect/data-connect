@@ -89,9 +89,9 @@ const REGEXP_25 = /streams\/0\/fields must NOT have fewer than 1 items/;
 const REGEXP_26 = /Unknown client_id/;
 const REGEXP_27 = /malformed or no longer valid/;
 const REGEXP_28 = /malformed or no longer valid/;
-const REGISTERED_LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*><bdi>Registered Longview<\/bdi> wants to read Spotify<\/h1>/;
-const LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/;
-const LONGVIEW_NORTHSTAR_TITLE = /<h1[^>]*><bdi>Longview<\/bdi> wants to read Northstar HR<\/h1>/;
+const REGISTERED_LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*>An app wants to read Spotify<\/h1>/;
+const LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*>An app wants to read Spotify<\/h1>/;
+const LONGVIEW_NORTHSTAR_TITLE = /<h1[^>]*>An app wants to read Northstar HR<\/h1>/;
 const REGEXP_30 = /Forged Display Name/;
 const REGEXP_31 = /Updated Longview/;
 const REGEXP_32 = /Persisted Forgery/;
@@ -166,8 +166,6 @@ const REGEXP_122 = /connector_id must be a single non-empty string/;
 const REGEXP_123 = /Unknown connector: missing_spotify_connector/;
 const REGEXP_124 = /Unknown connector: missing_spotify_connector/;
 const REGEXP_125 = /Unknown connector: missing_spotify_connector/;
-const REGEXP_126 = /Unknown grant: grant_missing_for_state/;
-const REGEXP_127 = /Unknown grant: grant_missing_for_state/;
 const REGEXP_128 = /Grant is malformed or no longer valid/;
 const REGEXP_129 = /Grant is malformed or no longer valid/;
 const REGEXP_130 = /Grant is malformed or no longer valid/;
@@ -1258,7 +1256,7 @@ async function approveGrantRequest(asUrl: string, requestUri: string, subjectId:
   }
   const finalOptions: JsonRecord = { approval_review_revision: reviewRevision };
   return fetchJson(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ request_uri: canonicalRequestUri, ...finalOptions }),
+    body: JSON.stringify({ confirm_reviewed_decision: "1", request_uri: canonicalRequestUri, ...finalOptions }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -1721,7 +1719,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(consentResp.status, 404);
 
       const approveResp = await fetch(`${asUrl}/consent/approve`, {
-        body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: initiate.request_uri }),
+        body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: initiate.request_uri }),
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
       });
@@ -2657,6 +2655,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
         assert.match(consentHtml, REGISTERED_LONGVIEW_SPOTIFY_TITLE);
+        assert.match(consentHtml, /Says it is Registered Longview\./);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
         const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
@@ -3022,7 +3021,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.match(consentHtml, REGEXP_165);
 
         const approveResp = await fetch(`${asUrl}/consent/approve`, {
-          body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: initiate.body.request_uri }),
+          body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: initiate.body.request_uri }),
           headers: { Accept: "application/json", "Content-Type": "application/json" },
           method: "POST",
         });
@@ -6461,9 +6460,8 @@ test("PDPP reference implementation integration", async (t) => {
           `${rsUrl}/v1/state/${encodeURIComponent(spotifyManifest.connector_id)}?grant_id=${encodeURIComponent(unknownGrantId)}`,
           { headers: { Authorization: `Bearer ${ownerToken}` } }
         );
-        assert.equal(unknownGrantGetResp.status, 404);
-        assert.equal(unknownGrantGetResp.body.error.code, "not_found");
-        assert.match(unknownGrantGetResp.body.error.message, REGEXP_126);
+        assert.equal(unknownGrantGetResp.status, 403);
+        assert.equal(unknownGrantGetResp.body.error.code, "permission_error");
 
         const unknownGrantPutResp = await fetchJson(
           `${rsUrl}/v1/state/${encodeURIComponent(spotifyManifest.connector_id)}?grant_id=${encodeURIComponent(unknownGrantId)}`,
@@ -6476,9 +6474,8 @@ test("PDPP reference implementation integration", async (t) => {
             method: "PUT",
           }
         );
-        assert.equal(unknownGrantPutResp.status, 404);
-        assert.equal(unknownGrantPutResp.body.error.code, "not_found");
-        assert.match(unknownGrantPutResp.body.error.message, REGEXP_127);
+        assert.equal(unknownGrantPutResp.status, 403);
+        assert.equal(unknownGrantPutResp.body.error.code, "permission_error");
 
         const mismatchedGrantGetResp = await fetchJson(
           `${rsUrl}/v1/state/${encodeURIComponent(githubManifest.connector_id)}?grant_id=${encodeURIComponent(approved.grant.grant_id)}`,

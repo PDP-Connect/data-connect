@@ -50,6 +50,12 @@ test("attributeSearchHit accepts the deprecated connector_instance_id alias", ()
   assert.equal(result.connectionDisplayName, "Personal Gmail");
 });
 
+test("attributeSearchHit keeps a hit's own connection id when that connection is not visible, never a sibling's", () => {
+  const visible = [summary({ connection_id: "conn-on-page", connector_id: "gmail", display_name: "Other Gmail" })];
+  const result = attributeSearchHit({ connector_id: "gmail", connection_id: "conn-off-page" }, visible);
+  assert.deepEqual(result, { connectionDisplayName: null, connectionId: "conn-off-page", inferred: false });
+});
+
 test("attributeSearchHit deduces the single visible connection of a connector type", () => {
   const visible = [summary({ connection_id: "conn-only", connector_id: "github", display_name: "Alex's GitHub" })];
   const result = attributeSearchHit({ connector_id: "github" }, visible);

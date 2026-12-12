@@ -12,7 +12,7 @@ const APP = fileURLToPath(new URL("..", import.meta.url));
 const SUB_PAGES = [
   "settings/password-and-sign-in/page.tsx",
   "settings/remote-access/page.tsx",
-  "settings/technical/page.tsx",
+  "settings/troubleshooting/page.tsx",
   "settings/data-source-updates/page.tsx",
   "privacy/page.tsx",
 ];
@@ -23,7 +23,7 @@ test("the trail uses the current Settings menu label, then the page", () => {
 
 test("the pages For developers lists go back through For developers to Settings", async () => {
   assert.deepEqual(developersTrail({ label: "Webhooks" }), navTrail("/settings", { href: "/settings/for-developers", label: "For developers" }, { label: "Webhooks" }));
-  for (const rel of ["settings/for-developers/page.tsx", "server-checks/access-for-scripts-and-tools/page.tsx", "server-checks/sign-in-apps-for-data-sources/page.tsx", "server-checks/page.tsx", "webhooks/page.tsx", "device-exporters/page.tsx"]) {
+  for (const rel of ["settings/for-developers/page.tsx", "server-checks/access-for-scripts-and-tools/page.tsx", "server-checks/sign-in-apps-for-data-sources/page.tsx", "webhooks/page.tsx", "device-exporters/page.tsx"]) {
     const source = await readFile(`${APP}${rel}`, "utf8");
     assert.match(source, /developersTrail\(|settingsTrail\("For developers"\)/, `${rel} needs the For developers trail`);
   }

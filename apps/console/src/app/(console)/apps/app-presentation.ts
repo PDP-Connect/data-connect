@@ -7,6 +7,7 @@ import type { AppAccess } from "./app-access.ts";
 export interface AppPresentationInput {
   readonly hrefId: string;
   readonly lastRead: string | null;
+  readonly lastLooked?: string | null;
   readonly sources: readonly string[];
   readonly state: "reading" | "stopped" | "waiting";
   readonly presentationIdentity?: string;
@@ -19,6 +20,8 @@ export interface AppPresentationInput {
 export interface AppPresentationRow {
   readonly hrefId: string;
   readonly lastRead: string | null;
+  /** The newest time any registration of the group asked what the app can read; null when none did. */
+  readonly lastLooked: string | null;
   readonly sources: readonly string[];
   /**
    * The text the app list matches for this row: every member's name and place, the same fields the search uses for
@@ -58,9 +61,11 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
     const [primary, ...earlier] = ordered;
     if (!primary) return [];
     const used = ordered.filter(({ lastRead }) => Number.isFinite(timestamp(lastRead))).sort((a, b) => timestamp(b.lastRead) - timestamp(a.lastRead));
+    const looked = ordered.filter(({ lastLooked }) => Number.isFinite(timestamp(lastLooked ?? null))).sort((a, b) => timestamp(b.lastLooked ?? null) - timestamp(a.lastLooked ?? null));
     return [{
       hrefId: primary.hrefId,
       lastRead: used[0]?.lastRead ?? null,
+      lastLooked: looked[0]?.lastLooked ?? null,
       searchText: ordered.map(({ name, place }) => `${name ?? ""} ${place ?? ""}`).join(" ").trim(),
       sources: [...new Set(ordered.filter(({ state }) => state === "reading").flatMap(({ sources }) => sources))],
       earlier: earlier.map(({ hrefId, lastRead }) => ({ hrefId, lastRead })),

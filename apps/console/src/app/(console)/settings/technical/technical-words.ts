@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { adminName } from "pdpp-reference-implementation/forgot-password-words";
+
 /** Where the password is changed depends on where DataConnect runs. */
 export function technicalPasswordNote(desktop: boolean): string {
   return desktop
-    ? "Your password is set in DataConnect, under Settings, Password and sign-in."
-    : "The password is set by whoever runs this server.";
+    ? "Your password is set in DataConnect, under Settings, My sign-in."
+    : `The password is set by ${adminName(null, false)}.`;
 }
 
 /** What the host can do, by the id the server reports. An id with no entry prints as its code. */

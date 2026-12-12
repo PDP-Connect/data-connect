@@ -17,13 +17,14 @@
 
 import { APP_ACCESS_REMOVAL_FAILED } from "../../app-action-words.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
-import { IcTimestamp } from "@pdpp/brand-react";
+import { Caption, IcTimestamp } from "@pdpp/brand-react";
 import { approvalAppName } from "@pdpp/display";
 import { countWords } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
+import { DeveloperModeGate } from "../../developer-mode-gate.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -86,9 +87,11 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <ThingPage title="Apps">
-          <ServerUnreachable />
-          </ThingPage>
+          <DeveloperModeGate>
+            <ThingPage title="Apps">
+              <ServerUnreachable />
+            </ThingPage>
+          </DeveloperModeGate>
         </RecordroomShellWithPalette>
       );
     }
@@ -147,7 +150,8 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
+      <DeveloperModeGate>
+        <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
 
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
@@ -163,7 +167,7 @@ export default async function GrantPackageDetailPage({
         <dl className="rr-g-text-body grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2">
           <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
           <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
-          <dt className="text-muted-foreground">Last read</dt><dd>{childGrantRead.complete ? relative(lastRead) : "Couldn't be read right now"}</dd>
+          <dt className="text-muted-foreground">Last read</dt><dd>{childGrantRead.complete ? relative(lastRead) : "Couldn’t be read right now"}</dd>
           <dt className="text-muted-foreground">How often</dt><dd>Not shown</dd>
         </dl>
       </Section>
@@ -182,7 +186,7 @@ export default async function GrantPackageDetailPage({
         <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
 
       <Section title="Identity">
-        <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">
+        <Caption as="dl" className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">
           <dt>Package id</dt>
           <dd className="break-all font-mono text-foreground">{pkg.package_id}</dd>
           <dt>Status</dt>
@@ -206,7 +210,7 @@ export default async function GrantPackageDetailPage({
               </dd>
             </>
           ) : null}
-          <dt title="The owner identity this package's access is granted on behalf of">Subject</dt>
+          <dt title="The owner identity this package’s access is granted on behalf of">Subject</dt>
           <dd className="break-all font-mono text-foreground">{pkg.subject_id}</dd>
           <dt>Created</dt>
           <dd>
@@ -228,7 +232,7 @@ export default async function GrantPackageDetailPage({
               </dd>
             </>
           ) : null}
-        </dl>
+        </Caption>
       </Section>
 
       <Section
@@ -236,7 +240,7 @@ export default async function GrantPackageDetailPage({
         title="Children"
       >
         {childCount === 0 ? (
-          <p className="pdpp-caption text-muted-foreground">No child grants on file.</p>
+          <Caption as="p" className="text-muted-foreground">No child grants on file.</Caption>
         ) : (
           <DataList>
             {pkg.children.map((child) => (
@@ -262,22 +266,22 @@ export default async function GrantPackageDetailPage({
                   href={`/apps/grant-packages/${encodeURIComponent(member.package_id)}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <code className="pdpp-caption break-all font-medium font-mono text-foreground">
+                    <Caption as="code" className="break-all font-medium font-mono text-foreground">
                       {member.package_id}
                       {member.package_id === pkg.package_id ? " (this package)" : ""}
                       {member.package_id === cumulative.root_package_id ? " · root" : ""}
-                    </code>
+                    </Caption>
                     <div className="flex items-center gap-2">
                       <StatusBadge status={member.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
-                      <span className="pdpp-caption text-muted-foreground">
+                      <Caption className="text-muted-foreground">
                         {countWords(member.member_count, { one: "child", other: "children" }, language)}
-                      </span>
+                      </Caption>
                     </div>
                   </div>
                   {member.parent_package_id ? (
-                    <div className="pdpp-caption mt-1 break-all text-muted-foreground">
+                    <Caption as="div" className="mt-1 break-all text-muted-foreground">
                       extends {member.parent_package_id}
-                    </div>
+                    </Caption>
                   ) : null}
                 </Link>
               </li>
@@ -287,23 +291,24 @@ export default async function GrantPackageDetailPage({
       ) : null}
 
       <Section title="Related">
-        <p className="pdpp-caption text-muted-foreground">
+        <Caption as="p" className="text-muted-foreground">
           <Link className="underline-offset-2 hover:underline" href={subscriptionsHref}>
             Event subscriptions across this deployment →
           </Link>
-        </p>
+        </Caption>
       </Section>
 
       {isRevocable ? (
         <Section
-          description="Revoking the package dispatches one revoke per active child grant and invalidates the package's MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
+          description="Revoking the package dispatches one revoke per active child grant and invalidates the package’s MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
           title="Revoke"
         >
           <TechnicalRemovePackage action={revokePackageAction} childCount={childCount} packageId={pkg.package_id} />
         </Section>
       ) : null}
       </details>
-      </ThingPage>
+        </ThingPage>
+      </DeveloperModeGate>
     </RecordroomShellWithPalette>
   );
 }
@@ -323,18 +328,18 @@ function ChildRow({
   return (
     <Link className="block px-3 py-2.5 hover:bg-muted/40" href={grantHref}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <code className="pdpp-caption break-all font-medium font-mono text-foreground">{child.grant_id}</code>
+        <Caption as="code" className="break-all font-medium font-mono text-foreground">{child.grant_id}</Caption>
         <div className="flex items-center gap-2">
           <StatusBadge status={child.grant_status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
           {memberStatus ? (
             <StatusBadge status={`member · ${memberStatus}`} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
           ) : null}
-          <span className="pdpp-caption text-muted-foreground">
+          <Caption className="text-muted-foreground">
             <IcTimestamp value={child.added_at} />
-          </span>
+          </Caption>
         </div>
       </div>
-      <div className="pdpp-caption mt-1 text-muted-foreground">
+      <Caption as="div" className="mt-1 text-muted-foreground">
         {connectorId ? (
           <ConnectorMark
             spacing="after"
@@ -350,7 +355,7 @@ function ChildRow({
             <IcTimestamp value={child.revoked_at} />
           </>
         ) : null}
-      </div>
+      </Caption>
     </Link>
   );
 }

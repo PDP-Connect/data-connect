@@ -31,6 +31,7 @@
 import { executeAsDcrDelete } from "../../operations/as-dcr-delete/index.ts";
 import { executeAsDcrRegister, summarizeDcrRegisterRequest } from "../../operations/as-dcr-register/index.ts";
 import { executeAsDcrUpdate } from "../../operations/as-dcr-update/index.ts";
+import type { PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -78,11 +79,16 @@ export interface MountAsDcrContext {
   /** Whether DCR is enabled on this server instance. */
   dcrEnabled: boolean;
   /** Auth-layer capability: delete a registered client and cascade-revoke grants. */
-  deleteRegisteredClient: Parameters<typeof executeAsDcrDelete>[1]["deleteRegisteredClient"];
+  deleteRegisteredClient: (
+    clientId: string,
+    context: { actingSubjectId: string; requestId: string; scope: PersonScope; traceId: string }
+  ) => Promise<void> | void;
   /** Emits a spine event (fire-and-forget; caller awaits). */
   emitSpineEvent: (event: Record<string, unknown>) => Promise<void>;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
+  /** The signed-in person's scope for an owner-session request. */
+  ownerPersonScope: (req: RouteRequest) => PersonScope;
   pdppError: PdppErrorFn;
   /** IP-keyed rate limiter for public (unauthenticated) registrations. */
   publicDcrRateLimiter: PublicDcrRateLimiter;
@@ -229,6 +235,7 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
     ctx.setReferenceTraceId(res, traceContext.trace_id);
 
     const actingSubjectId: string = ownDataOwner(req);
+    const scope = ctx.ownerPersonScope(req);
     const outcome = await executeAsDcrDelete(
       {
         actingSubjectId,
@@ -236,7 +243,9 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
         requestId: traceContext.request_id,
         traceId: traceContext.trace_id,
       },
-      { deleteRegisteredClient: ctx.deleteRegisteredClient }
+      {
+        deleteRegisteredClient: (clientId, context) => ctx.deleteRegisteredClient(clientId, { ...context, scope }),
+      }
     );
 
     if (outcome.outcome === "success") {

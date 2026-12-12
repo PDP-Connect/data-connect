@@ -14,7 +14,7 @@ function provider(status: unknown) {
 				engineModel: "LiquidAI/x",
 				id: "m",
 				label: "Model",
-				sizeBytes: 1_050_000_000,
+				sizeBytes: 4_370_000_000,
 			},
 		],
 		selectedId: "m",
@@ -37,9 +37,9 @@ const render = (status: unknown) =>
 	);
 
 test("the download copy gives the size once, from the model list, and the bar is the app's own", () => {
-	const html = render({ kind: "downloading", loaded: 17_000_000, total: 1_100_000_000 });
-	assert.match(html, /17 MB of 1\.05 GB/);
-	assert.doesNotMatch(html, /1\.1 GB|<progress/);
+	const html = render({ kind: "downloading", loaded: 17_000_000, total: 4_800_000_000 });
+	assert.match(html, /17 MB of 4\.4 GB/);
+	assert.doesNotMatch(html, /4\.8 GB|<progress/);
 	assert.match(html, /role="progressbar"/);
 });
 

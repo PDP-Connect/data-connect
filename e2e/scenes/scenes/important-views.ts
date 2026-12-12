@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineScene, done, record } from "../scene-types.ts"
+import { verifiedSceneClient } from "../verified-client.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
+import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
+import { sourceRecordLabel } from "../../../apps/console/src/app/(console)/lib/source-record-label.ts"
+import steamManifest from "../../../reference-implementation/test/fixtures/shipped-manifests/connectors/steam/manifest.json" with { type: "json" }
 import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
 import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "../../../apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings-words.ts"
 import {
@@ -15,6 +19,8 @@ import {
 } from "../../../apps/console/src/app/(console)/sources/[connector]/source-detail-copy.ts"
 import { REMOVE_KEEP_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
+const notCopiedHeading = "Not copied this time"
+const steamFriends = sourceRecordLabel("friends", steamManifest.streams)
 const removePath = "/data-sources/{conn:a}"
 const removeSource = "Steam"
 const openRemove = {
@@ -33,8 +39,6 @@ export const importantViewScenes = [
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." },
-      // The hint is a link to the list; following it lands on the first source with nothing ticked.
-      { path: "/oauth/authorize?{picker:p}", name: "hint-jumps-to-sources", actions: [{ role: "link", name: "Tick at least one data source." }], expect: "What it can read" },
     ],
   }),
   defineScene({
@@ -53,6 +57,18 @@ export const importantViewScenes = [
     pages: [{ path: "/oauth/authorize?{picker:p}", name: "empty-picker", expect: "You have no data sources yet" }],
   }),
   defineScene({
+    id: "approval-chatgpt-one-source",
+    title: "ChatGPT asks for access with one data source connected",
+    steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-one-source", expect: "Tick at least one data source.", also: ["ChatGPT", "Steam"] }],
+  }),
+  defineScene({
+    id: "approval-chatgpt-no-sources",
+    title: "ChatGPT asks for access before any data source is connected",
+    steps: [{ picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-no-sources", expect: "You have no data sources yet", also: ["ChatGPT", "Add a data source"] }],
+  }),
+  defineScene({
     id: "sync-detail-stopped",
     title: "A sync the owner stopped before it finished",
     steps: [
@@ -60,7 +76,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}", expect: "You started this sync and stopped it before it finished." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -71,7 +87,14 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{
+      path: "/sync-history/{run:a}",
+      expect: notCopiedHeading,
+      also: [
+        { in: notCopiedHeading, text: steamFriends },
+        { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+      ],
+    }],
   }),
   defineScene({
     id: "source-sign-in-expired",
@@ -89,7 +112,18 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
+  }),
+  defineScene({
+    id: "approval-review-verified-domain",
+    title: "Review the exact Steam data an app with a verified domain requested",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "reviewed", client: verifiedSceneClient.client_name, source: "steam", streams: ["owned_games"], review: true, verifiedDomain: true } },
+    ],
+    pages: [
+      { path: "/consent?request_uri={request:reviewed}", name: "server-review", expect: "verified at field-journal.example", absent: ["unverified", "set up on this server"] },
+    ],
   }),
   defineScene({
     id: "approval-server-single-request",
@@ -127,7 +161,7 @@ export const importantViewScenes = [
       path: "/search",
       failRead: "^/owner/session$",
       captureFault: "error",
-      expect: "This page couldn't load.",
+      expect: "This page couldn’t load.",
     }],
   }),
   defineScene({
@@ -151,7 +185,9 @@ export const importantViewScenes = [
       path: "/explore",
       failRead: "^/_ref/connector-manifests(?:[?]|$)",
       captureFault: "error",
-      expect: "Couldn’t load records.",
+      // A manifest read that fails takes the whole view to the page's error screen; "Couldn’t load records." is the feed's own message.
+      expect: "Try again",
+      also: ["Back to Home"],
     }],
   }),
   defineScene({
@@ -217,8 +253,8 @@ export const importantViewScenes = [
     steps: [],
     pages: [{
       path: "/invite",
-      heading: "This invite can’t be used any more.",
-      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+      heading: "This invite can’t be used any more",
+      expect: "Ask the person who invited you for a new one.",
     }],
   }),
   defineScene({
@@ -238,7 +274,17 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/people",
       heading: "People",
-      expect: "Just you so far.",
+      expect: "Invite someone to keep their own data here.",
+    }],
+  }),
+  defineScene({
+    id: "people-storage",
+    title: "See the space the server and each person use",
+    steps: [],
+    pages: [{
+      path: "/settings/storage",
+      heading: "Storage",
+      expect: "Space used by each person",
     }],
   }),
 ] as const

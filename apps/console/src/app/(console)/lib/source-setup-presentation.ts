@@ -28,7 +28,6 @@ import { type ConnectorCatalogEntry, isExperimentalEntry, isOwnerActionableEntry
 import {
   type ConnectorInstallActivationState,
   type ConnectorInstallLifecycle,
-  type ConnectorInstallRowModel,
   connectorInstallRowModel,
 } from "./connector-install-presentation.ts";
 
@@ -220,8 +219,8 @@ export function sourceSetupRowIsUnavailable(entry: ConnectorCatalogEntry): boole
 export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStatus {
   if (entry.deploymentReadiness.state === "unchecked") {
     return {
-      description: "Couldn't check this source's setup. Try again.",
-      label: "Couldn't check setup",
+      description: "Couldn’t check this source’s setup. Try again.",
+      label: "Couldn’t check setup",
       tone: "border-border bg-muted/30 text-muted-foreground",
     };
   }
@@ -373,9 +372,9 @@ function unclassifiedSetupGuidance(entry: ConnectorCatalogEntry): string {
     return `This source is waiting on server settings: ${blockers.join(", ")}. Set them as environment variables where this instance runs, then restart the server — the source becomes available here automatically once its settings are present.`;
   }
   if (entry.runbookPath) {
-    return `This dashboard does not recognize this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
+    return `This dashboard does not recognize this source’s setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source’s runbook at ${entry.runbookPath} on the machine running this instance.`;
   }
-  return `This dashboard does not recognize this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
+  return `This dashboard does not recognize this source’s setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance’s connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
 }
 
 /**
@@ -434,14 +433,14 @@ function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
   }
   const note = entry.listingNote ?? entry.refreshPolicyRationale ?? entry.setupDescription;
   const base =
-    "In development: this connector's setup path is implemented, but no live run against a real account has proven it yet.";
+    "In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet.";
   return note ? `${base} ${note}` : `${base} Test it with non-critical data.`;
 }
 
 /** One short owner-facing guidance line for first-account setup. */
 export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
   if (entry.deploymentReadiness.state === "unchecked") {
-    return "Couldn't check this source's setup. Try again.";
+    return "Couldn’t check this source’s setup. Try again.";
   }
   // A self-testable Development entry (real, non-scaffold, disposition in
   // the self-test allowlist) keeps the normal disposition-specific copy
@@ -462,7 +461,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     return unclassifiedSetupGuidance(entry);
   }
   if (browserBoundWithStoredCredentials(entry)) {
-    return "Enter this source's sign-in details when requested. Complete one-time codes, passkeys, and other human steps in the secure browser. Automatic reconnection is not guaranteed.";
+    return "Enter this source’s sign-in details when requested. Complete one-time codes, passkeys, and other human steps in the secure browser. Automatic reconnection is not guaranteed.";
   }
   switch (entry.disposition) {
     case "local_collector_enroll":
@@ -474,7 +473,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "manual_upload_connect":
       return "Upload an owner-exported file. Reuse an existing source for another export from the same identity; create a new source only for a different account, profile, device, or source identity.";
     case "provider_auth_connect":
-      return "Authorize this provider account in the provider's browser. The connection activates after authorization and account inventory succeed.";
+      return "Authorize this provider account in the provider’s browser. The connection activates after authorization and account inventory succeed.";
     case "manual_upload_pending":
       return "This source accepts an owner-provided file, but file import is not available in this dashboard yet.";
     case "provider_auth_deployment_blocked":
@@ -488,7 +487,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "local_collector_unproven":
       return "This source needs to be set up for syncing on your computer before it can start from this dashboard.";
     case "provider_auth_proof_gated":
-      return "Server setup is complete, but this provider's owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
+      return "Server setup is complete, but this provider’s owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
     case "api_network_unsupported":
       // A KNOWN reason, not an unclassified one: this provider exposes no
       // owner-reachable collection path, so name that rather than implying a
@@ -574,35 +573,30 @@ export function sourceSetupCardAction(
   packageState: ConnectorInstallActivationState | null,
   packageAvailabilityUnknown: boolean
 ): SourceSetupAction | null {
-  if (sourceSetupRowIsUnavailable(entry) || packageAvailabilityUnknown || packageState === "not_installed") {
-    return null;
-  }
-  // `packageState` is non-null only when the install catalog has facts for this
-  // connector. Such an entry gets its setup routes once the reference has
-  // registered it: right after install it is not registered yet and its setup
-  // page answers 404. An entry with no package facts (`packageState === null`)
-  // is not gated: manifest-only entries carry no `registrationStatus`, and
-  // their setup routes are judged by disposition alone.
-  if (packageState !== null && entry.registrationStatus !== "registered") {
-    return null;
-  }
-  return sourceSetupAction(entry);
+  return packageAvailabilityUnknown ? null : setupActionWithPackageState(entry, sourceSetupAction(entry), packageState);
 }
 
-export interface SourceSetupCardModel {
-  installModel: ConnectorInstallRowModel | null;
-  /** The disposition/tier offers no account-setup path, so no package action is offered either. */
-  noSetupPath: boolean;
-  packageAvailabilityUnknown: boolean;
-  packageNeedsInstall: boolean;
-  /** Package installed, setup path exists, but the reference has not registered the connector yet. */
-  registrationPending: boolean;
-  setupAction: SourceSetupAction | null;
-  setupAwaitsPackage: boolean;
-  unavailable: boolean;
+function setupActionWithPackageState(
+  entry: ConnectorCatalogEntry,
+  setupAction: SourceSetupAction | null,
+  packageState: ConnectorInstallActivationState | null
+): SourceSetupAction | null {
+  if (packageState === "not_installed") return null;
+  // When package facts exist, wait for the reference to register the setup route.
+  if (packageState !== null && entry.registrationStatus !== "registered") return null;
+  return setupAction;
 }
 
-/** One card decision shared by the package column and the catalog grouping. */
+export type SourceSetupCardModel = {
+  /** Whether a setup route is declared now, depends on a package, or is absent. */
+  readonly setupPath: "declared" | "after_package" | "absent";
+} & (
+  | { readonly state: "no_setup_path" | "status_unknown" | "installed_unregistered" | "update_available" | "blocked" }
+  | { readonly state: "needs_install"; readonly install: { readonly connectorId: string; readonly digest: string } }
+  | { readonly state: "ready"; readonly setupAction: SourceSetupAction }
+);
+
+/** One card decision shared by the detail route and the catalog grouping. */
 export function sourceSetupCardModel(
   entry: ConnectorCatalogEntry,
   lifecycle: ConnectorInstallLifecycle | null,
@@ -628,37 +622,44 @@ export function sourceSetupCardModel(
   const declaredFileSetup = entry.disposition === "manual_upload_pending" && target?.setup_modality === "manual_or_upload";
   const declaredKeySetup = entry.disposition === "api_network_unsupported" && target?.setup_modality === "static_secret";
   const tier = target?.tier ?? lifecycle?.installed?.tier ?? entry.publicTier;
+  const declaredAction = sourceSetupAction(entry);
+  const browserAwaitsPackage = browserSetupAwaitsPackage(entry);
   const setupAwaitsPackage =
     Boolean(target || lifecycle?.installed) &&
     isAddInstallTier(entry.publicTier) &&
     isAddInstallTier(tier) &&
-    (browserSetupAwaitsPackage(entry) ||
+    (browserAwaitsPackage ||
       (entry.registrationStatus !== "registered" &&
         (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));
-  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
-  const packageModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
-  const installModel = packageModel?.action?.kind === "install" && !isAddInstallTarget(target)
-    ? { ...packageModel, action: null }
-    : packageModel;
-  const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
-  const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
-  const packageActionAvailable = !packageAvailabilityUnknown && Boolean(installModel?.action);
-  const packageInstalled =
-    installModel?.activationState === "active" || installModel?.activationState === "update_available";
-  const registrationPending =
-    !(packageAvailabilityUnknown || setupAction) &&
-    packageInstalled &&
-    entry.registrationStatus !== "registered";
-  return {
-    installModel,
-    noSetupPath,
-    packageAvailabilityUnknown,
-    packageNeedsInstall: packageActionAvailable && installModel?.activationState === "not_installed",
-    registrationPending,
-    setupAction,
-    setupAwaitsPackage,
-    unavailable: !(setupAction || packageActionAvailable || packageAvailabilityUnknown || registrationPending),
-  };
+  const setupPath = declaredAction ? "declared" : setupAwaitsPackage ? "after_package" : "absent";
+  if (!declaredAction && !browserAwaitsPackage && !setupAwaitsPackage) {
+    return { state: "no_setup_path", setupPath };
+  }
+  if (lifecycle?.installedStateUnknown) {
+    // A registered route or a manifest-only route is backed by its own evidence.
+    // A failed package read never manufactures a package action.
+    return declaredAction && (entry.registrationStatus === "registered" || !target)
+      ? { state: "ready", setupPath, setupAction: declaredAction }
+      : { state: "status_unknown", setupPath };
+  }
+  if (catalogTransientlyUnavailable && !lifecycle?.installed) {
+    return { state: "status_unknown", setupPath };
+  }
+
+  // Package rows are shared with the install/update UI. The Add data card uses
+  // their package facts here but sends callers only the action for its state.
+  const packageRow = lifecycle ? connectorInstallRowModel(entry, lifecycle) : null;
+  const setupAction = setupActionWithPackageState(entry, declaredAction, packageRow?.activationState ?? null);
+  if (setupAction) return { state: "ready", setupPath, setupAction };
+  const packageAction = packageRow?.action;
+  if (packageAction?.kind === "install" && packageRow && isAddInstallTarget(target)) {
+    return { state: "needs_install", setupPath, install: { connectorId: packageRow.connectorId, digest: packageAction.digest } };
+  }
+  const packageInstalled = packageRow?.activationState === "active" || packageRow?.activationState === "update_available";
+  if (packageInstalled && entry.registrationStatus !== "registered") {
+    return { state: "installed_unregistered", setupPath };
+  }
+  return { state: packageAction?.kind === "update" ? "update_available" : "blocked", setupPath };
 }
 
 export function sourceSetupSecondaryAction(_entry: ConnectorCatalogEntry): SourceSetupAction | null {

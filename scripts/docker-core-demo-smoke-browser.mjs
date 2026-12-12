@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes, sign } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { startAddSourceTrace } from "./docker-core-add-source-trace.mjs";
 import { chromium } from "patchright";
 import { createConnectorInstallStore, inspectActiveConnector } from "../reference-implementation/server/connector-install/index.ts";
 import { initDb } from "../reference-implementation/server/db.ts";
@@ -54,6 +55,7 @@ function signClientAssertion({ audience, clientId, privateKey }) {
 
 // The image ships no Chrome Headless Shell, so name the full Chromium channel.
 const browser = await chromium.launch({ channel: "chromium", headless: true });
+let addSourceTrace;
 try {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
@@ -62,7 +64,7 @@ try {
   const setup = await page.goto(`${origin}/setup`, { waitUntil: "domcontentloaded" });
   assert.equal(setup?.status(), 200, "first boot must show the owner setup form");
   await page.getByLabel("Setup code").fill(setupToken);
-  await page.getByLabel(/^Password \(15 characters minimum\)/).fill(ownerPassword);
+  await page.getByLabel("Password", { exact: true }).fill(ownerPassword);
   const claim = await waitForResponse(page, "/setup", "POST", () =>
     page.getByRole("button", { name: "Set up DataConnect" }).click()
   );
@@ -75,17 +77,32 @@ try {
   );
   assert.ok(login.status() < 400, `owner sign-in returned ${login.status()}`);
   await page.waitForURL(`${origin}/`, { timeout: 45_000 });
+  const smokeServices = ["claude-code", "codex"];
+  addSourceTrace = startAddSourceTrace(page, {
+    origin,
+    servicePaths: smokeServices.map((connector) => `/data-sources/add/${connector}`),
+  });
+  // A menu link is a plain anchor until React hydrates it, so a press before
+  // then loads a new document whatever the app does. Wait for hydration.
+  await page.waitForFunction(() => {
+    const link = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent?.trim() === "Data sources");
+    return link !== undefined && Object.keys(link).some((key) => key.startsWith("__reactProps$"));
+  });
   const documentId = await page.evaluate(() => {
     window.__coreSmokeDocumentId = crypto.randomUUID();
     return window.__coreSmokeDocumentId;
   });
 
+  addSourceTrace.mark("stamp-set");
+  addSourceTrace.mark("open-sources");
   await page.getByRole("link", { name: "Data sources", exact: true }).click();
   await page.waitForURL("**/data-sources");
+  addSourceTrace.mark("open-add-list");
   await page.getByRole("link", { name: /Add a data source/ }).click();
   await page.waitForURL("**/data-sources/add");
   try {
     await page.getByTestId("add-source-list").first().waitFor({ state: "visible" });
+    addSourceTrace.mark("add-list-visible");
   } catch (error) {
     const text = await page.locator("main").innerText().catch(() => "main text unavailable");
     throw new Error(`Add-source list did not become visible; page=${text.slice(0, 900)}`, { cause: error });
@@ -97,7 +114,7 @@ try {
   // The install store reads Core's database, so open it before the first
   // install check (the checks below run in this process, not in Core).
   initDb(process.env.PDPP_DB_PATH || "/var/lib/pdpp/pdpp.sqlite");
-  for (const connector of ["claude-code", "codex"]) {
+  for (const connector of smokeServices) {
     const sourceRow = page.getByTestId(`add-source-row-${connector}`);
     assert.equal(
       await sourceRow.count(),
@@ -112,23 +129,28 @@ try {
       "none",
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
+    addSourceTrace.mark("open-service");
     await sourceRow.getByRole("link").click();
     await page.waitForURL(`**/data-sources/add/${connector}`);
     const addButton = page.getByRole("button", { name: /^Add / });
     await addButton.waitFor({ state: "visible", timeout: 60_000 });
     const afterOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(afterOpening.status, "none", `${connector} must not install from opening its page; status=${afterOpening.status}`);
+    addSourceTrace.mark("press-add");
     await addButton.click();
     await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
+    addSourceTrace.mark("program-visible");
     const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
       installed.status,
       "active",
       `${connector} must have a verified active install; status=${installed.status}; reason=${"reason" in installed ? installed.reason : "none"}`
     );
+    addSourceTrace.mark("return-to-list");
     await page.getByRole("link", { name: "Add a data source", exact: true }).click();
     await page.waitForURL("**/data-sources/add");
     await page.getByTestId("add-source-list").waitFor({ state: "visible" });
+    addSourceTrace.mark("add-list-visible");
   }
 
   // Installing a connector package does not create an owner connection. Seed
@@ -157,7 +179,11 @@ try {
   });
 
   const documentIdAfterInstalls = await page.evaluate(() => window.__coreSmokeDocumentId);
+  addSourceTrace.mark(documentIdAfterInstalls === documentId ? "document-stamp-match" :
+    documentIdAfterInstalls === undefined ? "document-stamp-absent" : "document-stamp-different");
   assert.equal(documentIdAfterInstalls, documentId, "adding services must preserve the loaded app document");
+  addSourceTrace.stop();
+  addSourceTrace = undefined;
 
   const whatsapp = await page.goto(`${origin}/connect/manual-upload/whatsapp`, { waitUntil: "domcontentloaded" });
   assert.equal(whatsapp?.status(), 200, "WhatsApp manual-upload route must render");
@@ -200,7 +226,11 @@ try {
   await page.locator('[data-hydrated="true"]').waitFor({ state: "attached" });
   const shareClaudeCode = page.getByRole("checkbox", { name: "Claude Code", exact: true });
   const allowAccess = page.getByRole("button", { name: "Allow", exact: true });
+  const confirmShare = page.getByRole("checkbox", { name: "This is what I want to share.", exact: true });
   await shareClaudeCode.check();
+  // Allow also waits for the person's own tick on "This is what I want to share." The tick is for the choice made
+  // when it was given, so a later change to the choice clears it and it is given again.
+  await confirmShare.check();
   // Allow enables only when React state holds the selection. If a
   // toggle still did not register, re-toggle from the observed checkbox state.
   for (let attempt = 1; ; attempt += 1) {
@@ -218,6 +248,7 @@ try {
         await shareClaudeCode.uncheck();
       }
       await shareClaudeCode.check();
+      await confirmShare.check();
     }
   }
   // acceptConsentChallenge is a Next.js server action posting to this same
@@ -262,6 +293,16 @@ try {
   console.log(
     "docker-core-demo-smoke: setup, two installs, runtime source catalog, WhatsApp route, and CIMD private_key_jwt OAuth passed"
   );
+} catch (error) {
+  if (addSourceTrace) {
+    try {
+      addSourceTrace.stop();
+      await writeFile("/tmp/pdpp-core-smoke-add-source-trace.json", JSON.stringify(addSourceTrace.snapshot(), null, 2) + "\n", { mode: 0o600 });
+    } catch {
+      console.error("docker-core-demo-smoke: sanitized Add flow trace unavailable");
+    }
+  }
+  throw error;
 } finally {
   await browser.close();
 }

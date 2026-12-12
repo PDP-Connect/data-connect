@@ -107,8 +107,10 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/settings/password-and-sign-in": "settings",
   "/settings/people": "settings",
   "/settings/people/before-invite": "settings",
+  "/settings/storage": "settings",
   "/settings/how-people-sign-in": "settings",
   "/settings/technical": "settings",
+  "/settings/troubleshooting": "settings",
   "/data-sources": "data-sources",
   "/data-sources/[connector]": "data-sources",
   "/data-sources/[connector]/[stream]": "data-sources",
@@ -282,10 +284,10 @@ test("frame styles use shared tokens and contain no literal colours", async () =
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.rr-kbd\s*\{\s*display:\s*none/s);
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.rr-menu-btn\s*\{[^}]*width:\s*44px;[^}]*min-height:\s*44px/s);
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.pdpp-dialog\.rr-drawer \.rr-nav-item--child\s*\{\s*min-height:\s*44px/s);
-  assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.pdpp-dialog\.rr-drawer \.rr-side__theme\s*\{\s*width:\s*44px;\s*min-height:\s*44px/s);
+  assert.doesNotMatch(source, /FootBlock|ShellThemeButton|rr-side__version/);
   assert.match(cssBlock(css, ".rr-nav-item"), /min-height:\s*44px/);
   const sectionLabel = cssBlock(css, ".rr-side__group");
-  assert.equal(declaration(sectionLabel, "font-size"), "13px");
+  assert.equal(declaration(sectionLabel, "font-size"), "var(--text-body)");
   assert.equal(declaration(sectionLabel, "font-weight"), "500");
   assert.equal(declaration(sectionLabel, "color"), "var(--muted-foreground)");
   assert.doesNotMatch(sectionLabel, /text-transform|letter-spacing:\s*(?:0\.[1-9]|[1-9])/);
@@ -345,4 +347,15 @@ test("menu groups contain no Advanced heading", async () => {
   for (const href of ["/server-checks", "/device-exporters", "/webhooks"]) {
     assert.equal(menu.includes(`href: "${href}"`), false, href);
   }
+});
+
+test("phone product and Account labels use the same 15 px value, without changing desktop Account", async () => {
+  const accountPath = fileURLToPath(new URL("../../../../apps/console/src/app/(console)/components/shell-account.module.css", import.meta.url));
+  const [shell, account] = await Promise.all([readFile(SHELL_CSS, "utf8"), readFile(accountPath, "utf8")]);
+  assert.equal(declaration(cssBlock(shell, ".rr-head"), "--rr-phone-header-label-size"), "15px");
+  for (const selector of [".rr-head__brand", ".rr-head__account"]) {
+    assert.equal(declaration(cssBlock(shell, selector), "font-size"), "var(--rr-phone-header-label-size)");
+  }
+  assert.equal(declaration(cssBlock(account, ".headerAccount, .headerName"), "font-size"), "inherit");
+  assert.equal(declaration(cssBlock(account, ".account"), "font-size"), "var(--text-copy-body)");
 });

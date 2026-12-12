@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { TechnicalDisclosure } from "../../components/page-kinds.tsx";
 import { UNKNOWN_GAP_SENTENCE } from "../../lib/gap-reason-sentence.ts";
@@ -310,7 +310,7 @@ function summarizeBackgroundLocalDeviceDrain({
 
 function computerHoldingData(labels: readonly string[], language: string): string {
   if (labels.length === 0) return "the computer that holds this data";
-  const computer = labels.length > 1 ? "computers that hold" : "computer that holds";
+  const computer = countForm(Math.max(1, labels.length), { one: "computer that holds", other: "computers that hold" });
   return `the ${computer} this data (${joinList(labels, language)})`;
 }
 
@@ -639,7 +639,7 @@ function ProjectedStateDiagnostics({
           data-testid="diagnostics-dominant-condition"
           title={dominantCondition.title}
         >
-          What's happening: <span className="text-foreground">{dominantCondition.label}</span>
+          What’s happening: <span className="text-foreground">{dominantCondition.label}</span>
         </p>
       ) : null}
       {axisChips.length > 0 ? (
@@ -662,7 +662,7 @@ function ProjectedStateDiagnostics({
           data-testid="diagnostics-projection-unreliable"
           title={projection.detail}
         >
-          Can't fully verify current state: {projection.reasons.join(", ")}.
+          Can’t fully verify current state: {projection.reasons.join(", ")}.
         </p>
       ) : null}
       {outboxRemediation ? (
@@ -1119,10 +1119,11 @@ function sourceOutboxToneClass(tone: ReturnType<typeof formatSourceOutboxState>[
 
 function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase: string, stepCount: number): string {
   const commandAdvice = stepCount === 0
-    ? "The commands for this source aren't available on this page."
-    : stepCount === 1
-      ? `Run the command below on ${hostPhrase}.`
-      : `Run the commands below on ${hostPhrase}, in order.`;
+    ? "The commands for this source aren’t available on this page."
+    : countForm(stepCount, {
+        one: `Run the command below on ${hostPhrase}.`,
+        other: `Run the commands below on ${hostPhrase}, in order.`,
+      });
   switch (cause) {
     case "dead_letter_backlog":
       return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. ${commandAdvice}`;

@@ -27,6 +27,11 @@ mock.module(new URL("../../load-grant-connector-manifests.ts", import.meta.url).
 mock.module(new URL("../../load-source-names.ts", import.meta.url).href, {
   namedExports: { loadSourceNames: async () => new Map() },
 });
+let developerMode = true;
+mock.module(new URL("../../developer-mode-gate.tsx", import.meta.url).href, {
+  namedExports: { DeveloperModeGate: ({ children }: { children: React.ReactNode }) =>
+    developerMode ? React.createElement(React.Fragment, null, children) : null },
+});
 
 const NOW = Date.now();
 const grants = Array.from({ length: 60 }, (_, index) => ({
@@ -67,6 +72,17 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   },
 });
 
+test("a direct package URL does not show developer details with Developer mode off", async () => {
+  const { default: Page } = await import("./page.tsx");
+  developerMode = false;
+  try {
+    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg_1" }), searchParams: Promise.resolve({}) }));
+    assert.doesNotMatch(html, /Notes app|Last read|What it can read/);
+  } finally {
+    developerMode = true;
+  }
+});
+
 test("a package's app name and last read come from its own grants, however many grants the client holds", async () => {
   const { default: Page } = await import("./page.tsx");
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg_1" }), searchParams: Promise.resolve({}) }));
@@ -80,7 +96,7 @@ test("a child that cannot be read leaves the page and its controls, and says Las
   failingGrant = "grant_54";
   try {
     const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg_1" }), searchParams: Promise.resolve({}) }));
-    assert.match(html, /Last read<\/dt><dd>Couldn&#x27;t be read right now/);
+    assert.match(html, /Last read<\/dt><dd>Couldn’t be read right now/);
     assert.match(html, /What it can read/);
   } finally {
     failingGrant = null;

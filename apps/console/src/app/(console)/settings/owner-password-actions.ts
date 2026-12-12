@@ -5,16 +5,18 @@
 
 import { revalidatePath } from "next/cache"
 import {
-  ownerOsReauthAllowsReveal,
+  ownerOsReauthAllowsChange,
   ownerOsReauthSucceeded,
   readOwnerOsReauthRequest,
   requestOwnerOsReauth,
   requestOwnerPasswordWindow,
 } from "pdpp-reference-implementation/owner-password-owner-set"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { loadOtherSignIns } from "./other-sign-ins-data.ts"
+import { DESKTOP_PASSWORD_CHANGE_FAILED, OS_REAUTH_FAILED } from "./password-window-words.ts"
 
 export interface ChangeOwnerPasswordResult {
   ok: boolean
@@ -51,9 +53,7 @@ type OwnerOsReauthResult =
 // so it must come from the desktop's own webview: the verified local proof
 // cookie, checked before any request file is written. A browser reaching
 // the console over remote access cannot start either. Linux has no verified
-// OS prompt yet (polkit), so there the proof is the whole gate for reveal
-// and change. Change adds no disclosure: whoever can reveal already holds
-// the password.
+// OS prompt yet (polkit), so there the proof is the whole gate for a change.
 async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
   await requireDashboardAccess("/settings")
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
@@ -62,11 +62,11 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
       message: "Open the DataConnect desktop app to confirm this action.",
     }
   }
-  if (!(await hasValidLocalOwnerCredentialRevealProofCookie())) {
+  if (!(await hasValidDesktopWindowProofCookie())) {
     return {
       ok: false,
       message:
-        "Open Settings from the local desktop app to reveal or change the owner password.",
+        "Open Settings from the local desktop app to change the owner password.",
     }
   }
   const { requestId } = await requestOwnerOsReauth(dataDir())
@@ -74,10 +74,14 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
   while (Date.now() < deadline) {
     const state = await readOwnerOsReauthRequest(dataDir(), requestId)
     if (state.completedRequestId === requestId) {
-      if (state.error) return { ok: false, message: state.error }
+      if (state.error) {
+        // The desktop writes its own error text here (an operating-system error), so the page gets words and the log gets the text.
+        console.error("[owner-password] The desktop could not confirm your identity", state.error)
+        return { ok: false, message: OS_REAUTH_FAILED }
+      }
       const reauthSucceeded =
         process.platform === "linux"
-          ? ownerOsReauthAllowsReveal(state, requestId)
+          ? ownerOsReauthAllowsChange(state, requestId)
           : ownerOsReauthSucceeded(state, requestId)
       if (!reauthSucceeded) {
         return {
@@ -98,14 +102,6 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
   return { ok: false, message: "OS re-authentication did not finish." }
 }
 
-export async function requireOwnerOsReauthAction(): Promise<
-  { ok: true; linuxPolkitUnverified: boolean } | { ok: false; message: string }
-> {
-  const result = await requireOwnerOsReauthGrant()
-  if (!result.ok) return result
-  return { linuxPolkitUnverified: result.linuxPolkitUnverified, ok: true }
-}
-
 export async function requestReauthenticatedOwnerPasswordWindowAction(): Promise<ChangeOwnerPasswordResult> {
   const reauth = await requireOwnerOsReauthGrant()
   if (!reauth.ok) return reauth
@@ -117,6 +113,8 @@ export async function requestReauthenticatedOwnerPasswordWindowAction(): Promise
   await requestOwnerPasswordWindow(dataDir(), {
     grantForRequestId: reauth.requestId,
     grantId: reauth.grantId,
+    // Said to the window, which shows the sentence about signing others out only when one may be signed in.
+    otherSignIns: await loadOtherSignIns(),
     purpose: "change",
   })
   revalidatePath("/settings", "layout")
@@ -137,13 +135,9 @@ export async function requestDesktopOwnerPasswordChangeAction(): Promise<ChangeO
   try {
     return await requestReauthenticatedOwnerPasswordWindowAction()
   } catch (err) {
-    return {
-      ok: false,
-      message:
-        err instanceof Error
-          ? err.message
-          : "Could not start desktop password change.",
-    }
+    // The error can carry a file path or an operating-system code, so the page gets words and the server log gets the error.
+    console.error("[owner-password] Could not start the desktop password change", err)
+    return { ok: false, message: DESKTOP_PASSWORD_CHANGE_FAILED }
   }
 }
 

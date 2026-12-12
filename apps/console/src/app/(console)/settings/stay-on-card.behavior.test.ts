@@ -1,0 +1,139 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+// The Remote access card for an address that stays on: it reads the same stay-on status as Home and
+// Connect, never lists an address that stopped working, and keeps a Turn off while a close is unconfirmed.
+import assert from "node:assert/strict";
+import test, { mock } from "node:test";
+import { JSDOM } from "jsdom";
+import * as React from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import type { requestReachability } from "./reachability-client.ts";
+import { publicError } from "./reachability-errors.ts";
+import { onAt, snapshot, way } from "./remote-access-snapshots.fixture.ts";
+
+mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
+  namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
+});
+mock.module(new URL("./reachability-client.ts", import.meta.url).href, {
+  namedExports: {
+    requestReachability: async () => {
+      throw new Error("Use the test transport");
+    },
+  },
+});
+
+type Result = Awaited<ReturnType<typeof requestReachability>>;
+type Call = { url: string; body?: Record<string, unknown> };
+const ok = (data: unknown): Result => ({ ok: true, data });
+const fail = (code: string): Result => ({ ok: false, ...publicError(code, "server words") });
+
+
+type Entry = Result | ((call: Call) => Result | Promise<Result>);
+async function withScreen<T>(
+  pageUrl: string,
+  table: Record<string, Entry>,
+  run: (screen: {
+    calls: Call[];
+    press: (label: RegExp) => Promise<void>;
+    /** Two clicks in one tick, before React renders the first one's `busy`. */
+    pressTwiceAtOnce: (label: RegExp) => Promise<void>;
+    text: () => string;
+    has: (label: RegExp) => boolean;
+  }) => Promise<T>
+): Promise<T> {
+  const dom = new JSDOM('<div id="root"></div>', { url: pageUrl });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
+  const { RemoteAccessSetting } = await import("./remote-access-setting.tsx");
+  const container = dom.window.document.querySelector("#root")!;
+  const root = createRoot(container);
+  const calls: Call[] = [];
+  const all: Record<string, Entry> = {
+    "/ways": ok({ ways: [way("localhost-run:session", "Temporary address")], absent: [] }),
+    "/host-settings": ok({ known: false, reason: "unavailable" }),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
+    ...table,
+  };
+  const request = (async (url: string, body?: Record<string, unknown>) => {
+    const call = { url, ...(body ? { body } : {}) };
+    calls.push(call);
+    const hit = all[url.split("?")[0]!];
+    if (!hit) return fail("route_not_found");
+    return typeof hit === "function" ? hit(call) : hit;
+  }) as typeof requestReachability;
+  const settle = () => act(async () => {});
+  try {
+    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test" })));
+    await settle();
+    const buttons = () => [...container.querySelectorAll("button")];
+    return await run({
+      calls,
+      text: () => container.textContent ?? "",
+      has: (label) => buttons().some((node) => label.test(node.textContent ?? "")),
+      press: async (label) => {
+        const button = buttons().find((node) => label.test(node.textContent ?? ""));
+        assert.ok(button, `no button matching ${label}`);
+        await act(async () => button.click());
+        await settle();
+      },
+      pressTwiceAtOnce: async (label) => {
+        const button = buttons().find((node) => label.test(node.textContent ?? ""));
+        assert.ok(button, `no button matching ${label}`);
+        await act(async () => {
+          button.click();
+          button.click();
+        });
+        await settle();
+      },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
+}
+
+const LOCAL = "http://127.0.0.1:37807/settings/remote-access";
+const OLD = "https://old-name.example.test";
+const NEW = "https://new-name.example.test";
+const withStayOn = (route: unknown, stayOn: unknown) => ok({ passwordSet: true, route, stayOn });
+
+test("a stopped address: Off since and the stopped sentence, the old address as plain text, no Copy, Turn on", async () => {
+  const since = new Date().toISOString();
+  const stayOn = { state: "off-since", since, cause: "address_stopped", oldAddress: OLD, routeId: "route-1", exposure: "unknown" };
+  await withScreen(LOCAL, { "/state": withStayOn(snapshot({ intent: "on" }), stayOn) }, async ({ text, has }) => {
+    const shown = text();
+    assert.match(shown, /Off since [^.]+\. This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./u);
+    assert.ok(shown.includes(`Old address, no longer works: ${OLD}`));
+    assert.equal(shown.split(OLD).length - 1, 1, "the old address appears once, under the sentence, not as a listed address");
+    assert.ok(!document.querySelector(".rr-g-copy"), "no Copy control on the page for the old address");
+    assert.ok(shown.includes("Choose a way"), "the page’s own way to turn on is there");
+    assert.ok(!has(/^Turn on again$/u), "the notice adds no second button of its own");
+  });
+});
+
+test("a carried address whose close is unconfirmed says so once and is not listed as an address", async () => {
+  const stuck = snapshot({ status: "cleanup-unconfirmed", exposure: "unknown", cleanup: { state: "unconfirmed", next: null } });
+  const stayOn = { state: "cleanup-unconfirmed", routeId: "route-1", exposure: "unknown" };
+  await withScreen(LOCAL, { "/state": withStayOn(stuck, stayOn) }, async ({ text, has }) => {
+    assert.equal(text().split("We couldn’t confirm your address closed.").length - 1, 1);
+    assert.ok(!text().includes(OLD));
+    assert.ok(has(/^Turn off$/u));
+  });
+});
+
+test("back at a new address: the page lists the new one with Copy and tells apps to use it", async () => {
+  const stayOn = { state: "on", address: NEW, changedFrom: OLD, routeId: "route-1", exposure: "published" };
+  await withScreen(LOCAL, { "/state": withStayOn(onAt(NEW), stayOn) }, async ({ text }) => {
+    assert.ok(text().includes("Apps that use the old address can’t reach this server. Give them the new one:"));
+    assert.equal(document.querySelectorAll(".rr-g-copy").length, 1, "the new address has one Copy");
+    assert.ok(!text().includes(OLD), "the old address is not shown once it is back");
+  });
+});
+
+test("an address that needs a step from the owner says so in the stay-on words, beside the step", async () => {
+  const stayOn = { state: "needs-you", reason: "approval-changed", routeId: "route-1", exposure: "none" };
+  await withScreen(LOCAL, { "/state": withStayOn(snapshot({ intent: "on" }), stayOn) }, async ({ text }) => {
+    assert.match(text(), /Remote access: Needs you/u);
+    assert.match(text(), /The way you chose changed what it tells you\. Review it to turn the address on again\./u);
+  });
+});

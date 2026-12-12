@@ -16,10 +16,23 @@ test("verified registrations of one website and name form a display row with a u
   const identity = verifiedPresentationIdentity("https://service.example", "Example", false);
   const rows = [row("old", "2026-12-01T00:00:00Z", ["Mail"], identity), row("new", "2026-12-05T00:00:00Z", ["Files"], identity)];
   assert.deepEqual(presentAppRegistrations(rows), [{
-    hrefId: "new", lastRead: "2026-12-05T00:00:00Z", sources: ["Files", "Mail"],
+    hrefId: "new", lastRead: "2026-12-05T00:00:00Z", lastLooked: null, sources: ["Files", "Mail"],
     searchText: "",
     earlier: [{ hrefId: "old", lastRead: "2026-12-01T00:00:00Z" }],
   }]);
+});
+
+test("a group shows the newest look of any registration, which need not be the one that read last", () => {
+  const identity = verifiedPresentationIdentity("https://service.example", "Example", false);
+  const rows = [
+    { ...row("old", "2026-12-01T00:00:00Z", ["Mail"], identity), lastLooked: "2026-12-07T00:00:00Z" },
+    { ...row("new", "2026-12-05T00:00:00Z", ["Files"], identity), lastLooked: "2026-12-06T00:00:00Z" },
+    { ...row("never", null, [], identity), lastLooked: null },
+  ];
+  const [display] = presentAppRegistrations(rows);
+  assert.equal(display?.hrefId, "new");
+  assert.equal(display?.lastRead, "2026-12-05T00:00:00Z");
+  assert.equal(display?.lastLooked, "2026-12-07T00:00:00Z");
 });
 
 test("a group's search text covers every registration, so grouping never hides an app from search", () => {

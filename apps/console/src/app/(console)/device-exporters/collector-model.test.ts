@@ -19,5 +19,5 @@ test("collector timestamps use standard relative words and an absolute date afte
   const person = { language: "en-US", zone: 0 } as const
   assert.equal(collectorTime(null, person, now), "Time not available")
   assert.equal(collectorTime("2026-12-07T12:00:00Z", person, now), "yesterday")
-  assert.equal(collectorTime("2026-12-01T12:00:00Z", person, now), "Dec 1")
+  assert.equal(collectorTime("2026-12-01T12:00:00Z", person, now), "Dec\u00a01")
 })

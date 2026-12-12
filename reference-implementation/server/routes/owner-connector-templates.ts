@@ -22,6 +22,7 @@ import {
   type BrowserEnrollmentReadinessResolver,
   toReadinessWire,
 } from "../connector-readiness.ts";
+import { type ConnectorDefinitionFacts, connectorDefinitionFactsForManifest } from "../connector-definition-store.ts";
 import type { OwnerAgentControlAction } from "../metadata.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
@@ -93,6 +94,7 @@ export interface MountOwnerConnectorTemplatesContext {
   getOwnerTokenSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   listRegisteredConnectorIds: () => Promise<readonly string[]> | readonly string[];
+  listConnectorDefinitionFacts?: (request: RouteRequest) => Promise<ReadonlyMap<string, ConnectorDefinitionFacts>>;
   projectStorageDisplayName: (
     displayName: string | null | undefined,
     options: { connectorId?: string | null; connectorInstanceId?: string | null }
@@ -328,6 +330,9 @@ function projectSetupPlan(
   const ownerActionable = isActionableManifest && isActionablePlan;
   return {
     catalog_disposition: plan.catalogDisposition,
+    // The connector's own declared credential kind, so every page names the way
+    // in from the declaration even when the manifest itself is not at hand.
+    credential_kind: staticSecretCredentialCaptureFromManifest(manifest)?.kind ?? null,
     deployment_readiness: plan.deploymentReadiness,
     enrollment_key: plan.enrollmentKey ?? null,
     next_step_kind: plan.nextStepKind,
@@ -349,12 +354,14 @@ function projectTemplate(
   connectionsByConnector: ReadonlyMap<string, readonly ConnectorInstanceRow[]>,
   resource: string,
   readiness: BrowserEnrollmentReadiness | null,
-  deploymentEnv: Readonly<Record<string, string | undefined>> | null
+  deploymentEnv: Readonly<Record<string, string | undefined>> | null,
+  definition: ConnectorDefinitionFacts | undefined,
 ): Record<string, unknown> | null {
   const connectorKey = connectorKeyFromManifest(ctx, manifest);
   if (!connectorKey) {
     return null;
   }
+  const definitionForTemplate = connectorDefinitionFactsForManifest(definition, manifest);
   const browserRunnable = readiness?.action === "connect";
   const plan = buildConnectionSetupPlan({
     browserEnrollmentRunnable: browserRunnable,
@@ -393,6 +400,11 @@ function projectTemplate(
     // The server-owned browser-setup verdict (connector-readiness.ts). Null for
     // a template that is not browser-bound.
     connector_readiness: readiness ? toReadinessWire(readiness) : null,
+    definition_origin: definitionForTemplate?.origin ?? "unknown",
+    ...(definitionForTemplate?.removal ? {
+      definition_removal: definitionForTemplate.removal.state,
+      definition_revision: definitionForTemplate.removal.revision,
+    } : {}),
     display_name: displayNameForTemplate(connectorKey, manifest),
     icon: manifest.icon ?? null,
     object: "owner_connector_template",
@@ -477,9 +489,10 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
       try {
         const resource = ctx.resolveResource(req);
         const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
-        const [templates, connections] = await Promise.all([
+        const [templates, connections, definitions] = await Promise.all([
           collectConnectorTemplates(ctx),
           connectionsByConnectorKey(ctx, ownerSubjectId),
+          ctx.listConnectorDefinitionFacts?.(req),
         ]);
         const readiness = await readinessByConnectorKey(ctx, templates);
         const resolved = await Promise.all(
@@ -505,7 +518,8 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
                   connections,
                   resource,
                   (key && readiness.get(key)) || null,
-                  deploymentEnv
+                  deploymentEnv,
+                  key ? definitions?.get(key) : undefined
                 );
               } catch {
                 return null;

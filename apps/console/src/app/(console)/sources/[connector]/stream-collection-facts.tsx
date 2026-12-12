@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { type StreamCollectionFacts, streamOwnerActionCueNeeded } from "../../lib/collection-report.ts";
 
@@ -37,13 +38,13 @@ export function StreamCollectionFactsLine({
     facts;
   return (
     <div className="mt-2 flex flex-col gap-1 border-t border-border pt-2" data-stream={facts.stream} data-testid="stream-collection-facts">
-      <p className="pdpp-caption text-muted-foreground" data-testid="stream-coverage-fact" title={coverage.title}>
+      <Caption as="p" className="text-muted-foreground" data-testid="stream-coverage-fact" title={coverage.title}>
         {coverage.dimension.toLowerCase() === "coverage" ? "Records" : coverage.dimension}: {coverage.value}
-      </p>
+      </Caption>
 
       {disposition ? (
-        <span
-          className="pdpp-caption text-muted-foreground"
+        <Caption
+          className="text-muted-foreground"
           data-disposition={disposition.value}
           data-testid="stream-forward-disposition"
           title={disposition.title}
@@ -52,22 +53,22 @@ export function StreamCollectionFactsLine({
           {streamOwnerActionCueNeeded(disposition, ownerActionAvailable) ? (
             <span className="ml-1 text-muted-foreground">({NEEDS_YOU})</span>
           ) : null}
-        </span>
+        </Caption>
       ) : null}
 
       {countsLabel ? (
-        <span
-          className="pdpp-caption text-muted-foreground tabular-nums"
+        <Caption
+          className="text-muted-foreground tabular-nums"
           data-testid="stream-collected-counts"
           title={countsTitle}
         >
           {countsLabel}
-        </span>
+        </Caption>
       ) : null}
 
       {pendingDetailGaps > 0 ? (
-        <span
-          className="pdpp-caption text-muted-foreground tabular-nums"
+        <Caption
+          className="text-muted-foreground tabular-nums"
           data-testid="stream-pending-gaps"
           title={
             facts.pendingDetailGapsIsFloor
@@ -81,17 +82,17 @@ export function StreamCollectionFactsLine({
               {gapReason}
             </span>
           ) : null}
-        </span>
+        </Caption>
       ) : null}
 
       {skipLabel ? (
-        <span
-          className="pdpp-caption text-muted-foreground"
+        <Caption
+          className="text-muted-foreground"
           data-testid="stream-skip-label"
-          title="The system reported this kind of record as skipped on the last sync."
+          title="The system reported this type of data as skipped on the last sync."
         >
           {skipLabel}
-        </span>
+        </Caption>
       ) : null}
     </div>
   );

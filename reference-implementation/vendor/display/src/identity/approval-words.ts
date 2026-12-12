@@ -4,7 +4,9 @@
 import { countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
+import { shortestAccountLabel } from "./source-presentation-name.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
@@ -13,11 +15,16 @@ export const approvalLabels = {
   identity: "Who is asking",
   read: "What it can read",
   types: "Types of data",
+  /** The way on from an approval page that has nothing left to decide. */
+  home: "Go to Home",
   duration: "For how long",
   after: "After you allow",
   allow: "Allow",
-  deny: "Don't allow",
+  deny: "Don’t allow",
   technical: "Technical details",
+  /** The page for a request that is gone, or could not be read: the AS answers one way for all of them. */
+  requestUnavailable: "This request couldn’t be loaded.",
+  reconnectFromApp: "Go back to the app and connect again.",
 };
 
 export const APPROVAL_SECTION_ORDER = ["identity", "duration", "after", "read"] as const;
@@ -29,6 +36,25 @@ export function approvalSections<T>(sections: Record<ApprovalSection, T>): T[] {
   return APPROVAL_SECTION_ORDER.map(section => sections[section]);
 }
 
+/**
+ * The foot of every approval page, top to bottom: Technical details, the summary line, the person's tick, the reason
+ * Allow is off (only while it is), then the two actions. One list orders the foot of the page the app's request opens,
+ * the page that shows the reviewed decision, the picker and the console's review.
+ */
+export const APPROVAL_FOOT_ORDER = ["technical", "summary", "confirmation", "reason", "actions"] as const;
+
+export type ApprovalFootPart = (typeof APPROVAL_FOOT_ORDER)[number];
+
+/** The first part that belongs to the Allow bar; the parts above it end the scrolling page. */
+const APPROVAL_FOOT_BAR_STARTS_AT: ApprovalFootPart = "summary";
+
+/** Assemble the foot in its one order: `page` is read above the Allow bar, `bar` is the Allow bar itself. */
+export function approvalFoot<T>(parts: Record<ApprovalFootPart, T>): { page: T[]; bar: T[] } {
+  const ordered = APPROVAL_FOOT_ORDER.map(part => parts[part]);
+  const split = APPROVAL_FOOT_ORDER.indexOf(APPROVAL_FOOT_BAR_STARTS_AT);
+  return { bar: ordered.slice(split), page: ordered.slice(0, split) };
+}
+
 export const unverifiedAppWarning =
   "Approve only if you started this yourself a moment ago.";
 
@@ -37,10 +63,21 @@ export const approvalPickerNote = "Anything you leave unticked stays private.";
 export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
-export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
+export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+export const approvalHeldDataLabel = "What happens to data it has read";
 
 /** Beside the tick the person sets before allowing a reviewed decision. */
 export const approvalConfirmation = "This is what I want to share.";
+/** Beside a greyed Allow while the confirmation above it is not ticked. */
+export const approvalConfirmFirst = "Tick the box above first.";
+/** Why Allow is greyed while a date limit is not a real range: a start after its end, or not a whole date. */
+export const approvalCheckDates = "Check the dates you limited.";
+/** The server's answer to an approval sent without the person's confirmation: nothing was approved. */
+export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
+/** When Allow is pressed on a page drawn before the person's data sources changed: nothing was approved. */
+export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
+/** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
+export const approvalNotCompleted = "This request could not be completed. Nothing was shared.";
 
 export interface ConnectionAccount {
   id: string;
@@ -50,6 +87,11 @@ export interface ConnectionAccount {
   accountIdentity?: string | null | undefined;
   addedAt?: string | null | undefined;
   firstSeenAt?: string | null | undefined;
+  /**
+   * Records saved from a data source that was removed. Its date is not when anything was added and it is no second
+   * account, so it is named only by the account it stated, and it never numbers a live account of the same name.
+   */
+  archived?: boolean | undefined;
 }
 
 function accountTime(value: string | null | undefined): number | null {
@@ -105,9 +147,22 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
+  // The date only tells two connections of one service apart. A service with one live connection needs none,
+  // and a recovered archive is no second connection, so it does not count.
+  const perService = new Map<string, Set<string>>();
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const ids = perService.get(account.service) ?? new Set<string>();
+    perService.set(account.service, ids.add(account.id));
+  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
-    const label = preferredAccountLabel(account);
+    if (account.archived) {
+      result.set(account.id, statedConnectionAccount(account));
+      continue;
+    }
+    const stated = statedConnectionAccount(account);
+    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
@@ -115,6 +170,31 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
     const matches = groups.get(key) ?? [];
     matches.push(account);
     groups.set(key, matches);
+  }
+  // A joined account label keeps both parts only when neither part alone tells
+  // two accounts of the service apart; a list with room then shows the shorter
+  // form on its second line, as the Data sources page does.
+  const statedLabels = new Map(result);
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const label = statedLabels.get(account.id) ?? "";
+    if (!label) continue;
+    const siblings = accounts
+      .filter(other => other.id !== account.id && other.service === account.service && !other.archived)
+      .map(other => statedLabels.get(other.id) ?? "")
+      .filter(Boolean);
+    result.set(account.id, shortestAccountLabel(label, siblings));
+  }
+  // Shortening can make two labels read the same; regroup before numbering.
+  for (const [service, groups] of services) {
+    groups.clear();
+    for (const account of accounts) {
+      if (account.archived || account.service !== service) continue;
+      const key = labelKey(result.get(account.id) ?? "");
+      const matches = groups.get(key) ?? [];
+      matches.push(account);
+      groups.set(key, matches);
+    }
   }
   for (const groups of services.values()) {
     const used = new Set(groups.keys());
@@ -157,15 +237,20 @@ const purposePhrases = new Map([
   ["assist.summarize", "to summarize your data"],
 ]);
 
-/** The app's stated purpose, as its own claim. An unfamiliar code has no readable claim. */
+/**
+ * The app's stated purpose, as its own claim. Its own words are quoted exactly as they came, punctuation included:
+ * every page that shows the quote gets it from here and changes no word of it. A known purpose code is told in
+ * DataConnect's words, still as what the app says. An unfamiliar code has no readable claim.
+ */
 export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
-  const text = description?.trim().replace(/[.!?]$/u, "") || "";
-  const phrase = purposePhrases.get(text) ?? (
-    text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)
-      ? text
-      : purposePhrases.get(code?.trim() || text)
-  );
-  return phrase ? `${app} says this is for: ${phrase}.` : "";
+  const quoted = description?.trim() || "";
+  const text = quoted.replace(/[.!?]$/u, "");
+  const known = purposePhrases.get(text);
+  if (!known && text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)) {
+    return `${app} says: “${quoted}”`;
+  }
+  const phrase = known ?? purposePhrases.get(code?.trim() || text);
+  return phrase ? `${app} says it wants your data ${phrase}.` : "";
 }
 
 export const recordIdentifierDisclosure =
@@ -187,7 +272,52 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
   return name;
 }
 
-export function approvalHeadline(app: string, sources: readonly string[]): string {
+/**
+ * Whether DataConnect itself vouches for who is asking: the request was checked, and the app is either set up on this
+ * server or proved the address of its identity document. Every page that names an app takes this one answer, with the
+ * same inputs it gives {@link approvalIdentity}, so the headline and the identity section cannot disagree.
+ */
+export function approvalNameVouched({ verifiedHost, setUpOnServer, checked = true }: {
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  checked?: boolean;
+}): boolean {
+  return checked && (setUpOnServer === true || Boolean(verifiedHost));
+}
+
+/**
+ * The name an approval headline may use. A name the app gave about itself is never a headline DataConnect asserts:
+ * it is returned only when {@link approvalNameVouched} holds, so an app that proved nothing (or whose request could not
+ * be checked) is "An app", and its claimed name stays in the identity section as "Says it is <name>."
+ */
+export function approvalHeadlineName(input: {
+  name?: string | null;
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  checked?: boolean;
+}): string | null {
+  return approvalNameVouched(input) ? input.name ?? null : null;
+}
+
+/**
+ * How a sentence refers to the app. Sentences that say what the app may do, keep or has done name it only when
+ * {@link approvalHeadlineName} returned a name, so they never repeat a name the headline left out. Without one the
+ * sentence says "this app" ("This app" where it starts the sentence).
+ */
+export function approvalSentenceName(vouched: string | null | undefined, position: "start" | "middle" = "start"): string {
+  const name = vouched?.trim();
+  if (name && name !== unknownAppName) return approvalAppName(name, "");
+  return position === "start" ? "This app" : "this app";
+}
+
+/**
+ * The headline of every approval page. The name an app gave is never stated as a fact here: pass the result of
+ * {@link approvalHeadlineName}, which is no name unless DataConnect vouches for it, and the headline says "An app".
+ * Who the app says it is goes under the headline.
+ */
+export function approvalHeadline(name: string | null | undefined, sources: readonly string[]): string {
+  const given = name?.trim();
+  const app = given && given !== unknownAppName ? approvalAppName(given, "") : "An app";
   let target = sources[0] || "your data";
   if (sources.length > 1) {
     target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
@@ -200,35 +330,93 @@ export function approvalAllowed(app: string, source = "your data"): string {
 }
 
 export function approvalRefused(app: string, byOwner = true): string {
-  return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
+  return byOwner ? `You didn’t allow ${app}.` : `${app} was not given access.`;
+}
+
+/** The port a recorded host names, if any: "notes.example:80" → "80", "[2001:db8::1]:8443" → "8443". */
+const RECORDED_HOST_PORT = /^(?:\[[^\]]*\]|[^:/]*):(\d+)$/u;
+
+/**
+ * Where an address is, for people: on this computer when it names this device (`isThisDeviceHost`, the
+ * rule every gate uses), else its host name, with the port only when it is not the usual one. An address
+ * may be an origin ("https://example.com:8443") or a host as a URL parser records it ("example.com:8443",
+ * "[::1]"). An origin's scheme says which port is usual; a recorded host has already lost its usual port,
+ * so any port it still names is said: "notes.example:80" came from https and "notes.example:443" from http.
+ * Never a path or query: only the host and port are read. An address that does not parse is not shown: null.
+ */
+export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } | null {
+  const text = address.trim();
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text);
+  const url = URL.parse(hasScheme ? text : `http://${text}`);
+  if (!url || !url.hostname) return null;
+  if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
+  // Parsed as http, a recorded host's own ":80" would be dropped, so its port is read from its text.
+  const port = hasScheme ? url.port : RECORDED_HOST_PORT.exec(text)?.[1] ?? "";
+  return { thisComputer: false, host: port ? `${url.hostname}:${Number(port)}` : url.hostname };
+}
+
+/** Where this DataConnect is, beside its name at the top of an approval page. */
+export function approvalServerPlace(address: string): string {
+  const place = approvalPlace(address);
+  if (!place) return "";
+  return place.thisComputer ? "on this computer" : place.host;
 }
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** Beside the address an approved app sends the person back to, in technical details. */
+export const approvalReturnsTo = "Returns to";
+/** Where the person goes after approving, when this request's app details could not be read. */
+export const returnAddressUnreadable = "DataConnect can’t tell where you go after you approve.";
+/** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
+export const couldNotCheckWhy = "This request’s app details could not be read, so who is asking was not checked.";
+/** The place a request names, as sent, when no sentence can say where it leads; null when a sentence can. */
+export function unreadableReturnPlace(returnHost: string | null | undefined): string | null {
+  return returnHost && returnHost !== "this computer" && !approvalPlace(returnHost) ? returnHost : null;
+}
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
+
+/** What the app says it is: only the name it gave, never stated as a fact. None given reads "An app that gave no name." */
+export function saysItIs(name?: string | null): string {
+  const label = approvalAppName(name, unknownAppName);
+  return label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`;
+}
 
 function identityWords(title: string, address = "", warning = "") {
   const sentence = title.endsWith(".") ? title : `${title}.`;
   return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
 }
 
-export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
+/**
+ * Who is asking, from the facts one pending request carries. Every field says where it came from:
+ * - `checked: false` means this request's own details could not be read, so nothing is claimed about it.
+ * - `name` is only a name the app gave; none shows "An app that gave no name".
+ * - `verifiedHost` is only the address of the identity document DataConnect fetched and checked.
+ * - `returnHost` is only the address this request's own callback names, so it is never taken from the verified address.
+ */
+export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost, checked = true }: {
   name?: string | null;
   verifiedHost?: string | null;
   setUpOnServer?: boolean;
   returnHost?: string | null;
+  checked?: boolean;
 }) {
   const label = approvalAppName(name, unknownAppName);
-  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
-  const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
-    returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
-  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  // Nothing was read for this request, so no address is claimed; the name is only what the request said.
+  if (!checked) {
+    return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
+  }
+  // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
+  const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
+  const address = !returnHost ? noAppAddressSentence : !place ? returnAddressUnreadable
+    : place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`, returnHost ? address : "");
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return identityWords(label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`, address, unverifiedAppWarning);
+  return identityWords(saysItIs(name), address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {
@@ -254,21 +442,39 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
   return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
 }
 
-export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin }: {
+function registeredAppReturn(host: string): string {
+  return host === "this computer"
+    ? "When you approved it, it went back to an address on this computer."
+    : `When you approved it, it went back to ${host}.`;
+}
+
+/**
+ * What a saved app's page says about it. A saved app has no request in flight, so it never says where a sign-in goes
+ * now: only what DataConnect checked, and whether its registration names one place to return to.
+ */
+export function appIdentityDescription({ verifiedHost, place, registeredReturnHost, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
   verifiedHost: string | null;
   place: string | null;
+  /** The single place named by the app's registered web callbacks, not its verified identity address. */
+  registeredReturnHost?: string | null;
   grouped: boolean;
   returnsToVerifiedOrigin: boolean;
+  /** False when the name shown was made from the app's address, not given by the app. */
+  nameGiven?: boolean;
 }): string {
-  if (verifiedHost) return `DataConnect checked that ${verifiedHost} runs this app.`;
-  const remove = "If you don't recognize it, remove its access.";
-  if (place === "this computer") {
-    const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
-    return `A program on this computer connected under this name. ${localRemove}`;
+  if (verifiedHost) {
+    const checked = `DataConnect checked this app’s details at ${verifiedHost}.`;
+    return registeredReturnHost ? `${checked} ${registeredAppReturn(registeredReturnHost)}` : checked;
   }
-  if (!place) return `This app gave its own name and no address. ${remove}`;
-  const address = `Its access goes to ${place}.`;
-  return returnsToVerifiedOrigin ? address : `This app gave its own name. ${address} ${remove}`;
+  const remove = "If you don’t recognize it, remove its access.";
+  const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
+  if (place === "this computer") {
+    const localRemove = grouped ? "If you don’t recognize a connection, remove it below." : remove;
+    return `${named} ${registeredAppReturn("this computer")} ${localRemove}`;
+  }
+  if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;
+  const address = registeredAppReturn(place);
+  return returnsToVerifiedOrigin ? address : `${named} ${address} ${remove}`;
 }
 
 // The year is always written: "now" is the start of 1970, so no stored date is in the current year.
@@ -282,7 +488,7 @@ export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000
 export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
 
 /**
- * The four lengths every approval page offers, in the order they are shown.
+ * The five lengths every approval page offers, in the order they are shown; "custom" ends on a date the person picks.
  * The console page and the server-drawn page both read their words from here.
  */
 export const approvalDurationChoiceLabels = {
@@ -290,13 +496,23 @@ export const approvalDurationChoiceLabels = {
   "90d": "90 days",
   "1y": "1 year",
   never: "Until I remove it",
+  custom: "Pick a date",
 } as const;
+
+/**
+ * The label of the date field shown with "Pick a date". With scripts the page sends the person's time zone and the
+ * day ends there; without them the day ends in UTC, and the label says so.
+ */
+export const approvalEndDateLabel = "End date";
+export const approvalEndDateLabelUtc = "End date (UTC)";
+/** Why Allow is greyed while "Pick a date" is chosen without a date the server accepts. */
+export const approvalChooseEndDate = "Choose an end date first.";
 
 export const approvalDurationWords = {
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",
   dated: "Until",
-  unknown: "Access duration is not known yet.",
+  unknown: "The end date is not known yet.",
 };
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
@@ -325,6 +541,8 @@ export interface ApprovalClock {
   offsetMinutes?: number;
   /** Include the exact cutoff time even when it is more than two days away. */
   includeTime?: boolean;
+  /** The person's language for the date and time ("en-GB"); the approval pages' own words use "en-US". */
+  language?: string;
 }
 
 /**
@@ -344,14 +562,85 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
   const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
   const showTime = soon || clock.includeTime === true;
-  const shown = new Intl.DateTimeFormat("en-US", {
+  const shown = new Intl.DateTimeFormat(clock.language ?? "en-US", {
     day: "numeric",
     month: "short",
-    ...(showTime ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : {}),
+    ...(showTime ? (clock.language === undefined ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }) : {}),
     ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
   return `until ${shown}`;
+}
+
+/**
+ * What a picked end day says on every approval page before you allow: "Until the end of Dec 9, 2026." when the
+ * day ends in the person's own time zone, "Until the end of Dec 9, 2026, UTC time." when the page sent no zone and
+ * the day ends in UTC. `day` is `YYYY-MM-DD`; a day not on the calendar gives "".
+ *
+ * Self-contained on purpose (no outside names, no inner functions): the server-drawn page puts this function's
+ * source into its script.
+ */
+export function approvalEndOfDay(day: string, inUtc: boolean): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(day);
+  if (!match) return "";
+  const shown = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (!Number.isFinite(shown.getTime()) || shown.toISOString().slice(0, 10) !== day) return "";
+  const date = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
+  return `Until the end of ${date}${inUtc ? ", UTC time" : ""}.`;
+}
+
+/**
+ * The browser's named time zone, the way the server accepts one; "" when it has none (a picked day then ends in UTC).
+ * Both approval pages read the zone through this one function, when the page shows the end and again when the person
+ * presses Allow, so a zone that changed unseen is never sent with a day the person saw in another zone.
+ *
+ * Self-contained on purpose: the server-drawn page puts this function's source into its script.
+ */
+export function approvalBrowserZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (zone.length > 128 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(zone)) return "";
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return zone;
+  } catch {
+    return "";
+  }
+}
+
+/** Said when Allow was pressed after the time zone changed: the page now shows the end in the new zone. */
+export const approvalZoneChanged = "Your time zone changed. Check when access ends, then press Allow again.";
+
+/**
+ * The days "Pick a date" accepts, as `YYYY-MM-DD` in `timeZone`: from today there (the day still has time left)
+ * through the last day that ends within `maxDays` of `nowMs`. The date field's bounds and the server's check both
+ * come from this one function, so the field never offers a day the server refuses, or the reverse.
+ *
+ * Self-contained on purpose (no outside names, no inner functions): the server-drawn page puts this function's
+ * source into its script, where the person's zone is known.
+ */
+export function approvalEndDayBounds(nowMs: number, timeZone: string, maxDays: number): { min: string; max: string } {
+  const format = new Intl.DateTimeFormat("en-US", { day: "2-digit", month: "2-digit", timeZone, year: "numeric" });
+  const days: string[] = [];
+  for (const ms of [nowMs, nowMs + maxDays * 86_400_000]) {
+    let year = "";
+    let month = "";
+    let day = "";
+    for (const part of format.formatToParts(new Date(ms))) {
+      if (part.type === "year") year = part.value.padStart(4, "0");
+      else if (part.type === "month") month = part.value;
+      else if (part.type === "day") day = part.value;
+    }
+    days.push(`${year}-${month}-${day}`);
+  }
+  // The day that contains the limit ends after it, so the last day allowed is the one before it.
+  const last = new Date(`${days[1]}T00:00:00.000Z`);
+  last.setUTCDate(last.getUTCDate() - 1);
+  return { min: days[0] ?? "", max: last.toISOString().slice(0, 10) };
+}
+
+/** Prefill "Pick a date" with the person's calendar day at the end of the default 90-day length. */
+export function approvalEndDayPrefill(nowMs: number, timeZone: string): string {
+  return approvalEndDayBounds(nowMs + 90 * 86_400_000, timeZone || "UTC", 0).min;
 }
 
 /** {@link approvalEnd} as a sentence: "Until Mar 3, 2027." */
@@ -369,6 +658,7 @@ export const approvalDurationChoiceLength: Record<keyof typeof approvalDurationC
   "90d": `for ${approvalDurationChoiceLabels["90d"]}`,
   "1y": `for ${approvalDurationChoiceLabels["1y"]}`,
   never: "until you remove it",
+  custom: "until the end of the day you pick (UTC)",
 };
 
 /**
@@ -387,17 +677,58 @@ export function approvalBarPinned(regionHeight: number, viewportHeight: number):
  * The Allow bar's one summary line: "2 data sources · until Feb 27, 2027".
  * `duration` is an approvalDuration or approvalEndSentence sentence ("Until Feb 27, 2027.").
  */
-export function approvalSummaryLine(count: number, duration: string): string {
-  const sources = countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE);
+export function approvalSummaryLine(
+  count: number,
+  duration: string,
+  // The server can pass pre-rendered words to this same function in the hosted picker script.
+  copy = {
+    sources: countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE),
+    separator: approvalSummaryWords.separator,
+    pending: approvalDurationWords.pending,
+    unknown: approvalDurationWords.unknown,
+  },
+): string {
   // An end that is not known yet is said under "For how long", not squeezed into this line.
-  if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
-    return sources;
+  if (!duration || duration === copy.pending || duration === copy.unknown) {
+    return copy.sources;
   }
-  return `${sources}${approvalSummaryWords.separator}${duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase())}`;
+  return `${copy.sources}${copy.separator}${duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase())}`;
 }
 
 export function approvalCopies(app: string): string {
   return `Removing access stops new reads. ${app} may keep what it has already read.`;
+}
+
+/** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
+export function approvalHeldDataDisclosure(clientName: string, retentionSentence = "") {
+  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
+  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
+  return {
+    summary: [
+      // §6:1288,1290: held data and the absence of a stated retention ceiling.
+      `${approvalCopies(clientName)}${retentionSentence ? ` ${retentionSentence}` : ""}`,
+      // §6:1284: independent recipients differ from processors; this is a duty, not prevention.
+      `${clientName} is not allowed to pass your data to anyone else, apart from services working on its behalf. This is a rule it agrees to; DataConnect cannot prevent it.`,
+    ],
+    details: [
+      // §6:1288,1291.
+      `${clientName} may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.`,
+      // §6:1292: reconciliation attempts and retries, not successful delivery.
+      `${clientName} learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.`,
+      // §6:1293.
+      `${clientName} may fail to get an answer when it checks. There is no maximum delay before it learns of your request.`,
+      // §6:1294.
+      `${clientName} does not check while it is not running. It learns of your request only when it next runs and gets an answer.`,
+      // §6:1295.
+      `If this server stops answering for good and no time limit was stated, ${middleName} may keep and use the data for the approved purpose indefinitely.`,
+      // §6:1297; §7 Erasure: complete scope and all three stated exclusions plus legal retention.
+      `Deleting data from ${middleName} covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.`,
+      // §6:1298.
+      `${clientName} must still follow any stated time limit for keeping data. You can decline access if no limit is stated.`,
+      // §6:1299. Conditional because the server cannot know whether an app offers deletion.
+      `If ${middleName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
+    ],
+  };
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;

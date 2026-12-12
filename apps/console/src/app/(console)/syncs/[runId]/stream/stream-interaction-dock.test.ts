@@ -7,11 +7,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const source = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
-const manualCompletionLabelPattern = /let submitLabel = "I've signed in";/;
+const manualCompletionLabelPattern = /let submitLabel = interactionDoneLabel\(interactionKind, message\);/;
 const submitButtonUsesLabelPattern = /<Button tone="filled" className="shrink-0" disabled=\{isPending[^>]*type="submit">\s*\{submitLabel\}/;
 const hideInstructionsPattern = /folded \? "Show instructions" : "Hide instructions"/;
 const showInstructionsPattern = /Show instructions/;
-const oldCompletionLabelPattern = /I'm done/;
+const oldCompletionLabelPattern = /I’m done/;
 const oldBrowserStepLabelPattern = /Mark browser step complete/;
 const collapsedStatePattern = /const \[collapsed, setCollapsed\] = useState\(false\)/;
 const hideClickPattern = /onClick=\{\(\) => setCollapsed\(!folded\)\}/;
@@ -40,7 +40,7 @@ const confirmEndsSessionPattern = /handleCloseConfirm = useCallback\(\(\) => \{[
 const noNativeConfirmPattern = /window\.confirm\(/;
 // The bubble's copy must name ending as destructive and point the owner at the
 // non-destructive "Hide instructions" alternative so the two never blur.
-const guardCopyPattern = /Stop signing in to \{connectorName\}\?[\s\S]{0,260}can't copy your/;
+const guardCopyPattern = /Stop signing in to \{connectorName\}\?[\s\S]{0,260}can’t copy your/;
 // When no interaction is pending, the guarded handler falls straight through
 // to onClose() outside the `if (interactionPending)` block — unchanged.
 const guardFallsThroughWhenIdlePattern = /if \(interactionPending\) \{[\s\S]{0,200}return;\n\s*\}\n\s*onClose\(\);/;
@@ -129,7 +129,7 @@ test("the sign-in card is moved from More, not from a button on the card", () =>
 test("the first tap in the remote page folds the card once and never unfolds it", () => {
   assert.match(
     source,
-    /useEffect\(\(\) => \{\s*if \(remoteTapped && interactionKind === "manual_action"\) \{\s*setCollapsed\(true\);/
+    /if \(seenTap === null \|\| seenTap\.interactionKind !== interactionKind \|\| seenTap\.remoteTapped !== remoteTapped\) \{\s*setSeenTap\(\{ interactionKind, remoteTapped \}\);\s*if \(remoteTapped && interactionKind === "manual_action"\) \{\s*setCollapsed\(true\);/
   );
   assert.doesNotMatch(source, /setCollapsed\(false\);\s*\}\s*,\s*\[(interactionKind, )?remoteTapped/);
   assert.match(source, /onPointerDownCapture=\{handleRemotePageTap\}/);

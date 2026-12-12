@@ -177,7 +177,7 @@ async function respond(request: Request, deps: ConsoleMcpDeps, trace: Trace): Pr
   try {
     token = await deps.getOwnerToken();
   } catch {
-    return json(503, { code: "unavailable", message: "Your DataConnect didn't answer. Try again." }, trace);
+    return json(503, { code: "unavailable", message: "Your DataConnect didn’t answer. Try again." }, trace);
   }
   // Loaded on demand: the package's entries are ESM-only.
   const { RsClient } = await import("@pdpp/mcp-server");

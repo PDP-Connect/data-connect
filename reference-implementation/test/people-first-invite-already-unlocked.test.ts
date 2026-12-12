@@ -33,7 +33,8 @@ after(async () => {
 
 async function check(cookie: string): Promise<{ claimOffered: boolean; claimed: number; invitingAllowed: boolean }> {
 	const response = await fetch(`${solo.asUrl}/owner/people/first-invite`, {
-		body: JSON.stringify({ signInName: "ada" }),
+		// The admin names themself in the same check: an admin with no name cannot invite (#1514).
+		body: JSON.stringify({ name: "Ada", signInName: "ada" }),
 		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
 		method: "POST",
 	});

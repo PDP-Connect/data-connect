@@ -45,7 +45,7 @@ async function mount(autoCheck = false, retryCatalog = false) {
 	currentRoot = createRoot(container);
 	function Page({ result }: { result: string | (() => string) }) {
 		const plan = typeof result === "string" ? result : result();
-		if (plan === "unchecked") { return createElement("div", { role: "status" }, "Couldn't check this source's setup.", createElement(RetrySourceSetup, { autoCheck, retryCatalog })); }
+		if (plan === "unchecked") { return createElement("div", { role: "status" }, "Couldn’t check this source’s setup.", createElement(RetrySourceSetup, { autoCheck, retryCatalog })); }
 		return createElement("p", null, plan === "ready" ? "Sign in to this source" : "Set up this source");
 	}
 	await act(async () => currentRoot.render(createElement(Suspense, { fallback: null }, createElement(Page, { result: "unchecked" }))));
@@ -113,7 +113,7 @@ test("an unavailable refreshed plan returns to the enabled retry state", async (
 	assert.equal(button()?.disabled, true);
 
 	await act(async () => response.resolve("unchecked"));
-	assert.match(container.textContent ?? "", /Couldn't check this source's setup\./);
+	assert.match(container.textContent ?? "", /Couldn’t check this source’s setup\./);
 	assert.equal(button()?.textContent, "Check again");
 	assert.equal(button()?.disabled, false);
 	await act(async () => root.unmount());

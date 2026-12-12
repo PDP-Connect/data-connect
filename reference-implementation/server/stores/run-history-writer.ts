@@ -50,6 +50,7 @@
 // other spine event type keeps its original single-statement write, to
 // avoid transaction overhead on the hot non-run path).
 
+import { isPersistedRunFailed, isPersistedRunSucceeded } from "@pdpp/display/run-status";
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
 import { requireStorageScope, type SystemScope } from "../person-scope.ts";
@@ -387,14 +388,16 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
   // failure_message / failure_origin are failure semantics: a succeeded run
   // never stores a runtime-authored failure reason or fallback error, even if
   // the payload carries one. Explicit connector_error_* fields stay authoritative.
-  const isSucceeded = terminalStatus === "succeeded";
+  const isSucceeded = isPersistedRunSucceeded(terminalStatus);
   const connectorErrorJson = connectorErrorJsonFromTerminalData(event.data, { runtimeFallback: !isSucceeded });
   // `terminal_reason` is the executor's `data.reason` (e.g.
   // "connector_reported_failed", "owner_cancelled"). `failure_reason` is the
   // runtime-authored terminal explanation, `data.failure_message`, the same
   // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data, terminalStatus === "failed");
+  const failureReason = isSucceeded
+    ? null
+    : failureReasonFromTerminalData(event.data, isPersistedRunFailed(terminalStatus));
   const factsJson = factsJsonFromTerminalData(event.data);
   const recordsEmitted = terminalRecordsEmitted(event.data);
 
@@ -505,14 +508,16 @@ export async function writePostgresRunHistoryForSpineEvent(
   // failure_message / failure_origin are failure semantics: a succeeded run
   // never stores a runtime-authored failure reason or fallback error, even if
   // the payload carries one. Explicit connector_error_* fields stay authoritative.
-  const isSucceeded = terminalStatus === "succeeded";
+  const isSucceeded = isPersistedRunSucceeded(terminalStatus);
   const connectorErrorJson = connectorErrorJsonFromTerminalData(event.data, { runtimeFallback: !isSucceeded });
   // `terminal_reason` is the executor's `data.reason` (e.g.
   // "connector_reported_failed", "owner_cancelled"). `failure_reason` is the
   // runtime-authored terminal explanation, `data.failure_message`, the same
   // value the scheduler stores for its own runs (runtime/scheduler/run-executor.ts).
   const terminalReason = typeof event.data.reason === "string" ? event.data.reason : null;
-  const failureReason = isSucceeded ? null : failureReasonFromTerminalData(event.data, terminalStatus === "failed");
+  const failureReason = isSucceeded
+    ? null
+    : failureReasonFromTerminalData(event.data, isPersistedRunFailed(terminalStatus));
   const factsJson = factsJsonFromTerminalData(event.data);
   const recordsEmitted = terminalRecordsEmitted(event.data);
 

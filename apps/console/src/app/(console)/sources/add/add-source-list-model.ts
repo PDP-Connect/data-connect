@@ -2,27 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatConnectorNameForDisplay } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
-import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
-import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
+import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
-import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
-import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
+import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
+import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** How a data source connects, from what its connector declares. The list is one A to Z list; only "computer" has its own block. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
 
 export interface AddSourceRow {
   readonly accountCount: number;
+  readonly accountHref?: string;
+  readonly hasKnownAccounts?: boolean;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
   /** The name as supplied by the selected catalog entry. */
   readonly catalogLabel?: string;
   readonly connectorKey: string;
   readonly displayName: string;
+  readonly definition?: ConnectorDefinition | undefined;
   readonly collisionWay?: {
     readonly title: string;
     readonly accessibleName: string;
@@ -100,13 +106,13 @@ function hasAddPath(
   catalogTransientlyUnavailable: boolean,
   card: SourceSetupCardModel,
 ): boolean {
-  if (lifecycle?.browserSetupUnavailable || (sourceSetupAction(entry) === null && !card.setupAwaitsPackage)) {
+  if (lifecycle?.browserSetupUnavailable || card.setupPath === "absent") {
     return false;
   }
   if (!catalogTransientlyUnavailable && isUninstallableCatalogEntry(entry, lifecycle)) {
     return false;
   }
-  return !card.unavailable;
+  return card.state !== "no_setup_path" && card.state !== "blocked";
 }
 
 export function canBeAdded(
@@ -132,14 +138,14 @@ export function addSourceOffer(
   if (entry.readiness?.reason === "catalog_loading") {
     return { block: browserSetupBlock(entry.displayName, entry.readiness.reason), card };
   }
-  if (entry.deploymentReadiness.state === "unchecked" || card.packageAvailabilityUnknown) return block("unchecked");
+  if (entry.deploymentReadiness.state === "unchecked" || card.state === "status_unknown") return block("unchecked");
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");
   }
   if (lifecycle?.browserSetupUnavailable) {
     return block("browser-host");
   }
-  if (signInBlocked(entry, card.packageNeedsInstall)) {
+  if (signInBlocked(entry, card.state === "needs_install")) {
     return { block: browserSetupBlock(entry.displayName, entry.readiness?.reason ?? null), card };
   }
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
@@ -203,8 +209,9 @@ const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> 
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
   const group = setupGroup(entry);
-  // A way whose declared kind is a key says so, even when it also asks for something else (an account id).
-  if (group === "key") return entry.declaresKey ? keyCopy.picker : savedSignInCopy.picker;
+  // The declared credential kind alone decides the words, here as on the connect
+  // page: a key beside another value (an account id) still reads "Enter a key".
+  if (group === "key") return addWayWords(entry.credentialKind);
   return SETUP_METHOD[group];
 }
 
@@ -246,9 +253,19 @@ export function existingSourceHref(connectorKey: string, connectionId: string): 
   return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
 }
 
+/** The same owner-scoped exact snapshot supplies the count and destination. */
+function existingAccountsHref(accounts: readonly (readonly [string, string])[]): string | undefined {
+  const first = accounts[0];
+  if (!first) return undefined;
+  if (accounts.length === 1) return existingSourceHref(first[1], first[0]);
+  const query = new URLSearchParams();
+  for (const key of new Set(accounts.map(([, connectorKey]) => connectorKey))) query.append("source_connector", key);
+  return `/data-sources?${query.toString()}`;
+}
+
 /** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
-  return a.displayName.localeCompare(b.displayName, "en", { numeric: true, sensitivity: "base" });
+  return compareNames(a.displayName, b.displayName);
 }
 
 /** One alias choice for the list and every route that opens a service. */
@@ -263,13 +280,32 @@ export function selectCatalogAlias(
     ?? null;
 }
 
+/** Separator aliases are useful for package lookup, not for joining two registered definitions. */
+export function registeredDefinitionAliases(aliases: readonly ConnectorCatalogEntry[]): ConnectorCatalogEntry[] {
+  return aliases.filter((entry) => entry.definition !== undefined);
+}
+
+export function exactRegisteredConnectorFamilies(catalog: readonly ConnectorCatalogEntry[]): ReadonlySet<string> {
+  const firstKeys = new Map<string, string>();
+  const split = new Set<string>();
+  for (const entry of registeredDefinitionAliases(catalog)) {
+    const alias = connectorLookupKey(entry.connectorKey);
+    const firstKey = firstKeys.get(alias);
+    if (firstKey !== undefined && firstKey !== entry.connectorKey) split.add(alias);
+    else firstKeys.set(alias, entry.connectorKey);
+  }
+  return split;
+}
+
 export function buildAddSourceList(input: AddSourceListInput): AddSourceListModel {
   const rows: AddSourceRow[] = [];
   const blocked: AddSourceRow[] = [];
+  const exactFamilies = exactRegisteredConnectorFamilies(input.catalog);
+  const lookup = (key: string) => connectorLifecycleLookupKey(key, exactFamilies);
   const accounts = new Map<string, Map<string, string>>();
   for (const [key, ids] of Object.entries(input.existingConnectionIds)) {
     if (!ids.length) continue;
-    const identity = connectorLookupKey(key);
+    const identity = lookup(key);
     const group = accounts.get(identity) ?? new Map<string, string>();
     for (const id of ids) group.set(id, key);
     accounts.set(identity, group);
@@ -277,7 +313,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   const groups = new Map<string, ConnectorCatalogEntry[]>();
   const byVisibleName = new Map<string, Set<string>>();
   for (const entry of input.catalog) {
-    const identity = connectorLookupKey(entry.connectorKey);
+    const identity = lookup(entry.connectorKey);
     const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
     const visible = visibleNameKey(displayName);
     const identities = byVisibleName.get(visible) ?? new Set<string>();
@@ -288,21 +324,27 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     else groups.set(identity, [entry]);
   }
   for (const [identity, aliases] of groups) {
-    // Keep a development alias from displacing a public alias in ordinary mode.
-    const publicAliases = filterCatalogForDevelopmentVisibility(aliases, false);
-    const visibleAliases = publicAliases.length ? publicAliases : aliases;
+    // Keep package-only aliases from displacing an exact server definition.
+    const definitions = registeredDefinitionAliases(aliases);
+    const candidates = definitions.length ? definitions : aliases;
+    const publicAliases = filterCatalogForDevelopmentVisibility(candidates, false);
+    const visibleAliases = publicAliases.length ? publicAliases : candidates;
     const entry = selectCatalogAlias(visibleAliases, input)!;
-    // Setup readiness selects the actionable variant, not the service identity.
-    // A registry/bundled variant may omit metadata known by its catalog alias.
+    // Package-only variants of one service may fill in display metadata, but
+    // a registered row's name, link, and definition belong to the same entry.
     const serviceIds = new Set(visibleAliases.flatMap((alias) => alias.serviceId ? [alias.serviceId] : []));
-    const serviceId = entry.serviceId ?? (serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
-    const serviceName = entry.serviceName ?? visibleAliases.find(
+    const serviceId = entry.serviceId ?? (!definitions.length && serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
+    const serviceName = entry.serviceName ?? (!definitions.length ? visibleAliases.find(
       (alias) => serviceId && alias.serviceId === serviceId && alias.serviceName,
-    )?.serviceName;
+    )?.serviceName : undefined);
     const { block, card } = addSourceOffer(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable, input.keyStorage);
     const serviceAccounts = accounts.get(identity);
-    const firstAccount = serviceAccounts?.entries().next().value;
-    const accountCount = serviceAccounts?.size ?? 0;
+    const ownAccounts = definitions.length
+      ? [...serviceAccounts?.entries() ?? []].filter(([, key]) => key === entry.connectorKey)
+      : [...serviceAccounts?.entries() ?? []];
+    const firstAccount = ownAccounts[0];
+    const accountCount = input.existingAccountsUnavailable ? 0 : ownAccounts.length;
+    const accountHref = accountCount > 0 ? existingAccountsHref(ownAccounts) : undefined;
     const method = setupMethod(entry);
     const group = setupGroup(entry);
     const way = describeWay(entry, group);
@@ -311,16 +353,19 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const collisionTitle = (byVisibleName.get(visibleNameKey(displayName))?.size ?? 0) > 1 ? way?.title ?? method : null;
     const action = block
       ? firstAccount && {
-        href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+         href: accountHref ?? existingSourceHref(firstAccount[1], firstAccount[0]),
         label: ADD_SOURCE_COPY.viewAccounts,
       }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
     const row: AddSourceRow = {
       accountCount,
+      ...(accountHref ? { accountHref } : {}),
+      hasKnownAccounts: ownAccounts.length > 0,
       action: action ?? null,
       block,
-      catalogLabel: entry.displayName.trim() || entry.connectorKey,
+      catalogLabel: dataSourceServiceName({ display_name: entry.displayName }, entry.connectorKey),
       connectorKey: entry.connectorKey,
+      definition: entry.definition,
       displayName,
       ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
       group,
@@ -332,17 +377,20 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       way,
     };
     // Keep known services visible when the catalog couldn't confirm a package.
-    if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
+    if (block && !firstAccount && card.state !== "status_unknown") blocked.push(row);
     else rows.push(row);
   }
   // A saved service that left the catalog has no entry to judge: it keeps its own row, by saved name, with its accounts.
   for (const [identity, serviceAccounts] of accounts) {
     if (groups.has(identity)) continue;
     const [firstId, connectorKey] = serviceAccounts.entries().next().value!;
-    const accountCount = serviceAccounts.size;
+    const accountCount = input.existingAccountsUnavailable ? 0 : serviceAccounts.size;
+    const accountHref = accountCount > 0 ? existingAccountsHref([...serviceAccounts]) : undefined;
     rows.push({
       accountCount,
-      action: { href: accountCount > 1 ? "/data-sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      ...(accountHref ? { accountHref } : {}),
+      hasKnownAccounts: true,
+      action: { href: accountHref ?? existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -385,9 +433,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
+  const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
-    .sort((a, b) => rank(b) - rank(a));
+    .sort((a, b) => rank(b) - rank(a))
+    // Keep access to existing accounts, but don't offer a new Early connection with the switch off.
+    .map((row) => offer(row) ? row : {
+      ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
+    });
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
@@ -395,14 +448,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
 }
 
 export const ADD_SOURCE_COPY = {
-  accountsUnavailable: "Couldn't check your existing accounts.",
+  accountsUnavailable: "Couldn’t check your existing accounts.",
   backToSources: { href: "/data-sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
   empty: "No data sources can be added yet.",
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
-  loadFailed: "Couldn't load the list of data sources.",
+  loadFailed: "Couldn’t load the list of data sources.",
   catalogUnreachable: "DataConnect needs the internet to add a data source. Check your connection, then try again.",
   catalogBusy: "DataConnect is already checking the list of data sources.",
   catalogLoading: "Checking what can be installed…",

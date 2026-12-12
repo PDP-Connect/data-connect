@@ -1,5 +1,5 @@
 // The product site: the static export in ./out behind a small Worker (edge/worker.ts).
-// Build with `npm run build`, then deploy with `wrangler deploy` from apps/site.
+// Build with `pnpm run build`, then deploy with `wrangler deploy` from apps/site.
 // While SITE_GATE is "password", every request needs the secret SITE_PASSWORD (`wrangler secret put SITE_PASSWORD`).
 // Set SITE_GATE to "open" to remove the gate.
 {

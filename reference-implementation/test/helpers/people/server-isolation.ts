@@ -19,6 +19,11 @@ export function containsTarget(text: string, target: string): boolean {
   return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}($|[^A-Za-z0-9_-])`).test(text);
 }
 
+/** A public reply is the same bytes for each person and for a caller with no session. */
+export function samePublicReply(replies: readonly Uint8Array[]): boolean {
+  return replies.every((reply) => Buffer.compare(Buffer.from(reply), Buffer.from(replies[0] ?? [])) === 0);
+}
+
 export interface IsolationReply {
   readonly body: unknown;
   readonly status: number;

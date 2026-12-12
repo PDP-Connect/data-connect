@@ -66,7 +66,7 @@ export function installNextRequestMocks(t: typeof test, { renderCache = false } 
   assert.equal(
     typeof t.mock.module,
     "function",
-    "run with --experimental-test-module-mocks (npm --prefix apps/console test passes it)"
+    "run with --experimental-test-module-mocks (pnpm --dir apps/console test passes it)"
   );
   if (renderCache) {
     // React's cache is a passthrough outside an RSC render. Give zero-argument
@@ -145,6 +145,12 @@ export async function startReference(opts: Record<string, unknown>): Promise<Sta
   const home = await mkdtemp(join(tmpdir(), "owner-token-admission-"));
   const previousHome = process.env.HOME;
   process.env.HOME = home;
+  // Keep the server's own files (instance identity, recovery state) in this run's folder, not in `data/`
+  // under the current directory, where a test run would leave a private key in the working tree.
+  const previousDataDir = process.env.PDPP_DATA_DIR;
+  if (previousDataDir === undefined) {
+    process.env.PDPP_DATA_DIR = join(home, "data");
+  }
   // Non-literal specifiers keep the reference server out of the console's
   // type-check program; it is type-checked under its own tsconfig.
   const serverDir: string = "../../../../../../reference-implementation/server";
@@ -180,6 +186,9 @@ export async function startReference(opts: Record<string, unknown>): Promise<Sta
       }
       closeDb();
       process.env.HOME = previousHome;
+      if (previousDataDir === undefined) {
+        delete process.env.PDPP_DATA_DIR;
+      }
       await rm(home, { force: true, recursive: true });
     },
   };

@@ -8,22 +8,24 @@ import { Row } from "../components/row.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { sourceStatusWords } from "../lib/source-status-words.ts";
+import { AUTOMATIC_SYNC_OFF, sourceStatusWords } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
 import { pausedScheduleReason, scheduleChoices, scheduleSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
 import { visibleTimeout } from "./visible-timeout.ts";
+import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
 import { Button } from "../components/button.tsx";
 
 interface ScheduleRowProps {
+  waitRecommendation?: React.ReactNode | undefined;
   connectorIcon?: import("@pdpp/brand-react").ConnectorIconLike | null;
   runsHref: string;
   summary: RefConnectorSummary;
@@ -135,13 +137,16 @@ function ScheduleEditButton({
   );
 }
 
-export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false }: ScheduleRowProps) {
+export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false, waitRecommendation }: ScheduleRowProps) {
   const dates = usePersonDate();
   const router = useRouter();
   const [observedAt] = useState(() => Date.now());
   const [isPending, startTransition] = useTransition();
   const [editState, setEditState] = useState<EditState>("idle");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmedOff, setConfirmedOff] = useState(false);
+  const sawRemovedSchedule = useRef(false);
+  const serverSchedule = remoteScheduleFor(summary);
   const initialIntervalSeconds = scheduleIntervalSeconds(summary.schedule?.interval_seconds);
   const initialJitterSeconds = scheduleIntervalSeconds(summary.schedule?.jitter_seconds);
   const [every, setEvery] = useState(() => formatIntervalForInput(initialIntervalSeconds));
@@ -157,14 +162,22 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     if (!toast) return;
     return visibleTimeout(document, () => setToast(null), 8000);
   }, [toast]);
+  // Retain the acknowledged stop while the route refresh still carries the old schedule.
+  // Once the server has removed it, a later reappearance belongs to newer server state.
+  useEffect(() => {
+    if (!confirmedOff) sawRemovedSchedule.current = false;
+    else if (!serverSchedule) sawRemovedSchedule.current = true;
+    else if (sawRemovedSchedule.current) setConfirmedOff(false);
+  }, [confirmedOff, serverSchedule]);
 
-  const handleSave = useCallback((choice?: string) => {
+
+  const handleSave = useCallback((choice?: string, preservePause = false) => {
     startTransition(async () => {
       const res = await upsertScheduleAction(summary.connector_id, {
         // connection_id is non-optional in the current contract; connector_instance_id
         // is a real legacy-server fallback (see recordsHrefForSummary above).
         connectionId: summary.connection_id ?? summary.connector_instance_id ?? null,
-        enabled: true,
+        enabled: !preservePause,
         every: choice ?? every,
         jitter: jitter || undefined,
       });
@@ -175,6 +188,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
       if (res.policy_warning) {
         showToast("warning", res.policy_warning);
       }
+      setConfirmedOff(false);
       setEditState("idle");
       router.refresh();
     });
@@ -220,7 +234,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
       );
       if (!res.ok) {
         showToast("error", res.message);
+        return;
       }
+      setConfirmedOff(true);
+      setConfirmingDelete(false);
+      setEditState("idle");
+      setToast(null);
       router.refresh();
     });
   }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, router, showToast]);
@@ -228,7 +247,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const localDevice = summary.source_kind === "local_device";
   // A local-device source is not schedulable from the console. Treat any
   // legacy row as non-actionable so controls cannot reappear during cleanup.
-  const schedule = remoteScheduleFor(summary);
+  const schedule = confirmedOff ? null : serverSchedule;
   const showScheduleSetup = !localDevice && schedule === null;
   const policy = summary.refresh_policy;
   const displayName = connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
@@ -250,12 +269,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   // ineligible, so the scheduler skips it. Surface the reason instead of
   // implying the row is running.
   const ineligibilityReason = schedule?.ineligibility_reason ?? null;
-  const sourceStatus = sourceStatusWords(summary, { ...dates, now: new Date() });
+  const sourceStatus = sourceStatusWords(confirmedOff ? { ...summary, schedule: null } : summary, { ...dates, now: new Date() });
   const frequency = localDevice
     ? "On this device"
     : schedule
       ? formatIntervalWords(schedule.interval_seconds)
-      : "Manual";
+      : confirmedOff ? AUTOMATIC_SYNC_OFF : "Manual";
   let nextSync: string | null = null;
   if (localDevice) {
     nextSync = "Next sync not known";
@@ -267,29 +286,36 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     nextSync = "Next sync paused";
   }
 
-  // GRAMMAR.md 3: one row per source: its name (a link to it), one line saying its schedule with
-  // "Change" in it, and Pause or Resume as the one trailing button. What Change opens sits under it.
   if (presentation === "plain") return (
     <li className="rr-g-rowitem">
       <Row
-        action={!localDevice && schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : undefined}
+        action={!localDevice ? (
+          <div className="rr-g-buttons">
+            <SourceCadenceControl
+              choices={scheduleChoices(summary).flatMap(({ seconds }) => seconds === null ? [] : [{
+                seconds,
+                label: formatIntervalWords(seconds).replace(/^Every/u, "About every"),
+              }])}
+              disabled={isPending || practice}
+              name={displayName}
+              seconds={intervalSeconds}
+              onSelect={(seconds) => {
+                if (seconds === null) handleDelete();
+                else handleSave(`${seconds}s`, schedule !== null && !enabled);
+              }}
+            />
+            {schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : null}
+          </div>
+        ) : undefined}
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={<>
-          {[scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
-          {!localDevice ? <>{" · "}<button aria-expanded={editState === "editing"} aria-label={`Change how often ${displayName} syncs`} className="rr-g-inline" disabled={isPending} onClick={() => setEditState(editState === "editing" ? "idle" : "editing")} type="button">Change</button></> : null}
-        </>}
+        second={confirmedOff ? AUTOMATIC_SYNC_OFF : schedule && !enabled && intervalSeconds !== null ?
+          `Paused · was ${formatIntervalWords(intervalSeconds).replace(/^Every/u, "about every")}` :
+          [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
       >
-        {editState === "editing" ? <div className="rr-g-buttons" aria-label="How often to sync" role="group">
-          {scheduleChoices(summary).map((choice) => <Button tone="outlined" key={choice.seconds ?? "manual"} disabled={isPending || practice} aria-pressed={choice.seconds === (schedule?.interval_seconds ?? null)} onClick={() => choice.seconds === null ? setConfirmingDelete(true) : handleSave(`${choice.seconds}s`)}>{choice.label}{choice.seconds === null && !schedule ? " (now)" : ""}</Button>)}
-          <Button tone="outlined" onClick={() => setEditState("idle")}>Cancel</Button>
-        </div> : null}
-        {confirmingDelete ? <div role="alertdialog" aria-label="Stop automatic syncs" className="rr-g-stack">
-          <p>Automatic syncs will stop; your records will stay.</p>
-          <div className="rr-g-buttons"><Button tone="danger" disabled={isPending || practice} onClick={handleDelete}>Stop automatic syncs</Button><Button tone="outlined" onClick={() => setConfirmingDelete(false)}>Cancel</Button></div>
-        </div> : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>This change could not be saved. Try again.</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
+        {schedule?.enabled ? waitRecommendation : null}
+        {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );

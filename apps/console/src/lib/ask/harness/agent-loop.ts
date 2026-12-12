@@ -172,7 +172,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			return finish("error", failure.message);
 		}
 		if (failure.code === "context-length-exceeded") {
-			return finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+			return finish("error", "The conversation no longer fits in the model’s memory. Clear the thread and ask again.");
 		}
 		if (failure.code === PROVIDER_ERROR_CODE) {
 			return finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
@@ -181,7 +181,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	}
 
 	yield snapshot();
-	let tools: ToolSpec[] = [];
+	let tools: ToolSpec[];
 	let toolsShown: ToolSpec[] = [];
 	try {
 		tools = selectReadOnlyTools(

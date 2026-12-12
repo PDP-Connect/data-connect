@@ -604,10 +604,11 @@ test("a request counts only as a plain call whose answer is bound with const and
 test("pages about running the server are the admin's; a person keeps their own script access page", () => {
 	for (const path of [
 		"/settings/people",
+		"/settings/storage",
 		"/settings/data-source-updates",
 		"/settings/how-people-sign-in",
 		"/settings/remote-access",
-		"/server-checks",
+		"/settings/troubleshooting",
 		"/server-checks/technical",
 		"/server-checks/sign-in-apps-for-data-sources",
 		"/server-checks/access-for-scripts-and-tools/technical",

@@ -14,10 +14,10 @@ import { customRangeInputs, dateChipLabel, resolveCustomRange } from "./explore-
 // the bars of the over-time chart and the bucket the server counts it in must all call it
 // 4 Dec. These tests run with the server in UTC (see run-test), the case that showed it.
 const LA = "America/Los_Angeles";
-const RECORD = Date.parse("2026-12-05T07:30:00Z"); // 23:30 on 4 Dec in Los Angeles
+const RECORD = Date.parse("2026-12-05T07:30:00Z"); // 23:30 on 4\u00a0Dec in Los Angeles
 const NOW = RECORD;
 
-test("'Today' at 23:30 on 4 Dec in Los Angeles starts at that day's own midnight", () => {
+test("'Today' at 23:30 on 4\u00a0Dec in Los Angeles starts at that day's own midnight", () => {
   assert.equal(sinceForRange("today", NOW, LA), "2026-12-04T08:00:00.000Z");
   assert.equal(sinceForRange("7d", NOW, LA), "2026-11-28T08:00:00.000Z");
   // The same instant read in UTC is a different day.
@@ -31,16 +31,16 @@ test("the date chip reads 'Today' for that window, and counts the 23:30 record i
   assert.ok(RECORD >= Date.parse(since));
 });
 
-test("a picked day in Los Angeles is that Los Angeles day, and the chip names it 'Dec 4'", () => {
+test("a picked day in Los Angeles is that Los Angeles day, and the chip names it 'Dec\u00a04'", () => {
   const { since, until } = resolveCustomRange("2026-12-04", "2026-12-04", LA);
   assert.equal(since, "2026-12-04T08:00:00.000Z");
   assert.equal(until, "2026-12-05T08:00:00.000Z");
   assert.ok(RECORD >= Date.parse(since) && RECORD < Date.parse(until));
-  assert.equal(dateChipLabel(since, until, NOW, LA, "en-US"), "Dec 4");
+  assert.equal(dateChipLabel(since, until, NOW, LA, "en-US"), "Dec\u00a04");
   assert.deepEqual(customRangeInputs(since, until, LA), { from: "2026-12-04", to: "2026-12-04" });
 });
 
-test("the server's Los Angeles bucket for that record is the 4 Dec bar, selected by the 4 Dec chip", () => {
+test("the server's Los Angeles bucket for that record is the 4\u00a0Dec bar, selected by the 4\u00a0Dec chip", () => {
   const series = mapBucketsResponseToSeries(
     {
       buckets: [{ count: 1, end: "2026-12-05T08:00:00.000Z", start: "2026-12-04T08:00:00.000Z" }],

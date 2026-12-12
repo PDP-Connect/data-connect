@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Write the published catalog to public/catalog.json, the copy the page is built from and a static host serves.
-// Run with `npm run catalog:refresh`. Then `npm test`: it fails until every new service has a place on the wall.
+// Run with `pnpm run catalog:refresh`. Then `pnpm test`: it fails until every new service has a place on the wall.
 
 import { writeFileSync } from "node:fs";
 import { fetchPublishedCatalog } from "../edge/registry.ts";

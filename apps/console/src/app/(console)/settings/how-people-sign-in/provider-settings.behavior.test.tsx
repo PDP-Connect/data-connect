@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+
+// The page links to Remote access; the router behind a real link is not part of what these tests read.
+mock.module("next/link", { defaultExport: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> });
 
 const settingsPath = "/settings/how-people-sign-in";
 const configPath = "/owner/provider/config";
@@ -22,13 +25,25 @@ const active = {
 const testPassed = /Test sign-in passed/;
 const dependentPerson = /Jo Rivera signs in only with Pocket ID/;
 const dependencyRefusal = /needs to add a password or be removed/;
+/** What is said when a change may or may not have been saved: no instruction to reload the page. */
+const unconfirmed = "Couldn’t confirm the change. It may have been saved.";
 const discoveryFailure = /address didn’t answer/;
-const inviteOnly = /Only people you invite can join/;
+/** "Who can join" (R26) has its own tests (who-can-join.behavior.test.tsx); here its read stays unanswered, so it shows only this. */
+const whoCanJoinLoading = /Loading who can join…/;
+/** A request that never answers: it ends only when the page gives up on it. */
+const stalled = Symbol("stalled");
+/** A request whose headers arrive (as a failure) but whose body never does, and which ignores being aborted. */
+const stalledBody = Symbol("stalled body");
+/** A connection that breaks before any answer: fetch itself rejects. */
+const broken = Symbol("broken");
+type Answer = Response | typeof stalled | typeof stalledBody | typeof broken;
+
 async function withSettings(
-  respond: (path: string, request: RequestInit) => Response | Promise<Response>,
+  respond: (path: string, request: RequestInit) => Answer | Promise<Response>,
   check: (root: HTMLElement, dom: JSDOM) => void | Promise<void>,
   query = "",
-  hasPassword = true
+  hasPassword = true,
+  deadlineMs?: number
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: `https://console.example.test${settingsPath}${query}` });
   const globals = {
@@ -40,7 +55,20 @@ async function withSettings(
     fetch: (path: string, init: RequestInit) => {
       assert.equal(init.credentials, "same-origin");
       assert.equal(init.cache, "no-store");
-      return Promise.resolve(respond(path, init));
+      if (path.startsWith("/owner/provider/admission")) return new Promise<Response>(() => {});
+      const answer = respond(path, init);
+      if (answer === stalledBody) {
+        return Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 500 }));
+      }
+      if (answer === broken) {
+        return Promise.reject(new TypeError("Failed to fetch (secret internal detail)"));
+      }
+      if (answer === stalled) {
+        return new Promise((_, reject) =>
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        );
+      }
+      return Promise.resolve(answer);
     },
   };
   const previous = Object.getOwnPropertyDescriptors(globalThis);
@@ -53,7 +81,7 @@ async function withSettings(
   const root = createRoot(container);
   try {
     const testResult = new URL(dom.window.location.href).searchParams.get("test") ?? undefined;
-    await act(async () => root.render(<ProviderSettings hasPassword={hasPassword} testResult={testResult} />));
+    await act(async () => root.render(<ProviderSettings deadlineMs={deadlineMs} hasPassword={hasPassword} testResult={testResult} />));
     await check(container, dom);
   } finally {
     await act(async () => root.unmount());
@@ -66,6 +94,12 @@ async function withSettings(
     }
     dom.window.close();
   }
+}
+
+function password(container: HTMLElement) {
+  const input = container.querySelector<HTMLInputElement>("#provider-off-password");
+  assert.ok(input, "Expected the password field");
+  return input;
 }
 
 function button(container: HTMLElement, label: string) {
@@ -90,6 +124,20 @@ test("offers the configured address when the sign-in settings are open at a diff
       const link = alert?.querySelector("a");
       assert.equal(link?.textContent, configuredOrigin);
       assert.equal(link?.getAttribute("href"), `${configuredOrigin}${settingsPath}`);
+    }
+  );
+});
+
+test("before the administrator names a sign-in service, the page names none", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    (container) => {
+      const words = container.textContent ?? "";
+      assert.match(words, /copy this into your sign-in service/);
+      assert.equal(button(container, "Turn on your sign-in service").disabled, true);
+      assert.equal(container.querySelector<HTMLInputElement>("#provider-label")?.value, "");
+      // Product names the page used to offer, as an address hint and as the pre-filled button name.
+      assert.doesNotMatch(words, /Pocket ID|Authentik|Authelia|Keycloak/);
     }
   );
 });
@@ -311,7 +359,8 @@ for (const scenario of [
         await act(async () => button(container, scenario.action).click());
         assert.equal(reads, 2);
         assert.equal(writes, scenario.action === "Test sign-in" ? 0 : 1);
-        assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", inviteOnly);
+        assert.match(container.textContent ?? "", /Pocket ID is on\./);
+        assert.match(container.textContent ?? "", whoCanJoinLoading);
         const fold = container.querySelector("details");
         assert.ok(fold);
         assert.equal(fold.open, scenario.open);
@@ -335,7 +384,7 @@ test("an enabled service shows its settings in a closed, named fold with no Chec
     },
     async (container) => {
       assert.match(container.textContent ?? "", /Pocket ID is on\./);
-      assert.match(container.textContent ?? "", inviteOnly);
+      assert.match(container.textContent ?? "", whoCanJoinLoading);
       const fold = container.querySelector("details");
       assert.ok(fold);
       assert.equal(fold.open, false);
@@ -376,7 +425,7 @@ test("an unconfirmed turn-on offers only Check, which reads the saved settings a
       assert.doesNotMatch(container.textContent ?? "", /Reload/);
       await act(async () => button(container, "Check").click());
       assert.equal(reads, 2);
-      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.match(container.textContent ?? "", /Pocket ID is on\./);
       assert.equal(container.querySelector("details")?.open, false);
       assert.doesNotMatch(container.textContent ?? "", /Reload|It may have been saved/);
     }
@@ -504,7 +553,7 @@ async function toggleFold(container: HTMLElement) {
 }
 
 test("an enabled service's fold stays open when an edit is undone", async () => {
-  const warning = /Changing the provider address or App ID can affect how people sign in/;
+  const warning = /Changing the provider address or Client ID can affect how people sign in/;
   await withSettings(
     () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
     async (container, dom) => {
@@ -754,8 +803,505 @@ test("a turn-on that succeeded but whose read-back fails offers only Check, whic
       await act(async () => button(container, "Turn on Pocket ID").click());
       checkOnly(container);
       await act(async () => button(container, "Check").click());
-      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.match(container.textContent ?? "", /Pocket ID is on\./);
       assert.equal(container.querySelector("details")?.open, false);
     }
+  );
+});
+
+test("uses the provider's own words for its fields, and names the provider only once it has a name", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    async (container) => {
+      const text = container.textContent ?? "";
+      assert.match(text, /Client ID/);
+      assert.match(text, /Client secret/);
+      assert.doesNotMatch(text, /App ID|App secret|app secret/);
+      assert.match(text, /Return address · copy this into your sign-in service/);
+      const name = container.querySelector<HTMLInputElement>("#provider-label");
+      assert.ok(name);
+      assert.equal(name.value, "", "the name is typed, not pre-filled");
+      assert.equal(name.hasAttribute("placeholder"), false);
+      // No raw placeholder and no straight quotes: before a name is typed it says "the name you type" (sweep row 13).
+      assert.match(text, /People see this on the sign-in page, as “Continue with the name you type”\./, "the help quotes the sign-in page's button");
+      assert.doesNotMatch(text, /<name>|"Continue with/);
+      assert.doesNotMatch(text, /Pocket ID|Authentik|Authelia|Keycloak/, "no product is named until the administrator names one");
+      assert.ok(button(container, "Turn on your sign-in service"));
+    }
+  );
+  // Once the provider has a name, the instruction uses it.
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, label: "Keycloak" } }),
+    (container) => {
+      assert.match(container.textContent ?? "", /Return address · copy this into Keycloak/);
+      assert.match(container.textContent ?? "", /as “Continue with Keycloak”\./, "once a name is typed the help shows it");
+      assert.ok(button(container, "Turn on Keycloak"));
+    }
+  );
+});
+
+test("never shows a loopback address as the return address", async () => {
+  await withSettings(
+    () =>
+      Response.json({ active: null, callback: "http://127.0.0.1:4000/owner/provider/callback", csrfToken: "csrf", draft: null }),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.doesNotMatch(text, /127\.0\.0\.1/);
+      assert.match(text, /no address people can reach it at/);
+      // "Set one first" named no place: it now says where, and links there (sweep row 13).
+      assert.match(text, /Set one in Remote access first\./);
+      assert.equal(container.querySelector('a[href="/settings/remote-access"]')?.textContent, "Remote access");
+      assert.equal(container.querySelector('[aria-label="Return address"], input[readonly]'), null);
+    }
+  );
+});
+
+test("turning the provider off names anyone left with no way in and keeps the button off", async () => {
+  let posted = false;
+  await withSettings(
+    (path) => {
+      if (path === configPath) return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: ["Jo Rivera"] });
+      posted = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", dependentPerson);
+      assert.match(container.textContent ?? "", /each of these people needs to add a password or be removed/);
+      const where = [...container.querySelectorAll("a")].find((link) => link.textContent === "My sign-in");
+      assert.equal(where?.getAttribute("href"), "/settings/sign-in#owner-password", "the page says where a password is added");
+      assert.equal(container.querySelector("#provider-off-password"), null, "nothing to confirm while it cannot go ahead");
+      assert.equal(button(container, "Turn off Pocket ID").disabled, true);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(posted, false);
+    }
+  );
+});
+
+test("turns the provider off once nobody is left with no way in", async () => {
+  let off = false;
+  await withSettings(
+    (path, init) => {
+      if (path === configPath) return Response.json({ active: off ? null : active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] });
+      assert.equal(path, "/owner/provider/disable");
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(String(init.body)), { revision: active.revision, currentPassword: "the admin password" });
+      off = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", /People who use it will sign in with their passwords/);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(off, false, "an empty password sends nothing");
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(off, true);
+      assert.equal(container.querySelector('[aria-label="Turn off"]'), null, "the page shows it as off");
+    }
+  );
+});
+
+test("a person who joined while the page was open still blocks turning it off", async () => {
+  let loads = 0;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        loads += 1;
+        return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: loads === 1 ? [] : ["Jo Rivera"] });
+      }
+      return Response.json({ error: { code: "provider_only_people" } }, { status: 409 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", dependentPerson);
+      assert.match(container.textContent ?? "", /Each of them needs to add a password or be removed first/);
+      assert.equal(button(container, "Turn off Pocket ID").disabled, true);
+    }
+  );
+});
+
+test("a wrong password leaves the provider on and says so", async () => {
+  await withSettings(
+    (path) =>
+      path === configPath
+        ? Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] })
+        : Response.json({ error: { code: "provider_link_password_required" } }, { status: 401 }),
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "a guess";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", /That password didn’t match/);
+      assert.ok(container.querySelector('[aria-label="Turn off"]'), "still on");
+    }
+  );
+});
+
+test("a first load that never answers ends in an error with Try again, and Try again works", async () => {
+  let loads = 0;
+  await withSettings(
+    () => {
+      loads += 1;
+      return loads === 1 ? stalled : Response.json({ active: null, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t load the sign-in settings/);
+      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.match(container.textContent ?? "", /Return address|Provider address|Set up/i);
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("a first load whose body never arrives also ends in an error with Try again", async () => {
+  await withSettings(
+    () => stalledBody,
+    async (container) => {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t load the sign-in settings/);
+      assert.ok(button(container, "Try again"));
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("turning the service on, with no answer, ends in a reload-first state instead of a stuck page", async () => {
+  await withSettings(
+    (path) =>
+      path === "/owner/provider/enable"
+        ? stalled
+        : Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } }),
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.ok(button(container, "Check"), "reading the saved settings again is one press away");
+    },
+    "?test=success",
+    true,
+    40
+  );
+});
+
+test("turning the service off, with a body that never arrives, ends in a reload-first state", async () => {
+  await withSettings(
+    (path) =>
+      path === "/owner/provider/disable"
+        ? stalledBody
+        : Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.ok(button(container, "Check"));
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("an unreachable return address is not offered, whatever form it is written in", async () => {
+  for (const address of [
+    "http://0.0.0.0:4000/owner/provider/callback",
+    "http://[::ffff:127.0.0.1]:4000/owner/provider/callback",
+    "http://[::1]:4000/owner/provider/callback",
+    "http://[::]:4000/owner/provider/callback",
+    "http://dataconnect.localhost:4000/owner/provider/callback",
+    "http://localhost.:4000/owner/provider/callback",
+    "http://127.1.2.3:4000/owner/provider/callback",
+  ]) {
+    await withSettings(
+      () => Response.json({ active: null, callback: address, csrfToken: "csrf", draft: null }),
+      (container) => {
+        assert.match(container.textContent ?? "", /no address people can reach it at/, address);
+        assert.equal(container.querySelector("input[readonly]"), null, address);
+      }
+    );
+  }
+  // A real address is still offered.
+  await withSettings(
+    () => Response.json({ active: null, callback: "https://dc.example.test/owner/provider/callback", csrfToken: "csrf", draft: null }),
+    (container) => assert.doesNotMatch(container.textContent ?? "", /no address people can reach it at/)
+  );
+});
+
+/** The page the admin starts from when setting up: saved settings, no draft yet, a secret typed in. */
+async function startTest(container: HTMLElement) {
+  const appSecret = container.querySelector<HTMLInputElement>('input[name="clientSecret"]');
+  assert.ok(appSecret);
+  appSecret.value = "synthetic app secret";
+  await act(async () => button(container, "Test sign-in").click());
+}
+
+const setupPage = { active: null, callback, csrfToken: "csrf", draft: { ...active, hasClientSecret: false, tested: false } };
+
+test("a draft save whose connection breaks may have been saved: no raw error, no more writes, Try again reads it", async () => {
+  const writes: string[] = [];
+  let reads = 0;
+  await withSettings(
+    (path, init) => {
+      if (init.method === "POST") {
+        writes.push(path);
+        return broken;
+      }
+      reads += 1;
+      return Response.json(reads === 1 ? { ...setupPage, draft: null, active } : { ...setupPage, draft: { ...active, revision: "saved-draft" } });
+    },
+    async (container) => {
+      await startTest(container);
+      const text = container.textContent ?? "";
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
+      assert.doesNotMatch(text, /Failed to fetch|secret internal detail/, "the raw exception is not shown");
+      assert.equal(container.querySelector("form"), null, "nothing can be written until the settings are read again");
+      assert.deepEqual(writes, ["/owner/provider/config"]);
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.doesNotMatch(container.textContent ?? "", /reload/i, "it does not send the person off to reload the page");
+      await act(async () => button(container, "Check").click());
+      assert.ok(button(container, "Test sign-in"), "after a fresh read the form is back");
+      assert.deepEqual(writes, ["/owner/provider/config"], "reading is not writing");
+    }
+  );
+});
+
+test("a draft that was saved, then could not be read back, leaves no stale draft to act on", async () => {
+  const writes: string[] = [];
+  let reads = 0;
+  await withSettings(
+    (path, init) => {
+      if (init.method === "POST") {
+        writes.push(path);
+        return Response.json({ revision: "saved-draft" }, { status: 201 });
+      }
+      reads += 1;
+      return reads === 1 ? Response.json({ ...setupPage, draft: null, active }) : stalled;
+    },
+    async (container) => {
+      await startTest(container);
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
+      assert.equal(container.querySelector("form"), null, "the old page, with its stale draft, is gone");
+      assert.equal(container.querySelectorAll("button").length, 1, "only Check");
+      assert.ok(button(container, "Check"));
+      assert.deepEqual(writes, ["/owner/provider/config"]);
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("a draft save the server refuses shows the refusal and leaves the form to fix", async () => {
+  await withSettings(
+    (path, init) =>
+      init.method === "POST"
+        ? Response.json({ error: { code: "invalid_provider_config" } }, { status: 400 })
+        : Response.json({ ...setupPage, draft: null, active }),
+    async (container) => {
+      await startTest(container);
+      assert.match(container.textContent ?? "", /Check the provider address, Client ID and name on the button/);
+      assert.ok(button(container, "Test sign-in"), "the form is still there");
+    }
+  );
+});
+
+test("turning the service on over a broken connection may have worked: reload first, no form", async () => {
+  await withSettings(
+    (path) =>
+      path === "/owner/provider/enable"
+        ? broken
+        : Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } }),
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.doesNotMatch(container.textContent ?? "", /Failed to fetch/);
+      assert.equal(container.querySelector("form"), null);
+    },
+    "?test=success"
+  );
+});
+
+test("a turn-off whose read-back never answers offers only Check, which shows the service is off", async () => {
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === "/owner/provider/disable") return new Response(null, { status: 204 });
+      reads += 1;
+      if (reads === 1) return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] });
+      return reads === 2 ? stalled : Response.json({ active: null, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      checkOnly(container);
+      await act(async () => button(container, "Check").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.equal(container.querySelector('[aria-label="Turn off"]'), null, "the page shows it as off");
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("Check re-reads the saved state in place: a failed check keeps the note, a good one shows the page as it is", async () => {
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === "/owner/provider/enable") return broken;
+      reads += 1;
+      if (reads === 1) return Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } });
+      // The change was in fact saved: the second good read shows the service on.
+      return reads === 2 ? new Response("down", { status: 503 }) : Response.json({ active, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container, dom) => {
+      const before = dom.window.document;
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      const note = () => container.querySelector('[role="alert"]')?.textContent;
+      assert.equal(note(), unconfirmed);
+      await act(async () => button(container, "Check").click());
+      assert.equal(note(), unconfirmed, "a check that cannot read leaves what is known, and Check to press again");
+      assert.ok(button(container, "Check"));
+      await act(async () => button(container, "Check").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.ok(container.querySelector('[aria-label="Turn off"]'), "the page now shows the service on");
+      assert.equal(dom.window.document, before, "the page was not reloaded");
+    },
+    "?test=success"
+  );
+});
+
+test("a Check that never answers ends at Check again, and the next Check works", async () => {
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === "/owner/provider/enable") return broken;
+      reads += 1;
+      if (reads === 1) return Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } });
+      return reads === 2 ? stalled : Response.json({ active, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      checkOnly(container);
+      await act(async () => button(container, "Check").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+      checkOnly(container);
+      await act(async () => button(container, "Check").click());
+      assert.ok(container.querySelector('[aria-label="Turn off"]'), "a read that works shows the service on");
+    },
+    "?test=success",
+    true,
+    10
+  );
+});
+
+test("while the service is on, the return address and the whole form are inside the fold, under no second heading", async () => {
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    (container) => {
+      const fold = container.querySelector("details");
+      assert.ok(fold);
+      assert.match(fold.textContent ?? "", /Return address/);
+      assert.equal(container.querySelector("h2"), null, "no second heading over the form");
+      const outside = (container.textContent ?? "").replace(fold.textContent ?? "", "");
+      assert.doesNotMatch(outside, /Return address|Provider address|Client ID/);
+    }
+  );
+});
+
+test("a service that is on, on a server with no address people can reach, does not just say it is on", async () => {
+  await withSettings(
+    () => Response.json({ active, callback: "http://127.0.0.1:4000/owner/provider/callback", csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.doesNotMatch(text, /Pocket ID is on\./, "it is not left saying only that it is on, beside a missing address");
+      assert.match(text, /Pocket ID is on, but this server has no address people can reach it at yet, so no one can sign in with it from another device\. Set one in Remote access\./);
+      assert.equal(container.querySelectorAll('a[href="/settings/remote-access"]').length, 1, "the way to fix it is said once");
+    }
+  );
+  // With an address people can reach, it is simply on.
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    (container) => assert.doesNotMatch(container.textContent ?? "", /no address people can reach/)
+  );
+});
+
+test("before the service is on, the setup form is open, with the return address at the top", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    (container) => {
+      assert.equal(container.querySelector("details"), null, "no fold before the service is on");
+      assert.match(container.textContent ?? "", /Return address/);
+      assert.ok(container.querySelector("#provider-issuer"));
+    }
+  );
+});
+
+// Sweep D row 154: a greyed save button says, beside it, what turns it on.
+function whyDisabled(container: HTMLElement, dom: JSDOM, label: string) {
+  const target = button(container, label);
+  assert.equal(target.disabled, true, `${label} is greyed`);
+  const id = target.getAttribute("aria-describedby");
+  assert.ok(id, `${label} points at its reason`);
+  const reason = dom.window.document.getElementById(id);
+  assert.ok(reason, "the reason is on the page");
+  assert.equal(reason.children.length, 0, "one plain line");
+  return reason.textContent;
+}
+
+test("a greyed Turn on names the empty boxes, then asks for the test, then goes quiet", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    async (container, dom) => {
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the three boxes above first.");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "Pocket ID");
+      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in Provider address and Client ID first.");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "https://id.example.test");
+      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in Client ID first.");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "  ");
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in Client ID and Name on the button first.");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "");
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the three boxes above first.");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "https://id.example.test");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-client-id")!, "dataconnect");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "Pocket ID");
+      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Run Test sign-in first.");
+    }
+  );
+});
+
+test("a greyed Save for a changed registration says who has to be dealt with first", async () => {
+  const tested = { ...active, issuer: "https://new-id.example.test", revision: "tested-draft", tested: true };
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: tested, providerOnlyPeople: ["Jo Rivera"] }),
+    (container, dom) => {
+      assert.equal(whyDisabled(container, dom, "Save"), "Give these people a password, or remove them, first.");
+    },
+    "?test=success"
+  );
+});
+
+test("a usable Turn on has no reason beside it", async () => {
+  const tested = { ...active, revision: "tested-draft", tested: true };
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: tested }),
+    (container) => {
+      assert.equal(button(container, "Turn on Pocket ID").disabled, false);
+      assert.equal(button(container, "Turn on Pocket ID").getAttribute("aria-describedby"), null);
+    },
+    "?test=success"
   );
 });

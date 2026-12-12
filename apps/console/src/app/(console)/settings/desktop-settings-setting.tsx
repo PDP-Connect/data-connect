@@ -3,11 +3,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react"
 import { useState } from "react"
 import { cn } from "@/lib/utils.ts"
+import { Button } from "../components/button.tsx"
 import { BoundedLoading } from "../components/bounded-loading.tsx"
 import { LiveReadAt, useLiveMutation, useLiveQuery } from "../components/live-provider.tsx"
 import type { AppConfig } from "../lib/app-config-client.ts"
+import { REPORTED_FAILURE_WORDS } from "./desktop-settings-words.ts"
 import type { AutostartState } from "../lib/autostart-client.ts"
 import {
   loadAppConfigAction,
@@ -122,9 +125,16 @@ export function DesktopSettingsSetting({
   const busyStartMinimized = startMinimizedMutation.isPending
   const busyCloseToTray = closeToTrayMutation.isPending
 
+  // One way forward from a read that did not work: read the failed ones again.
+  const readAgain = () => {
+    if (autostart.data === undefined || autostart.data.known === false) void autostart.refetch()
+    if (appConfig.data === undefined) void appConfig.refetch()
+  }
+  const autostartNotReported = stateIsKnown && !autostartStateKnown
+
   const reportResult = {
     // A thrown error carries framework text, not words for the person.
-    onError: () => setError("The change could not be saved. Try again."),
+    onError: () => setError(REPORTED_FAILURE_WORDS),
     onSuccess: (result: { ok: true } | { ok: false; message: string }) => {
       if (!result.ok) setError(result.message)
     },
@@ -149,15 +159,16 @@ export function DesktopSettingsSetting({
     <div className="grid gap-3">
       {loadState === "loading" ? (
         <BoundedLoading>
-          <p className="pdpp-caption text-muted-foreground" role="status">
-            Reading the current desktop settings…
-          </p>
+          <Caption as="p" className="text-muted-foreground" data-testid="desktop-settings-checking" role="status">
+            Checking…
+          </Caption>
         </BoundedLoading>
       ) : null}
       {loadState === "failed" ? (
-        <p className="pdpp-caption text-muted-foreground">
-          Desktop settings could not be read.
-        </p>
+        <div className="rr-g-buttons">
+          <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read these settings.</p>
+          <Button onClick={readAgain} tone="outlined" type="button">Try again</Button>
+        </div>
       ) : null}
       <LiveReadAt updatedAt={Math.min(autostart.dataUpdatedAt, appConfig.dataUpdatedAt)} />
 
@@ -176,13 +187,8 @@ export function DesktopSettingsSetting({
             type="checkbox"
           />
           <span className="grid gap-1">
-            <span className="pdpp-caption font-medium text-foreground">
+            <Caption className="font-medium text-foreground">
               Launch at login
-              {stateIsKnown && !autostartStateKnown ? (
-                <span className="ml-2 font-normal text-muted-foreground" data-testid="autostart-unknown">
-                  Not known yet
-                </span>
-              ) : null}
               {autostartStateKnown && autostartApplying ? (
                 <span
                   className="ml-2 font-normal text-muted-foreground"
@@ -191,13 +197,19 @@ export function DesktopSettingsSetting({
                   Applying…
                 </span>
               ) : null}
-            </span>
-            <span className="pdpp-caption text-muted-foreground">
+            </Caption>
+            <Caption className="text-muted-foreground">
               Start DataConnect automatically when you sign in to this computer.
               {autostartStateKnown ? " Off by default." : null}
-            </span>
+            </Caption>
           </span>
         </label>
+        {autostartNotReported ? (
+          <div className="rr-g-buttons" data-testid="autostart-unknown">
+            <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read this setting.</p>
+            <Button onClick={readAgain} tone="outlined" type="button">Try again</Button>
+          </div>
+        ) : null}
       </div>
 
       <div
@@ -220,13 +232,13 @@ export function DesktopSettingsSetting({
             type="checkbox"
           />
           <span className="grid gap-1">
-            <span className="pdpp-caption font-medium text-foreground">
+            <Caption className="font-medium text-foreground">
               Start minimized
-            </span>
-            <span className="pdpp-caption text-muted-foreground">
+            </Caption>
+            <Caption className="text-muted-foreground">
               Start with the window hidden at startup. DataConnect keeps
               running in the tray; open it from there. Off by default.
-            </span>
+            </Caption>
           </span>
         </label>
       </div>
@@ -246,14 +258,14 @@ export function DesktopSettingsSetting({
             type="checkbox"
           />
           <span className="grid gap-1">
-            <span className="pdpp-caption font-medium text-foreground">
+            <Caption className="font-medium text-foreground">
               Keep running when the window is closed
-            </span>
-            <span className="pdpp-caption text-muted-foreground">
+            </Caption>
+            <Caption className="text-muted-foreground">
               Closing the window hides it to the tray instead of quitting.
               DataConnect and its data sources stay active; quit
               from the tray menu to stop them. On by default.
-            </span>
+            </Caption>
           </span>
         </label>
       </div>

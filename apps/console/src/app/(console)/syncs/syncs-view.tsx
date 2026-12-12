@@ -14,6 +14,7 @@
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { scheduleReasonSentence } from "./schedule-reason.ts";
+import { SYNC_HISTORY_TECHNICAL_INTRO } from "./sync-history-words.ts";
 import { navTrail } from "../components/navigation-trail.ts";
 import { recentSyncsHref, type RecentSyncsFilterOption, RecentSyncsFilterPopover } from "./history-source-filter.tsx";
 export { recentSyncsFilterHref } from "./history-source-filter.tsx";
@@ -707,7 +708,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data. Details for someone helping you with a problem." : "Details for someone helping you with a problem."} title={title} trail={navTrail("/sync-history", { label: "Technical details" })}>
+    <TechnicalPage intro={seeded ? `Sample data. ${SYNC_HISTORY_TECHNICAL_INTRO}` : SYNC_HISTORY_TECHNICAL_INTRO} title={title} trail={navTrail("/sync-history", { label: "Technical details" })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}
@@ -743,7 +744,7 @@ export function SyncsView({
           <section className="rr-sync__streams">
             <div className="rr-sync__section-head">
               <h2 className="rr-sync__section-title">Streams by source</h2>
-              <Caption>Each source's schedule and what every stream collected last time.</Caption>
+              <Caption>Each source’s schedule and what every stream collected last time.</Caption>
             </div>
             {model.groups.length > 0 ? (
               <div className="rr-sync__groups">

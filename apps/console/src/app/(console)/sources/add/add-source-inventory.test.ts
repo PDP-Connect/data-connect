@@ -1,13 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test, { mock } from "node:test";
+import test, { before, mock } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { amazon } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
-import { AddSourceList } from "./add-source-list.tsx";
+// The inventory assertions are independent of maturity; Amazon is an Early fixture.
+// Console tests load as CommonJS, so the mocked import runs in a hook, not at top level.
+let AddSourceList: typeof import("./add-source-list.tsx").AddSourceList;
+before(async () => {
+  mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, { exports: { useDeveloperMode: () => true } });
+  ({ AddSourceList } = await import("./add-source-list.tsx"));
+});
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 let includeRetired = true;
@@ -33,7 +39,7 @@ test("the add-source read and list disclose an existing account outside the cata
   const read = await readAddSourceCatalog();
   const dom = new JSDOM(renderToStaticMarkup(React.createElement(AddSourceList, { model: buildAddSourceList(read), query: "" })));
   try {
-    assert.match(dom.window.document.body.textContent ?? "", /Some connected sources aren't in this catalog/);
+    assert.match(dom.window.document.body.textContent ?? "", /Some connected sources aren’t in this catalog/);
     assert.equal(dom.window.document.querySelector('a[href="/data-sources"]')?.textContent, "View Sources");
     assert.deepEqual(read.existingConnectionIds.retired, ["retired-account"]);
     assert.equal(read.existingConnectionCounts.retired, 1);

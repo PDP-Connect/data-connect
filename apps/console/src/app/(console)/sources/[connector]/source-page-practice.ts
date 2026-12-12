@@ -156,7 +156,7 @@ function buildPracticeModel(
     const verdict: NonNullable<ConnectorPageModel["connectionRenderedVerdict"]> = {
       ...fixtureValue(model.source.rendered_verdict),
       pill: { label: "Not measured", tone: "grey" },
-      required_actions: [{ affects: ["messages"], audience: "maintainer" as const, kind: "code_fix" as const, cta: "Some data from this source isn't being measured yet", surface: { kind: "maintainer" as const }, satisfied_when: { kind: "none" as const }, terminal: false, urgency: "soon" as const }],
+      required_actions: [{ affects: ["messages"], audience: "maintainer" as const, kind: "code_fix" as const, cta: "Some data from this source isn’t being measured yet", surface: { kind: "maintainer" as const }, satisfied_when: { kind: "none" as const }, terminal: false, urgency: "soon" as const }],
     };
     model = { ...model, connectionRenderedVerdict: verdict, source: { ...model.source, last_run: model.source.last_successful_run, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "blocked_maintainer" }, rendered_verdict: verdict } };
   }
@@ -225,11 +225,11 @@ function buildPracticeModel(
     model.overview = { ...model.overview, isRunning: true, lastRun: { ...fixtureValue(live.overview.lastRun), run_id: runId } };
     model.activeRunId = runId;
   }
-  if (state === "trouble-unknown") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "system_degraded" }, rendered_verdict: { ...fixtureValue(model.source.rendered_verdict), pill: { label: "Can't collect", tone: "red" } } };
+  if (state === "trouble-unknown") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "system_degraded" }, rendered_verdict: { ...fixtureValue(model.source.rendered_verdict), pill: { label: "Can’t collect", tone: "red" } } };
   if (state === "strong-state-pending" || state === "archive-leftover") {
     model.connectionHealth = { ...model.connectionHealth!, detail_gap_backlog: { ...buildRecoveryDemoModel(16, true).connectionHealth!.detail_gap_backlog!, pending: 3 } };
     if (state === "strong-state-pending") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "blocked_maintainer" } };
-    else model.source = { ...model.source, source_visibility: "archived", source_binding_kind: "historical_archive" };
+    else model.source = { ...model.source, connection_account_identity: "scene-account", source_visibility: "archived", source_binding_kind: "historical_archive" };
   }
   if (state === "records-zero-one") model.streams = model.streams.map((stream, i) => ({ ...stream, record_count: i === 0 ? 1 : 0, count_state: i === 0 ? "known" : "known_zero" }));
   if (state === "measurement-shortfall") model.source = { ...model.source, collection_report: [{ stream: "messages", collected: 0, considered: 100, covered: "unknown", checkpoint: "unknown", coverage_condition: "unknown", forward_disposition: "unmeasured", skipped: null, pending_detail_gaps: 0 }] };
@@ -237,7 +237,10 @@ function buildPracticeModel(
     model.streams = [...model.streams, { name: "coverage_diagnostics", object: "stream", record_count: 0, count_state: "known_zero", last_updated: null }];
     model.manifest = { ...model.manifest, streams: [...model.manifest.streams ?? [], { name: "coverage_diagnostics", display: { label: "Copy checks" }, description: "Copy checks" }] };
   }
-  if (state === "long-account-name") model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  if (state === "long-account-name") {
+    model.completeAccountCount = 1;
+    model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  }
   // A part of the page that could not be read offers a Try again button, never an instruction to reload.
   if (state === "newest-failed") model.newestRecordsFailed = true;
   // A sync that met a busy save path: it waits and carries on; or it stopped and the schedule resumes it; or no schedule can.
@@ -263,6 +266,7 @@ function buildPracticeModel(
   }
   // A second connection of this same source: the account goes on the line under the title.
   if (state === "two-accounts") {
+    model.completeAccountCount = 2;
     const [first] = buildRecoveryDemoModel(1).sourceInstances;
     if (first) model.sourceInstances = [first, { ...first, connector_instance_id: "cin_second_account", source_instance_id: "si_second_account" }];
     model.source = { ...model.source, display_name: "Northwind · Work" };

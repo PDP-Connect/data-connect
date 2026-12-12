@@ -85,7 +85,7 @@ test("no update line shows while no data source needs an update to sync", async 
 test("list renders when the separate updates read rejects", async () => {
   const markup = await prerenderList(readUpdatesReadySafely(() => Promise.reject(Object.assign(new Error("unavailable"), { name: "ReferenceServerUnreachableError" }))));
   assert.match(markup, /data-testid="sources-list"/);
-  assert.match(markup, /Couldn&#x27;t check for data source updates/);
+  assert.match(markup, /Couldn’t check for data source updates/);
   assert.doesNotMatch(markup, /View updates<\/a><\/span>/);
 });
 
@@ -101,7 +101,9 @@ test("list renders while the separate updates read never resolves", () => {
 test("the list page passes the update read through the safe wrapper", async () => {
   const { readFile } = await import("node:fs/promises");
   const page = await readFile(new URL("../data-sources/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /const updatesReady = readUpdatesReadySafely\(\(\) => withinDeadline\(readAddSourceCatalog\(\{ withAccounts: false \}\), UPDATES_READ_DEADLINE_MS\)\);/);
+  // The page reads the person's install permission once; the updates list and each row's Update follow it.
+  assert.match(page, /const viewerCanUpdateConnectors = await personMayChangeInstall\(\);/);
+  assert.match(page, /const updatesReady = !viewerCanUpdateConnectors \? undefined : readUpdatesReadySafely\(\(\) => withinDeadline\(readAddSourceCatalog\(\{ withAccounts: false, withAutoUpdate: true \}\), UPDATES_READ_DEADLINE_MS\)\);/);
   assert.doesNotMatch(page, /await readAddSourceCatalog/);
 });
 

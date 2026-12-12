@@ -31,10 +31,15 @@ export function recordTextMediaType(schema: unknown): unknown {
   return schema && typeof schema === "object" && "contentMediaType" in schema ? schema.contentMediaType : undefined;
 }
 
+/** A declared media type without its parameters, in lower case ("Text/Plain; charset=utf-8" -> "text/plain"). */
+export function mediaTypeEssence(contentMediaType: unknown): string | undefined {
+  return typeof contentMediaType === "string" ? contentMediaType.split(";", 1)[0]?.trim().toLowerCase() : undefined;
+}
+
 /** Any declared media type wins; only an absent declaration permits inference. */
 export function formattedRecordText(text: string, contentMediaType?: unknown): boolean {
   if (contentMediaType === undefined || contentMediaType === null) return formattedTextSigns(text);
-  return typeof contentMediaType === "string" && contentMediaType.split(";", 1)[0]?.trim().toLowerCase() === "text/markdown";
+  return mediaTypeEssence(contentMediaType) === "text/markdown";
 }
 
 const BOLD_MARKS = new RegExp(BOLD.source, "gu");

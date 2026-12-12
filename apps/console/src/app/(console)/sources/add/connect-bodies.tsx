@@ -5,9 +5,10 @@ import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
+import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
-import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
+import { addWayWords, browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
   CannotBeAddedHere,
@@ -21,7 +22,7 @@ import {
 import { StateMark } from "../../components/state-mark.tsx";
 import { Steps } from "../../components/steps.tsx";
 import { dataHome, savesDataLine } from "./data-home.ts";
-import { SubmitButton } from "./submit-button.tsx";
+import { SubmitButton, type SubmitGate } from "./submit-button.tsx";
 import { helpLinkLabel } from "./credential-help.ts";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
 
@@ -42,6 +43,7 @@ export function oneSentencePerLine(step: string): string[] {
 interface ServiceFacts {
   readonly accounts: readonly ExistingAccount[];
   readonly connectorKey: string;
+  readonly definition?: ConnectorDefinition | undefined;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly name: string;
   /** The service's own name, for sentences; `name` is the connector's label, for the title. */
@@ -53,6 +55,12 @@ export interface SignInCapture {
   readonly checkboxName: string;
   readonly fields: readonly CredentialFieldSpec[];
   readonly required: boolean;
+}
+
+/** The boxes the sign-in form still waits for: a required capture always, an optional one only once the save box is ticked and one box filled. */
+export function signInGate(capture: SignInCapture | null): SubmitGate | undefined {
+  if (!capture) return undefined;
+  return capture.required ? { enforced: true, fields: capture.fields } : { enforced: false, fields: capture.fields, whenChecked: capture.checkboxName };
 }
 
 /** Sign-in services (Amazon, Chase, ...). `repairConnectionId` reconnects an account that exists. */
@@ -77,12 +85,13 @@ export function SignInConnectBody({
   const repairMode = Boolean(repairConnectionId);
   if (!(repairMode || canConnect)) {
     const block = browserSetupBlock(name, blockedReason ?? null);
-    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} icon={service.icon} name={name} />;
+    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} definition={service.definition} icon={service.icon} name={name} />;
   }
   const accounts = repairMode ? [] : service.accounts;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         icon={service.icon}
         name={name}
         promise={savesDataLine(name, dataHome())}
@@ -110,7 +119,7 @@ export function SignInConnectBody({
                   </>
                 ),
                 state: "current" as const,
-                title: signInCopy.detailsStep,
+                title: addWayWords(null),
               }] : []),
               {
                 content: (
@@ -118,7 +127,7 @@ export function SignInConnectBody({
                     {capture?.required ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
                     <p className="rr-g-second">{signInCopy.lead(name)}</p>
                     <div>
-                      <SubmitButton>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
+                      <SubmitButton gate={signInGate(capture)}>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>
                     {capture && !capture.required ? (
                       <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} home={dataHome()} name={name} />
@@ -185,6 +194,7 @@ export function KeyConnectBody({
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         icon={service.icon}
         name={name}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
@@ -231,12 +241,12 @@ export function KeyConnectBody({
                         {isKey ? null : helpLink}
                         <p className="pdpp-caption text-muted-foreground">{copy.storage(name, dataHome())}</p>
                         <div>
-                          <SubmitButton>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
+                          <SubmitButton gate={{ enforced: !keyIsOptional, fields }}>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
                         </div>
                       </>
                     ),
                     state: "current" as const,
-                    title: isKey ? keyCopy.pasteKey : savedSignInCopy.picker,
+                    title: isKey ? keyCopy.pasteKey : addWayWords(credentialKind),
                   },
                 ]}
               />
@@ -280,6 +290,7 @@ export function FileConnectBody({
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         description={fileCopy.lead(words)}
         icon={service.icon}
         name={name}

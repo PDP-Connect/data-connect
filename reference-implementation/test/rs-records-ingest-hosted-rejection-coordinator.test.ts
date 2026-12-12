@@ -140,10 +140,12 @@ function scratchDbPath(t: TestContext, prefix: string): string {
 }
 
 async function withHarness(
-  opts: Parameters<typeof startServer>[0],
+  harnessOpts: (Parameters<typeof startServer>[0] & { continuesInstall?: boolean }) | undefined,
   fn: (harness: Harness) => Promise<void>
 ): Promise<void> {
-  if ((opts as { storageBackend?: string }).storageBackend === "postgres") {
+  const { continuesInstall = false, ...opts } = harnessOpts ?? {};
+  // A start that continues the same install keeps who adopted it and its data; only a new case starts afresh.
+  if (!continuesInstall && (opts as { storageBackend?: string }).storageBackend === "postgres") {
     await forgetInstallOwner(POSTGRES_URL as string);
   }
   const server = (await startServer({
@@ -1273,6 +1275,8 @@ async function inspectAndDeleteOwnerRejections(args: {
     {
       ...backendServerOpts(args),
       ownerAuthPassword: OWNER_PASSWORD,
+      // The same install as the start before it: its data stays.
+      continuesInstall: true,
       ownerAuthSubjectId: args.ownerSubjectId,
     },
     async ({ asUrl }) => {
@@ -1364,6 +1368,8 @@ async function inspectAndDeleteOwnerRejections(args: {
     {
       ...backendServerOpts(args),
       ownerAuthPassword: OWNER_PASSWORD,
+      // The same install as the start before it: its data stays.
+      continuesInstall: true,
       ownerAuthSubjectId: args.ownerSubjectId,
     },
     async () => {
@@ -1381,6 +1387,8 @@ async function inspectAndDeleteOwnerRejections(args: {
     {
       ...backendServerOpts(args),
       ownerAuthPassword: OWNER_PASSWORD,
+      // The same install as the start before it: its data stays.
+      continuesInstall: true,
       ownerAuthSubjectId: args.foreignOwnerSubjectId,
     },
     async ({ asUrl }) => {

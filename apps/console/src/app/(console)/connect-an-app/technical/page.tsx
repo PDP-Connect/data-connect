@@ -25,9 +25,11 @@ import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
+import { REPORTED_FAILURE_WORDS } from "../../settings/desktop-settings-words.ts";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
 import { claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
+import { SameWifiPausedNotice } from "../../components/same-wifi-paused.tsx";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../../connect/remote-access.ts";
 import type { ServerAddress } from "../../connect/server-address.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from "../../connect/actions.ts";
@@ -250,9 +252,12 @@ function SelectedIdentityCommands({
   );
 }
 
+/** The moment this request is served, read once and used as the page's one clock. */
+const requestTime = (): number => Date.now();
+
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
-  const now = Date.now();
+  const now = requestTime();
   let serverAddress: ServerAddress;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];
@@ -307,6 +312,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
+  const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
   const notice = noticeText(params.notice);
@@ -336,7 +342,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       <TechnicalPage intro="Addresses and settings for whoever is helping you connect an app." title="Technical details for connecting an app" trail={navTrail("/connect-an-app", { label: "Technical details" })}>
 
       <div className="grid gap-2">
-        {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}
+        {params.error ? <InlineNotice kind="error" message={REPORTED_FAILURE_WORDS} /> : null}
         {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}
@@ -350,6 +356,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
             title="DataConnect address"
             value={targets.mcpUrl}
           />
+        ) : sameWifiPaused !== undefined ? (
+          <SameWifiPausedNotice reason={sameWifiPaused} technical />
         ) : (
           <>
             <p className="rr-g-text-small text-muted-foreground">
@@ -440,7 +448,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         </details>
         <Section title="Stable local client identity">
           <p className="pdpp-caption mb-3 text-muted-foreground">
-            Create one only when a local app needs a fixed identity. The return address must match the app's callback.
+            Create one only when a local app needs a fixed identity. The return address must match the app’s callback.
           </p>
           <div className="grid gap-4">
             <ClientIdentityForm />

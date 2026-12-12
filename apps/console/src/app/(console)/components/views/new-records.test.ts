@@ -102,7 +102,7 @@ test("parts, facets and accounts are never promoted to Today rows", () => {
   const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
   const html = show([...excluded, titleFallback]);
   assert.equal((html.match(RECORD_NAMES) ?? []).length, 1);
-  assert.ok(html.includes(">Book from Nov 30<"));
+  assert.ok(html.includes(">Book from Nov\u00a030<"));
 });
 
 test("only an eligible lookahead from the same source and day proves an overflow is incomplete", () => {
@@ -147,9 +147,9 @@ test("'and N more from' uses the shared account label with any number of account
     React.createElement(NewRecords, { language: "en-US", entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
-  assert.ok(one.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com<"), one);
+  assert.ok(one.includes("and 1 more from Gmail<"), one);
   const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
-  assert.ok(several.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com"), several);
+  assert.ok(several.includes("and 1 more from Gmail · avery.rivera-with-a-long-account-name@example.com"), several);
   // The name stays whole in the page; the row trims it on screen with CSS.
 });
 
@@ -166,10 +166,10 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   const ride = { ...named("Canal ride", "00:00", "Rides"), displayAt: "2026-11-27", eventAt: "2026-11-27T08:00:00-06:00" };
   const dateOnly = { ...named("Park ride", "00:00", "Rides"), displayAt: "2026-11-25" };
   const html = show([ride, dateOnly], 360);
-  assert.match(html, />Friday, November 27</);
+  assert.match(html, />Friday, November\u00a027</);
   assert.match(html, />08:00</);
-  assert.match(html, />Wednesday, November 25</);
-  assert.doesNotMatch(html, />Thursday, November 26<|>Tuesday, November 24<|>18:00</);
+  assert.match(html, />Wednesday, November\u00a025</);
+  assert.doesNotMatch(html, />Thursday, November\u00a026<|>Tuesday, November\u00a024<|>18:00</);
 });
 
 test("Home keeps a written day and clock before the viewer zone is known", () => {
@@ -177,8 +177,8 @@ test("Home keeps a written day and clock before the viewer zone is known", () =>
   const html = renderToStaticMarkup(React.createElement(NewRecords, {
     entries: [ride], failed: false, language: "en-US", now: NOW, timezoneOffset: null,
   }));
-  assert.match(html, /Nov 25.*12:30 AM/u);
-  assert.doesNotMatch(html, /Nov 24|ago/u);
+  assert.match(html, /Nov\u00a025.*12:30\u00a0AM/u);
+  assert.doesNotMatch(html, /Nov\u00a024|ago/u);
 });
 
 test("the subtitle's count of today's records is exact only when the read returned every record", () => {
