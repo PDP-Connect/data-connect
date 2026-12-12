@@ -249,7 +249,7 @@ export interface SourceInstanceView {
   /** The schedule label used by the compact list. */
   scheduleLabel: string;
   /** Wire-backed grouping and age facts; older fixtures may omit them. */
-  listSync?: { at: string | null; scheduled: boolean; overdue: boolean; olderNeed: boolean };
+  listSync?: { at: string | null; scheduled: boolean; overdue: boolean; olderNeed: boolean; needAt?: string | null };
   /** The record count as shown in the list's Records column. */
   recordsLabel: string;
   /** Stream manifest rows for the passport table. */
@@ -744,7 +744,8 @@ export function toSourceInstanceView(
   const scheduled = summary.schedule?.effective_mode !== "paused" && !summary.schedule?.ineligibility_reason && isScheduled(summary.schedule);
   const listNow = options.now ?? new Date();
   const overdue = scheduled && overdueScheduleSentence(service, summary.schedule, listNow, lastSyncAt, { language, zone: options.zone ?? options.offset ?? 0 }) !== null;
-  const olderNeed = statusWordsNow.needsYou && !isRecentNeed(needingSince(summary, listNeed), listNow.getTime());
+  const needAt = statusWordsNow.needsYou ? needingSince(summary, listNeed) : null;
+  const olderNeed = statusWordsNow.needsYou && !isRecentNeed(needAt, listNow.getTime());
   const streamsByName = new Map<string, StreamManifestEntry | undefined>();
   if (manifest?.streams) {
     for (const stream of manifest.streams) {
@@ -848,7 +849,7 @@ export function toSourceInstanceView(
     status,
     statusWords: statusWordsNow,
     scheduleLabel: formatSourceRowSchedule(summary.schedule),
-    listSync: { at: lastSyncAt, scheduled, overdue, olderNeed },
+    listSync: { at: lastSyncAt, scheduled, overdue, olderNeed, ...(olderNeed ? { needAt } : {}) },
     recordsLabel: formatSourceRowRecords(recordsAmount, recordTotal.state, language),
     streams,
     totalRecords: recordsAmount,

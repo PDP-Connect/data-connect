@@ -90,7 +90,9 @@ export function SourcesView({
   updatesReady,
   updatesReadyDemo,
 }: SourcesViewProps) {
-  const { language } = usePersonDate();
+  const dates = usePersonDate();
+  const { language } = dates;
+  const [now] = useState(() => Date.now());
   const [query, setQuery] = useState("");
   const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);
@@ -113,11 +115,13 @@ export function SourcesView({
 
   const rowProps: RowProps = { interactive, reactivateAction, resumeAction, resumeScheduleAction, revokeAction, runNowAction };
   const groups = groupSourcesForList(filteredRows, sort);
-  const older = groups.needs.filter((instance) => instance.listSync?.olderNeed);
-  const recent = groups.needs.filter((instance) => !instance.listSync?.olderNeed);
-  const recentNeeds = sourceNeedsEntries(recent, !!query, rowProps);
-  const olderNeeds = sourceNeedsEntries(older, !!query, rowProps);
-  const hasRecentAction = recentNeeds.some((entry) => "row" in entry ? entry.hasAction : true);
+  const needs = groups.needs.map((instance) => {
+    const since = instance.listSync?.needAt;
+    if (!instance.listSync?.olderNeed || !since || !Number.isFinite(Date.parse(since))) return instance;
+    const age = `Needed attention ${formatRelative(since, now, dates)}`;
+    return { ...instance, rowLabel: [instance.rowLabel, age].filter(Boolean).join(" · ") };
+  });
+  const needsEntries = sourceNeedsEntries(needs, !!query, rowProps);
 
   return (
     <>
@@ -142,13 +146,8 @@ export function SourcesView({
         ) : null}
 
 
-        {recent.length > 0 ? <NeedsYou entries={recentNeeds} label={sourcesNeedsLabel(pagingInPlay ? null : recent.length)} /> : null}
         <div id="older-source-needs">
-          {older.length > 0 ? <NeedsYou
-            allowPrimary={!hasRecentAction}
-            entries={olderNeeds}
-            label={recent.length > 0 ? "Waiting more than a week" : sourcesNeedsLabel(pagingInPlay ? null : older.length)}
-          /> : null}
+          {needs.length > 0 ? <NeedsYou entries={needsEntries} label={sourcesNeedsLabel(pagingInPlay ? null : needs.length)} /> : null}
         </div>
         {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
           {groups.running.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}

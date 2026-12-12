@@ -59,3 +59,14 @@ test("an overdue schedule words the last successful sync in the viewer's own day
   assert.equal(sentence({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 1\u00a0Dec.");
   assert.equal(sentence({ language: "en-GB", zone: 0 }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 30\u00a0Nov.");
 });
+
+test("age warnings use the source's own interval and never apply to manual sync", async () => {
+  const { overdueScheduleSentence } = await import("./schedule-words.ts");
+  const now = new Date("2026-12-10T12:00:00Z");
+  const schedule = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: null } as const;
+  assert.equal(overdueScheduleSentence("Steam", schedule, now, "2026-12-10T11:08:00Z", PERSON), null);
+  assert.equal(overdueScheduleSentence("Steam", schedule, now, "2026-12-10T10:00:00Z", PERSON), null);
+  assert.ok(overdueScheduleSentence("Steam", schedule, now, "2026-12-10T09:59:59Z", PERSON));
+  assert.ok(overdueScheduleSentence("Steam", { ...schedule, interval_seconds: 1200 }, now, "2026-12-10T11:08:00Z", PERSON));
+  assert.equal(overdueScheduleSentence("Steam", { ...schedule, effective_mode: "manual" }, now, "2026-12-10T09:59:59Z", PERSON), null);
+});
