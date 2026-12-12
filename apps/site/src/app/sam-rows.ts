@@ -23,9 +23,9 @@ export interface SamRow {
   readonly second: string;
   /** The amount as the app writes it, or empty when the record has no amount. */
   readonly amount: string;
-  /** The date the app shows. */
+  /** The date the app shows, or empty when the record has no time of its own. */
   readonly date: string;
-  /** The record's own day, ISO, for sorting. */
+  /** The record's own time, ISO, for sorting, or empty when it has none. */
   readonly day: string;
 }
 
@@ -116,7 +116,7 @@ export async function samRows(ids: readonly string[], onlyDeclared = true): Prom
     connector_id: keyOf(record.connector),
     connector_instance_id: record.connector,
     data: onlyDeclared ? projected(record.connector, record.stream, record.data) : record.data,
-    // A record with no date of its own shows the day it was copied: the scene's day.
+    // The day the record was copied: the scene's day. The app falls back to it for a record with no time of its own; the rows below do not show it.
     emitted_at: "2026-11-20T20:00:00Z",
     object: "timeline_record" as const,
     record_key: record.id,
@@ -126,12 +126,14 @@ export async function samRows(ids: readonly string[], onlyDeclared = true): Prom
   return entries.map((entry) => {
     const displayAt = recordTimeValue(entry);
     const row = exploreRecordRow({ ...entry, displayAt }, NOW, ZONE, LANGUAGE);
+    // The app marks a time that came from the record itself (displayIsSemantic); any other is only the day the record was copied, which says nothing about the record.
+    const own = entry.displayIsSemantic;
     return {
       amount: entry.preview?.amount && entry.preview.amountHasCurrency !== false ? entry.preview.amount : "",
       // The scene's own name for the connector (the folder name the marks are drawn from), not the manifest's.
       connectorId: INDEX.get(entry.recordId)?.connector ?? entry.connectorId,
-      date: row.time,
-      day: displayAt,
+      date: own ? row.time : "",
+      day: own ? displayAt : "",
       key: entry.recordId,
       name: row.title,
       second: exploreRecordSecond(entry, { account: row.source }) ?? "",

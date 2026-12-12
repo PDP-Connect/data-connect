@@ -22,7 +22,7 @@ const ASSISTANT_OF: Readonly<Record<string, Assistant>> = {
   "your-year": "Claude",
 };
 
-/** The stage's own key and tab for each moment. The early cards name the key of the card they follow (life.ts, EARLY_MOMENTS). */
+/** The stage's own key and tab for each moment. The early cards (life.ts, EARLY_MOMENTS) have their own and follow these. */
 const STAGE_OF: Readonly<Record<string, { readonly key: string; readonly tab: string }>> = {
   friends: { key: "friends", tab: "Friends" },
   paid: { key: "work", tab: "Work" },
@@ -50,7 +50,7 @@ export interface MomentView {
 
 const MAX_ROWS = 2;
 /** Moments that show three rows by default. */
-const THREE_ROWS = new Set(["friends", "play"]);
+const THREE_ROWS = new Set(["friends", "play", "paid"]);
 const newestFirst = (a: SamRow, b: SamRow): number => b.day.localeCompare(a.day);
 
 /** Up to `limit` rows: the newest of each service first, then the newest of the rest; shown newest first. */
@@ -87,7 +87,7 @@ export async function momentViews(): Promise<MomentView[]> {
   }));
 }
 
-/** A moment from Sam's records, in the stage's shape: the app's rows, each with its amount (as the app writes it) and date. */
+/** A moment from Sam's records, in the stage's shape: the app's rows, each with its amount (as the app writes it) and date, either of which may be empty. */
 function stageMoment(view: MomentView): StageMoment {
   const stage = STAGE_OF[view.key];
   if (!stage) throw new Error(`No tab chosen for moment ${view.key}`);
@@ -95,7 +95,7 @@ function stageMoment(view: MomentView): StageMoment {
     ask: view.ask,
     key: stage.key,
     message: view.message,
-    rows: view.rows.length > 0 ? view.rows.map((row) => ({ id: row.connectorId, source: row.source, text: row.name, when: row.amount ? `${row.amount} · ${row.date}` : row.date })) : undefined,
+    rows: view.rows.length > 0 ? view.rows.map((row) => ({ id: row.connectorId, source: row.source, text: row.name, when: [row.amount, row.date].filter(Boolean).join(" · ") })) : undefined,
     sources: view.services.map((service) => ({ id: service.connectorId, name: service.name })),
     stats: view.stats.length > 0 ? view.stats.map((stat) => ({ figure: stat.figure, source: { id: stat.connectorId, name: stat.name }, unit: stat.unit })) : undefined,
     tab: stage.tab,

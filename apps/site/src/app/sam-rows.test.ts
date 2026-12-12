@@ -24,8 +24,20 @@ test("the sources the page draws declare the fields the app names rows from", ()
   assert.ok(declaredFields("amazon", "orders").includes("order_total_cents"));
 });
 
-test("every row has a title, a source and a date", async () => {
+test("every row has a title and a source", async () => {
   for (const row of await samRows(ids)) {
-    assert.ok(row.name.length > 0 && row.source.length > 0 && row.date.length > 0, `${row.key} is missing text`);
+    assert.ok(row.name.length > 0 && row.source.length > 0, `${row.key} is missing text`);
   }
+});
+
+test("a record with a time of its own yields its date; one without yields an empty date and no sort time", async () => {
+  const rows = await samRows(ids);
+  const dated = rows.filter((row) => row.date !== "");
+  const undated = rows.filter((row) => row.date === "");
+  assert.ok(dated.length > 0 && undated.length > 0, "the scene has records of both kinds");
+  // The date and the time to sort by go together, so an undated row sorts after every dated one.
+  assert.deepEqual(dated.filter((row) => row.day === ""), []);
+  assert.deepEqual(undated.filter((row) => row.day !== ""), []);
+  // The scene's day, which the app would write for a record with no time of its own, is on no undated row, and dates are not the scene's day by default.
+  assert.deepEqual(undated.filter((row) => row.date !== ""), []);
 });

@@ -28,7 +28,7 @@ test("each card says what the scene says, with the tab, the assistant and the as
 test("each card shows the rows its moment names, or the newest of each service; every row is of a service the card draws on", async () => {
   const views = await momentViews();
   assert.deepEqual(views.map((view) => [view.key, view.rows.length]), [
-    ["friends", 3], ["play", 3], ["what-it-was", 3], ["switch-assistants", 2], ["your-year", 0], ["paid", 2],
+    ["friends", 3], ["play", 3], ["what-it-was", 3], ["switch-assistants", 2], ["your-year", 0], ["paid", 3],
   ]);
   for (const view of views) {
     const services = new Set(view.services.map((service) => service.connectorId));
@@ -46,4 +46,40 @@ test("Your year has three figures, labelled in full, and no rows", async () => {
   ]);
   assert.equal(year.rows, undefined);
   assert.equal(year.message, "The weeks you asked ChatGPT most were the weeks you watched least.");
+});
+
+/** The app writes a date with a no-break space ("Nov\u00a08"); the tests read it as an ordinary space. */
+const plain = (text: string): string => text.replace(/\u00a0/g, " ");
+
+test("a row whose record has no time of its own shows no date and no stray separator; the others keep theirs", async () => {
+  const cards = await stageMoments();
+  const row = (tab: string, text: string) => {
+    const found = cards.find((card) => card.tab === tab)?.rows?.find((candidate) => candidate.text === text);
+    assert.ok(found, `${tab} has a row "${text}"`);
+    return found;
+  };
+  assert.equal(row("Friends", "Maya Chen").when, "");
+  assert.equal(row("Play", "Hades II").when, "");
+  assert.equal(plain(row("Play", "Hades").when), "Nov 8");
+  assert.equal(plain(row("Play", "Hades II, what to know before you start").when), "Oct 30");
+  for (const card of cards) for (const each of card.rows ?? []) assert.doesNotMatch(each.when, /^ ·|· $|^·|·$/, `${card.tab}: "${each.when}"`);
+});
+
+test("the Work card shows both deposits and then the invoice, newest first", async () => {
+  const work = (await stageMoments()).find((card) => card.tab === "Work");
+  assert.deepEqual(work?.rows?.map((row) => [row.text, plain(row.when)]), [
+    ["Checking", "950.00 · Oct 27"],
+    ["Checking", "1,800.00 · Oct 22"],
+    ["Invoice 1042, Henderson & Co., $2,400", "Oct 14"],
+  ]);
+});
+
+test("an undated row follows the dated ones of its card, in the scene's order", async () => {
+  const views = await momentViews();
+  for (const view of views) {
+    const days = view.rows.map((row) => row.day);
+    const firstUndated = days.indexOf("");
+    // A card that names its rows keeps its order; otherwise the undated rows come last.
+    if (firstUndated >= 0 && !SAM_MOMENTS.some((moment) => moment.key === view.key && "show" in moment && moment.show)) assert.deepEqual(days.slice(firstUndated).filter((day) => day !== ""), [], view.key);
+  }
 });
