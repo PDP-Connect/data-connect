@@ -7885,16 +7885,25 @@ function buildRsApp(opts: ServerOpts = {}) {
     setReferenceRevisionHeader(res, referenceRevision);
     // PDPP-Version negotiation
     const requestedVersion = req.headers["pdpp-version"];
-    const CURRENT_VERSION = "2026-04-06";
-    if (requestedVersion && requestedVersion !== CURRENT_VERSION) {
+    const coreVersion = "0.1";
+    // Clients may still send the date advertised by earlier reference servers.
+    const legacyVersion = "2026-04-06";
+    if (
+      requestedVersion !== undefined &&
+      requestedVersion !== coreVersion &&
+      requestedVersion !== legacyVersion
+    ) {
       return pdppError(
         res,
         400,
         "unsupported_version",
-        `PDPP-Version '${requestedVersion}' is not supported. Current: ${CURRENT_VERSION}`
+        `PDPP-Version '${requestedVersion}' is not supported. Send ${coreVersion} or ${legacyVersion}, or omit the header.`
       );
     }
-    res.setHeader("PDPP-Version", CURRENT_VERSION);
+    // The Core query base is /v1. Discovery and MCP are outside that contract.
+    if (req.path?.startsWith("/v1/")) {
+      res.setHeader("PDPP-Version", coreVersion);
+    }
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
       trustedResourceBase(req),
