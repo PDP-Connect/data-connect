@@ -3,22 +3,41 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FEW_SPOTS, SPOTS, spotsFor } from "./stage-spots.ts";
+import { FEW_LIMIT, fewSpots, SPOTS, spotsFor } from "./stage-spots.ts";
 
 const at = (spot: { x: number; y: number }): string => `${spot.x},${spot.y}`;
 
-test("no two spots in either table are the same place", () => {
-  for (const table of [SPOTS, FEW_SPOTS]) assert.equal(new Set(table.map(at)).size, table.length);
+test("no two spots are the same place, in the full table or in the open layout for any number of marks", () => {
+  assert.equal(new Set(SPOTS.map(at)).size, SPOTS.length);
+  for (let count = 0; count <= FEW_LIMIT; count += 1) assert.equal(new Set(fewSpots(count).map(at)).size, count);
 });
 
-test("the few table's first N spots, for 8 to 12 marks, put at most one more mark on one side than the other", () => {
-  assert.equal(FEW_SPOTS.length, 12);
-  for (let count = 8; count <= 12; count += 1) {
+test("the open layout puts at most one more mark on one side than the other, for 1 to 12 marks", () => {
+  for (let count = 1; count <= FEW_LIMIT; count += 1) {
     const chosen = spotsFor(count);
     assert.equal(chosen.density, "few");
     assert.equal(chosen.spots.length, count);
     const left = chosen.spots.filter((spot) => spot.x < 50).length;
     assert.ok(Math.abs(left - (count - left)) <= 1, `${count} marks: ${left} left, ${count - left} right`);
+  }
+});
+
+test("in the open layout a thread to the card cannot pass through another mark", () => {
+  // A thread leaves a mark level and runs toward the card. It is clear of every other mark when, on each side, a mark
+  // nearer the card is also farther from the middle height than any mark behind it: the arc opens toward the card.
+  for (let count = 1; count <= FEW_LIMIT; count += 1) {
+    for (const side of [fewSpots(count).filter((spot) => spot.x < 50), fewSpots(count).filter((spot) => spot.x > 50)]) {
+      for (const from of side) {
+        for (const other of side) {
+          const nearerCard = Math.abs(other.x - 50) < Math.abs(from.x - 50);
+          if (other === from || !nearerCard) continue;
+          assert.ok(Math.abs(other.y - 50) > Math.abs(from.y - 50), `${count} marks: the thread from ${at(from)} passes ${at(other)}`);
+        }
+      }
+      const heights = side.map((spot) => spot.y).sort((p, q) => p - q);
+      heights.slice(1).forEach((y, index) => assert.ok(y - (heights[index] ?? 0) >= 14, `${count} marks: two marks ${y - (heights[index] ?? 0)} apart on one side`));
+      for (const spot of side) assert.ok(spot.y >= 12 && spot.y <= 88 && spot.x >= 5 && spot.x <= 95, `${count} marks: ${at(spot)} is off the stage`);
+    }
   }
 });
 
