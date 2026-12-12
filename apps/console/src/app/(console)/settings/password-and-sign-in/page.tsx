@@ -15,6 +15,8 @@ import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { isManagedDesktopHost, settingsPracticeFor } from "../settings-host.ts"
 import { technicalPasswordNote } from "../technical/technical-words.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
+import { DesktopPairingSetting } from "../desktop-pairing-setting.tsx"
+import { isInvitedPerson } from "../invited-person.ts"
 import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
 import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
@@ -29,6 +31,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   const query = await searchParams
   const practice = settingsPracticeFor(query?.demo)
   const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory("/settings/password-and-sign-in")
+  const canPairAnotherDevice = ownerSessions.enabled && !isInvitedPerson(ownerSessions)
   // Admin help is offered only with sign-in on, to a person whose password is their own here; a sign-in service handles its own way back in.
   const [hasDesktopWindowProof, ownerPasswordState, ownerPasswordSet, signInHelp] = practice
     ? [practice.inDesktopApp, { source: practice.passwordSource, isAdmin: true, severalPeople: false, signInName: null }, practice.passwordSet, null] as const
@@ -96,6 +99,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {ownerSessions.enabled ? (
           <RowGroup id="signed-in-devices" label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
+            {canPairAnotherDevice ? <DesktopPairingSetting practice={!!practice} /> : null}
           </RowGroup>
         ) : ownerSessions.isAdmin ? (
           <p>Sign-in is off. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings to turn it on.</p>

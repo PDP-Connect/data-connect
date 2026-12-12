@@ -47,9 +47,9 @@ function loadSetting(): Promise<Setting> {
 test("before a code exists the section offers only the button and the one-line rule", async () => {
   const { DesktopPairingSetting } = await loadSetting()
   const html = renderToStaticMarkup(createElement(DesktopPairingSetting))
-  assert.match(html, /Connect a DataConnect app on another computer/)
+  assert.match(html, /Connect another device/)
   // Round 8 (F40): the row looks like its neighbours. GRAMMAR.md 3: it is the same Row, with the same chevron.
-  assert.match(html, /<button class="rr-g-row"[^>]*aria-expanded="false"[^>]*>[\s\S]*?<span class="rr-g-row__name">Connect a DataConnect app on another computer<\/span>[\s\S]*?rr-g-row__chevron/)
+  assert.match(html, /<button class="rr-g-row"[^>]*aria-expanded="false"[^>]*>[\s\S]*?<span class="rr-g-row__name">Connect another device<\/span>[\s\S]*?rr-g-row__chevron/)
   // Brief settings-pages, decision 1: paired computers appear under Signed-in devices.
   assert.doesNotMatch(html, /Create pairing code/)
   assert.doesNotMatch(html, /Expires in/)
@@ -93,12 +93,14 @@ test("at zero the code and link are gone and the panel says to make a new one", 
   assert.doesNotMatch(html, />Copy</)
 })
 
-test("the settings page shows the section whenever owner sessions are shown to an admin", async () => {
-  const page = await readFile(`${HERE}page.tsx`, "utf8")
-  const serverGroup = page.split(/<RowGroup label="This server"[^>]*>/u)[1]?.split("</RowGroup>")[0]
-  assert.ok(serverGroup, "pairing is in the administrator’s server section")
-  assert.match(page, /canManageServer \? \(\s*<RowGroup label="This server"/u)
-  assert.match(serverGroup, /ownerSessions\.enabled \? \(practice \? <DesktopPairingSetting practice \/> : <DesktopPairingSetting \/>\)/u)
+test("pairing appears only in Signed-in devices for administrators", async () => {
+  const settings = await readFile(`${HERE}page.tsx`, "utf8")
+  assert.doesNotMatch(settings, /<DesktopPairingSetting/)
+  const page = await readFile(`${HERE}password-and-sign-in/page.tsx`, "utf8")
+  assert.match(page, /const canPairAnotherDevice = ownerSessions\.enabled && !isInvitedPerson\(ownerSessions\)/u)
+  const devices = page.split(/<RowGroup id="signed-in-devices"[^>]*>/u)[1]?.split("</RowGroup>")[0]
+  assert.ok(devices, "pairing belongs on the Signed-in devices page")
+  assert.match(devices, /canPairAnotherDevice \? <DesktopPairingSetting practice=\{!!practice\} \/> : null/u)
 })
 
 test("the pairing action stays a server-only module and the setting a client module", async () => {

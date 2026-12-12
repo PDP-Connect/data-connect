@@ -19,7 +19,6 @@ import { readRunningSyncs } from "./quit-desktop-actions.ts"
 import { AboutSection } from "./about-section.tsx"
 import { EarlyFeatureRows } from "./early-feature-rows.tsx"
 import { readEarlyFeatures } from "../lib/ref-client.ts"
-import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
 import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
@@ -54,6 +53,9 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const ownerPasswordSource = ownerPasswordState?.source
 
   const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
+  const signedInDevicesHref = practice && demo
+    ? `/settings/password-and-sign-in?${new URLSearchParams({ demo })}#signed-in-devices`
+    : "/settings/password-and-sign-in#signed-in-devices"
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
@@ -64,7 +66,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       <ListPage title="Settings">
         <RowGroup label="Your account">
           <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
-          <Row href="/settings/password-and-sign-in#signed-in-devices" name="Signed-in devices" second={signedIn ?? undefined} />
+          <Row href={signedInDevicesHref} name="Signed-in devices" second={signedIn ?? undefined} />
           <NotificationsRow practice={!!practice} />
           <AppearanceSetting />
           <Row href="/privacy" name="Privacy" />
@@ -75,11 +77,9 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
             {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
-            <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
-            <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+            <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : `DataConnect ${identity.version} · all up to date`} />
 
             <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong." />
-            {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           </RowGroup>
         ) : null}
         <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />

@@ -5,6 +5,8 @@ import { buttonClass } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../../components/state-mark.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { getProductIdentity } from "../../lib/product-identity.ts";
 import { SupportCopy } from "../../components/support-copy.tsx";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -43,6 +45,7 @@ export default async function DataSourcePackagesPage() {
   }
   catch (cause) { unstable_rethrow(cause); error = cause instanceof Error ? cause.message : String(cause); }
   const initialBatch = await batchRead;
+  const identity = getProductIdentity();
   return (
     <RecordroomShellWithPalette>
       <ListPage intro="An update applies to every account of that service." title={packagesCopy.heading} trail={settingsTrail(packagesCopy.heading)}>
@@ -53,6 +56,9 @@ export default async function DataSourcePackagesPage() {
             {error ? <SupportCopy kind="load_failed" /> : null}
           </div>
         ) : null}
+        <RowGroup label="DataConnect">
+          <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+        </RowGroup>
         {autoUpdateEnabled === null ? null : <AutoUpdateSwitch enabled={autoUpdateEnabled} />}
         {initialBatch || (!error && (rows.length > 0 || !catalogNotice))
           ? <PackageTable initialBatch={initialBatch} rows={rows} />
