@@ -28,7 +28,7 @@ import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sour
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, type SourceListSort } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, withoutSupersededFailedFirstAttempts, type SourceListSort } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -93,7 +93,9 @@ export function SourcesView({
   const { language } = usePersonDate();
   const [query, setQuery] = useState("");
   const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);
-  const instances = incomingInstances.filter((instance) => !instance.setupFailed);
+  const instances = withoutSupersededFailedFirstAttempts(
+    incomingInstances.filter((instance) => !instance.setupFailed)
+  );
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
   const archived = instances.filter((instance) => instance.archived && !instance.setupUnfinished);
   const disconnected = instances.filter((instance) => instance.revoked && !instance.archived && !instance.setupUnfinished);
@@ -294,11 +296,11 @@ function SourceRow({
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={instance.rowTitle}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
         time={syncAge} />
       {manual && sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync()} tone="outlined" type="button">Sync now</Button> : null}

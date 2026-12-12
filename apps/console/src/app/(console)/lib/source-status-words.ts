@@ -775,9 +775,13 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const savedKey = savedKeyRejected(source, options, cause);
-  const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
+  // A connection that has never completed a run was never signed in, so a rejected
+  // credential is wrong details to check, not a sign-in to redo.
+  const neverCompleted = cause.action === "Sign in again" && source.source_binding_kind === "static_secret" && !lastSuccessfulSync(source);
+  const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false) : null;
+  const sentence = wrongDetails ? wrongDetails.sentence : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
-  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
+  const label = wrongDetails ? wrongDetails.action : savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
@@ -872,10 +876,13 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
     return null;
   }
   const head = lines.join(" ");
-  const words = known ? `${head} ${known.sentence}` : head;
+  const wrongDetails = asksForPerson && source.source_binding_kind === "static_secret" && !lastSuccessfulSync(source)
+    ? rejectedCredentialWords(name, options.credentialKind, false)
+    : null;
+  const words = known ? `${head} ${wrongDetails ? wrongDetails.sentence : known.sentence}` : head;
   if (asksForPerson && known) {
     const savedKey = savedKeyRejected(source, options, known);
-    return { needsOwner: true, row: 16, words, tone: "attention", action: canActOnSource(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
+    return { needsOwner: true, row: 16, words, tone: "attention", action: canActOnSource(source) ? action("repair_sign_in", wrongDetails ? wrongDetails.action : savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
   }
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name, false, known?.sentence);
@@ -1182,6 +1189,7 @@ export const firstSyncWords = {
   rejectedSignIn: (name: string | null) => name ? `${name} didn’t accept the sign-in.` : "The service didn’t accept the sign-in.",
   checkKey: "Check that all of the key was copied and that it has not expired.",
   checkSignIn: "Check the username and password.",
+  checkAndTryAgain: "Check and try again",
   pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,
   disconnectedNote: `Nothing syncs until you set it up again. ${recordsKept(DEFAULT_LANGUAGE)}`,
   unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result right now.` : "We couldn’t show the result right now.",
@@ -1231,6 +1239,26 @@ export const firstSyncWords = {
   connectApp: "Connect an app",
   unknownStop: "DataConnect doesn’t know why it stopped.",
 } as const;
+
+/**
+ * The one place that words a rejected credential. A connection that worked before
+ * and later lost its sign-in is asked for a new one; a connection that has never
+ * completed a run was never signed in, so the details just entered were not
+ * accepted — named with the form's own fields — and the action returns to that
+ * filled form to check them.
+ */
+export function rejectedCredentialWords(
+  name: string | null,
+  credentialKind: string | null | undefined,
+  everCompleted: boolean,
+): { sentence: string; action: string } {
+  const subject = name ?? "The service";
+  if (everCompleted) {
+    return { sentence: `${subject} asked for a new sign-in.`, action: firstSyncWords.signInAgain };
+  }
+  const details = credentialKind === "username_password" ? "that username or password" : credentialKind ? "that key" : "that sign-in";
+  return { sentence: `${subject} didn’t accept ${details}.`, action: firstSyncWords.checkAndTryAgain };
+}
 export function sourcesNeedsLabel(count: number | null): string {
   return count === null ? NEEDS_YOU : `${NEEDS_YOU} · ${formatCount(count, DEFAULT_LANGUAGE)}`;
 }

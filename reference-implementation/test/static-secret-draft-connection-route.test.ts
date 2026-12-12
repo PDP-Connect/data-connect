@@ -589,6 +589,51 @@ test("two drafts for one connector are two distinct connection_ids", async () =>
   });
 });
 
+test("retrying the add form reuses the never-completed draft, then records land on that one connection", async () => {
+  await withCredentialKey(TEST_KEY, async () => {
+    await withOpenServer(async ({ asUrl, rsUrl }) => {
+      await registerConnector(asUrl, "gmail");
+      const cookie = "";
+      // Wrong password first: a draft is created and its first run fails, so
+      // it never completes and holds no records. Simulate a connector with
+      // no identity field (random binding key) so identity lookup alone
+      // cannot converge the retry.
+      const first = await createDraft(asUrl, cookie, "gmail", { account_email: "owner@example.com" });
+      assert.equal(first.status, 201, first.text);
+      const connectionId = requireString(first.body.connection_id, "first.body.connection_id");
+      getDb()
+        .prepare("UPDATE connector_instances SET source_binding_key = ? WHERE connector_instance_id = ?")
+        .run("draft_random_no_identity", connectionId);
+
+      // Right password, same setup fields, through the add form again.
+      const retry = await createDraft(asUrl, cookie, "gmail", { account_email: "owner@example.com" });
+      assert.equal(retry.status, 200, retry.text);
+      assert.equal(retry.body.connection_id, connectionId, "retry reuses the same connection id");
+      const rowCount = getDb()
+        .prepare("SELECT COUNT(*) AS count FROM connector_instances WHERE connector_id = ?")
+        .get("gmail") as { count: number };
+      assert.equal(rowCount.count, 1, "exactly one connection after wrong-then-right");
+
+      // A different account still gets its own connection.
+      const other = await createDraft(asUrl, cookie, "gmail", { account_email: "work@example.com" });
+      assert.equal(other.status, 201, other.text);
+      assert.notEqual(other.body.connection_id, connectionId);
+
+      // The reused connection is the one that ends up holding the records.
+      const ownerToken = await issueOwnerToken(asUrl);
+      const ingested = await ingest(rsUrl, ownerToken, "gmail", connectionId, "messages", [
+        { emitted_at: "2026-06-02T12:00:00.000Z", id: "m1", subject: "hello" },
+      ]);
+      assert.equal(ingested.status, 200, ingested.text);
+      const list = await listConnections(asUrl, cookie);
+      const visible = dataArrayOf(list.body);
+      assert.equal(visible.length, 1, "only the reused connection is visible as an account");
+      assert.equal(visible[0]?.connector_instance_id, connectionId);
+      assert.equal(visible[0]?.status, "active");
+    });
+  });
+});
+
 test("draft create is rejected for a non-static-secret connector", async () => {
   await withCredentialKey(TEST_KEY, async () => {
     await withServer(async ({ asUrl }) => {

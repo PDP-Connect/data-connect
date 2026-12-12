@@ -1331,6 +1331,24 @@ test("a source that reports a refused sign-in, with its own prefix on the code, 
   assert.equal(row.needsYou, true);
 });
 
+test("a rejected credential before any completed run reads as wrong details; after one, as a new sign-in", () => {
+  const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
+  const neverCompleted = failedAfterSource(expired, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+  });
+  const first = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  assert.equal(first.words, "Jellyfin didn’t accept that username or password.");
+  assert.deepEqual(first.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
+  // The same rejection after an earlier successful run keeps the sign-in-again words.
+  const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" });
+  const later = sourceStatusWords(workedBefore, { now: NOW, credentialKind: "username_password" });
+  assert.equal(later.words, "Jellyfin asked for a new sign-in.");
+  assert.deepEqual(later.action, { kind: "repair_sign_in", label: "Sign in again", filled: true });
+});
+
 test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
   const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: CHALLENGE_FAILURE }, "Amazon");
   assert.equal(cause.sentence, "Amazon asked for a new sign-in.");

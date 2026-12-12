@@ -36,6 +36,7 @@ import {
   sourceRowMenuItems,
   toSourceInstanceView,
   toSourcesView,
+  withoutSupersededFailedFirstAttempts,
 } from "./sources-view-model.ts";
 
 const ARCHIVED_LINE_RE = /^Archived · not collecting/;
@@ -1978,6 +1979,66 @@ test("duplicate source review is silent when only one account still lacks an own
   assert.deepEqual(buildDuplicateSourceReview(views), []);
 });
 
+
+test("wrong-then-right password: failed first attempt is not a second account and raises no naming prompt", () => {
+  const views = toSourcesView([
+    summary({
+      connection_added_at: "2026-12-12T10:00:00Z",
+      connection_id: "cin_failed_first",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_failed_first",
+      display_name: "Jellyfin",
+      last_run: lastRun("failed"),
+      total_records: 0,
+    }),
+    summary({
+      connection_added_at: "2026-12-12T10:05:00Z",
+      connection_id: "cin_right",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_right",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 42,
+    }),
+  ]);
+  assert.deepEqual(
+    withoutSupersededFailedFirstAttempts(views).map((view) => view.connectionId),
+    ["cin_right"],
+    "only the connection holding the records is shown as an account"
+  );
+  assert.deepEqual(buildDuplicateSourceReview(views), [], "no two-accounts naming prompt");
+});
+
+test("two real accounts that both completed runs still get the naming prompt", () => {
+  const views = toSourcesView([
+    summary({
+      connection_added_at: "2026-12-12T10:00:00Z",
+      connection_id: "cin_one",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_one",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 10,
+    }),
+    summary({
+      connection_added_at: "2026-12-12T10:05:00Z",
+      connection_id: "cin_two",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_two",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 20,
+    }),
+  ]);
+  assert.equal(withoutSupersededFailedFirstAttempts(views).length, 2);
+  const reviews = buildDuplicateSourceReview(views);
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0]?.total, 2);
+});
 
 test("failed setup guidance stays bound to its own connection", () => {
   const rows = toSourcesView([

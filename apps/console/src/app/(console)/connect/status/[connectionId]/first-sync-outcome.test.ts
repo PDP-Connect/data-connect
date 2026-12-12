@@ -341,13 +341,30 @@ test("a structured service error survives a generic terminal reason without expo
 
 test("a rejected saved key says key and what to check; a rejected password says password", () => {
   for (const [credential_kind, title, note] of [
-    ["api_key", "Amazon didn’t accept the key.", "Check that all of the key was copied and that it has not expired."],
-    ["username_password", "Amazon didn’t accept the sign-in.", "Check the username and password."],
+    ["api_key", "Amazon didn’t accept that key.", "Check that all of the key was copied and that it has not expired."],
+    ["username_password", "Amazon didn’t accept that username or password.", "Check the username and password."],
   ] as const) {
     const outcome = firstSyncOutcome({ ...failed, setup_kind: "static_secret", credential: { ...presentCredential, credential_kind } }, "Amazon", { ...noCounts, failureReason: "credential_rejected" });
     // The heading names the cause, not the stage ("Nothing was copied"); the note is what to check, said once.
     assert.equal(outcome.title, title);
     assert.equal(outcome.note, note);
+  }
+});
+
+test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
+  const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
+  // Both shapes the rejected first run arrives in: the connector's own
+  // credential-rejected code, and the needs-reauth classification.
+  for (const facts of [
+    { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } },
+    { ...noCounts, failureReason: "session_expired" },
+  ]) {
+    const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
+    assert.equal(outcome.title, "Jellyfin didn’t accept that username or password.");
+    assert.equal(outcome.note, "Check the username and password.");
+    // Back to the filled form for this connection, not a fresh sign-in.
+    assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });
+    assert.doesNotMatch(`${outcome.title} ${outcome.note}`, /asked for a new sign-in|Sign in again/);
   }
 });
 
@@ -746,7 +763,8 @@ test("a repair the stop needs stays the one button, and an install that must be 
   const rejected = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
   const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
   const invalid = withRefusal("connector_install_invalid");
-  assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
+  assert.equal((invalid.primary as { label?: string }).label, "Check and try again", "the key repair stays the one button");
+  assert.match(String((invalid.primary as { href?: string }).href), /static-secret/, "the repair opens the key form");
   assert.match(`${invalid.title} ${invalid.note}`, /didn’t accept (that|the) key/, "the cause stays on the page");
   assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
   assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");
