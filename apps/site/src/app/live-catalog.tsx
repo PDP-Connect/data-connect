@@ -10,10 +10,10 @@
 // page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
 
 import { useEffect, useRef } from "react";
-import { countsAt, fillStep, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
+import { byOffered, countsAt, fillStep, IN_DEVELOPMENT, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
 
 /** A chip for a service the page was built without: a letter for a mark. Filled in and cloned by the script. */
-const CHIP = `<li class="site-chip" data-key="" data-tier="development"><span aria-hidden="true" class="site-chip__letter"></span><span class="site-chip__name"></span><span class="sr-only site-chip__status">, in development</span></li>`;
+const CHIP = `<li class="site-chip" data-key="" data-tier="development"><span aria-hidden="true" class="site-chip__letter"></span><span class="site-chip__name"></span><span class="sr-only site-chip__status">, ${IN_DEVELOPMENT}</span></li>`;
 
 const isTier = (value: string | undefined): value is WallTier => value === "offered" || value === "development";
 
@@ -110,6 +110,13 @@ export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly W
         }
         for (const area of list.querySelectorAll<HTMLElement>(".site-area:not([data-area]):not(.site-area--more)")) {
           area.hidden = area.querySelector(".site-chip[data-key]") === null;
+        }
+        // The areas in the order the build gives them (byOffered), now that the tiers have moved: before "New", which keeps its place before "Yours next".
+        const parts = [...list.querySelectorAll<HTMLElement>(".site-area:not([data-area]):not(.site-area--more)")];
+        const ordered = byOffered(parts, (part) => part.querySelectorAll('.site-chip[data-tier="offered"]').length);
+        if (ordered.some((part, index) => part !== parts[index])) {
+          const anchor = fresh ?? list.querySelector(".site-area--more");
+          for (const part of ordered) list.insertBefore(part, anchor);
         }
         // Services the page does not show yet: wall services the built catalog lacked, and services the wall does not know.
         const names = new Map(areas.flatMap((area) => area.sources.map((source) => [source.id, source.name] as const)));

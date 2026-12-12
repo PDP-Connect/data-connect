@@ -371,6 +371,15 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   margin-top: var(--scale-32);
 }
 
+/* The variant built with SITE_STAR_BELOW=1: on a phone "Star on GitHub" is under the stage, not among the buttons. */
+.site-open[data-star-below] [data-star="row"] {
+  display: none;
+}
+
+.site-open__star {
+  margin-top: calc(var(--scale-16) - var(--scale-40));
+}
+
 .site-open__note {
   margin-top: var(--scale-16);
   color: var(--muted-foreground);
@@ -405,7 +414,7 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   display: none;
 }
 
-/* On a phone the tiles are two rows above the card, and the ones in use come first. */
+/* On a phone the tiles are two rows above the card, each in its one place whichever card shows. */
 .site-stage__tiles {
   display: flex;
   flex-wrap: wrap;
@@ -429,10 +438,6 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   flex: none;
   width: var(--site-tile-band);
   height: var(--site-tile-band);
-}
-
-.site-tile[data-awake="true"] {
-  order: -1;
 }
 
 .site-tile__body {
@@ -560,18 +565,6 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 }
 
 .site-moment__who {
-  color: var(--muted-foreground);
-  font-size: var(--text-small);
-  font-weight: var(--weight-label);
-}
-
-/* The app has no shared tag for an early data source (it writes "Early" in muted text); this is a plain outline in the app's tokens. */
-.site-early {
-  display: inline-block;
-  margin-inline-start: var(--scale-8);
-  padding-inline: var(--scale-8);
-  border: var(--site-hair) solid var(--border);
-  border-radius: var(--radius-control);
   color: var(--muted-foreground);
   font-size: var(--text-small);
   font-weight: var(--weight-label);
@@ -747,6 +740,11 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 
 .site-from__mark + .site-from__mark {
   margin-left: calc(var(--scale-6) * -1);
+}
+
+/* "in development" on an early card's foot line moves to the next line whole rather than splitting. */
+.site-from__status {
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------- Sections */
@@ -1728,6 +1726,14 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 /* ---------------------------------------------------------------- 1100 and up: the tiles rest around the card */
 
 @media (min-width: 1100px) {
+  .site-open[data-star-below] [data-star="row"] {
+    display: inline-flex;
+  }
+
+  .site-open__star {
+    display: none;
+  }
+
   .site-stage {
     gap: var(--scale-8);
   }

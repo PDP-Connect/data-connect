@@ -9,6 +9,9 @@ import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/li
 
 export type Tier = "supported" | "preview" | "development";
 
+/** What the page says of a service a person cannot add yet. Every place that says it takes the words from here. */
+export const IN_DEVELOPMENT = "in development";
+
 /** How a service shows on the wall: a person can add it today, or it is still being built. */
 export type WallTier = "offered" | "development";
 
@@ -147,4 +150,16 @@ export function countsAt(tiers: readonly WallTier[], shown: number): Record<Wall
   const counts: Record<WallTier, number> = { development: 0, offered: 0 };
   for (const value of tiers.slice(0, Math.max(0, shown))) counts[value] += 1;
   return counts;
+}
+
+/**
+ * The parts of life in the order the wall shows them: the part with the most services offered today first, and parts that
+ * tie keep the order they came in, so a part with none follows every part with some. The page is built with it, and the
+ * browser uses it again when a newer catalog arrives, so the two can never order the wall differently.
+ */
+export function byOffered<T>(parts: readonly T[], offered: (part: T) => number): T[] {
+  return parts
+    .map((part, index) => ({ count: offered(part), index, part }))
+    .sort((a, b) => b.count - a.count || a.index - b.index)
+    .map((entry) => entry.part);
 }

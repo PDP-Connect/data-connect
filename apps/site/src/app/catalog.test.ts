@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { type Catalog, countsAt, fillStep, isNewer, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
+import { byOffered, type Catalog, countsAt, fillStep, isNewer, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
 import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 import { wallAreas } from "./built-catalog.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
@@ -130,4 +130,23 @@ test("the fill takes the same time however many chips there are, and counts only
   assert.deepEqual(countsAt(["offered", "development", "offered"], 0), { development: 0, offered: 0 });
   assert.deepEqual(countsAt(["offered", "development", "offered"], 2), { development: 1, offered: 1 });
   assert.deepEqual(countsAt(["offered", "development", "offered"], 9), { development: 1, offered: 2 });
+});
+
+test("byOffered puts the part with most offered first, keeps the order of ties, and puts a part with none after every part with some", () => {
+  const parts = [{ name: "none-1", offered: 0 }, { name: "one-1", offered: 1 }, { name: "two-1", offered: 2 }, { name: "none-2", offered: 0 }, { name: "one-2", offered: 1 }, { name: "two-2", offered: 2 }];
+  assert.deepEqual(byOffered(parts, (part) => part.offered).map((part) => part.name), ["two-1", "two-2", "one-1", "one-2", "none-1", "none-2"]);
+  // With every count equal nothing moves, and the input is not changed.
+  assert.deepEqual(byOffered(parts, () => 1), parts);
+  assert.equal(parts[0]?.name, "none-1");
+  assert.deepEqual(byOffered([], () => 0), []);
+});
+
+test("with the nine services a new person can add today, the wall puts Health and Work last", () => {
+  const today = ["amazon", "apple_contacts", "chatgpt", "gmail", "groupme", "jellyfin", "reddit", "steam", "ynab"];
+  const catalog: Catalog = {
+    ...BUILT,
+    connectors: LIFE_AREAS.flatMap((area) => area.sources).map((source) => ({ key: source.id, name: source.name, tier: today.includes(source.id) ? ("supported" as const) : ("development" as const) })),
+  };
+  const order = wallAreas(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers).map((area) => area.title);
+  assert.deepEqual(order, ["Conversations", "Money", "Taste", "AI chats", "Social", "Days", "Health", "Work"]);
 });

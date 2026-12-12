@@ -6,16 +6,22 @@
 // browser live-catalog.tsx updates the same spans when the published catalog has moved on.
 
 import builtCatalog from "../../public/catalog.json";
-import { readCatalog, type WallTier, wallState } from "./catalog.ts";
+import { byOffered, readCatalog, type WallTier, wallState } from "./catalog.ts";
 import { LIFE_AREAS, type LifeArea, SAME_SERVICE, type Source } from "./life.ts";
 
 export const BUILT_CATALOG = readCatalog(builtCatalog);
 
 export const BUILT_WALL = wallState(BUILT_CATALOG, LIFE_AREAS, SAME_SERVICE);
 
-/** The wall's areas as built: only the services the catalog lists, and no area left empty. LIFE_AREAS keeps the grouping. */
+/**
+ * The wall's areas as built: only the services the catalog lists, no area left empty, and the areas with the most services
+ * offered today first (byOffered). LIFE_AREAS keeps the grouping and the order the ties fall back to.
+ */
 export const wallAreas = (areas: readonly LifeArea[], tiers: Readonly<Record<string, WallTier>>): LifeArea[] =>
-  areas.map((area) => ({ ...area, sources: area.sources.filter((source) => tiers[source.id] !== undefined) })).filter((area) => area.sources.length > 0);
+  byOffered(
+    areas.map((area) => ({ ...area, sources: area.sources.filter((source) => tiers[source.id] !== undefined) })).filter((area) => area.sources.length > 0),
+    (area) => area.sources.filter((source) => tiers[source.id] === "offered").length,
+  );
 
 export const BUILT_AREAS = wallAreas(LIFE_AREAS, BUILT_WALL.tiers);
 
@@ -28,7 +34,7 @@ export function Count({ tier }: { tier: WallTier }) {
   );
 }
 
-/** The services a person can add today, in the wall's order: the marks around the opening's card. */
+/** The services a person can add today, in the order LIFE_AREAS lists them: the marks around the opening's card. */
 export const stageServices = (areas: readonly LifeArea[], tiers: Readonly<Record<string, WallTier>>): Source[] =>
   areas.flatMap((area) => area.sources).filter((source) => tiers[source.id] === "offered");
 

@@ -12,7 +12,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { readCatalog, wallState } from "./catalog.ts";
-import { EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, type StageMoment, SAME_SERVICE } from "./life.ts";
+import { IN_DEVELOPMENT } from "./catalog.ts";
+import { EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, type StageMoment, SAME_SERVICE, WALL_KINDS } from "./life.ts";
 import { stageMoments } from "./moments.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
@@ -92,22 +93,31 @@ test("the stage rotates six cards in order, each with its own key and tab, and n
   assert.deepEqual(cards.map((moment) => moment.key).filter((key) => EARLY_MOMENTS.some((early) => early.key === key)), []);
 });
 
-test("early cards join the rotation only when asked, after the card they name, and a typo is an error", async () => {
+test("early cards join the rotation only when asked, after the six and in the order sleep then code, and a typo is an error", async () => {
   const cards = await stageMoments();
-  const tabs = (flag: string | undefined) => momentsWithEarly(flag, cards).map((moment) => moment.key);
+  const keys = (flag: string | undefined) => momentsWithEarly(flag, cards).map((moment) => moment.key);
+  const six = ["friends", "play", "money", "memory", "year", "work"];
   assert.deepEqual(momentsWithEarly(undefined, cards), cards);
   assert.deepEqual(momentsWithEarly("", cards), cards);
-  assert.deepEqual(tabs("sleep"), ["friends", "play", "sleep", "money", "memory", "year", "work"]);
-  assert.deepEqual(tabs("work"), ["friends", "play", "money", "memory", "year", "work", "early-work"]);
-  assert.deepEqual(tabs("work, sleep"), ["friends", "play", "sleep", "money", "memory", "year", "work", "early-work"]);
+  assert.deepEqual(keys("sleep"), [...six, "sleep"]);
+  assert.deepEqual(keys("work"), [...six, "early-work"]);
+  assert.deepEqual(keys("work, sleep"), [...six, "sleep", "early-work"]);
+  assert.deepEqual(keys("sleep,work"), [...six, "sleep", "early-work"]);
+  assert.equal(momentsWithEarly("work, sleep", cards)[0]?.key, "friends");
   assert.throws(() => momentsWithEarly("slep", cards), /no early card named slep/);
 });
 
-test("an early card shows its tag and nothing else in the page names an early card", () => {
+test("an early card says it is in development in its foot line, and nothing else in the page names an early card", () => {
   const page = readFileSync(join(HERE, "page.tsx"), "utf8");
-  assert.match(page, /moment\.early \? <span className="site-early">Early<\/span>/);
+  // There is no "Early" tag beside the asker any more: the foot line carries the words, from the one place they are written.
+  assert.equal(page.includes("site-early"), false);
+  assert.match(page, /moment\.early \? <> · <span className="site-from__status">\{IN_DEVELOPMENT\}<\/span><\/> : null/);
+  assert.equal(IN_DEVELOPMENT, "in development");
   // The page reads the flag once and takes its cards from momentsWithEarly; it names no early card itself.
   assert.deepEqual(page.match(/EARLY_MOMENTS|SITE_EARLY_CARDS/g), ["SITE_EARLY_CARDS", "SITE_EARLY_CARDS"]);
+  // The words "in development" are written once: the page, the live catalog and the stylesheet take them from IN_DEVELOPMENT.
+  assert.deepEqual(page.match(/in development/g), null);
+  assert.deepEqual(readFileSync(join(HERE, "live-catalog.tsx"), "utf8").match(/, in development/g), null);
 });
 
 test("every kind of data the opening sentence names is held by a service offered today", () => {
@@ -115,4 +125,14 @@ test("every kind of data the opening sentence names is held by a service offered
     assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
     assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] === "offered"), `the opening sentence promises "${kind.words}", and no service that holds it is offered today`);
   }
+});
+
+test("every kind of thing the wall's sentence names is held by a service offered today", () => {
+  for (const kind of WALL_KINDS) {
+    assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
+    assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] === "offered"), `the wall's sentence promises "${kind.words}", and no service that holds it is offered today`);
+  }
+  // The page writes the sentence from the list, so the words it promises are the ones checked here.
+  assert.match(readFileSync(join(HERE, "page.tsx"), "utf8"), /every \{listOf\(WALL_KINDS\.map\(\(kind\) => kind\.words\)\)\}, kept current/);
+  assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["email", "message", "order", "game", "chat"]);
 });

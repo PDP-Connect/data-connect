@@ -17,7 +17,8 @@ import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
-import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
+import { IN_DEVELOPMENT } from "./catalog.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, SAME_SERVICE, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { sliceView, stageMoments } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
@@ -113,10 +114,7 @@ function Tile({ source }: { source: Source }) {
 function MomentCard({ moment }: { moment: StageMoment }) {
   return (
     <article className="site-moment">
-      <p className="site-moment__who">
-        {moment.who}
-        {moment.early ? <span className="site-early">Early</span> : null}
-      </p>
+      <p className="site-moment__who">{moment.who}</p>
       {moment.ask ? <p className="site-moment__ask">{moment.ask}</p> : null}
       <p className="site-moment__message">{moment.message}</p>
       {moment.nights ? (
@@ -153,7 +151,7 @@ function MomentCard({ moment }: { moment: StageMoment }) {
             <li className="site-proof__row" key={row.text}>
               <Tile source={{ id: row.id, name: row.source }} />
               <span className="site-proof__text">{row.text}</span>
-              <span className="site-proof__when">{row.when}</span>
+              {row.when ? <span className="site-proof__when">{row.when}</span> : null}
             </li>
           ))}
         </ul>
@@ -166,7 +164,10 @@ function MomentCard({ moment }: { moment: StageMoment }) {
             </span>
           ))}
         </span>
-        <span>From {listOf(moment.sources.map((source) => source.name))}</span>
+        <span>
+          From {listOf(moment.sources.map((source) => source.name))}
+          {moment.early ? <> · <span className="site-from__status">{IN_DEVELOPMENT}</span></> : null}
+        </span>
       </p>
     </article>
   );
@@ -186,6 +187,8 @@ export default async function Page() {
   // without it the rotation is exactly those six.
   const moments = momentsWithEarly(process.env.SITE_EARLY_CARDS, await stageMoments());
   const slice = sliceView();
+  // SITE_STAR_BELOW=1, read at build time: a variant of the opening for comparison. On a phone "Star on GitHub" moves from the buttons to under the stage.
+  const starBelow = process.env.SITE_STAR_BELOW === "1";
 
   return (
     <div className="site-page">
@@ -219,7 +222,7 @@ export default async function Page() {
       </header>
 
       <main id="top">
-        <section aria-labelledby="open-title" className="site-open">
+        <section aria-labelledby="open-title" className="site-open" data-star-below={starBelow ? "" : undefined}>
           <div className="site-open__text">
             <h1 className="site-display" id="open-title">
               Your AI, meet <span className="site-ink">your life.</span>
@@ -228,12 +231,12 @@ export default async function Page() {
               DataConnect gathers your {listOf(OPENING_KINDS.map((kind) => kind.words))} onto your own computer, so ChatGPT, Claude or any AI you choose can
               finally work with all of it.{" "}
               <span className="site-open__count">
-                It works with <Count tier="offered" /> services today; <Count tier="development" /> more are in development.
+                It works with <Count tier="offered" /> services today; <Count tier="development" /> more are {IN_DEVELOPMENT}.
               </span>
             </p>
             <p className="site-open__acts">
               <DownloadLink className={buttonVariants({ className: "site-cta" })} />
-              <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
+              <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} data-star="row" href={REPO}>
                 <GitHubMark />
                 Star on GitHub
               </a>
@@ -253,6 +256,14 @@ export default async function Page() {
               tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
             />
           </figure>
+          {starBelow ? (
+            <p className="site-open__star">
+              <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
+                <GitHubMark />
+                Star on GitHub
+              </a>
+            </p>
+          ) : null}
         </section>
 
         <section aria-labelledby="sources-title" className="site-section" id="sources">
@@ -268,7 +279,7 @@ export default async function Page() {
               <span className="site-legend__item">
                 <span aria-hidden="true" className="site-legend__swatch" data-tier="development" />
                 <span>
-                  <Count tier="development" /> in development
+                  <Count tier="development" /> {IN_DEVELOPMENT}
                 </span>
               </span>
             </p>
@@ -276,7 +287,7 @@ export default async function Page() {
               Your life is scattered across dozens of apps. Bring it home.
             </h2>
             <p className="site-lede">
-              Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order, run, song and chat, kept current on a schedule
+              Sign in to a service once and DataConnect keeps your own copy of what is yours: every {listOf(WALL_KINDS.map((kind) => kind.words))}, kept current on a schedule
               you set.
             </p>
           </div>
@@ -290,7 +301,7 @@ export default async function Page() {
                     <li className="site-chip" data-key={source.id} data-tier={BUILT_WALL.tiers[source.id]} key={source.id}>
                       <Tile source={source} />
                       {source.name}
-                      <span className="sr-only site-chip__status">, in development</span>
+                      <span className="sr-only site-chip__status">, {IN_DEVELOPMENT}</span>
                     </li>
                   ))}
                 </ul>

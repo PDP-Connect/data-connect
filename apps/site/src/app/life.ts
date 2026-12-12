@@ -135,17 +135,32 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
 ];
 
+/** A kind of thing a sentence on the page promises, with the wall services that hold it. */
+export interface Kind {
+  readonly words: string;
+  readonly services: readonly string[];
+}
+
 /**
  * The kinds of thing the opening sentence promises, each with the wall services that hold it. The page writes the
  * sentence from this list, and life.test.ts fails when none of a kind's services is offered today, so the sentence
  * cannot promise a kind of data a new person cannot get.
  */
-export const OPENING_KINDS: readonly { readonly words: string; readonly services: readonly string[] }[] = [
+export const OPENING_KINDS: readonly Kind[] = [
   { services: ["gmail"], words: "email" },
   { services: ["groupme", "whatsapp", "imessage", "discord_browser", "slack"], words: "group chats" },
   { services: ["ynab", "chase", "usaa"], words: "money" },
   { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "orders" },
   { services: ["chatgpt", "anthropic", "perplexity"], words: "AI chats" },
+];
+
+/** The same for the sentence above the wall, which names things one at a time: the page writes it from this list, and life.test.ts holds it to the same rule. */
+export const WALL_KINDS: readonly Kind[] = [
+  { services: ["gmail"], words: "email" },
+  { services: ["groupme", "whatsapp", "imessage", "signal", "slack", "discord_browser", "google_messages"], words: "message" },
+  { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "order" },
+  { services: ["steam"], words: "game" },
+  { services: ["chatgpt", "anthropic", "perplexity", "character_ai"], words: "chat" },
 ];
 
 /** A second way to collect the same service; the wall shows the service once. */
@@ -192,16 +207,16 @@ export interface StageMoment {
   /** Nights of sleep in hours, with the late-order nights marked. */
   readonly nights?: readonly { readonly hours: number; readonly late: boolean }[];
   readonly stats?: readonly { readonly figure: string; readonly unit: string; readonly source: Source }[];
-  /** A card for data sources that are not offered yet: it carries an "Early" tag and joins the rotation only on request (see EARLY_MOMENTS). */
-  readonly early?: { readonly flag: string; readonly after: string };
+  /** A card for data sources that are not offered yet: its foot line says "in development", and it joins the rotation, after the six, only on request (see EARLY_MOMENTS). */
+  readonly early?: { readonly flag: string };
 }
 
 // The two earlier cards, kept word for word. They name data sources that are not offered yet, so no mark wakes for
-// them. They reach the page only in a build with SITE_EARLY_CARDS set (for pictures), each with an "Early" tag.
+// them. They reach the page only in a build with SITE_EARLY_CARDS set (for pictures), each saying "in development" in its foot line.
 export const EARLY_MOMENTS: readonly StageMoment[] = [
   {
     ask: "Why am I so tired lately?",
-    early: { after: "play", flag: "sleep" },
+    early: { flag: "sleep" },
     key: "sleep",
     message: "You sleep 52 minutes less on nights you order dinner after 10. That has happened nine times since September.",
     nights: [
@@ -216,7 +231,7 @@ export const EARLY_MOMENTS: readonly StageMoment[] = [
   },
   {
     ask: "Where did I leave off yesterday?",
-    early: { after: "work", flag: "work" },
+    early: { flag: "work" },
     key: "early-work",
     message: "In Claude Code you got the importer passing, except dates. The failing test is parse_iso_week, and your open pull request still needs it.",
     rows: [
@@ -231,12 +246,13 @@ export const EARLY_MOMENTS: readonly StageMoment[] = [
 
 /**
  * The cards in the rotation. `cards` are the six drawn from the practice person's records (moments.ts). `flag` is the build's
- * SITE_EARLY_CARDS: a comma list of early cards ("sleep", "work"), each joining after the card it names. With no flag the rotation
- * is exactly `cards`. A word that names no early card is an error, so a typo cannot quietly leave a card out of a picture.
+ * SITE_EARLY_CARDS: a comma list of early cards ("sleep", "work"), which come after the six in EARLY_MOMENTS' order, whatever order the
+ * list names them in, so an early card is never the first one shown. With no flag the rotation is exactly `cards`. A word that names
+ * no early card is an error, so a typo cannot quietly leave a card out of a picture.
  */
 export function momentsWithEarly(flag: string | undefined, cards: readonly StageMoment[]): readonly StageMoment[] {
   const wanted = (flag ?? "").split(",").map((word) => word.trim()).filter(Boolean);
   const unknown = wanted.filter((word) => !EARLY_MOMENTS.some((moment) => moment.early?.flag === word));
   if (unknown.length > 0) throw new Error(`SITE_EARLY_CARDS: no early card named ${unknown.join(", ")}`);
-  return cards.flatMap((moment) => [moment, ...EARLY_MOMENTS.filter((early) => early.early?.after === moment.key && wanted.includes(early.early.flag))]);
+  return [...cards, ...EARLY_MOMENTS.filter((early) => early.early !== undefined && wanted.includes(early.early.flag))];
 }
