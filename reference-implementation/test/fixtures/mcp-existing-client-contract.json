@@ -5511,7 +5511,7 @@
           "header"
         ],
         "pdpp_core_query_base": "http://resource.example/v1",
-        "pdpp_provider_connect_version": "draft-2026-04-16",
+        "pdpp_provider_connect_version": "0.1",
         "pdpp_self_export_supported": true,
         "pdpp_token_kinds_supported": [
           "client",
