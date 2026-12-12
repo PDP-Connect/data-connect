@@ -30,7 +30,6 @@ import {
   findExistingStaticSecretIdentity,
   parseStaticSecretDraftSetupFields,
   staticSecretDraftIdentityBindingKey,
-  staticSecretSetupFieldsFromBinding,
   staticSecretSetupIdentity,
 } from "../static-secret-identity.ts";
 import {
@@ -69,7 +68,6 @@ interface TraceContext {
 interface ConnectorInstance {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
-  readonly createdAt?: string;
   readonly displayName?: string | null;
   readonly ownerSubjectId: string;
   readonly sourceBinding?: unknown;
@@ -87,10 +85,6 @@ interface ConnectorInstanceStore {
   listActiveByConnector: (
     ownerSubjectId: string,
     connectorId: string,
-    options?: { limit?: number }
-  ) => Promise<ConnectorInstance[]> | ConnectorInstance[];
-  listByOwnerIncludingDrafts?: (
-    ownerSubjectId: string,
     options?: { limit?: number }
   ) => Promise<ConnectorInstance[]> | ConnectorInstance[];
   upsert: (record: {
@@ -378,47 +372,6 @@ async function emitDraftAudit(
   });
 }
 
-function sameSetupFields(a: Record<string, string>, b: Record<string, string>): boolean {
-  const aKeys = Object.keys(a);
-  return aKeys.length === Object.keys(b).length && aKeys.every((key) => a[key] === b[key]);
-}
-
-/**
- * A retry from the add form reuses the pending attempt instead of adding a
- * second connection. A `draft` row has never ingested a record (promotion to
- * `active` happens on first successful ingest), so reusing it cannot touch a
- * connection that completed a run or holds records. Identity alone is not
- * enough: the non-secret setup fields must match exactly, so the same user
- * name on a different server address stays a distinct account, and connectors
- * with no identity field (random binding key) still converge on one draft.
- */
-async function findReusableDraftConnection(
-  store: ConnectorInstanceStore,
-  ownerSubjectId: string,
-  connectorId: string,
-  setupFields: Record<string, string>
-): Promise<ConnectorInstance | null> {
-  if (!store.listByOwnerIncludingDrafts) {
-    return null;
-  }
-  const rows = await store.listByOwnerIncludingDrafts(ownerSubjectId, { limit: 500 });
-  const matches = rows.filter((row) => {
-    if (row.connectorId !== connectorId || row.status !== "draft") {
-      return false;
-    }
-    const binding = row.sourceBinding as { kind?: unknown } | null | undefined;
-    if (binding?.kind !== "static_secret_draft") {
-      return false;
-    }
-    return sameSetupFields(staticSecretSetupFieldsFromBinding(row.sourceBinding) ?? {}, setupFields);
-  });
-  matches.sort((a, b) =>
-    String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")) ||
-    a.connectorInstanceId.localeCompare(b.connectorInstanceId)
-  );
-  return matches[0] ?? null;
-}
-
 function createDraftConnection(
   ctx: MountRefStaticSecretDraftConnectionContext,
   input: {
@@ -558,7 +511,6 @@ export function mountRefStaticSecretDraftConnection(
         }
         const { displayName: requestedDisplayName, setupFields } = parsedSetup;
 
-        const store = ctx.createRequestConnectorInstanceStore();
         let existingIdentity: ConnectorInstance | null = null;
         if (credentialValidationMode(connectorId) === "synchronous") {
           existingIdentity = await findExistingStaticSecretIdentity<ConnectorInstance>({
@@ -566,14 +518,9 @@ export function mountRefStaticSecretDraftConnection(
             fields: captureSetup.fields,
             ownerSubjectId,
             setupFields,
-            store,
+            store: ctx.createRequestConnectorInstanceStore(),
           });
         }
-        // Async first-run validation (e.g. a wrong password only fails on the
-        // first sync) must converge the same way: retrying the add form with
-        // the same setup fields reuses the never-completed draft, so the new
-        // secret lands on the same connection id instead of a second account.
-        existingIdentity ??= await findReusableDraftConnection(store, ownerSubjectId, connectorId, setupFields);
         let displayName: string;
         let instance: ConnectorInstance;
         let created = false;

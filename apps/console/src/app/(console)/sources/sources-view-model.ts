@@ -217,8 +217,6 @@ export interface SourceInstanceView {
   setupFailed: boolean;
   /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
   setupUnfinished: boolean;
-  /** When this connection was added, when the server reports it. */
-  addedAt?: string | null;
   /** First run failed, no run ever completed, and no records are held. */
   neverCompletedRun?: boolean;
   /** What the person must do, for grouping the "Needs you" lines the way Home does. */
@@ -684,6 +682,8 @@ export function toSourceInstanceView(
   const sourceScope = sourceScopeForSummary(summary, revoked);
   const archived = isArchivedSource(summary);
   const setupFailed = isSetupFailedSource(summary);
+  const neverCompletedRun =
+    !revoked && summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
   // Modality is persisted server authority. A missing heartbeat must not
   // resurrect remote Sync controls for a local-device connection.
   const isLocalDevicePush = summary.source_kind === "local_device";
@@ -831,10 +831,10 @@ export function toSourceInstanceView(
     fusedStatus,
     setupFailed,
     // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
-    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
-    addedAt: summary.connection_added_at ?? null,
-    neverCompletedRun:
-      summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0,
+    // A first sync that failed before anything was ever copied has not set the source up either: it is listed
+    // under "Setup unfinished", not counted as an account that needs you.
+    setupUnfinished: !setupFailed && ((isSetupInProgressSource(summary) && !summary.last_run) || neverCompletedRun),
+    neverCompletedRun,
     needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
@@ -855,39 +855,9 @@ export function toSourceInstanceView(
   };
 }
 
-/**
- * A failed first attempt (never completed a run, no records) is not a
- * separate account once a newer connection for the same connector exists:
- * the person retried the add form and succeeded, so showing the residue as
- * "Needs you" plus a "two accounts" naming prompt invents an account they
- * do not have. Without a newer sibling it stays visible so it can be fixed.
- * Nothing is deleted; a connection that ever completed a run or holds
- * records is never filtered here.
- */
-export function withoutSupersededFailedFirstAttempts(
-  instances: readonly SourceInstanceView[]
-): SourceInstanceView[] {
-  return instances.filter((instance) => {
-    if (!instance.neverCompletedRun || instance.archived || instance.revoked || !instance.addedAt) {
-      return true;
-    }
-    const addedAt = instance.addedAt;
-    return !instances.some(
-      (sibling) =>
-        sibling.id !== instance.id &&
-        sibling.connectorId === instance.connectorId &&
-        !sibling.archived &&
-        !sibling.revoked &&
-        sibling.addedAt !== null &&
-        sibling.addedAt !== undefined &&
-        sibling.addedAt > addedAt
-    );
-  });
-}
-
 export function buildDuplicateSourceReview(instances: readonly SourceInstanceView[]): DuplicateSourceReview[] {
   const byConnector = new Map<string, SourceInstanceView[]>();
-  for (const instance of withoutSupersededFailedFirstAttempts(instances)) {
+  for (const instance of instances) {
     if (instance.revoked) {
       continue;
     }
@@ -921,9 +891,7 @@ export function collapseDuplicateFallbackSources(instances: readonly SourceInsta
   duplicateGroups: readonly DuplicateSourceGroup[];
   visibleActiveInstances: readonly SourceInstanceView[];
 } {
-  const activeInstances = withoutSupersededFailedFirstAttempts(instances).filter(
-    (instance) => !instance.revoked
-  );
+  const activeInstances = instances.filter((instance) => !instance.revoked);
   const byConnector = new Map<string, SourceInstanceView[]>();
   for (const instance of activeInstances) {
     if (!instance.needsOwnerLabel) {

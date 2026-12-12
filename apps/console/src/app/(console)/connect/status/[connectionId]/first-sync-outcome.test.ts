@@ -353,14 +353,14 @@ test("a rejected saved key says key and what to check; a rejected password says 
 
 test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
   const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
-  // Both shapes the rejected first run arrives in: the connector's own
-  // credential-rejected code, and the needs-reauth classification.
-  for (const facts of [
-    { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } },
-    { ...noCounts, failureReason: "session_expired" },
-  ]) {
+  // Both shapes the failed first sign-in arrives in. Only the connector's own
+  // refusal says "didn't accept"; a needs-reauth stop claims no cause.
+  for (const [facts, title] of [
+    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept that username or password."],
+    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with that username or password."],
+  ] as const) {
     const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
-    assert.equal(outcome.title, "Jellyfin didn’t accept that username or password.");
+    assert.equal(outcome.title, title);
     assert.equal(outcome.note, "Check the username and password.");
     // Back to the filled form for this connection, not a fresh sign-in.
     assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });

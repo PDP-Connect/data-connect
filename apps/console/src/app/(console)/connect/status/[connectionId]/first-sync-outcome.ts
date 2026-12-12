@@ -410,7 +410,7 @@ function failurePresentation(
   // is wrong details to check in the filled form, not a new sign-in to ask for.
   const wrongDetails = !copiedRecords && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
     (cause.credentialRejected === true || cause.action === "Sign in again")
-    ? rejectedCredentialWords(name, status.credential.credential_kind, false)
+    ? rejectedCredentialWords(name, status.credential.credential_kind, false, cause.credentialRejected === true)
     : null;
   const repair = wrongDetails ? wrongDetails.action
     : cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
