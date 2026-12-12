@@ -25,13 +25,21 @@ conformance/run.sh --out /abs/empty/dir --suite /path/to/pdpp/packages/conforman
 
 `--suite` is a PDPP checkout at `PDPP_SUITE_COMMIT` with `pnpm install --frozen-lockfile --filter
 @pdpp/conformance-suite...` done. The checkout’s product files must match `PDPP_PRODUCT_COMMIT`. `run.sh` installs their dependencies on first use. The
-run needs no account, no network after installing, and touches no other DataConnect instance: `launch up` starts
+run needs Python 3 with PyYAML. After installing, the run needs no account or network and touches no other
+DataConnect instance. `launch up` starts
 `reference-implementation/server/index.ts` on loopback ports with a fresh SQLite store under the run directory, an
 owner password the launcher generates, and the fixture records only.
 
 Check out the kit commit named in [MEASURED.md](MEASURED.md). The runner refuses tracked changes and
-untracked files under `conformance/`, including ignored files, before starting a fixture. It records the kit,
-product and suite commits in `build-provenance.json`. Keep the output outside `conformance/`.
+untracked files under `conformance/`, including ignored files, before starting a fixture. It also refuses symlinks
+that escape either checkout and verifies each installed dependency manifest against its workspace lockfile.
+`build-provenance.json` records the kit, product and suite commits and SHA-256 digests of both workspaces' lockfiles
+and installed dependency manifests. Keep the output outside `conformance/`.
+
+The launcher readiness output lists credential variable names in `env.credentialVariableNames`. The runner reads
+the values privately for the fixture run and discards the temporary target config after use.
+
+Run the kit tests with `python3 -I conformance/test_kit.py`. They use synthetic credentials and a fixture launcher.
 
 ## The deployed entry
 

@@ -15,35 +15,33 @@ kit=$(cd "$shim/.." && pwd)
 suite=$(cd "${1:?}" && pwd)
 out=${2:?}
 kit_commit=${3:?}
-product_commit=${4:?}
-suite_commit=${5:?}
 state=$out/state
+suite_root=$(cd "$suite/../.." && pwd -P)
+tsx=$(cd "$suite" && node --no-global-search-paths -p "require.resolve('tsx')") ||
+  { echo "No tsx in the suite install" >&2; exit 64; }
+[[ "$tsx" == "$suite_root/node_modules/"* || "$tsx" == "$suite/node_modules/"* ]] ||
+  { echo "tsx resolves outside the suite dependency directories" >&2; exit 64; }
 log() { printf '%s shim: %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$out/shim.log" >&2; }
 
 down() { "$kit/launch" down --state "$state" > "$out/launch-down.json" 2>> "$out/launch.log" || true; }
-trap down EXIT
-
-tsx=$(cd "$suite" && node -p "require.resolve('tsx')")
-[[ -f "$tsx" ]] || { log "no tsx under $suite"; exit 70; }
+cleanup() { down; rm -f -- "$out/target-run.json"; }
+trap cleanup EXIT
 
 log "launch up"
 "$kit/launch" up --state "$state" --fixtures "$shim/fixtures" > "$out/launch-up.json" 2>> "$out/launch.log" || { log "launch up failed (launch.log)"; exit 70; }
-"$kit/launch" env --state "$state" > "$out/launch-env.json" 2>> "$out/launch.log"
+private_env=$("$kit/launch" env --state "$state" 2>> "$out/launch.log")
 
 log "writing the per-run target config"
-python3 -I - "$kit" "$out" "$shim/fixtures" "$kit_commit" "$product_commit" "$suite_commit" <<'PY'
+python3 -I - "$kit" "$out" "$shim/fixtures" "$kit_commit" 3<<<"$private_env" <<'PY'
 import json, os, sys
-kit, out, fixtures, kit_commit, product_commit, suite_commit = sys.argv[1:]
+kit, out, fixtures, kit_commit = sys.argv[1:]
 target = json.load(open(os.path.join(kit, "target.json")))
 answers = json.load(open(os.path.join(kit, "answers.json")))
 up = json.load(open(os.path.join(out, "launch-up.json")))
-env = json.load(open(os.path.join(out, "launch-env.json")))
+env = json.load(os.fdopen(3))
 build = up["deployment"]["build"]
 if build != kit_commit:
     sys.exit("Launcher checkout differs from the verified kit commit")
-with open(os.path.join(out, "build-provenance.json"), "w") as f:
-    json.dump({"kitCommit": kit_commit, "productCommit": product_commit, "suiteCommit": suite_commit}, f, indent=2)
-    f.write("\n")
 urls = up["env"]
 def ans(key):
     v = answers.get(key)
@@ -88,6 +86,7 @@ init = {"roles": target["roles"], "topology": None, "deployment": ans("deploymen
         "hostedAppService": False, "capabilities": caps}
 json.dump(init, open(os.path.join(out, "init-answers.json"), "w"), indent=1)
 PY
+unset private_env
 
 log "worksheets from answers.json (suite init)"
 mkdir -p "$out/worksheets"
@@ -105,7 +104,7 @@ rc=0
 ) || rc=$?
 log "suite exit $rc"
 printf '%s\n' "$rc" > "$out/suite.exit"
-down
+cleanup
 trap - EXIT
 
 if [[ -f "$out/assessment.json" ]]; then

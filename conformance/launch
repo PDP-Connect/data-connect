@@ -202,7 +202,7 @@ print(json.dumps({
     "deployment": {"identity": "data-connect", "build": head, "roles": ["authorization-server", "resource-server"],
                    "topology": "co-located-process", "components": ["reference-implementation/server/index.ts"]},
     "env": {"AS_URL": f"http://127.0.0.1:{as_port}", "RS_URL": f"http://127.0.0.1:{rs_port}",
-            "credentials": ["OWNER_PASSWORD", "OWNER_TOKEN", "CONNECTOR_ID"]},
+            "credentialVariableNames": ["OWNER_PASSWORD", "OWNER_TOKEN", "CONNECTOR_ID"]},
     "servingInstance": f"pid:{pid}",
 }))
 PY
