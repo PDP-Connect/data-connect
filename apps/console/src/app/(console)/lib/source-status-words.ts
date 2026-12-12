@@ -23,6 +23,7 @@ import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
+import { sourceRecordCount } from "./source-record-count.ts";
 import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
 
 /**
@@ -777,7 +778,8 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const savedKey = savedKeyRejected(source, options, cause);
   // A connection that has never completed a run was never signed in, so a rejected
   // credential is wrong details to check, not a sign-in to redo.
-  const neverCompleted = cause.action === "Sign in again" && source.source_binding_kind === "static_secret" && !lastSuccessfulSync(source);
+  const neverCompleted = (cause.credentialRejected === true || cause.newSignInAsked === true) && source.source_binding_kind === "static_secret" &&
+    !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0;
   const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false, cause.credentialRejected === true) : null;
   const sentence = wrongDetails ? wrongDetails.sentence : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.

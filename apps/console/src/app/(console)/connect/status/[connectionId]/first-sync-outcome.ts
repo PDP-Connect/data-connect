@@ -408,8 +408,8 @@ function failurePresentation(
   );
   // A first run that never completed was never signed in: a rejected credential
   // is wrong details to check in the filled form, not a new sign-in to ask for.
-  const wrongDetails = !copiedRecords && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
-    (cause.credentialRejected === true || cause.action === "Sign in again")
+  const wrongDetails = !copyStarted && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
+    (cause.credentialRejected === true || cause.newSignInAsked === true)
     ? rejectedCredentialWords(name, status.credential.credential_kind, false, cause.credentialRejected === true)
     : null;
   const repair = wrongDetails ? wrongDetails.action

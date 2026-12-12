@@ -683,7 +683,8 @@ export function toSourceInstanceView(
   const archived = isArchivedSource(summary);
   const setupFailed = isSetupFailedSource(summary);
   const neverCompletedRun =
-    !revoked && summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
+    !revoked && !archived && summary.status !== "paused" &&
+    summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
   // Modality is persisted server authority. A missing heartbeat must not
   // resurrect remote Sync controls for a local-device connection.
   const isLocalDevicePush = summary.source_kind === "local_device";

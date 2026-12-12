@@ -2074,6 +2074,30 @@ test("a different account's failed first try stays on the page after another acc
   assert.equal(personal.setupUnfinished, true, "it can still be continued or removed from Setup unfinished");
 });
 
+test("a removed or paused connection whose first sync failed keeps its own group", () => {
+  const [archived, paused] = toSourcesView([
+    summary({
+      connection_id: "cin_archived",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_archived",
+      last_run: lastRun("failed"),
+      source_visibility: "archived",
+      total_records: 0,
+    }),
+    summary({
+      connection_id: "cin_paused",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_paused",
+      last_run: lastRun("failed"),
+      status: "paused",
+      total_records: 0,
+    }),
+  ]);
+  assert.equal(archived?.archived, true);
+  assert.equal(archived?.setupUnfinished, false, "listed under Removed, not lost between groups");
+  assert.equal(paused?.setupUnfinished, false, "a paused connection keeps its Resume action");
+});
+
 test("a failed run on a connection that once synced is not an unfinished setup", () => {
   const [view] = toSourcesView([
     summary({
