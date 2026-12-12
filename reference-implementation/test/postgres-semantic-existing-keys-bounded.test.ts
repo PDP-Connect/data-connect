@@ -174,6 +174,14 @@ test("postgresListExistingSemanticKeysForRecords: scope_key is an INDEX CONDITIO
 
       const pool = new pg.Pool({ connectionString: url });
       try {
+        // Plan against analyzed rows from several connections: an empty table's plan does not
+        // show what the planner chooses on real data.
+        await pool.query(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           SELECT $1, 'other-' || (n % 20), $2, 'r' || n, '[0.1, 0.2]' FROM generate_series(1, 2000) n`,
+          [CONNECTOR_ID, scopeKeyFor("content")]
+        );
+        await pool.query("ANALYZE semantic_search_blob");
         const plan = await pool.query(
           `EXPLAIN ${POSTGRES_EXISTING_SEMANTIC_KEYS_SQL}`,
           [CONNECTOR_ID, CONNECTOR_INSTANCE_ID, [scopeKeyFor("content")], ["rec_00000"]]
@@ -181,8 +189,8 @@ test("postgresListExistingSemanticKeysForRecords: scope_key is an INDEX CONDITIO
         const text = plan.rows.map((r: Record<string, string>) => r["QUERY PLAN"]).join("\n");
         const indexCond = text.split("\n").find((l) => l.includes("Index Cond")) ?? "";
         assert.ok(
-          indexCond.includes("scope_key"),
-          `scope_key must be part of the Index Cond, or Postgres scans every row for the instance. Plan was:\n${text}`
+          indexCond.includes("scope_key") && indexCond.includes("record_key"),
+          `scope_key and record_key must be part of the Index Cond, or Postgres scans every row for the instance. Plan was:\n${text}`
         );
       } finally {
         await pool.end();

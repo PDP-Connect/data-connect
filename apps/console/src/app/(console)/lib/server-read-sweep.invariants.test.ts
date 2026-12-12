@@ -16,7 +16,7 @@ test("server read loaders never turn a rejection into an anonymous empty fallbac
 });
 
 test("owner-session and forwarding fallbacks preserve framework navigation", async () => {
-  for (const file of ["./owner-token.ts", "../settings/reachability-forward.ts", "../../api/reachability/[...path]/route.ts"]) {
+  for (const file of ["./owner-token.ts", "../schedules/owner-waits.ts", "../settings/reachability-forward.ts", "../../api/reachability/[...path]/route.ts"]) {
     const src = await readFile(new URL(file, import.meta.url), "utf8");
     assert.match(src, /catch \(error\) \{\s*unstable_rethrow\(error\)/, file);
   }
