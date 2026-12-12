@@ -290,7 +290,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     <li className="rr-g-rowitem">
       <Row
         action={!localDevice ? (
-          <div className="rr-g-buttons">
+          <div className="flex flex-nowrap items-center justify-end gap-2 whitespace-nowrap">
             <SourceCadenceControl
               choices={scheduleChoices(summary).flatMap(({ seconds }) => seconds === null ? [] : [{
                 seconds,
@@ -310,9 +310,8 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={confirmedOff ? AUTOMATIC_SYNC_OFF : schedule && !enabled && intervalSeconds !== null ?
-          `Paused · was ${formatIntervalWords(intervalSeconds).replace(/^Every/u, "about every")}` :
-          [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
+        second={confirmedOff ? AUTOMATIC_SYNC_OFF :
+          [scheduleSentence(summary, observedAt, deviceName, false), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ") || undefined}
       >
         {schedule?.enabled ? waitRecommendation : null}
         {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}

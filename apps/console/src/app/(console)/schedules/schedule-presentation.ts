@@ -8,7 +8,7 @@ import { formatIntervalWords } from "./schedule-cadence-words.ts";
 
 const MANUAL_SCHEDULE_LABEL = "Only when you choose Sync now";
 
-export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), deviceName?: string): string {
+export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), deviceName?: string, includeCadence = true): string {
   if (source.status === "paused") return "Paused";
   if (source.owner_state?.resolver === "owner_paused") return AUTOMATIC_SYNC_OFF;
   if (source.owner_state?.resolver === "needs_owner" && source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind === "browser_session") return "Needs you to sign in again";
@@ -17,12 +17,14 @@ export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), 
   if (!schedule) return MANUAL_SCHEDULE_LABEL;
   if (!schedule.enabled || schedule.effective_mode === "paused") return AUTOMATIC_SYNC_OFF;
   if (schedule.ineligibility_reason) return MANUAL_SCHEDULE_LABEL;
-  let sentence = formatIntervalWords(schedule.interval_seconds);
+  let next: string | null = null;
   if (schedule.next_due_at) {
     const hours = Math.round((Date.parse(schedule.next_due_at) - now) / 3_600_000);
-    sentence += hours > 0 ? ` · next sync in about ${hours} ${countForm(hours, { one: "hour", other: "hours" })}` : " · next sync due soon";
-  } else sentence = sentence.replace(/^Every /, "About every ");
-  return sentence;
+    next = hours > 0 ? `sync in about ${hours} ${countForm(hours, { one: "hour", other: "hours" })}` : "sync due soon";
+  }
+  if (!includeCadence) return next ? `Next ${next}` : "";
+  const cadence = formatIntervalWords(schedule.interval_seconds);
+  return next ? `${cadence} · next ${next}` : cadence.replace(/^Every /, "About every ");
 }
 export function scheduleChoices(source: RefConnectorSummary) {
   if (source.source_kind === "local_device") return [];

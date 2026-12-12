@@ -87,3 +87,13 @@ test("an owner-paused schedule uses the data source state wording", () => {
   const source = buildSchedulePractice("mixed")![0]!;
   assert.equal(scheduleSentence({ ...source, owner_state: { resolver: "owner_paused" } as typeof source.owner_state }), "Automatic sync is off");
 });
+
+test("the row subtitle keeps timing and state without repeating the cadence menu", () => {
+  const row = buildSchedulePractice("mixed")![0]!;
+  const now = Date.parse("2026-07-01T00:00:00Z");
+  const next = { ...row, schedule: { ...row.schedule!, next_due_at: "2026-07-01T03:00:00Z" } };
+  assert.equal(scheduleSentence(next, now, undefined, false), "Next sync in about 3 hours");
+  assert.equal(scheduleSentence({ ...next, schedule: { ...next.schedule, next_due_at: null } }, now, undefined, false), "");
+  assert.equal(scheduleSentence({ ...next, status: "paused" }, now, undefined, false), "Paused");
+  assert.equal(scheduleSentence(buildSchedulePractice("mixed")![5]!, now, "Work computer", false), "Syncs when Work computer sends records");
+});
