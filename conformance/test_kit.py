@@ -161,7 +161,7 @@ esac
         self.assertFalse((self.out / "target-run.json").exists())
 
     def test_launcher_resource_address(self):
-        expected = {"kit": "127.0.0.1", "suite": "127.0.0.1"}
+        expected = {"kit": "127.0.0.1", "suite": "localhost"}
         for mode, host in expected.items():
             with self.subTest(mode=mode):
                 self.out = self.root / f"output-{mode}"

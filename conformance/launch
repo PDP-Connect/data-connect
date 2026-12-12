@@ -190,9 +190,15 @@ load_fixtures() {
 
 ready_object() {
   load_env
-  python3 -I - "$AS_PORT" "$RS_PORT" "$(cat "$state/server.pid")" "$repo" <<'PY'
+  local rs_host=127.0.0.1
+  # Match the disposable RS's advertised localhost identifier when the suite
+  # follows the advertised query base for family reads. Keep the bind address.
+  if [[ "${PDPP_CONFORMANCE_SUITE_RESOURCES:-}" == suite ]]; then
+    rs_host=localhost
+  fi
+  python3 -I - "$AS_PORT" "$RS_PORT" "$(cat "$state/server.pid")" "$repo" "$rs_host" <<'PY'
 import json, subprocess, sys
-as_port, rs_port, pid, repo = sys.argv[1:5]
+as_port, rs_port, pid, repo, rs_host = sys.argv[1:6]
 try:
     head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or None
 except OSError:
@@ -201,7 +207,7 @@ print(json.dumps({
     "state": "ready",
     "deployment": {"identity": "data-connect", "build": head, "roles": ["authorization-server", "resource-server"],
                    "topology": "co-located-process", "components": ["reference-implementation/server/index.ts"]},
-    "env": {"AS_URL": f"http://127.0.0.1:{as_port}", "RS_URL": f"http://127.0.0.1:{rs_port}",
+    "env": {"AS_URL": f"http://127.0.0.1:{as_port}", "RS_URL": f"http://{rs_host}:{rs_port}",
             "credentialVariableNames": ["OWNER_PASSWORD", "OWNER_TOKEN", "CONNECTOR_ID"]},
     "servingInstance": f"pid:{pid}",
 }))
