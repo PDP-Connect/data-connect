@@ -33,6 +33,7 @@ Known gaps:
 - The scene also declares the Apps and Activity pages, which are not shown. Activity is checked at `/activity?days=7`, because its first page holds only today's approvals and the reads are on the days before.
 - Today lists only what happened on the scene day, Maya's group message of 1:42 pm first. Records with no date of their own (a film library, a Steam profile, contacts) are placed by when they arrived, which the scene sets to three weeks earlier (the nine sources are added 21 days before the scene day, then each syncs once on it). YNAB rows are titled "Checking" with the bank's place as second line, not the payee: the app's own row text.
 - Explore's list of data sources cuts the Gmail row to "Gmail · sam.reyes@exa…": the app shortens a long account name there.
-- The account is named "Account" (letter A) in the lower left corner: the app's default name for a practice owner.
+- The lower left corner reads "Sam Reyes": the scene saves the one person's name the way Settings, Your name does. Without that step it reads "Account" (letter A), the app's name for an owner with none.
+- Today's "Apps that can read your data" lists Claude, ChatGPT and Codex only. The scene registers the apps through the owner's session, which would make Home count their tokens as "4 scripts or tools can read everything"; a scene step takes that mark off the three registrations.
 
 `../share.png` (1200x630) is the page's own opening, taken with the page running: headline over the stage, with the paragraph, buttons and bar links hidden.
