@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
-import { requireConsoleBuild } from "./helpers/console-build.ts";
+import { requireConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -260,6 +260,7 @@ async function startWebServer({
   // `/owner/login` is always reachable through the proxy regardless of
   // the owner-auth flag — same readiness probe used by composed-origin.test.js.
   try {
+    await waitForConsoleReady(child, () => output);
     await waitForHttpStatus(`${webOrigin}/owner/login`, { expectedStatus: 200 });
     return { child, getOutput: () => output };
   } catch (error) {
