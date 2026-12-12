@@ -14,9 +14,8 @@
  * the status, or corrupting the code/type string) went undetected.
  *
  * Boots the real reference server once against the ephemeral Postgres database
- * the test harness provisions in `PDPP_TEST_POSTGRES_URL`; the version guard
- * runs in the RS middleware chain ahead of any storage access, so these are
- * end-to-end HTTP observations of the public contract.
+ * the test harness provisions in `PDPP_TEST_POSTGRES_URL`. These are end-to-end
+ * HTTP observations of the public contract.
  */
 
 import assert from "node:assert/strict";
@@ -86,12 +85,12 @@ if (POSTGRES_URL) {
       rsPort: 0,
     });
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const schemaUrl = `${rsUrl}/v1/schema`;
+    const streamsUrl = `${rsUrl}/v1/streams`;
 
     try {
       const authorization = `Bearer ${await issueOwnerToken("version-test-owner")}`;
       await t.test("a mismatched version is rejected with the typed 400 envelope", async () => {
-        const resp = await fetch(schemaUrl, { headers: { authorization, "PDPP-Version": "1999-01-01" } });
+        const resp = await fetch(streamsUrl, { headers: { authorization, "PDPP-Version": "1999-01-01" } });
         assert.equal(resp.status, 400, "mismatched version SHALL be rejected with HTTP 400");
         const body = (await resp.json()) as ErrorEnvelope;
         assert.equal(body.error.code, "unsupported_version");
@@ -112,12 +111,47 @@ if (POSTGRES_URL) {
           if (requestedVersion !== undefined) {
             headers.set("PDPP-Version", requestedVersion);
           }
-          const resp = await fetch(schemaUrl, { headers });
+          const resp = await fetch(streamsUrl, { headers });
           assert.equal(resp.status, 200);
           assert.equal(resp.headers.get("PDPP-Version"), CORE_VERSION);
           await resp.json();
         });
       }
+
+      await t.test("protected-resource discovery ignores an unknown version", async () => {
+        const url = `${rsUrl}/.well-known/oauth-protected-resource`;
+        const baseline = await fetch(url);
+        assert.equal(baseline.status, 200);
+        const metadata = await baseline.json();
+
+        const resp = await fetch(url, { headers: { "PDPP-Version": "1999-01-01" } });
+        assert.equal(resp.status, 200);
+        assert.equal(resp.headers.get("PDPP-Version"), null);
+        assert.deepEqual(await resp.json(), metadata);
+      });
+
+      await t.test("MCP gives its normal bearer challenge with an unknown version", async () => {
+        const url = `${rsUrl}/mcp`;
+        const baseline = await fetch(url);
+        assert.equal(baseline.status, 401);
+        const challenge = baseline.headers.get("WWW-Authenticate");
+        assert.match(challenge ?? "", /^Bearer\b/);
+        const body = (await baseline.json()) as ErrorEnvelope;
+
+        const resp = await fetch(url, { headers: { "PDPP-Version": "1999-01-01" } });
+        assert.equal(resp.status, 401);
+        assert.equal(resp.headers.get("PDPP-Version"), null);
+        assert.equal(resp.headers.get("WWW-Authenticate"), challenge);
+        const versionedBody = (await resp.json()) as ErrorEnvelope;
+        assert.equal(versionedBody.error.code, body.error.code);
+      });
+
+      await t.test("owner control does not emit a Core version", async () => {
+        const resp = await fetch(`${rsUrl}/v1/owner/control`, { headers: { authorization } });
+        assert.equal(resp.status, 200);
+        assert.equal(resp.headers.get("PDPP-Version"), null);
+        await resp.json();
+      });
     } finally {
       await closeStartedServer(server);
       await closePostgresStorage();
