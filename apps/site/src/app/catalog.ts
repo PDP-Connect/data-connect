@@ -5,6 +5,8 @@
 // The catalog lists connectors; the wall shows services. Pure: no DOM and no fetch, so the build, the browser, the
 // Worker and the refresh script all read the catalog the same way.
 
+import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
+
 export type Tier = "supported" | "preview" | "development";
 
 /** How a service shows on the wall: a person can add it today, or it is still being built. */
@@ -92,14 +94,16 @@ export function readCatalog(raw: unknown): Catalog {
 
 const RANK: Readonly<Record<Tier, number>> = { development: 2, preview: 1, supported: 0 };
 const best = (a: Tier | undefined, b: Tier): Tier => (a === undefined || RANK[b] < RANK[a] ? b : a);
-const wallTier = (value: Tier | undefined): WallTier => (value === "supported" || value === "preview" ? "offered" : "development");
+/** Offered exactly when the app's Add page offers it to a person who has not turned on early features. */
+const wallTier = (value: Tier | undefined): WallTier => (value !== undefined && isConnectorTierShownInAdd(value, false) ? "offered" : "development");
 
 /** A connector's name without its way of collecting: "Oura (Browser Sign-In)" is Oura. */
 export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/g, "").trim();
 
 /**
- * What the catalog says about each service on the wall. A service takes the best tier of its connectors; supported
- * and preview are both offered; a wall service the catalog lacks is in development. A connector neither on the wall
+ * What the catalog says about each service on the wall. A service takes the best tier of its connectors; it is
+ * offered when the app's own rule (isConnectorTierShownInAdd, early features off) offers that tier, which today means
+ * supported only, never preview; a wall service the catalog lacks is in development. A connector neither on the wall
  * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
  */
 export function wallState(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): WallState {

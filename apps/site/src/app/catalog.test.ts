@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { type Catalog, countsAt, fillStep, isNewer, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
+import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
 
 const BUILT = readCatalog(JSON.parse(readFileSync(new URL("../../public/catalog.json", import.meta.url), "utf8")));
@@ -45,12 +46,12 @@ test("serviceName drops the way of collecting", () => {
   assert.equal(serviceName("Character.AI"), "Character.AI");
 });
 
-test("today's catalog: 29 services a person can add, 30 in development, nothing unplaced", () => {
+test("today's catalog: 12 services a person can add, 47 in development, nothing unplaced", () => {
   const state = wallState(BUILT, LIFE_AREAS, SAME_SERVICE);
   assert.deepEqual(state.extras, []);
-  assert.deepEqual(state.counts, { development: 30, offered: 29 });
-  // A service takes its best connector: Oura is offered through its browser connector.
-  assert.equal(state.tiers.oura, "offered");
+  assert.deepEqual(state.counts, { development: 47, offered: 12 });
+  // A service takes its best connector, and preview is not offered: Oura's browser connector is a preview.
+  assert.equal(state.tiers.oura, "development");
   // A wall service the catalog lacks is in development.
   assert.equal(state.tiers.signal, "development");
 });
@@ -59,7 +60,7 @@ test("a live catalog that adds a service, promotes one and adds a second way to 
   const live: Catalog = {
     ...BUILT,
     connectors: [
-      ...BUILT.connectors.map((connector) => (connector.key === "doordash" ? { ...connector, tier: "preview" as const } : connector)),
+      ...BUILT.connectors.map((connector) => (connector.key === "doordash" ? { ...connector, tier: "supported" as const } : connector)),
       { key: "bluesky", name: "Bluesky (Browser Sign-In)", tier: "development" },
       { key: "fitbit_export", name: "Fitbit (Export)", tier: "development" },
     ],
@@ -82,9 +83,17 @@ test("a second way to collect a service lends it a better tier by name", () => {
 test("two connectors for one new service make one extra, at the better tier", () => {
   const catalog: Catalog = {
     ...BUILT,
-    connectors: [...BUILT.connectors, { key: "bluesky", name: "Bluesky", tier: "development" }, { key: "bluesky_browser", name: "Bluesky (Browser Sign-In)", tier: "preview" }],
+    connectors: [...BUILT.connectors, { key: "bluesky", name: "Bluesky", tier: "development" }, { key: "bluesky_browser", name: "Bluesky (Browser Sign-In)", tier: "supported" }],
   };
   assert.deepEqual(wallState(catalog, LIFE_AREAS, SAME_SERVICE).extras, [{ key: "bluesky", name: "Bluesky", tier: "offered" }]);
+});
+
+test("the wall offers a tier exactly when the app's Add page does", () => {
+  for (const tier of ["supported", "preview", "development"] as const) {
+    const catalog: Catalog = { ...BUILT, connectors: [{ key: "alpha", name: "Alpha", tier }] };
+    const area = [{ sources: [{ id: "alpha", name: "Alpha" }] }];
+    assert.equal(wallState(catalog, area, {}).tiers.alpha === "offered", isConnectorTierShownInAdd(tier, false), tier);
+  }
 });
 
 test("an older live catalog never replaces the built one", () => {
