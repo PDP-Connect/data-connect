@@ -22,12 +22,11 @@
  */
 
 /**
- * Which class of action started the in-flight transition. `"loadmore"` is
- * singled out because only the Load-more button gets a dedicated inline spinner;
- * every other navigation is `"navigation"` (drives the top progress bar + feed
- * dim only). `null` means no navigation is pending.
+ * Which action started the transition: one of the two cursor buttons or a
+ * general navigation. The cursor buttons show feedback at the point of use.
  */
-export type PendingKind = "loadmore" | "navigation" | null;
+export type LoadMoreKind = "loadmore" | "loadmore-upcoming";
+export type PendingKind = LoadMoreKind | "navigation" | null;
 
 /**
  * The EFFECTIVE pending kind: the recorded kind is only meaningful while a
@@ -47,8 +46,8 @@ export function effectivePendingKind(isPending: boolean, pendingKind: PendingKin
  * navigation (filter/sort/peek) does NOT spin the Load-more button; it only
  * disables it (see `loadMoreDisabled`).
  */
-export function isLoadMorePending(isPending: boolean, pendingKind: PendingKind): boolean {
-  return effectivePendingKind(isPending, pendingKind) === "loadmore";
+export function isLoadMorePending(isPending: boolean, pendingKind: PendingKind, cursorKind: LoadMoreKind = "loadmore"): boolean {
+  return effectivePendingKind(isPending, pendingKind) === cursorKind;
 }
 
 /**
@@ -62,8 +61,11 @@ export function loadMoreDisabled(isPending: boolean): boolean {
 }
 
 /** Loading-duration text is keyed to the current request, never a prior one. */
-export function loadMoreLabel(restingLabel: string, isPending: boolean, pendingKind: PendingKind, slow = false): string {
-  if (!isLoadMorePending(isPending, pendingKind)) return restingLabel;
+export function loadMoreLabel(restingLabel: string, isPending: boolean, pendingKind: PendingKind, slow = false, cursorKind: LoadMoreKind = "loadmore"): string {
+  if (!isLoadMorePending(isPending, pendingKind, cursorKind)) return restingLabel;
+  if (cursorKind === "loadmore-upcoming") {
+    return slow ? "Still loading upcoming records. Large accounts can take a while." : "Loading more upcoming records…";
+  }
   return slow ? "Still loading the next page of records. Large accounts can take a while." : "Loading the next page of records…";
 }
 

@@ -2396,7 +2396,7 @@ function UpcomingSection({
   // count==reachability: the pill shows the TRUE total N. When more than the loaded
   // window remains, the expanded body offers a load-more that walks to exhaustion —
   // so every one of the N records is reachable, never a capped head.
-  const loadMorePending = isPending && pendingKind === "loadmore";
+  const loadMorePending = isLoadMorePending(isPending, pendingKind, "loadmore-upcoming");
   const slow = useSlowLoadMore(loadMorePending);
   const visibleDays = showAllDays ? upcoming : upcoming.slice(0, UPCOMING_PREVIEW_DAYS);
   const hiddenDayCount = upcoming.length - visibleDays.length;
@@ -2454,13 +2454,13 @@ function UpcomingSection({
                   button under the thumb on mobile (RL4). */}
               {loadMorePending ? <LoadMoreSkeleton label="Loading more upcoming records…" /> : null}
               <button
-                aria-busy={loadMorePending}
+                aria-busy={loadMorePending || undefined}
                 className="rr-x-loadmore"
-                disabled={loadMorePending}
+                disabled={loadMoreDisabled(isPending)}
                 onClick={onLoadMore}
                 type="button"
               >
-                {loadMoreLabel("Load more upcoming ↓", isPending, pendingKind, slow)}
+                {loadMoreLabel("Load more upcoming ↓", isPending, pendingKind, slow, "loadmore-upcoming")}
               </button>
             </div>
           ) : null}
@@ -3612,8 +3612,8 @@ export function ExploreCanvas({
           spinner + reserved-height skeleton rows at the insertion point — so we
           scope the top bar to NON-Load-more navigations (full-route filter /
           sort / range / search / peek that reset scroll to the top, where the
-          top remains visible). `pendingKind !== "loadmore"` is the explicit gate. */}
-      <RouteProgress active={isPending && pendingKind !== "loadmore"} />
+          top remains visible). Both cursor buttons have their own local feedback. */}
+      <RouteProgress active={isPending && pendingKind === "navigation"} />
 
       {phoneFilters ? (
         <IcDialogPortal keepMounted>
@@ -3771,9 +3771,9 @@ export function ExploreCanvas({
           onLoadMoreUpcoming={(cursor) => {
             // Walk the Upcoming (future) projection one page further: append the
             // upcoming_next_cursor to the `ucursors` trail so revealed future records
-            // stay visible (count==reachability). Tagged "loadmore" for the spinner.
+            // stay visible (count==reachability). Tag the upcoming cursor's own feedback.
             if (cursor) {
-              navigate({ appendUpcomingCursor: cursor }, "loadmore");
+              navigate({ appendUpcomingCursor: cursor }, "loadmore-upcoming");
             }
           }}
           onMoveSelection={moveSelection}

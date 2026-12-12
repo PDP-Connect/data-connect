@@ -59,6 +59,16 @@ test("isLoadMorePending is false for a pending NON-Load-more navigation", () => 
   assert.equal(isLoadMorePending(true, "navigation"), false);
 });
 
+test("upcoming and main pagination do not share pending or slow copy", () => {
+  assert.equal(isLoadMorePending(true, "loadmore-upcoming"), false);
+  assert.equal(isLoadMorePending(true, "loadmore", "loadmore-upcoming"), false);
+  assert.equal(isLoadMorePending(true, "loadmore-upcoming", "loadmore-upcoming"), true);
+  assert.equal(isLoadMorePending(false, "loadmore-upcoming", "loadmore-upcoming"), false);
+  assert.equal(loadMoreLabel("Load more →", true, "loadmore-upcoming", true), "Load more →");
+  assert.equal(loadMoreLabel("Load more upcoming ↓", true, "loadmore", true, "loadmore-upcoming"), "Load more upcoming ↓");
+  assert.match(loadMoreLabel("Load more upcoming ↓", true, "loadmore-upcoming", true, "loadmore-upcoming"), /^Still loading upcoming records/);
+});
+
 test("isLoadMorePending is false once navigation completes (stale kind)", () => {
   assert.equal(isLoadMorePending(false, "loadmore"), false, "no spin after a completed Load-more");
 });
@@ -128,8 +138,10 @@ test("canvas tags the Load-more push as 'loadmore' so only it spins", () => {
   const loadmoreTags = CANVAS_SRC.match(LOADMORE_TAG_RE) ?? [];
   assert.ok(
     loadmoreTags.length >= 2,
-    `expected both Load-more navigate() calls tagged "loadmore", got ${loadmoreTags.length}`
+    `expected both main Load-more navigate() calls tagged "loadmore", got ${loadmoreTags.length}`
   );
+  assert.match(CANVAS_SRC, /navigate\(\{ appendUpcomingCursor: cursor \}, "loadmore-upcoming"\)/);
+  assert.match(CANVAS_SRC, /isLoadMorePending\(isPending, pendingKind, "loadmore-upcoming"\)/);
 });
 
 test("canvas renders the progress bar, feed busy, and Load-more busy affordances", () => {
@@ -137,7 +149,7 @@ test("canvas renders the progress bar, feed busy, and Load-more busy affordances
   // (see the dedicated scope test below) — Load-more uses local insertion-point
   // feedback because a top-y:0 bar is off-screen for a scrolled-down user.
   assert.ok(
-    CANVAS_SRC.includes('<RouteProgress active={isPending && pendingKind !== "loadmore"} />'),
+    CANVAS_SRC.includes('<RouteProgress active={isPending && pendingKind === "navigation"} />'),
     "top route-progress bar wired to isPending, scoped to non-Load-more navigations"
   );
   assert.ok(CANVAS_SRC.includes("feedAriaBusy(isPending)"), "feed aria-busy wired");
@@ -190,7 +202,7 @@ test("canvas progress + spinner indicators are aria-hidden (decorative), with an
 // scrolled-viewport bug requires — without a DOM.
 
 /** The top bar must be gated OFF for a Load-more push (off-screen anti-pattern). */
-const ROUTEPROGRESS_SCOPED_RE = /<RouteProgress active=\{isPending && pendingKind !== "loadmore"\} \/>/;
+const ROUTEPROGRESS_SCOPED_RE = /<RouteProgress active=\{isPending && pendingKind === "navigation"\} \/>/;
 /** The insertion-point skeleton renders only for a Load-more push. */
 const MAIN_SKELETON_GUARD_RE =
   /loadMoreCursor && isLoadMorePending\(isPending, pendingKind\) \? \(\s*<LoadMoreSkeleton label="Loading more records…" \/>/;
@@ -205,7 +217,7 @@ test("W3: top progress bar is SCOPED OFF for Load-more (the off-screen anti-patt
   assert.match(
     CANVAS_SRC,
     ROUTEPROGRESS_SCOPED_RE,
-    "RouteProgress must be active only when pendingKind !== 'loadmore' (top bar is off-screen for a scrolled Load-more)"
+    "RouteProgress must not fire for either cursor button (top bar is off-screen for a scrolled Load-more)"
   );
   // The string `active={isPending}` (unscoped, the old buggy wiring) must be gone.
   assert.ok(
