@@ -26,14 +26,6 @@
     "owner": {
       "env": "OWNER_TOKEN"
     },
-    "introspection": {
-      "clientId": {
-        "env": "INTROSPECTION_CLIENT_ID"
-      },
-      "clientSecret": {
-        "env": "INTROSPECTION_CLIENT_SECRET"
-      }
-    },
     "ownerPassword": {
       "env": "OWNER_PASSWORD"
     }

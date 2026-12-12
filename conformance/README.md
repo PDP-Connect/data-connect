@@ -13,7 +13,7 @@ drives every page, captures every answer and decides every result. There is no T
 | `owner-review.browser.json` | on-screen script | The owner's sign-in and consent pages: selectors for `sign-in`, `show`, `approve`, `deny`. |
 | `statements/slots/*.json` | signed statements | 32 unsigned draft slots, one per statement record of the two roles. Nothing here is signed; no run reads them. |
 | `expected.json` | expected results | Per record: the verdict and reason code of the measured run (written from `MEASURED.md`'s run). |
-| `run.sh`, `suite.env` | | The one command, and the suite commit it targets. |
+| `run.sh`, `suite.env` | | The one command, and the pinned suite and product commits. |
 | `ROLE-MAP.md`, `PREDICTION.md`, `MEASURED.md` | | Roles and the deployed entry; the prediction written before the first run; the measured run and its reading. |
 
 ## Run it
@@ -23,7 +23,7 @@ conformance/run.sh --out /abs/empty/dir --suite /path/to/pdpp/packages/conforman
 ```
 
 `--suite` is a PDPP checkout at `PDPP_SUITE_COMMIT` with `pnpm install --frozen-lockfile --filter
-@pdpp/conformance-suite...` done. The product is this checkout; `run.sh` installs its dependencies on first use. The
+@pdpp/conformance-suite...` done. The checkout’s product files must match `PDPP_PRODUCT_COMMIT`. `run.sh` installs their dependencies on first use. The
 run needs no account, no network after installing, and touches no other DataConnect instance: `launch up` starts
 `reference-implementation/server/index.ts` on loopback ports with a fresh SQLite store under the run directory, an
 owner password the launcher generates, and the fixture records only.
@@ -36,8 +36,14 @@ not part of this kit; its four files are described in `MEASURED.md`.
 The suite must enter DataConnect the way a real install is entered (ROLE-MAP.md, "Deployed entry"): a public client
 registers itself, sends the owner to `/oauth/authorize` with PKCE, the owner signs in and approves on the consent
 page, and the client redeems the code at `/oauth/token`. The kit obtains no client grant any other way. The launcher
-obtains one credential, the owner's own bearer, through the owner's sign-in and device-approval pages, to load the
-fixture records through the owner's ingest route and for the suite's owner reads.
+obtains the owner's bearer through sign-in and device approval, then uses it for fixture ingest and owner reads.
+The kit supplies no resource-server introspection credential. Records that need authenticated introspection
+or a grant stay Not run where those fixtures are required.
+
+The launcher reports `fixture-unavailable` for a second owner, custom lifetimes, external peers, backup and
+restore. The pinned suite runs through the generic HTTP target, which omits these controls and records their
+dependent cases as Not run. The launcher responses describe setup availability only.
+See [ROLE-MAP.md](ROLE-MAP.md) for the deployment settings and the limits of the loopback instance.
 
 ## Gaps
 

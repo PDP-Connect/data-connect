@@ -1,6 +1,6 @@
 # DataConnect: PDPP role map
 
-## Deployed entry (read first; the run measures only on this entry)
+## Deployed entry
 
 Docs read: `README.md:26-60` ("Run on your own server", "Connect an assistant"), `deploy/docker/README.md:12-91`
 (Core image: console on port 3000 fronting the AS/RS; owner password by the `/setup` wizard or
@@ -36,16 +36,17 @@ password (no deployed setup runs so) and registered clients behind an initial ac
 the deployed posture (owner password set, the documented scripted alternative to `/setup`,
 `deploy/docker/README.md:88-91`; public registration). The kit mints no client grant: every grant must come from the
 authorization-code entry above, driven by the suite through the on-screen script, which the suite cannot do yet (gap
-G3, G10 in README.md), so the grant cases are Not run. The one credential the launcher obtains is the owner's own
-bearer for loading fixtures and for owner reads, through the deployed owner-agent entry: the owner signs in with the
+G3, G10 in README.md), so the grant cases are Not run. The launcher obtains the owner's bearer for loading fixtures and for owner reads, through the deployed owner-agent entry: the owner signs in with the
 password and approves a device code on the device page (`as-device-ui.ts:590`), the same requests those pages send.
 Limit: the run starts the server without the console. In the Core image the console fronts these same AS routes
 (`apps/console/src/app/oauth/[...path]/route.ts`); the console-rendered picker path (no `authorization_details`) is
 not measured.
 
-DataConnect head read: `4fb8048af78d2c3b5561e4ba196ef75282b18b1f` (branch `integration`, 2026-12-11; newer than `main`
-`c3542053d7d1`, which has a merge not in `integration`). Every path below is at that head. Suite:
-`PDP-Connect/pdpp` `674ebef1a269` (`packages/conformance-suite`). The suite's Core roles are
+Product source for every DataConnect citation here and in the kit config is `PDPP_PRODUCT_COMMIT` in
+`suite.env` (`a08082af786a925b5d6e6de7af79af7888a2eec9`). The product diff from
+`4fb8048af78d2c3b5561e4ba196ef75282b18b1f` to that pin is empty
+(`git diff --exit-code <old> <pin> -- . ':(exclude)conformance'`), so the file locations still apply.
+Suite citations use `PDPP_SUITE_COMMIT` from the same file. The suite's Core roles are
 `authorization-server`, `resource-server` and `client` (`src/requirements/catalog.ts:18`); the other actors
 (collection runtime, publishers) have no admissions role.
 
@@ -56,6 +57,15 @@ DataConnect head read: `4fb8048af78d2c3b5561e4ba196ef75282b18b1f` (branch `integ
 | Client | `@pdpp/cli` (`reference-implementation/vendor/cli`, README.md:10-22: discover, self-register, browser owner approval, scoped read) and `@pdpp/mcp-server` (`vendor/mcp-server/README.md:4-8,42`) | as cited | **Yes in principle**: a client runs against the suite's own fixture AS and RS, so no product server is needed. **Not measured here**: the contract drives a client only through browser tasks (`app.browser.json`, contract 3.3 `app-driver`); a command-line client has no page to drive, and the suite has no command-runner form. Gap G8. | Not run (plan count only). Section 6 does not apply; the gap is a suite control. |
 | Collection runtime (not a Core admissions role) | in-server runtime; `@pdpp/local-collector` (`packages/local-collector/README.md:61,94`) | as cited | Partly: local-collector fetches signed connector artifacts from a registry over the network and reads device files. | Out of scope: no admissions role. |
 | Source declaration / profile / specification / report publisher, registry maintainer | none found | the connector manifests are product configuration served nested; no published declaration endpoint | n/a | Out of scope. |
+
+## Deployment settings and fixture limits
+
+| Setting | Launch posture and source | Records that could see a difference |
+| --- | --- | --- |
+| `PDPP_RS_INTROSPECTION_CLIENT_ID` and `PDPP_RS_INTROSPECTION_CLIENT_SECRET` | The server and reference CLI accept operator-supplied values (`reference-implementation/server/index.ts:1231-1238`, `reference-implementation/cli/commands/auth.ts:70-75`). The shipped Compose service environment leaves them unset (`deploy/docker/docker-compose.yml:36-98`). The launcher and adapter supply no pair. | Authenticated introspection and separated-resource-server cases require their own credential or grant fixture. The pinned suite treats introspection authentication refusal without a local fallback as missing evidence (`packages/conformance-suite/src/tests/authorization-server.ts:141-159`). |
+| `PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0` | Documented lexical-only deployment option (`deploy/docker/docker-compose.yml:65-68`, `reference-implementation/README.md:799-801`). | The pinned suite has no Core AS/RS record that calls the optional `/v1/search/semantic` endpoint or evaluates the embedding cache. |
+| `PDPP_SEMANTIC_EMBEDDING_BACKEND=local` | Uses the documented operational default in place of the deterministic test stub (`reference-implementation/README.md:366-384,393`). | The same optional semantic endpoint and diagnostics fall outside the scored Core records. |
+| `PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT` | Unset. The switch skips boot enrollment (`reference-implementation/server/index.ts:10540`), and the repository enables it in CI jobs (`.github/workflows/reference-implementation.yml:358,368`). | This can change scheduled publication and freshness. The run loads fixtures through owner ingest and does not drive a collection scheduler, so no scored record depends on auto-enrollment. |
 
 ## Consequence for the run
 

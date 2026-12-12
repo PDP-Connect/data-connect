@@ -32,7 +32,10 @@ done
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 [[ -z "$(ls -A "$out")" ]] || { printf 'The out directory %s is not empty.\n' "$out" >&2; exit 64; }
 head=$(git -C "$suite" rev-parse HEAD 2> /dev/null || echo unknown)
-[[ "$head" == "$PDPP_SUITE_COMMIT" ]] || printf 'Note: the suite is at %s, the pin is %s.\n' "$head" "$PDPP_SUITE_COMMIT" >&2
+[[ "$head" == "$PDPP_SUITE_COMMIT" ]] ||
+  { printf 'Suite HEAD %s differs from pin %s.\n' "$head" "$PDPP_SUITE_COMMIT" >&2; exit 64; }
+git -C "$repo" diff --quiet "$PDPP_PRODUCT_COMMIT" -- . ':(exclude)conformance' ||
+  { printf 'Product files differ from pin %s.\n' "$PDPP_PRODUCT_COMMIT" >&2; exit 64; }
 
 if [[ ! -d "$repo/node_modules" ]]; then
   printf 'Installing DataConnect dependencies (pnpm install --frozen-lockfile)...\n' >&2

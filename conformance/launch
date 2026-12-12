@@ -16,7 +16,7 @@
 # The server is this repository's own reference-implementation/server/index.ts, started the way its e2e harness starts
 # it and in the deployed posture: loopback ports, a fresh SQLite database under DIR, an owner password (every owner
 # page and approval needs the owner's sign-in), public dynamic client registration with no initial access token (the
-# default), and a fixed introspection credential for the suite.
+# default), with the documented download-free embedding configuration.
 # Nothing here reads or writes any other DataConnect instance, and no source account is used: data arrives only from
 # --fixtures, through the product's ordinary owner routes (POST /connectors, POST /v1/ingest/:stream).
 #
@@ -26,6 +26,11 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 ri=$repo/reference-implementation
+
+fixture_unavailable() {
+  python3 -I -c 'import json,sys; print(json.dumps({"error":"fixture-unavailable","fixture":sys.argv[1],"reason":sys.argv[2]}))' "$1" "$2"
+  exit 3
+}
 
 die() { printf 'launch: %s\n' "$*" >&2; exit 70; }
 log() { printf 'launch: %s\n' "$*" >&2; }
@@ -47,8 +52,7 @@ done
 
 case "$verb" in
   backup|restore)
-    printf '{"error":"unsupported","verb":"%s","reason":"DataConnect has no operator backup or restore action the launcher can call through the product; restore duties are Not run."}\n' "$verb"
-    exit 3 ;;
+    fixture_unavailable "$verb" "DataConnect exposes no operator $verb action." ;;
   up|env|restart|reset|down) ;;
   *) die "usage: launch {up|env|restart|reset|down} --state DIR" ;;
 esac
@@ -71,8 +75,6 @@ init_env() {
 AS_PORT=$as
 RS_PORT=$rs
 OWNER_PASSWORD=$(secret)
-INTROSPECTION_CLIENT_ID=pdpp-conformance-introspection
-INTROSPECTION_CLIENT_SECRET=$(secret)
 EOF
 }
 
@@ -92,10 +94,7 @@ start_server() {
       PDPP_DATA_DIR="$state/data" PDPP_DB_PATH="$state/data/pdpp.sqlite" \
       AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
       PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
-      PDPP_RS_INTROSPECTION_CLIENT_ID="$INTROSPECTION_CLIENT_ID" \
-      PDPP_RS_INTROSPECTION_CLIENT_SECRET="$INTROSPECTION_CLIENT_SECRET" \
-      PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=stub \
-      PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT=1 \
+      PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
       node --import tsx server/index.ts >> "$state/server.log" 2>&1 < /dev/null
   ) &
   echo $! > "$state/server.pid"
@@ -203,7 +202,7 @@ print(json.dumps({
     "deployment": {"identity": "data-connect", "build": head, "roles": ["authorization-server", "resource-server"],
                    "topology": "co-located-process", "components": ["reference-implementation/server/index.ts"]},
     "env": {"AS_URL": f"http://127.0.0.1:{as_port}", "RS_URL": f"http://127.0.0.1:{rs_port}",
-            "credentials": ["OWNER_PASSWORD", "OWNER_TOKEN", "INTROSPECTION_CLIENT_ID", "INTROSPECTION_CLIENT_SECRET", "CONNECTOR_ID"]},
+            "credentials": ["OWNER_PASSWORD", "OWNER_TOKEN", "CONNECTOR_ID"]},
     "servingInstance": f"pid:{pid}",
 }))
 PY
@@ -212,9 +211,9 @@ PY
 case "$verb" in
   up)
     pid_alive && die "an instance is already running for $state"
-    [[ "$owner" == primary ]] || die "--owner $owner: only the primary owner is offered (a second person needs the product's sign-in)"
-    [[ -z "$lifetimes" ]] || log "--lifetimes ignored: the product has no configurable grant or token lifetime"
-    (( ${#peers[@]} == 0 )) || log "--peer ignored: the product binds no suite peer at boot"
+    [[ "$owner" == primary ]] || fixture_unavailable owner "A second owner requires the product's People sign-in."
+    [[ -z "$lifetimes" ]] || fixture_unavailable lifetimes "The launcher has no configurable grant or token lifetime."
+    (( ${#peers[@]} == 0 )) || fixture_unavailable peer "The launcher binds no suite peer at boot."
     init_env
     start_server
     load_env
@@ -227,7 +226,8 @@ case "$verb" in
     python3 -I - "$envfile" <<'PY'
 import json, sys
 values = dict(line.rstrip("\n").split("=", 1) for line in open(sys.argv[1]) if "=" in line)
-print(json.dumps({k: values[k] for k in sorted(values)}))
+keys = ("AS_PORT", "RS_PORT", "OWNER_PASSWORD", "OWNER_TOKEN", "CONNECTOR_ID")
+print(json.dumps({k: values[k] for k in keys if k in values}))
 PY
     ;;
   restart)
