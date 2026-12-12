@@ -21,7 +21,7 @@ export const unknownFailureScenes = [
     steps: [steam("a", steamRun(2)), scheduledFailure],
     pages: [
       { expect: "Today", name: "home", path: "/" },
-      { expect: "DataConnect doesn’t recognise the reason this data source gave.", name: "sources", path: "/data-sources" },
+      { expect: "The last sync stopped. DataConnect couldn’t tell why.", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({
@@ -30,7 +30,7 @@ export const unknownFailureScenes = [
     steps: [steam("a", steamRun(2)), scheduledFailure, scheduledFailure, scheduledFailure],
     pages: [
       { expect: "Today", name: "home", path: "/" },
-      { expect: "DataConnect doesn’t recognise the reason this data source gave.", name: "sources", path: "/data-sources" },
+      { expect: "The last sync stopped. DataConnect couldn’t tell why.", name: "sources", path: "/data-sources" },
     ],
   }),
 ] as const

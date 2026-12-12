@@ -737,8 +737,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     else if ("enableDeveloperMode" in step) {
       const page = await context.newPage()
       try {
-        await page.goto(`${stack.baseUrl}/settings/for-developers`, { waitUntil: "networkidle" })
-        const developerMode = page.getByRole("switch", { name: /Experimental data sources/ })
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        const developerMode = page.getByRole("switch", { name: /Data sources still in development/ })
         if ((await developerMode.getAttribute("aria-checked")) !== "true") await developerMode.click()
       } finally {
         await page.close()
