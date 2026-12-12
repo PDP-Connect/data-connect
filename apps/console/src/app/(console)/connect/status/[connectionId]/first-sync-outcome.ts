@@ -16,7 +16,7 @@ import { manualStartNeedsInstall } from "../../../lib/connector-implementation.t
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
+import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
 import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence, syncAgainLabel } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
@@ -299,9 +299,10 @@ function describeCause(
   }
   const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
   if (cause.credentialRejected && status.setup_kind === "static_secret") {
-    return status.credential.credential_kind === "username_password"
-      ? `${sentence} ${words.checkSignIn}`
-      : `${sentence.replace(KEY_REJECTION_END, "that key.")} ${words.checkKey}`;
+    const rejection = credentialRejection(status, null);
+    if (status.credential.credential_kind === "username_password") return `${sentence} ${words.checkSignIn}`;
+    if (status.credential.credential_kind === "api_key") return `${sentence.replace(KEY_REJECTION_END, "that key.")} ${words.checkKey}`;
+    return `${rejection.title} ${rejection.check}`;
   }
   return sentence;
 }
@@ -314,9 +315,10 @@ function credentialRejection(status: ConnectionSetupStatus, name: string | null)
   if (status.setup_kind !== "static_secret") {
     return { title: words.rejectedSignIn(name), check: null };
   }
-  return status.credential.credential_kind === "username_password"
-    ? { title: words.rejectedSignIn(name), check: words.checkSignIn }
-    : { title: words.rejectedKey(name), check: words.checkKey };
+  const kind = status.credential.credential_kind;
+  if (kind === "username_password") return { title: words.rejectedSignIn(name), check: words.checkSignIn };
+  if (kind === "api_key") return { title: words.rejectedKey(name), check: words.checkKey };
+  return { title: `${name ?? "The service"} didn’t accept those details.`, check: "Check those details and try again." };
 }
 
 function partialResult(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts) {
@@ -406,13 +408,11 @@ function failurePresentation(
     { connector_error: facts.connectorError, error: facts.failureReason, reason },
     name ?? "the service",
   );
-  // A first run that never completed was never signed in: a rejected credential
-  // is wrong details to check in the filled form, not a new sign-in to ask for.
-  const wrongDetails = !copyStarted && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
-    (cause.credentialRejected === true || cause.newSignInAsked === true)
-    ? rejectedCredentialWords(name, status.credential.credential_kind, false, cause.credentialRejected === true)
-    : null;
-  const repair = wrongDetails ? wrongDetails.action
+  // Keep the filled form available on a first sign-in. A challenge can ask for
+  // another step without telling us the service rejected the supplied details.
+  const firstStaticSignIn = !copyStarted && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
+    (cause.credentialRejected === true || cause.newSignInAsked === true);
+  const repair = firstStaticSignIn ? words.checkAndTryAgain
     : cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
   // Only name a known cause. A retry, when admitted, is offered by its control rather than promised in the explanation.
   let note: string;
@@ -424,9 +424,9 @@ function failurePresentation(
     note = cause.known ? describeCause(status, retryWorded(cause, name, facts)) : words.unknownStop;
   }
   // The key or sign-in was refused: that is the cause, so the heading says it instead of "Nothing was copied".
-  const rejection = wrongDetails
-    ? { title: wrongDetails.sentence, check: status.credential.credential_kind === "username_password" ? words.checkSignIn : words.checkKey }
-    : cause.credentialRejected && status.setup_kind !== "manual_upload" && !copiedRecords ? credentialRejection(status, name) : null;
+  const rejection = cause.credentialRejected && status.setup_kind !== "manual_upload" && (firstStaticSignIn || !copiedRecords)
+    ? credentialRejection(status, name)
+    : null;
   if (rejection) {
     note = rejection.check ?? "";
   }
