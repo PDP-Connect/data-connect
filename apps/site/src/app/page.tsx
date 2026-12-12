@@ -19,7 +19,7 @@ import { DownloadLink } from "./download-link.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
-import { type MomentView, momentViews, sliceView } from "./moments.ts";
+import { sliceView } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
 import { Stage } from "./stage.tsx";
 import { ThemeToggle } from "./theme-toggle.tsx";
@@ -75,27 +75,6 @@ const streamLabel = (name: string): string => {
 
 const listOf = (names: readonly string[]): string =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-
-/** What Sam asked in the two moments that come from Sam's records. */
-const ASKED: Readonly<Record<string, { ask: string; tab: string }>> = {
-  "switch-assistants": { ask: "Which apartment did I pick, and why?", tab: "Memory" },
-  "what-it-was": { ask: "What was that $412.89 Amazon charge?", tab: "Money" },
-};
-
-/** A moment from Sam's records, in the stage's shape. */
-function fromRecords(view: MomentView): StageMoment | null {
-  const asked = ASKED[view.key];
-  if (!asked) return null;
-  return {
-    ask: asked.ask,
-    key: view.key,
-    message: view.message,
-    rows: view.rows.map((row) => ({ id: row.connectorId, source: row.source, text: row.name, when: row.amount.includes("$") ? `${row.amount} \u00B7 ${row.date}` : row.date })),
-    sources: view.services.map((service) => ({ id: service.connectorId, name: service.name })),
-    tab: asked.tab,
-    who: `Sam asked ${view.assistant}`,
-  };
-}
 
 function Mark() {
   return (
@@ -199,10 +178,8 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
   );
 }
 
-export default async function Page() {
-  const fromSam = (await momentViews()).map(fromRecords).filter((moment): moment is StageMoment => moment !== null);
-  const [friends, health, year, work] = DESIGN_MOMENTS;
-  const moments = [friends, health, ...fromSam, year, work].filter((moment): moment is StageMoment => moment !== undefined);
+export default function Page() {
+  const moments = DESIGN_MOMENTS;
   const slice = sliceView();
 
   return (

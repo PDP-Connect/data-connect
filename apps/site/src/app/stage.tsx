@@ -131,7 +131,7 @@ export function Stage({
         </div>
         <div className="site-stage__card" ref={card}>
           {cards.map((content, index) => (
-            <div aria-hidden={index !== active} className="site-stage__moment" data-active={index === active} key={tabs[index]}>
+            <div aria-hidden={index !== active} className="site-stage__moment" data-active={index === active} key={`${index}-${tabs[index]}`}>
               {content}
             </div>
           ))}
@@ -139,7 +139,7 @@ export function Stage({
       </div>
       <div aria-label={label} className="site-stage__tabs" ref={tabList} role="tablist">
         {tabs.map((tab, index) => (
-          <button aria-selected={index === active} className="site-stage__tab" key={tab} onClick={() => show(index)} role="tab" type="button">
+          <button aria-selected={index === active} className="site-stage__tab" key={`${index}-${tab}`} onClick={() => show(index)} role="tab" type="button">
             {tab}
             {index === active ? <span className="site-stage__progress" key={turn} onAnimationEnd={() => show((active + 1) % tabs.length)} /> : null}
           </button>

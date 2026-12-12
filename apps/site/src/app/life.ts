@@ -179,27 +179,97 @@ export interface StageMoment {
   /** Nights of sleep in hours, with the late-order nights marked. */
   readonly nights?: readonly { readonly hours: number; readonly late: boolean }[];
   readonly stats?: readonly { readonly figure: string; readonly unit: string; readonly source: Source }[];
+  /** A card for a data source that is not offered yet: it carries an "Early" tag (see EARLY_MOMENTS). */
+  readonly early?: true;
 }
 
-// DESIGN PROPS: these moments are written by hand for the design. The two money and memory moments come from
-// Sam's records (moments.ts); the rest move to e2e/scenes/scenes/site-person.ts, with tests, before release.
+// DESIGN PROPS: these six moments are written by hand for the design; they move to e2e/scenes/scenes/site-person.ts, with
+// tests, before release. Every service a card names must be offered today and have a mark on the stage (life.test.ts).
 export const DESIGN_MOMENTS: readonly StageMoment[] = [
   {
     key: "friends",
-    message: "Dinner with Maya at 7. She just signed up for her first marathon, you still owe her $24 for climbing, and you promised to watch Severance.",
+    message: "Dinner with Maya at 7. She just signed up for her first marathon, and her birthday is Saturday.",
     rows: [
-      { id: "whatsapp", source: "WhatsApp", text: "Maya: I DID IT. Portland Marathon, October!!", when: "Tue" },
-      { id: "venmo", source: "Venmo", text: "Maya Chen requested $24.00: climbing", when: "Nov 28" },
-      { id: "netflix_export", source: "Netflix", text: "Severance: not in your viewing history", when: "" },
+      { id: "gmail", source: "Gmail", text: "Your table at Nopa, 7:00 pm", when: "Today" },
+      { id: "groupme", source: "GroupMe", text: "Maya: I DID IT. Portland Marathon, October!!", when: "Tue" },
+      { id: "apple_contacts", source: "Apple Contacts", text: "Maya Chen \u00B7 birthday Nov 21", when: "" },
     ],
-    sources: [source("google_calendar", "Google Calendar"), source("whatsapp", "WhatsApp"), source("venmo", "Venmo"), source("netflix_export", "Netflix")],
+    sources: [source("gmail", "Gmail"), source("groupme", "GroupMe"), source("apple_contacts", "Apple Contacts")],
     tab: "Friends",
     // TRUTH GATE: a message the assistant starts needs one assistant tested end to end.
     who: "Claude, an hour before dinner",
   },
   {
+    ask: "What should I play next?",
+    key: "play",
+    message: "You put 140 hours into Hades and have never opened Hades II, which you already own. You saved four Reddit threads about it.",
+    rows: [
+      { id: "steam", source: "Steam", text: "Hades \u00B7 140 hours played", when: "" },
+      { id: "steam", source: "Steam", text: "Hades II \u00B7 never played", when: "" },
+      { id: "reddit", source: "Reddit", text: "Saved: Hades II, what to know before you start", when: "Oct 30" },
+    ],
+    sources: [source("steam", "Steam"), source("reddit", "Reddit")],
+    tab: "Play",
+    who: "Sam asked ChatGPT",
+  },
+  {
+    ask: "What was that $412.89 Amazon charge?",
+    key: "money",
+    message: "The $412.89 from AMZN Mktp on Nov 4 was a queen mattress and a mattress protector.",
+    rows: [
+      { id: "ynab", source: "YNAB", text: "Amazon \u00B7 Checking", when: "-$412.89 \u00B7 Nov\u00A04" },
+      { id: "amazon", source: "Amazon", text: "Queen Mattress, 10 Inch Medium Firm Memory Foam, Bed in a Box", when: "Nov\u00A03" },
+    ],
+    sources: [source("ynab", "YNAB"), source("amazon", "Amazon")],
+    tab: "Money",
+    who: "Sam asked ChatGPT",
+  },
+  {
+    ask: "Which apartment did I pick, and why?",
+    key: "memory",
+    message: "In June you and ChatGPT picked Riverbend, for the in-unit laundry.",
+    rows: [
+      { id: "gmail", source: "Gmail", text: "Your lease for Riverbend", when: "Jun\u00A018" },
+      { id: "chatgpt", source: "ChatGPT", text: "Comparing two Portland apartments", when: "Jun\u00A014" },
+    ],
+    sources: [source("chatgpt", "ChatGPT"), source("gmail", "Gmail")],
+    tab: "Memory",
+    who: "Sam asked Claude",
+  },
+  {
+    ask: "What did my year look like?",
+    key: "year",
+    message: "You had 412 chats with ChatGPT, watched 73 films and sent 640 messages to your group chats. The weeks you asked ChatGPT most were the weeks you watched least.",
+    sources: [source("chatgpt", "ChatGPT"), source("jellyfin", "Jellyfin"), source("groupme", "GroupMe")],
+    stats: [
+      { figure: "412", source: source("chatgpt", "ChatGPT"), unit: "chats" },
+      { figure: "73", source: source("jellyfin", "Jellyfin"), unit: "films" },
+      { figure: "640", source: source("groupme", "GroupMe"), unit: "messages" },
+    ],
+    tab: "Your year",
+    who: "Sam asked Claude",
+  },
+  {
+    ask: "Has everyone paid me for October?",
+    key: "work",
+    message: "Two of October\u2019s three invoices are paid. Henderson\u2019s $2,400 has not arrived; you sent it on the 14th.",
+    rows: [
+      { id: "gmail", source: "Gmail", text: "Invoice 1042, Henderson & Co., $2,400", when: "Oct 14" },
+      { id: "ynab", source: "YNAB", text: "Brightline Studio +$1,800", when: "Oct 22" },
+    ],
+    sources: [source("gmail", "Gmail"), source("ynab", "YNAB")],
+    tab: "Work",
+    who: "Sam asked ChatGPT",
+  },
+];
+
+// The two earlier cards, kept word for word. They name data sources that are not offered yet, so no mark wakes for
+// them. They reach the page only in a build with SITE_EARLY_CARDS set (for pictures), each with an "Early" tag.
+export const EARLY_MOMENTS: readonly StageMoment[] = [
+  {
     ask: "Why am I so tired lately?",
-    key: "health",
+    early: true,
+    key: "sleep",
     message: "You sleep 52 minutes less on nights you order dinner after 10. That has happened nine times since September.",
     nights: [
       { hours: 7.6, late: false }, { hours: 7.9, late: false }, { hours: 6.4, late: true }, { hours: 7.4, late: false },
@@ -212,21 +282,9 @@ export const DESIGN_MOMENTS: readonly StageMoment[] = [
     who: "Sam asked ChatGPT",
   },
   {
-    ask: "What did my year look like?",
-    key: "year",
-    message: "You ran 412 miles, merged 87 pull requests and played Big Thief for 61 hours. Your fastest runs and your busiest weeks of code were the same weeks.",
-    sources: [source("strava", "Strava"), source("github", "GitHub"), source("spotify", "Spotify")],
-    stats: [
-      { figure: "412", source: source("strava", "Strava"), unit: "miles run" },
-      { figure: "87", source: source("github", "GitHub"), unit: "pull requests" },
-      { figure: "61", source: source("spotify", "Spotify"), unit: "hours of Big Thief" },
-    ],
-    tab: "Your year",
-    who: "Sam asked Claude",
-  },
-  {
     ask: "Where did I leave off yesterday?",
-    key: "work",
+    early: true,
+    key: "early-work",
     message: "In Claude Code you got the importer passing, except dates. The failing test is parse_iso_week, and your open pull request still needs it.",
     rows: [
       { id: "claude_code", source: "Claude Code", text: "Fix the importer's date parsing", when: "Yesterday" },
