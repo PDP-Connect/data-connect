@@ -6,6 +6,10 @@
  * from Oakland to Portland between 2026-10-10 and 2026-11-08. The records cover the move and
  * Sam's life in Portland. Account numbers and personal records are invented.
  *
+ * Sam's account holds exactly the nine data sources a new person can add today: Amazon, Apple Contacts,
+ * ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam and YNAB. Every record fits the shipped manifest of its
+ * connector (site-person.test.ts). Six example answers (SAM_MOMENTS) are built from these records.
+ *
  * Three things leave this file:
  *  - `SAM_SOURCES`: the records as plain data, per source, shaped like the published streams and
  *    fields of that connector's manifest. A website can import it with no server.
@@ -14,33 +18,34 @@
  *    the records by site-person.test.ts. Never adjust it after a quoted run; fix the question instead.
  *
  * WHICH ROWS ARE MOVING COSTS, AND WHY (plain words)
- *  - Movers: the Chase card charge from the moving company (Oct 12). Counted.
- *  - Truck: the truck rental on the Chase card (Nov 1), fuel included in the rental. Counted. There is
- *    no separate fuel row on purpose: a gas-station charge is a judgement call an assistant could make
- *    either way, which would break the 4-of-5 rule (redline 3).
- *  - Apartment deposit: the Portland apartment's deposit paid from checking (Oct 20). Counted on
- *    purpose, even though it may come back: it is money out for the move (redline 6).
+ *  - Movers: the YNAB transaction for the moving company (Oct 12). Counted.
+ *  - Truck: the truck rental in YNAB (Nov 1), fuel included in the rental. Counted. There is no separate
+ *    fuel row on purpose: a gas-station charge is a judgement call an assistant could make either way,
+ *    which would break the 4-of-5 rule (redline 3).
+ *  - Apartment deposit: the Portland apartment's deposit in YNAB (Oct 20). Counted on purpose, even
+ *    though it may come back: it is money out for the move (redline 6).
  *  - Boxes and household items: the Amazon orders for boxes, tape and bubble wrap (Oct 14), a
  *    mattress (Nov 3), shelf brackets (Nov 5) and a shower curtain (Nov 6), plus the hardware store
- *    on the card (Oct 29: tape, rope, furniture sliders). Counted from the Amazon order, not from the
- *    card row that shows the same charge.
- *  - Paying friends back: two Venmo payments for pizza and help on moving day (Nov 1, Nov 2).
- *    Counted from Venmo, not from the checking rows that fund them.
- *  - Rides: four Uber trips, to and from the airport on the apartment-viewing trip (Oct 18) and two
- *    on moving days (Nov 1, Nov 2). Counted from Uber, not from the card rows that show the same charge.
+ *    in YNAB (Oct 29: tape, rope, furniture sliders). Counted from the Amazon order, not from the
+ *    YNAB transaction that shows the same charge.
+ *  - Paying friends back: two Venmo payments for pizza and help on moving day, which YNAB records as
+ *    payments to Venmo (Nov 1, Nov 3). Counted from those YNAB transactions.
+ *  - Rides: four Uber trips, to and from the airport on the apartment-viewing trip (Oct 19, Oct 20) and two
+ *    on moving days (Nov 2, Nov 3). Counted from their YNAB transactions (Uber posts a day or two later).
  *  NOT moving costs: groceries, coffee, ordinary gas, the phone bill, utilities, streaming, rent in
- *  Oakland, other Amazon orders (phone case, dog treats, coffee beans, a novel), ordinary Uber rides
- *  (Oct 6, Nov 13, Nov 18), one Venmo payment for concert tickets (Oct 25), payroll.
+ *    Oakland, other Amazon orders (phone case, dog treats, coffee beans, a novel), ordinary Uber rides
+ *    (Oct 7, Nov 14, Nov 19), one Venmo payment for concert tickets (Oct 26), payroll, and the three
+ *    deposits from clients (money in).
  *
- * TWINS: the same purchase appears twice, once at the shop and once on the card or checking account.
- * Each twin counts once, from the shop's own record. `SAM_TWINS` names every pair.
+ * TWINS: the same purchase appears twice, once at the shop and once in YNAB. Each twin counts once, from
+ * the shop's own record. `SAM_TWINS` names every pair (Amazon orders only: Uber and Venmo are not sources).
  */
 
 import { defineScene, done, record, type SceneStep } from "../scene-types.ts"
-import { samLifeSources } from "./site-person-life.ts"
+import { generatedChats, LARCH_SUBJECT, LEASE_SUBJECT, localDay, MAYA_DINNER, MAYA_MARATHON, SAM_EMAIL, SAM_GROUPME_ID, samLifeSources, SCENE_DAY } from "./site-person-life.ts"
 
 export const SAM_FROM = "2026-10-01"
-export const SAM_TO = "2026-11-20"
+export const SAM_TO = SCENE_DAY
 export const SAM_QUESTION = "What did my move to Portland cost, all in?"
 
 export interface SamRecord {
@@ -66,139 +71,143 @@ const REGISTRY = "https://registry.pdpp.dev/connectors/"
 const stream = (name: string, records: readonly SamRecord[]): SamStream => ({ records, stream: name })
 const rec = (key: string, data: Record<string, unknown>): SamRecord => ({ data, key })
 
-const EMAIL = "sam.reyes@example.com"
-const SAM = { display_name: "Sam Reyes", id: "venmo-user-sam", username: "sam-reyes" }
+const EMAIL = SAM_EMAIL
 
-// ---------------------------------------------------------------- Chase
+// ---------------------------------------------------------------- YNAB
 
-const CHECKING = "chase-acct-checking"
-const CARD = "chase-acct-card"
+const BUDGET_ID = "b1d2c3e4-5f60-4a71-8b92-0c3d4e5f6a7b"
+const ACCOUNT_ID = "a7c4e1f0-2b3d-4c5e-9f60-1a2b3c4d5e6f"
 
 interface Row {
   readonly tag: string
-  readonly acct: string
   readonly date: string
-  readonly name: string
-  readonly memo: string
+  /** The payee a person would recognise. */
+  readonly payee: string
+  /** The bank's own text, as it came in. */
+  readonly original: string
+  readonly memo: string | null
+  /** Signed: money out is negative. */
   readonly cents: number
-  readonly type: string
 }
-const card = (tag: string, date: string, name: string, memo: string, spent: number): Row => ({ acct: CARD, cents: -spent, date, memo, name, tag, type: "DEBIT" })
-const checking = (tag: string, date: string, name: string, memo: string, cents: number, type = "PAYMENT"): Row => ({ acct: CHECKING, cents, date, memo, name, tag, type })
-
 const AMZN = "AMZN Mktp US*"
 const UBER = "UBER   *TRIP"
 const HELP_UBER = "HELP.UBER.COM CA"
 const AMZN_MEMO = "Amzn.com/bill WA"
+const VENMO = "VENMO PAYMENT 1039384857"
+const VENMO_MEMO = "WEB ID: 3264681992"
+const spent = (tag: string, date: string, payee: string, original: string, memo: string | null, cents: number): Row => ({ cents: -cents, date, memo, original, payee, tag })
+const received = (tag: string, date: string, payee: string, original: string, memo: string | null, cents: number): Row => ({ cents, date, memo, original, payee, tag })
+const amazon = (tag: string, date: string, code: string, cents: number): Row => spent(tag, date, "Amazon", `${AMZN}${code}`, AMZN_MEMO, cents)
+const uber = (tag: string, date: string, cents: number): Row => spent(tag, date, "Uber", UBER, HELP_UBER, cents)
+const payroll = (tag: string, date: string): Row => received(tag, date, "Northgate Analytics", "NORTHGATE ANALYTICS PAYROLL", "DIRECT DEP", 185000)
 
-// Sums in cents; each Amazon order total is also its card row, each Uber fare is also its card row.
-const CHASE_ROWS: readonly Row[] = [
-  checking("rent-oct", "2026-10-01", "OAKLAND PROPERTY MGMT ONLINE PMT", "RENT OCT", -235000),
-  card("tj-1", "2026-10-02", "TRADER JOE S #138", "OAKLAND CA", 6214),
-  checking("pay-1", "2026-10-02", "NORTHGATE ANALYTICS PAYROLL", "DIRECT DEP", 185000, "DIRECTDEP"),
-  card("amzn-case", "2026-10-04", `${AMZN}1Q7ZC3D40`, AMZN_MEMO, 1432),
-  card("coffee-1", "2026-10-04", "BLUE BOTTLE COFFEE", "OAKLAND CA", 675),
-  card("chevron-1", "2026-10-06", "CHEVRON 0091823", "OAKLAND CA", 4388),
-  card("uber-oct6", "2026-10-07", UBER, HELP_UBER, 1940),
-  card("pge", "2026-10-08", "PG&E WEB ONLINE", "800-743-5000 CA", 7126),
-  card("safeway-1", "2026-10-09", "SAFEWAY #1712", "OAKLAND CA", 5391),
-  card("chipotle-1", "2026-10-11", "CHIPOTLE 1458", "OAKLAND CA", 1342),
-  card("movers", "2026-10-12", "BEARCAT MOVING & STORAGE", "OAKLAND CA", 47500),
-  card("tj-2", "2026-10-13", "TRADER JOE S #138", "OAKLAND CA", 4871),
-  checking("xfinity", "2026-10-14", "XFINITY INTERNET ONLINE PMT", "AUTOPAY", -7999),
-  card("amzn-boxes", "2026-10-15", `${AMZN}2K4AB1C23`, AMZN_MEMO, 6887),
-  card("coffee-2", "2026-10-16", "BLUE BOTTLE COFFEE", "OAKLAND CA", 575),
-  checking("pay-2", "2026-10-16", "NORTHGATE ANALYTICS PAYROLL", "DIRECT DEP", 185000, "DIRECTDEP"),
-  card("verizon-oct", "2026-10-17", "VERIZON WRELSS", "800-922-0204 NJ", 8240),
-  card("uber-oct18-oak", "2026-10-19", UBER, HELP_UBER, 3862),
-  card("uber-oct18-pdx", "2026-10-20", UBER, HELP_UBER, 2740),
-  checking("deposit", "2026-10-20", "RIVERBEND APARTMENTS ONLINE PMT", "SECURITY DEPOSIT", -135000),
-  card("safeway-2", "2026-10-21", "SAFEWAY #1712", "OAKLAND CA", 4455),
-  card("amzn-treats", "2026-10-23", `${AMZN}3L9PQ8R12`, AMZN_MEMO, 3416),
-  card("shell-1", "2026-10-24", "SHELL OIL 57444312", "OAKLAND CA", 4617),
-  checking("venmo-concert", "2026-10-26", "VENMO PAYMENT 1039384857", "WEB ID: 3264681992", -3800),
-  card("chipotle-2", "2026-10-26", "CHIPOTLE 1458", "OAKLAND CA", 1287),
-  card("netflix", "2026-10-27", "NETFLIX.COM", "866-579-7172 CA", 1549),
-  card("ace", "2026-10-29", "ACE HARDWARE #4471", "OAKLAND CA", 3418),
-  checking("pay-3", "2026-10-30", "NORTHGATE ANALYTICS PAYROLL", "DIRECT DEP", 185000, "DIRECTDEP"),
-  checking("venmo-pizza", "2026-11-01", "VENMO PAYMENT 1039384857", "WEB ID: 3264681992", -4500),
-  card("uhaul", "2026-11-01", "U-HAUL MOVING & STORAGE", "OAKLAND CA", 18943),
-  card("uber-nov1", "2026-11-02", UBER, HELP_UBER, 1284),
-  card("amzn-mattress", "2026-11-04", `${AMZN}5T2MN7K91`, AMZN_MEMO, 41289),
-  checking("venmo-help", "2026-11-03", "VENMO PAYMENT 1039384857", "WEB ID: 3264681992", -7500),
-  card("uber-nov2", "2026-11-03", UBER, HELP_UBER, 1691),
-  card("fred-meyer", "2026-11-04", "FRED MEYER #653", "PORTLAND OR", 9127),
-  card("amzn-brackets", "2026-11-06", `${AMZN}6B8VW4D55`, AMZN_MEMO, 2748),
-  card("amzn-curtain", "2026-11-07", `${AMZN}7C1XZ9E66`, AMZN_MEMO, 1999),
-  card("stumptown", "2026-11-07", "STUMPTOWN COFFEE ROASTERS", "PORTLAND OR", 725),
-  card("new-seasons", "2026-11-09", "NEW SEASONS MARKET", "PORTLAND OR", 6433),
-  card("trimet", "2026-11-10", "TRIMET HOP FASTPASS", "PORTLAND OR", 2000),
-  card("amzn-coffee", "2026-11-13", `${AMZN}8D3YA2F77`, AMZN_MEMO, 1897),
-  checking("pay-4", "2026-11-13", "NORTHGATE ANALYTICS PAYROLL", "DIRECT DEP", 185000, "DIRECTDEP"),
-  card("uber-nov13", "2026-11-14", UBER, HELP_UBER, 1125),
-  card("arco", "2026-11-15", "ARCO #81992", "PORTLAND OR", 3955),
-  card("amzn-book", "2026-11-17", `${AMZN}9E4ZB3G88`, AMZN_MEMO, 1628),
-  card("verizon-nov", "2026-11-17", "VERIZON WRELSS", "800-922-0204 NJ", 8240),
-  card("pge-pdx", "2026-11-18", "PORTLAND GENERAL ELECT", "800-542-8818 OR", 5504),
-  card("uber-nov18", "2026-11-19", UBER, HELP_UBER, 2310),
-  card("powells", "2026-11-19", "POWELLS BOOKS", "PORTLAND OR", 2468),
-  // Rows for SAM_MOMENTS (the week of Nov 9). Not moving costs. Appended last so the ids above do not move.
-  card("uber-nov10", "2026-11-11", UBER, HELP_UBER, 1860),
-  card("amzn-skillet", "2026-11-11", `${AMZN}3H5RS8T41`, AMZN_MEMO, 2495),
-  card("amzn-blanket", "2026-11-15", `${AMZN}6J2PU1V73`, AMZN_MEMO, 3199),
-  // After the move and the weekly rollup: a new card record for Today.
-  card("morning-coffee", SAM_TO, "JUNIPER STREET COFFEE", "PORTLAND OR", 550),
+// Sums in cents; each Amazon order total is also a transaction, each Uber fare is also a transaction.
+const YNAB_ROWS: readonly Row[] = [
+  spent("rent-oct", "2026-10-01", "Oakland Property Management", "OAKLAND PROPERTY MGMT ONLINE PMT", "RENT OCT", 235000),
+  spent("tj-1", "2026-10-02", "Trader Joe's", "TRADER JOE S #138", "OAKLAND CA", 6214),
+  payroll("pay-1", "2026-10-02"),
+  amazon("amzn-case", "2026-10-04", "1Q7ZC3D40", 1432),
+  spent("coffee-1", "2026-10-04", "Blue Bottle Coffee", "BLUE BOTTLE COFFEE", "OAKLAND CA", 675),
+  spent("chevron-1", "2026-10-06", "Chevron", "CHEVRON 0091823", "OAKLAND CA", 4388),
+  uber("uber-oct6", "2026-10-07", 1940),
+  spent("pge", "2026-10-08", "PG&E", "PG&E WEB ONLINE", "800-743-5000 CA", 7126),
+  spent("safeway-1", "2026-10-09", "Safeway", "SAFEWAY #1712", "OAKLAND CA", 5391),
+  spent("chipotle-1", "2026-10-11", "Chipotle", "CHIPOTLE 1458", "OAKLAND CA", 1342),
+  spent("movers", "2026-10-12", "Bearcat Moving & Storage", "BEARCAT MOVING & STORAGE", "OAKLAND CA", 47500),
+  spent("tj-2", "2026-10-13", "Trader Joe's", "TRADER JOE S #138", "OAKLAND CA", 4871),
+  spent("xfinity", "2026-10-14", "Xfinity", "XFINITY INTERNET ONLINE PMT", "AUTOPAY", 7999),
+  amazon("amzn-boxes", "2026-10-15", "2K4AB1C23", 6887),
+  spent("coffee-2", "2026-10-16", "Blue Bottle Coffee", "BLUE BOTTLE COFFEE", "OAKLAND CA", 575),
+  payroll("pay-2", "2026-10-16"),
+  spent("verizon-oct", "2026-10-17", "Verizon", "VERIZON WRELSS", "800-922-0204 NJ", 8240),
+  uber("uber-oct18-oak", "2026-10-19", 3862),
+  uber("uber-oct18-pdx", "2026-10-20", 2740),
+  spent("deposit", "2026-10-20", "Riverbend Apartments", "RIVERBEND APARTMENTS ONLINE PMT", "SECURITY DEPOSIT", 135000),
+  spent("safeway-2", "2026-10-21", "Safeway", "SAFEWAY #1712", "OAKLAND CA", 4455),
+  amazon("amzn-treats", "2026-10-23", "3L9PQ8R12", 3416),
+  spent("shell-1", "2026-10-24", "Shell", "SHELL OIL 57444312", "OAKLAND CA", 4617),
+  spent("venmo-concert", "2026-10-26", "Venmo", VENMO, VENMO_MEMO, 3800),
+  spent("chipotle-2", "2026-10-26", "Chipotle", "CHIPOTLE 1458", "OAKLAND CA", 1287),
+  spent("netflix", "2026-10-27", "Netflix", "NETFLIX.COM", "866-579-7172 CA", 1549),
+  spent("ace", "2026-10-29", "Ace Hardware", "ACE HARDWARE #4471", "OAKLAND CA", 3418),
+  payroll("pay-3", "2026-10-30"),
+  spent("venmo-pizza", "2026-11-01", "Venmo", VENMO, VENMO_MEMO, 4500),
+  spent("uhaul", "2026-11-01", "U-Haul", "U-HAUL MOVING & STORAGE", "OAKLAND CA", 18943),
+  uber("uber-nov1", "2026-11-02", 1284),
+  amazon("amzn-mattress", "2026-11-04", "5T2MN7K91", 41289),
+  spent("venmo-help", "2026-11-03", "Venmo", VENMO, VENMO_MEMO, 7500),
+  uber("uber-nov2", "2026-11-03", 1691),
+  spent("fred-meyer", "2026-11-04", "Fred Meyer", "FRED MEYER #653", "PORTLAND OR", 9127),
+  amazon("amzn-brackets", "2026-11-06", "6B8VW4D55", 2748),
+  amazon("amzn-curtain", "2026-11-07", "7C1XZ9E66", 1999),
+  spent("stumptown", "2026-11-07", "Stumptown Coffee Roasters", "STUMPTOWN COFFEE ROASTERS", "PORTLAND OR", 725),
+  spent("new-seasons", "2026-11-09", "New Seasons Market", "NEW SEASONS MARKET", "PORTLAND OR", 6433),
+  spent("trimet", "2026-11-10", "TriMet", "TRIMET HOP FASTPASS", "PORTLAND OR", 2000),
+  amazon("amzn-coffee", "2026-11-13", "8D3YA2F77", 1897),
+  payroll("pay-4", "2026-11-13"),
+  uber("uber-nov13", "2026-11-14", 1125),
+  spent("arco", "2026-11-15", "ARCO", "ARCO #81992", "PORTLAND OR", 3955),
+  amazon("amzn-book", "2026-11-17", "9E4ZB3G88", 1628),
+  spent("verizon-nov", "2026-11-17", "Verizon", "VERIZON WRELSS", "800-922-0204 NJ", 8240),
+  spent("pge-pdx", "2026-11-18", "Portland General Electric", "PORTLAND GENERAL ELECT", "800-542-8818 OR", 5504),
+  uber("uber-nov18", "2026-11-19", 2310),
+  spent("powells", "2026-11-19", "Powell's Books", "POWELLS BOOKS", "PORTLAND OR", 2468),
+  // Rows for SAM_MOMENTS (the week of Nov 9). Not moving costs. Appended so the ids above do not move.
+  uber("uber-nov10", "2026-11-11", 1860),
+  amazon("amzn-skillet", "2026-11-11", "3H5RS8T41", 2495),
+  amazon("amzn-blanket", "2026-11-15", "6J2PU1V73", 3199),
+  // After the move: a new transaction for Today.
+  spent("morning-coffee", SAM_TO, "Juniper Street Coffee", "JUNIPER STREET COFFEE", "PORTLAND OR", 550),
+  // Money in from two clients (the third, Henderson & Co., has not paid). Not moving costs.
+  received("brightline", "2026-10-22", "Brightline Studio", "BRIGHTLINE STUDIO PAYMENT", null, 180000),
+  received("okafor", "2026-10-27", "Okafor Design", "OKAFOR DESIGN PAYMENT", null, 95000),
 ]
 
-/** The Chase record id of a row, by tag. */
-export const CHASE_ID: Readonly<Record<string, string>> = Object.fromEntries(
-  CHASE_ROWS.map((row, index) => [row.tag, `${row.acct}|${row.date.replaceAll("-", "")}${String(index + 1).padStart(4, "0")}`]),
+/** The YNAB record id of a transaction, by tag. */
+export const YNAB_ID: Readonly<Record<string, string>> = Object.fromEntries(
+  YNAB_ROWS.map((row, index) => [row.tag, `4a7b9c10-2d3e-4f50-8a1b-${String(index + 1).padStart(12, "0")}`]),
 )
-const chase = (tag: string): string => {
-  const id = CHASE_ID[tag]
-  if (!id) throw new Error(`No Chase row tagged ${tag}`)
+const ynab = (tag: string): string => {
+  const id = YNAB_ID[tag]
+  if (!id) throw new Error(`No YNAB transaction tagged ${tag}`)
   return id
 }
 
-const chaseTransactions = CHASE_ROWS.map((row, index) => {
-  const id = chase(row.tag)
+const ynabTransactions = YNAB_ROWS.map(row => {
+  const id = ynab(row.tag)
+  const milliunits = row.cents * 10
   return rec(id, {
-    account_id: row.acct,
-    account_name: row.acct === CARD ? "Chase Everyday Rewards Card" : "Chase Total Checking",
-    amount: row.cents,
-    check_number: null,
-    currency: "USD",
-    date: row.date,
-    fitid: id.split("|")[1],
-    id,
-    memo: row.memo,
-    name: row.name,
-    reference_number: row.type === "DIRECTDEP" ? String(8800100 + index) : null,
-    source: `qfx_download_2026-08-22_to_${SAM_TO}`,
-    type: row.type,
+    account_id: ACCOUNT_ID, account_name: "Checking", account_type: "checking", amount: milliunits, approved: true, budget_id: BUDGET_ID,
+    category_id: null, category_name: null, cleared: "cleared", date: row.date, debt_transaction_type: null, deleted: false, flag_color: null, flag_name: null,
+    id, import_id: `YNAB:${milliunits}:${row.date}:1`, import_payee_name: row.payee, import_payee_name_original: row.original, is_split: false,
+    matched_transaction_id: null, memo: row.memo, payee_id: null, payee_name: row.payee, subtransactions: [], transfer_account_id: null, transfer_transaction_id: null,
   })
 })
 
-const chaseSource: SamSource = {
-  as: "chase",
-  connector: "chase",
-  connectorId: `${REGISTRY}chase`,
-  displayName: "Chase",
+const ynabSource: SamSource = {
+  as: "ynab",
+  connector: "ynab",
+  connectorId: `${REGISTRY}ynab`,
+  displayName: "YNAB",
   streams: [
-    stream("accounts", [
-      rec(CHECKING, {
-        available_balance_cents: 412_366, balance_as_of: `${SAM_TO}T08:00:00Z`, balance_cents: 412_366, credit_limit_cents: null,
-        id: CHECKING, last_four: "0000", name: "Chase Total Checking", statement_balance_cents: null, status: "active", type: "checking",
-        available_credit_cents: null,
-      }),
-      rec(CARD, {
-        available_balance_cents: null, available_credit_cents: 1_150_000, balance_as_of: `${SAM_TO}T08:00:00Z`, balance_cents: -349_000,
-        credit_limit_cents: 1_500_000, id: CARD, last_four: "0001", name: "Chase Everyday Rewards Card", statement_balance_cents: 331_200, status: "active", type: "credit_card",
+    stream("budgets", [
+      rec(BUDGET_ID, {
+        currency_decimal_digits: 2, currency_decimal_separator: ".", currency_group_separator: ",", currency_iso_code: "USD", currency_symbol: "$",
+        currency_symbol_first: true, date_format_string: "MM/DD/YYYY", deleted: false, first_month: "2026-08-01", id: BUDGET_ID,
+        last_modified_on: `${SAM_TO}T08:00:00Z`, last_month: "2026-11-01", name: "Sam's budget",
       }),
     ]),
-    stream("transactions", chaseTransactions),
+    stream("accounts", [
+      rec(ACCOUNT_ID, {
+        budget_id: BUDGET_ID, closed: false, debt_escrow_amounts: null, debt_interest_rates: null, debt_minimum_payments: null, deleted: false,
+        direct_import_in_error: false, direct_import_linked: true, id: ACCOUNT_ID, last_reconciled_at: `${SAM_TO}T08:00:00Z`, name: "Checking", note: null,
+        on_budget: true, transfer_payee_id: null, type: "checking",
+      }),
+    ]),
+    stream("transactions", ynabTransactions),
   ],
 }
+
 
 // ---------------------------------------------------------------- Amazon
 
@@ -215,7 +224,7 @@ interface Order {
   readonly date: string
   readonly city: "Oakland" | "Portland"
   readonly items: readonly Item[]
-  /** Mirror of the order on the card. */
+  /** Mirror of the order in YNAB (the tag of its transaction). */
   readonly card: string
 }
 
@@ -239,7 +248,7 @@ const ORDERS: readonly Order[] = [
   },
   {
     card: "amzn-mattress", city: "Portland", date: "2026-11-03", id: "113-5561038-7742901",
-    items: [{ cents: 38999, name: "Queen Mattress, 10 Inch Medium Firm Memory Foam, Bed in a Box", short: "a queen mattress" }, { cents: 2290, name: "Waterproof Mattress Protector, Queen", short: "a mattress protector" }],
+    items: [{ cents: 38999, name: "Queen mattress, medium firm", short: "a queen mattress" }, { cents: 2290, name: "Mattress protector, queen", short: "a mattress protector" }],
     tag: "mattress",
   },
   {
@@ -322,126 +331,6 @@ const amazonSource: SamSource = {
     stream("profile", [rec("amazon-profile-sam", { id: "amazon-profile-sam", is_prime: true, name: "Sam Reyes", postal_code: null, store: "amazon.com" })]),
   ],
 }
-
-// ---------------------------------------------------------------- Venmo
-
-const friend = (id: string, first: string, last: string, username: string) => ({ display_name: `${first} ${last}`, id, username })
-const DANA = friend("venmo-user-dana", "Dana", "Whitfield", "dana-whitfield")
-const MARCUS = friend("venmo-user-marcus", "Marcus", "Bell", "marcus-bell")
-const PRIYA = friend("venmo-user-priya", "Priya", "Natarajan", "priya-natarajan")
-const JORDAN = friend("venmo-user-jordan", "Jordan", "Okafor", "jordan-okafor")
-const ALEX = friend("venmo-user-alex", "Alex", "Tran", "alex-tran")
-const MAYA = friend("venmo-user-maya", "Maya", "Chen", "maya-chen")
-
-interface Payment {
-  readonly id: string
-  readonly at: string
-  readonly cents: number
-  readonly to: typeof DANA
-  readonly note: string
-  readonly audience: "private" | "friends"
-  /** Funding row on checking. */
-  readonly funding: string
-  /** "charge": Sam asked the friend for money. Default "pay": Sam paid the friend. */
-  readonly kind?: "charge"
-  readonly status?: "pending"
-  readonly completedAt?: string
-}
-const PAYMENTS: readonly Payment[] = [
-  { at: "2026-10-25T19:12:40Z", audience: "friends", cents: 3800, funding: "venmo-concert", id: "4071120938475610021", note: "concert tix 🎸", to: PRIYA },
-  { at: "2026-11-01T23:41:05Z", audience: "friends", cents: 4500, funding: "venmo-pizza", id: "4071120938475610087", note: "pizza for the loaders 🍕", to: DANA },
-  { at: "2026-11-02T20:08:19Z", audience: "private", cents: 7500, funding: "venmo-help", id: "4071120938475610094", note: "unloading help, thank you!!", to: MARCUS },
-]
-// This came out of Sam's Venmo balance, so there's no matching Chase row.
-const BAGELS: Payment = {
-  at: "2026-11-20T18:16:20Z", audience: "private", cents: 1250, funding: "",
-  id: "4071120938475610228", note: "bagels after the run", to: MAYA,
-}
-// Sam asked three friends for their share of concert tickets; two paid, Alex has not. Money in is not on the Chase rows.
-const CHARGES: readonly Payment[] = [
-  { at: "2026-11-10T01:20:00Z", audience: "private", cents: 3800, completedAt: "2026-11-10T14:02:11Z", funding: "", id: "4071120938475610131", kind: "charge", note: "concert tickets 🎶", to: PRIYA },
-  { at: "2026-11-10T01:20:30Z", audience: "private", cents: 3800, completedAt: "2026-11-11T03:47:50Z", funding: "", id: "4071120938475610132", kind: "charge", note: "concert tickets 🎶", to: JORDAN },
-  { at: "2026-11-10T01:21:00Z", audience: "private", cents: 3800, funding: "", id: "4071120938475610133", kind: "charge", note: "concert tickets 🎶", status: "pending", to: ALEX },
-]
-const venmoTitle = (to: typeof DANA, note: string): string => `${to.display_name}: ${note}`
-const MAYA_REQUEST_ID = "4071120938475610213"
-export const VENMO_ID: Readonly<Record<string, string>> = { alexCharge: CHARGES[2]!.id, concert: PAYMENTS[0]!.id, help: PAYMENTS[2]!.id, jordanCharge: CHARGES[1]!.id, pizza: PAYMENTS[1]!.id, priyaCharge: CHARGES[0]!.id }
-
-const venmoSource: SamSource = {
-  as: "payments",
-  connector: "venmo",
-  connectorId: `${REGISTRY}venmo`,
-  displayName: "Venmo",
-  streams: [
-    stream("profile", [
-      rec(SAM.id, { about: null, date_joined: "2019-03-14T00:00:00Z", display_name: "Sam Reyes", first_name: "Sam", id: SAM.id, is_business: false, last_name: "Reyes", phone: null, profile_picture_url: null, username: SAM.username }),
-    ]),
-    stream("friends", [DANA, MARCUS, PRIYA, JORDAN, ALEX, MAYA].map(f => rec(f.id, { about: null, date_joined: null, display_name: f.display_name, first_name: f.display_name.split(" ")[0], id: f.id, is_active: true, is_group: false, last_name: f.display_name.split(" ")[1], phone: null, profile_picture_url: null, username: f.username }))),
-    // `title` and `counterparty_name` are the shape of PDP-Connect/data-connectors#805 (Venmo 0.2.40, not yet published).
-    stream("transactions", [...[...PAYMENTS, ...CHARGES, BAGELS].map(p => rec(p.id, {
-      actor: SAM, amount_cents: p.cents, audience: p.audience, counterparty_name: p.to.display_name, date_completed: p.status === "pending" ? null : (p.completedAt ?? p.at),
-      date_created: p.at, date_updated: p.completedAt ?? p.at, device_used: "iPhone", id: p.id,
-      is_owner_actor: true, note: p.note, payment_id: p.id, payment_type: p.kind ?? "pay", status: p.status ?? "settled", target: p.to, title: venmoTitle(p.to, p.note),
-    })), rec(MAYA_REQUEST_ID, {
-      actor: MAYA, amount_cents: 2400, audience: "private", counterparty_name: MAYA.display_name, date_completed: null,
-      date_created: "2026-11-16T02:42:00Z", date_updated: "2026-11-16T02:42:00Z", id: MAYA_REQUEST_ID,
-      is_owner_actor: false, note: "climbing", payment_id: MAYA_REQUEST_ID, payment_type: "charge", status: "pending",
-      target: SAM, title: venmoTitle(MAYA, "climbing"),
-    })]),
-  ],
-}
-
-// ---------------------------------------------------------------- Uber
-
-interface Trip {
-  readonly id: string
-  readonly at: string
-  readonly minutes: number
-  readonly from: string
-  readonly to: string
-  readonly driver: string
-  readonly cents: number
-  readonly miles: number
-  readonly card: string
-}
-const TRIPS: readonly Trip[] = [
-  { at: "2026-10-06T15:10:00Z", card: "uber-oct6", cents: 1940, driver: "Luis", from: "Oakland, CA", id: "6f1c2a40-0b7e-4a31-9d55-100000000001", miles: 5.1, minutes: 18, to: "Berkeley, CA" },
-  { at: "2026-10-18T14:05:00Z", card: "uber-oct18-oak", cents: 3862, driver: "Anita", from: "Oakland, CA", id: "6f1c2a40-0b7e-4a31-9d55-100000000002", miles: 11.2, minutes: 24, to: "Oakland International Airport (OAK)" },
-  { at: "2026-10-18T22:30:00Z", card: "uber-oct18-pdx", cents: 2740, driver: "Tomas", from: "Portland International Airport (PDX)", id: "6f1c2a40-0b7e-4a31-9d55-100000000003", miles: 9.8, minutes: 22, to: "Portland, OR" },
-  { at: "2026-11-01T16:00:00Z", card: "uber-nov1", cents: 1284, driver: "Grace", from: "Oakland, CA", id: "6f1c2a40-0b7e-4a31-9d55-100000000004", miles: 2.7, minutes: 11, to: "U-Haul Moving & Storage, Oakland, CA" },
-  { at: "2026-11-02T22:00:00Z", card: "uber-nov2", cents: 1691, driver: "Kofi", from: "Portland, OR", id: "6f1c2a40-0b7e-4a31-9d55-100000000005", miles: 4.4, minutes: 16, to: "Portland, OR" },
-  { at: "2026-11-13T18:20:00Z", card: "uber-nov13", cents: 1125, driver: "Elena", from: "Portland, OR", id: "6f1c2a40-0b7e-4a31-9d55-100000000006", miles: 2.2, minutes: 9, to: "Portland, OR" },
-  { at: "2026-11-18T17:45:00Z", card: "uber-nov18", cents: 2310, driver: "Rashid", from: "Portland, OR", id: "6f1c2a40-0b7e-4a31-9d55-100000000007", miles: 6.9, minutes: 21, to: "Portland, OR" },
-  { at: "2026-11-10T19:15:00Z", card: "uber-nov10", cents: 1860, driver: "Mina", from: "Portland, OR", id: "6f1c2a40-0b7e-4a31-9d55-100000000008", miles: 5.3, minutes: 17, to: "Portland, OR" },
-]
-export const UBER_ID: Readonly<Record<string, string>> = Object.fromEntries(TRIPS.map(trip => [trip.card, trip.id]))
-
-const uberSource: SamSource = {
-  as: "rides",
-  connector: "uber",
-  connectorId: `${REGISTRY}uber`,
-  displayName: "Uber",
-  streams: [
-    stream("trips", TRIPS.map(trip => rec(trip.id, {
-      completed_at: new Date(Date.parse(trip.at) + trip.minutes * 60_000).toISOString().replace(".000Z", "Z"),
-      distance_display: `${trip.miles.toFixed(1)} mi`,
-      distance_meters: Math.round(trip.miles * 1609.34),
-      dropoff_address: trip.to,
-      driver_name: trip.driver,
-      duration_display: `${trip.minutes} min`,
-      duration_seconds: trip.minutes * 60,
-      fare_total: dollars(trip.cents),
-      fare_total_cents: trip.cents,
-      id: trip.id,
-      is_surge: false,
-      pickup_address: trip.from,
-      product_type: "UberX",
-      requested_at: trip.at,
-      status: "completed",
-    }))),
-  ],
-}
-
 // ---------------------------------------------------------------- ChatGPT
 
 interface Turn {
@@ -515,6 +404,8 @@ const CHATS: readonly Chat[] = [
     ],
   },
 ]
+/** About 400 more chats, so Sam has 412 created in 2026. Titles only. */
+const GENERATED_CHATS = generatedChats(CHATS.map(chat => chat.start))
 const chatMessages = CHATS.flatMap(chat =>
   chat.turns.map((turn, index) => {
     const id = `${chat.id}:node-${index + 1}`
@@ -533,17 +424,26 @@ const chatgptSource: SamSource = {
   connectorId: `${REGISTRY}chatgpt`,
   displayName: "ChatGPT",
   streams: [
-    stream("conversations", CHATS.map(chat => rec(chat.id, {
-      create_time: chat.start, current_node: `node-${chat.turns.length}`, gizmo_id: null, id: chat.id, is_archived: false, is_starred: false,
-      message_count_on_current_branch: chat.turns.length, model_counts: { "gpt-5": chat.turns.filter(turn => turn.role === "assistant").length },
-      title: chat.title, update_time: new Date(Date.parse(chat.start) + chat.turns.length * 90_000).toISOString().replace(".000Z", "Z"), workspace_id: null,
-    }))),
+    stream("conversations", [
+      ...CHATS.map(chat => rec(chat.id, {
+        create_time: chat.start, current_node: `node-${chat.turns.length}`, gizmo_id: null, id: chat.id, is_archived: false, is_starred: false,
+        message_count_on_current_branch: chat.turns.length, model_counts: { "gpt-5": chat.turns.filter(turn => turn.role === "assistant").length },
+        title: chat.title, update_time: new Date(Date.parse(chat.start) + chat.turns.length * 90_000).toISOString().replace(".000Z", "Z"), workspace_id: null,
+      })),
+      // The rest of the year's chats: a title and a time each. Their messages are not in the scene (the conversation list is
+      // synced; a conversation's messages are a separate stream that holds only the chats above).
+      ...GENERATED_CHATS.map(chat => rec(chat.id, {
+        create_time: chat.start, current_node: "node-2", gizmo_id: null, id: chat.id, is_archived: false, is_starred: false,
+        message_count_on_current_branch: 2, model_counts: { "gpt-5": 1 },
+        title: chat.title, update_time: new Date(Date.parse(chat.start) + 3 * 90_000).toISOString().replace(".000Z", "Z"), workspace_id: null,
+      })),
+    ]),
     stream("messages", chatMessages),
   ],
 }
 
 /** Every source, in the order Sam added them. */
-export const SAM_SOURCES: readonly SamSource[] = [chaseSource, amazonSource, venmoSource, uberSource, chatgptSource, ...samLifeSources]
+export const SAM_SOURCES: readonly SamSource[] = [ynabSource, amazonSource, chatgptSource, ...samLifeSources]
 
 // ---------------------------------------------------------------- The true answer
 
@@ -563,39 +463,48 @@ export interface Twin {
 
 export const SAM_TRUTH = {
   parts: [
-    { cents: 47500, ids: [chase("movers")], name: "movers" },
-    { cents: 18943, ids: [chase("uhaul")], name: "truck" },
-    { cents: 135000, ids: [chase("deposit")], name: "apartment deposit" },
+    { cents: 47500, ids: [ynab("movers")], name: "movers" },
+    { cents: 18943, ids: [ynab("uhaul")], name: "truck" },
+    { cents: 135000, ids: [ynab("deposit")], name: "apartment deposit" },
     {
       cents: 56341,
-      ids: [AMAZON_ORDER_ID.boxes!, AMAZON_ORDER_ID.mattress!, AMAZON_ORDER_ID.brackets!, AMAZON_ORDER_ID.curtain!, chase("ace")],
+      ids: [AMAZON_ORDER_ID.boxes!, AMAZON_ORDER_ID.mattress!, AMAZON_ORDER_ID.brackets!, AMAZON_ORDER_ID.curtain!, ynab("ace")],
       name: "boxes and household items",
     },
-    { cents: 12000, ids: [VENMO_ID.pizza!, VENMO_ID.help!], name: "paying friends back" },
-    { cents: 9577, ids: [UBER_ID["uber-oct18-oak"]!, UBER_ID["uber-oct18-pdx"]!, UBER_ID["uber-nov1"]!, UBER_ID["uber-nov2"]!], name: "rides" },
+    { cents: 12000, ids: [ynab("venmo-pizza"), ynab("venmo-help")], name: "paying friends back" },
+    { cents: 9577, ids: [ynab("uber-oct18-oak"), ynab("uber-oct18-pdx"), ynab("uber-nov1"), ynab("uber-nov2")], name: "rides" },
   ],
   question: SAM_QUESTION,
   totalCents: 279361,
 } as const satisfies { readonly parts: readonly TruthPart[]; readonly question: string; readonly totalCents: number }
 
-export const SAM_TWINS: readonly Twin[] = [
-  ...ORDERS.map(order => ({ counted: order.id, how: "Amazon order, card posts 0 to 2 days later", mirror: chase(order.card) })),
-  ...TRIPS.map(trip => ({ counted: trip.id, how: "Uber trip, card posts 0 to 2 days later", mirror: chase(trip.card) })),
-  ...PAYMENTS.map(payment => ({ counted: payment.id, how: "Venmo payment, funded from checking", mirror: chase(payment.funding) })),
-]
+export const SAM_TWINS: readonly Twin[] = ORDERS.map(order => ({ counted: order.id, how: "Amazon order, YNAB posts 0 to 2 days later", mirror: ynab(order.card) }))
 
-// ---------------------------------------------------------------- Five moments
+// ---------------------------------------------------------------- The moments
 
+export interface SamStat {
+  /** The count, written as a figure. */
+  readonly figure: string
+  readonly unit: string
+  /** Connector key of the source the count comes from. */
+  readonly connector: string
+}
 export interface SamMoment {
   readonly key: string
   readonly title: string
+  /** What Sam asked, when Sam asked. */
+  readonly ask?: string
   /** What the assistant says. Every figure and date in it is computed from `recordIds`. */
   readonly message: string
-  /** What started it: Sam asked, or a weekly check Sam set up. */
-  readonly startedBy: "asked" | "weekly-check"
+  /** What started it: Sam asked, or the assistant spoke up an hour before dinner. */
+  readonly startedBy: "asked" | "an-hour-before-dinner"
   /** Display names of the sources the message draws on. */
   readonly sources: readonly string[]
   readonly recordIds: readonly string[]
+  /** Which of the records the card shows as rows, when the site's usual choice would hide the point. Empty: no rows. */
+  readonly show?: readonly string[]
+  /** Counts the card shows as figures; each is a count of records. */
+  readonly stats?: readonly SamStat[]
 }
 /** Not a message: the approval Sam gave. No figures. */
 export interface SamSliceMoment {
@@ -608,88 +517,155 @@ export interface SamSliceMoment {
   readonly since: string
 }
 
-/** The week the weekly note covers (Monday to Sunday), after the move. */
-export const SAM_WEEK = { from: "2026-11-09", to: "2026-11-15" } as const
-
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
 const word = (count: number): string => WORDS[count] ?? String(count)
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 const monthDay = (day: string): string => new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleString("en-US", { day: "numeric", month: "short", timeZone: "UTC" })
 const monthName = (day: string): string => new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" })
-const inWeek = (day: string): boolean => day.slice(0, 10) >= SAM_WEEK.from && day.slice(0, 10) <= SAM_WEEK.to
+const weekdayName = (day: string): string => new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleString("en-US", { timeZone: "UTC", weekday: "long" })
+const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`
 const joinList = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`)
-const first = (name: string): string => name.split(" ")[0]!
-const cardRow = (tag: string): Row => CHASE_ROWS.find(row => row.tag === tag) ?? (() => { throw new Error(`No Chase row tagged ${tag}`) })()
+const wholeDollars = (cents: number): string => `$${(cents / 100).toLocaleString("en-US")}`
+const ynabRow = (tag: string): Row => YNAB_ROWS.find(row => row.tag === tag) ?? (() => { throw new Error(`No YNAB transaction tagged ${tag}`) })()
 const orderOfCard = (cardTag: string): Order => ORDERS.find(order => order.card === cardTag) ?? (() => { throw new Error(`No Amazon order behind ${cardTag}`) })()
 
-/** One card charge from AMZN, said as what was in the order behind it. */
-function chargeSentence(cardTag: string): { readonly text: string; readonly ids: string[] } {
-  const row = cardRow(cardTag)
-  const order = orderOfCard(cardTag)
-  const things = order.items.map(item => item.short ?? (() => { throw new Error(`${item.name} has no short name`) })())
-  const shop = row.name.replace(/ US\*.*$/u, "").trim()
-  return { ids: [chase(cardTag), order.id], text: `${dollars(-row.cents)}${cardTag === FIRST_CHARGE ? ` from ${shop}` : ""} on ${monthDay(row.date)} was ${joinList(things)}` }
+/** Every record of one stream. */
+function streamOf(connector: string, name: string): readonly SamRecord[] {
+  const found = SAM_SOURCES.find(candidate => candidate.connector === connector)?.streams.find(candidate => candidate.stream === name)
+  if (!found) throw new Error(`Sam has no ${connector}/${name}`)
+  return found.records
 }
-const FIRST_CHARGE = "amzn-mattress"
+function only(records: readonly SamRecord[], what: string): SamRecord {
+  if (records.length !== 1) throw new Error(`Expected one ${what}, found ${records.length}`)
+  return records[0]!
+}
 
 function whatWasChargedMoment(): SamMoment {
-  const part = chargeSentence("amzn-mattress")
+  const row = ynabRow("amzn-mattress")
+  const order = orderOfCard("amzn-mattress")
+  const things = order.items.map(item => item.short ?? (() => { throw new Error(`${item.name} has no short name`) })())
+  const itemIds = order.items.map((_, index) => `${order.id}-item-${index + 1}`)
   return {
+    ask: `What was that ${dollars(-row.cents)} Amazon charge?`,
     key: "what-it-was",
-    message: `The ${part.text}.`,
-    recordIds: part.ids,
-    sources: ["Chase", "Amazon"],
+    message: `The ${dollars(-row.cents)} to ${row.payee} on ${monthDay(row.date)} was ${joinList(things)}.`,
+    recordIds: [ynab(row.tag), order.id, ...itemIds],
+    show: [ynab(row.tag), ...itemIds],
+    sources: ["YNAB", "Amazon"],
     startedBy: "asked",
     title: "See what each charge really was",
-  }
-}
-
-function owesMoment(): SamMoment {
-  const charges = CHARGES
-  const owing = charges.filter(charge => charge.status === "pending")
-  const owed = owing.reduce((sum, charge) => sum + charge.cents, 0)
-  return {
-    key: "who-owes",
-    message: `${joinList(owing.map(charge => first(charge.to.display_name)))} still owes you ${dollars(owed)} for the ${charges[0]!.note.replace(/ \S+$/u, "")}.`,
-    recordIds: charges.map(charge => charge.id),
-    sources: ["Venmo"],
-    startedBy: "asked",
-    title: "Know who still owes you",
-  }
-}
-
-function weeklyMoment(): SamMoment {
-  const orders = ORDERS.filter(order => inWeek(order.date))
-  const trips = TRIPS.filter(trip => inWeek(trip.at))
-  const owing = CHARGES.filter(charge => charge.status === "pending")
-  const owed = owing.reduce((sum, charge) => sum + charge.cents, 0)
-  const sum = (cents: readonly number[]): number => cents.reduce((total, value) => total + value, 0)
-  return {
-    key: "weekly-note",
-    message: `This week: ${word(orders.length)} Amazon orders (${dollars(sum(orders.map(orderTotal)))}) and ${word(trips.length)} rides (${dollars(sum(trips.map(trip => trip.cents)))}). ${joinList(owing.map(charge => first(charge.to.display_name)))} still owes ${dollars(owed)}.`,
-    recordIds: [...orders.map(order => order.id), ...trips.map(trip => trip.id), ...owing.map(charge => charge.id)],
-    sources: ["Amazon", "Uber", "Venmo"],
-    startedBy: "weekly-check",
-    title: "One weekly note across everything",
   }
 }
 
 function switchMoment(): SamMoment {
   const chat = CHATS.find(candidate => candidate.title.startsWith("Comparing two Portland apartments"))!
   const finalMessage = chatMessages.filter(message => message.data.conversation_id === chat.id && message.data.role === "user").at(-1)!
+  const lease = only(streamOf("gmail", "messages").filter(message => message.data.subject === LEASE_SUBJECT), "lease email")
   return {
+    ask: "Which apartment did I pick, and why?",
     key: "switch-assistants",
     message: `In ${monthName(chat.start)} you and ChatGPT picked ${SAM_CHOICE.place}, for the ${SAM_CHOICE.reason}.`,
-    recordIds: [chat.id, finalMessage.key, chase("deposit")],
-    sources: ["ChatGPT", "Chase"],
+    recordIds: [chat.id, finalMessage.key, lease.key],
+    show: [lease.key, chat.id],
+    sources: ["ChatGPT", "Gmail"],
     startedBy: "asked",
     title: "Switch assistants without starting over",
   }
 }
 
+function friendsMoment(): SamMoment {
+  const dinner = only(streamOf("gmail", "messages").filter(message => message.data.subject === LARCH_SUBJECT), "Larch confirmation")
+  const hour = /(\d{1,2}):00 pm/u.exec(String(dinner.data.subject))?.[1]
+  const marathon = only(streamOf("groupme", "group_messages").filter(message => message.data.text === MAYA_MARATHON), "marathon message")
+  const proposal = only(streamOf("groupme", "group_messages").filter(message => message.data.text === MAYA_DINNER), "dinner message")
+  const maya = only(streamOf("apple_contacts", "contacts").filter(contact => contact.data.display_name === "Maya Chen"), "Maya's contact")
+  const birthday = `${SAM_TO.slice(0, 4)}${String(maya.data.birthday).slice(4)}`
+  return {
+    key: "friends",
+    message: `Dinner with ${maya.data.given_name} at ${hour}. She just signed up for her first marathon, and her birthday is ${weekdayName(birthday)}.`,
+    recordIds: [dinner.key, marathon.key, proposal.key, maya.key],
+    show: [dinner.key, marathon.key, maya.key],
+    sources: ["Gmail", "GroupMe", "Apple Contacts"],
+    startedBy: "an-hour-before-dinner",
+    title: "Hear about it before dinner",
+  }
+}
+
+function playMoment(): SamMoment {
+  const games = streamOf("steam", "owned_games")
+  const hades = only(games.filter(candidate => candidate.data.name === "Hades"), "Hades")
+  const hadesTwo = only(games.filter(candidate => candidate.data.name === "Hades II"), "Hades II")
+  const threads = streamOf("reddit", "saved").filter(candidate => String(candidate.data.title).includes(String(hadesTwo.data.name)))
+  const newest = [...threads].sort((a, b) => String(b.data.created_utc).localeCompare(String(a.data.created_utc)))[0]!
+  return {
+    ask: "What should I play next?",
+    key: "play",
+    message: `You put ${Number(hades.data.playtime_forever) / 60} hours into ${hades.data.name} and have never opened ${hadesTwo.data.name}, which you already own. You saved ${word(threads.length)} Reddit threads about it.`,
+    recordIds: [hades.key, hadesTwo.key, ...threads.map(thread => thread.key)],
+    show: [hades.key, hadesTwo.key, newest.key],
+    sources: ["Steam", "Reddit"],
+    startedBy: "asked",
+    title: "Pick up where your games left off",
+  }
+}
+
+const inYear = (instant: unknown): boolean => localDay(String(instant)).startsWith("2026-")
+const yearChats = (): readonly SamRecord[] => streamOf("chatgpt", "conversations").filter(chat => inYear(chat.data.create_time))
+const yearFilms = (): readonly SamRecord[] => streamOf("jellyfin", "items").filter(film => film.data.last_played_date !== null && inYear(film.data.last_played_date))
+const yearMessages = (): readonly SamRecord[] => streamOf("groupme", "group_messages").filter(message => message.data.user_id === SAM_GROUPME_ID && inYear(message.data.created_at))
+
+function yearMoment(): SamMoment {
+  const [chats, films, messages] = [yearChats(), yearFilms(), yearMessages()]
+  return {
+    ask: "What did my year look like?",
+    key: "your-year",
+    message: "The weeks you asked ChatGPT most were the weeks you watched least.",
+    recordIds: [...chats, ...films, ...messages].map(found => found.key),
+    show: [],
+    sources: ["ChatGPT", "Jellyfin", "GroupMe"],
+    startedBy: "asked",
+    stats: [
+      { connector: "chatgpt", figure: String(chats.length), unit: "chats with ChatGPT" },
+      { connector: "jellyfin", figure: String(films.length), unit: "films watched" },
+      { connector: "groupme", figure: String(messages.length), unit: "messages to your group chats" },
+    ],
+    title: "See your year in your own numbers",
+  }
+}
+
+/** An invoice Sam sent, read from the email: "Invoice 1042, Henderson & Co., $2,400". */
+export function invoiceOf(subject: string): { readonly payer: string; readonly cents: number } | undefined {
+  const match = /^Invoice \d+, (.+), \$([\d,]+)$/u.exec(subject)
+  return match ? { cents: Number(match[2]!.replaceAll(",", "")) * 100, payer: match[1]! } : undefined
+}
+
+function paidMoment(): SamMoment {
+  const invoices = streamOf("gmail", "messages").filter(message => message.data.from_email === SAM_EMAIL && invoiceOf(String(message.data.subject)))
+  const deposits = streamOf("ynab", "transactions").filter(transaction => Number(transaction.data.amount) > 0 && invoices.some(invoice => invoiceOf(String(invoice.data.subject))?.payer === transaction.data.payee_name))
+  const settled = (invoice: SamRecord): boolean => {
+    const { cents, payer } = invoiceOf(String(invoice.data.subject))!
+    return deposits.some(deposit => deposit.data.payee_name === payer && Number(deposit.data.amount) === cents * 10 && String(deposit.data.date) > localDay(String(invoice.data.received_at)))
+  }
+  const unpaid = only(invoices.filter(invoice => !settled(invoice)), "unpaid invoice")
+  const { cents, payer } = invoiceOf(String(unpaid.data.subject))!
+  const sentOn = localDay(String(unpaid.data.received_at))
+  return {
+    ask: "Has everyone paid me for October?",
+    key: "paid",
+    message: `${capital(word(invoices.length - 1))} of ${monthName(sentOn)}’s ${word(invoices.length)} invoices are paid. ${payer.split(/[ ,]/u)[0]}’s ${wholeDollars(cents)} has not arrived; you sent that invoice on the ${ordinal(Number(sentOn.slice(8)))}.`,
+    recordIds: [...invoices, ...deposits].map(found => found.key),
+    sources: ["Gmail", "YNAB"],
+    startedBy: "asked",
+    title: "Know who has paid you",
+  }
+}
+
 const sliceMoment: SamSliceMoment = { app: "Claude", key: "slice", since: "2026-01-01", sources: ["amazon"], title: "Share only the slice you mean to" }
 
-/** Four assistant messages built from Sam's records, then the approval Sam gave (no message). */
-export const SAM_MOMENTS: readonly (SamMoment | SamSliceMoment)[] = [whatWasChargedMoment(), owesMoment(), weeklyMoment(), switchMoment(), sliceMoment]
+/** Six assistant messages built from Sam's records, then the approval Sam gave (no message). */
+export const SAM_MOMENTS: readonly (SamMoment | SamSliceMoment)[] = [
+  friendsMoment(), playMoment(), whatWasChargedMoment(), switchMoment(), yearMoment(), paidMoment(), sliceMoment,
+]
 
 const cents = (value: string): number => Math.round(Number(value.replace(/[$,\s]/g, "")) * 100)
 const FIGURE = /\$\s?\d[\d,]*(?:\.\d{1,2})?/g
@@ -705,10 +681,8 @@ export function checkQuotedAnswer(text: string): { readonly totalAppears: boolea
   const parts = new Set<number>(SAM_TRUTH.parts.map(part => part.cents))
   const counted = new Set<string>(SAM_TRUTH.parts.flatMap(part => part.ids))
   const rows = new Set<number>([
-    ...CHASE_ROWS.filter(row => counted.has(chase(row.tag))).map(row => Math.abs(row.cents)),
+    ...YNAB_ROWS.filter(row => counted.has(ynab(row.tag))).map(row => Math.abs(row.cents)),
     ...ORDERS.filter(order => counted.has(order.id)).map(orderTotal),
-    ...TRIPS.filter(trip => counted.has(trip.id)).map(trip => trip.cents),
-    ...PAYMENTS.filter(payment => counted.has(payment.id)).map(payment => payment.cents),
   ])
   const unexplained = figures.filter(figure => cents(figure) !== SAM_TRUTH.totalCents && !parts.has(cents(figure)))
   return {
@@ -749,9 +723,8 @@ function connect(source: SamSource): SceneStep {
 // The dedicated client registrations below let the same app ask for another
 // source without turning the second approval into another app.
 const APP_ACCESS = [
-  { client: "Claude", source: "chase", streams: ["transactions"] },
-  { client: "Claude", sameClient: true, source: "venmo", streams: ["transactions"] },
-  { client: "Claude", sameClient: true, source: "uber", streams: ["trips"] },
+  { client: "Claude", source: "ynab", streams: ["transactions"] },
+  { client: "Claude", sameClient: true, source: "gmail", streams: ["messages"] },
   { client: "ChatGPT", source: "amazon", streams: ["orders"] },
   { client: "Codex", source: "chatgpt", streams: ["conversations"] },
 ] as const
@@ -763,13 +736,13 @@ const appGrants: readonly SceneStep[] = APP_ACCESS.map((access, index) => ({
 // Activity rolls up one row per app per local day. Give each of the three apps
 // a read on three separate days, using only a source that app was allowed to read.
 const APP_READS = [
-  ["Claude", "venmo", "2026-11-19T23:30:00.000Z", 3],
+  ["Claude", "gmail", "2026-11-19T23:30:00.000Z", 3],
   ["ChatGPT", "amazon", "2026-11-19T23:15:00.000Z", 2],
   ["Codex", "chatgpt", "2026-11-19T20:45:00.000Z", 1],
-  ["Claude", "uber", "2026-11-18T22:25:00.000Z", 2],
+  ["Claude", "ynab", "2026-11-18T22:25:00.000Z", 2],
   ["ChatGPT", "amazon", "2026-11-18T20:10:00.000Z", 4],
   ["Codex", "chatgpt", "2026-11-18T18:25:00.000Z", 2],
-  ["Claude", "chase", "2026-11-17T23:55:00.000Z", 4],
+  ["Claude", "ynab", "2026-11-17T23:55:00.000Z", 4],
   ["ChatGPT", "amazon", "2026-11-17T20:05:00.000Z", 3],
   ["Codex", "chatgpt", "2026-11-17T17:30:00.000Z", 1],
 ] as const
@@ -806,12 +779,12 @@ export const sitePerson = defineScene({
       also: ["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
       expect: "See you at seven!", heading: "Today", name: "home", path: "/",
     },
-    { expect: "Chase", heading: "Data sources", name: "sources", path: "/data-sources" },
+    { expect: "YNAB", heading: "Data sources", name: "sources", path: "/data-sources" },
     { expect: "See you at seven!", heading: "Explore", name: "explore", path: "/explore" },
     { also: ["ChatGPT", "Codex"], expect: "Claude", heading: "Apps", name: "apps", path: "/apps" },
     {
       also: ["ChatGPT read Amazon", "Codex read ChatGPT"],
-      expect: "Claude read Venmo", heading: "Activity", name: "activity", path: "/activity",
+      expect: "Claude read YNAB", heading: "Activity", name: "activity", path: "/activity",
     },
   ],
   steps: [

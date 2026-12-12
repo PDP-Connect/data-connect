@@ -10,38 +10,19 @@ const records = (connector: string, stream: string) =>
   SAM_SOURCES.find(source => source.connector === connector)!.streams.find(candidate => candidate.stream === stream)!.records
 
 test("Sam's records support the Friends and Work examples on the product site", () => {
-  const dinner = records("google_calendar", "events").find(row => row.data.summary === "Dinner with Maya")
-  assert.equal(dinner?.data.start, "2026-11-21T03:00:00.000Z") // 7 pm Friday in Portland
-  const marathon = records("whatsapp", "messages").find(row => row.data.content === "I DID IT. Portland Marathon, October!!")
-  assert.equal(marathon?.data.author, "Maya Chen")
-  assert.match(String(marathon?.data.sent_at), /^2026-11-17T/)
-  assert.ok(records("netflix_export", "viewing_activity").every(row => !/severance/i.test(String(row.data.title))))
-  const session = records("claude_code", "sessions").find(row => row.data.title === "Fix the importer's date parsing")
-  assert.match(String(session?.data.started_at), /^2026-11-19T/)
-  const pullRequest = records("github", "pull_requests").find(row => row.data.number === 42)
-  assert.equal(pullRequest?.data.title, "Importer: handle ISO weeks")
-  assert.equal(pullRequest?.data.state, "open")
-})
-
-test("the four late DoorDash orders fall on the four short Oura nights", () => {
-  const sleep = records("oura", "sleep")
-  assert.deepEqual(sleep.map(row => Number(row.data.total_sleep_duration) / 3600), [
-    7.6, 7.9, 6.4, 7.4, 8.1, 6.7, 7.7, 7.5, 6.2, 7.8, 8, 6.6, 7.3, 7.9,
-  ])
-  const portland = new Intl.DateTimeFormat("sv-SE", {
-    dateStyle: "short", timeStyle: "short", timeZone: sitePerson.timezoneId,
-  })
-  const localAt = (at: unknown) => portland.format(new Date(String(at)))
-  const shortNights = sleep.filter(row => Number(row.data.total_sleep_duration) < 7 * 3600)
-    .map(row => localAt(row.data.bedtime_start).slice(0, 10))
-  const lateOrders = records("doordash", "orders").map(row => localAt(row.data.order_date))
-    .filter(at => at.slice(-5) > "22:00").map(at => at.slice(0, 10))
-  assert.deepEqual(lateOrders, shortNights)
+  const dinner = records("gmail", "messages").find(row => row.data.subject === "Your table at Larch, 7:00 pm")
+  assert.equal(dinner?.data.received_at, "2026-11-20T19:05:00Z") // 11:05 am on the scene day in Portland
+  const marathon = records("groupme", "group_messages").find(row => row.data.text === "I DID IT. Signed up for the Portland Marathon!!")
+  assert.equal(marathon?.data.name, "Maya Chen")
+  assert.match(String(marathon?.data.created_at), /^2026-11-17T/)
+  const invoice = records("gmail", "messages").find(row => row.data.subject === "Invoice 1042, Henderson & Co., $2,400")
+  assert.match(String(invoice?.data.received_at), /^2026-10-14T/)
+  assert.deepEqual(invoice?.data.labels, ["SENT"])
 })
 
 test("Sam seeds fresh life records on the photo day without adding moving costs", () => {
   const fresh = [
-    { source: "chase", stream: "transactions", title: "JUNIPER STREET COFFEE", date: "date", label: "name" },
+    { source: "ynab", stream: "transactions", title: "Juniper Street Coffee", date: "date", label: "payee_name" },
     { source: "chatgpt", stream: "conversations", title: "What can grow on a shady balcony?", date: "update_time", label: "title" },
   ]
   const protectedIds = new Set([
@@ -96,7 +77,7 @@ test("the picture pages use three scoped app registrations and their own read hi
     const rows = db.prepare("SELECT * FROM spine_events").all()
     assert.equal(rows.length, 9)
     assert.equal(new Set(rows.map(row => `${row.client_id}/${String(row.occurred_at).slice(0, 10)}`)).size, 9)
-    assert.equal(new Set(rows.map(row => row.source_id)).size, 5)
+    assert.equal(new Set(rows.map(row => row.source_id)).size, 4) // YNAB, Gmail, Amazon, ChatGPT
     for (const row of rows) {
       const connector = aliases.get(String(row.connector_instance_id))
       const grant = grantFor.get(`${row.client_id}/${connector}`)

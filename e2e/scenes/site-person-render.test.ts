@@ -28,26 +28,20 @@ const EMITTED_AT = "2026-11-20T10:00:00Z"
 const NOW = Date.UTC(2026, 10, 20, 12)
 
 /** Streams whose rows are about money, so each row must show an amount. */
-const MONEY = new Set(["amazon/orders", "chase/transactions", "uber/trips", "venmo/transactions"])
+const MONEY = new Set(["amazon/orders", "ynab/transactions"])
 /** Streams that carry no date of their own: profiles, friend lists, account lists, playlists. */
 const UNDATED = new Set([
-  "amazon/profile", "chase/accounts", "doordash/order_items", "google_calendar/calendars",
-  "spotify/playlists", "venmo/friends", "venmo/profile",
+  "amazon/profile", "apple_contacts/address_books", "apple_contacts/contacts", "jellyfin/libraries", "steam/owned_games", "steam/profile", "ynab/accounts",
 ])
 /** What the console falls back to when a record has no name: "<Kind> from <date>". The console puts a no-break space (U+00A0) inside the date, so the date part matches any whitespace. */
 const FALLBACK_TITLE = /^(Untitled record|.+ from (?:[A-Z][a-z]{2}\s\d{1,2}|.+ago|Today|Yesterday))$/
 const CURRENCY_MARK = /^[-+]?[$€£]/
 
-/** Render gaps by stream. Netflix, Oura and DoorDash expose event times without primary titles.
- * Spotify names play contexts by URI, which the console doesn't use as a readable title. */
+/** Render gaps by stream. Amazon declares its order total as a bare number and YNAB declares an amount in milliunits with no currency, so the
+ * console writes an amount ("-412.89") with no currency mark. */
 const KNOWN_GAPS: Record<string, string[]> = {
   "amazon/orders": ["amount has no currency mark"],
-  "doordash/orders": ["no readable title"],
-  "netflix_export/viewing_activity": ["no readable title"],
-  "oura/sleep": ["no readable title"],
-  "spotify/recently_played_contexts": ["no readable title"],
-  "uber/trips": ["no amount"],
-  "venmo/transactions": ["no amount"],
+  "ynab/transactions": ["amount has no currency mark"],
 }
 
 test("every Sam record, run through the console's row code, has a readable title and a date; money rows show an amount", async () => {
