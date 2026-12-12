@@ -1,7 +1,7 @@
 {
   "identity": {
     "target": "sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132",
-    "targetVersion": "sha256:062659c16bd710aef900294bcd3b776ed07d45151b8e7af9c28bf72e61a6314d",
+    "targetVersion": "sha256:a6bff78900e4deb838379cee7e0e7a3c81e80b57a4492d414f4674457c95a5cd",
     "deploymentSha256": null,
     "adapterFixtureSha256": null,
     "roles": "authorization-server,resource-server",

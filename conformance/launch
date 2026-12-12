@@ -9,7 +9,7 @@
 #   launch restart --state DIR [--hard]
 #   launch reset   --state DIR
 #   launch down    --state DIR
-#   launch backup | restore    (not offered: prints an "unsupported" object, exit 3)
+#   launch backup | restore    (not offered: prints a "fixture-unavailable" object, exit 3)
 #
 # Each verb prints one JSON object on stdout; diagnostics go to stderr and to DIR/server.log.
 #
