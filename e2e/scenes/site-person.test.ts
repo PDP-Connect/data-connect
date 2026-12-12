@@ -27,9 +27,11 @@ import {
   type SamMoment,
   type SamRecord,
   type SamSliceMoment,
+  CONNECTED_DAYS_BEFORE,
+  ownTime,
   sitePerson,
 } from "./scenes/site-person.ts"
-import { addDays, localDay, MAYA_BIRTHDAY, weekOf, YEAR_FROM, YEAR_WEEKS } from "./scenes/site-person-life.ts"
+import { addDays, at, localDay, MAYA_BIRTHDAY, SCENE_DAY, weekOf, YEAR_FROM, YEAR_WEEKS } from "./scenes/site-person-life.ts"
 
 const repo = resolve(import.meta.dirname, "../..")
 
@@ -537,4 +539,51 @@ test("the approval is not a message: Claude, Amazon, since Jan 1, no figures", (
   for (const source of slice.sources) assert.ok(connectors.has(source), `${source} is not a source`)
   assert.ok(stream("amazon", "orders").some(record => String(record.data.order_date) >= slice.since), "Amazon has orders since the date")
   assert.ok(stream("ynab", "transactions").length > 0, "other sources hold records the slice leaves out")
+})
+
+test("a record with no date of its own arrives when Sam added the source; only what happened today before 3:30 pm arrives on the scene day", () => {
+  type Step = Record<string, unknown>
+  const steps = sitePerson.steps as readonly Step[]
+  const firstConnect = steps.findIndex(step => "connect" in step)
+  const lastConnect = steps.findLastIndex(step => "connect" in step)
+  const firstRun = steps.findIndex(step => "run" in step)
+  const lastRun = steps.findLastIndex(step => "run" in step)
+  assert.equal(steps[firstConnect - 1]?.clock, `-${CONNECTED_DAYS_BEFORE}d`, "the sources are added three weeks before the scene day")
+  assert.ok(CONNECTED_DAYS_BEFORE >= 14 && CONNECTED_DAYS_BEFORE <= 28)
+  const back = steps.findIndex((step, index) => index > lastConnect && step.clock === `+${CONNECTED_DAYS_BEFORE}d`)
+  assert.ok(back > lastConnect && back < firstRun, "the clock returns to the scene day after the last source is added and before today's syncs")
+  assert.equal(steps.filter(step => "run" in step).length, SAM_SOURCES.length, "every source syncs once today, so every one reads Synced just now")
+  assert.ok(lastRun > firstRun)
+
+  const cutoff = Date.parse(at(SCENE_DAY, "15:30"))
+  const arrived = new Map<string, "added" | "today">()
+  const today: Located[] = []
+  for (const step of steps) {
+    const when = "connect" in step ? "added" : "run" in step ? "today" : null
+    if (!when) continue
+    const source = SAM_SOURCES.find(candidate => candidate.as === (step.as ?? step.run))!
+    const messages = ((step.first ?? step.script) as { messages: readonly { type: string; stream?: string; key?: string; data?: Record<string, unknown> }[] }).messages
+    for (const message of messages.filter(candidate => candidate.type === "RECORD")) {
+      const id = `${source.connector}/${message.stream}/${message.key}`
+      assert.equal(arrived.has(id), false, `${id} arrives twice`)
+      arrived.set(id, when)
+      const own = ownTime(source.connector, message.stream!, message.data!)
+      if (when === "today") {
+        assert.ok(own, `${id} has no date of its own, so it cannot arrive today`)
+        assert.equal(own.day, SCENE_DAY, `${id} arrives today but happened on ${own.day}`)
+        assert.ok(own.instant === null || own.instant <= cutoff, `${id} is dated after 3:30 pm`)
+        today.push({ connector: source.connector, data: message.data!, key: message.key!, stream: message.stream! })
+      } else {
+        assert.ok(own === null || own.day < SCENE_DAY, `${id} happened today but arrives with the first sync`)
+      }
+    }
+  }
+  assert.equal(arrived.size, all.length, "every record arrives exactly once")
+
+  // The scene day holds a believable day: at least six records of their own, from at least five sources, none after 3:30 pm.
+  assert.ok(today.length >= 6, `${today.length} records dated on the scene day`)
+  assert.ok(new Set(today.map(record => record.connector)).size >= 5, `${[...new Set(today.map(record => record.connector))]} are the sources of the scene day`)
+  // Last night's film sits under Yesterday, and a source with nothing new today still syncs.
+  const lastNight = all.filter(record => record.connector === "jellyfin" && record.stream === "items" && localDay(String(record.data.last_played_date)) === addDays(SCENE_DAY, -1))
+  assert.ok(lastNight.length >= 1, "a film was last played the evening before the scene day")
 })

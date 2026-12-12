@@ -10,6 +10,11 @@
  * ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam and YNAB. Every record fits the shipped manifest of its
  * connector (site-person.test.ts). Six example answers (SAM_MOMENTS) are built from these records.
  *
+ * WHEN THINGS ARRIVE. Sam added the nine sources three weeks before the scene day (`CONNECTED_DAYS_BEFORE`), then each source synced
+ * once more on the scene day, before 3:30 pm. A record with no date of its own (a library, a profile, contacts, an address book, a
+ * game never played) is placed by when it arrived, so it arrives with the first sync: three weeks ago, not today. A record with a date
+ * of its own that falls on the scene day arrives in today's sync. So Today and Explore lead with what happened today.
+ *
  * Three things leave this file:
  *  - `SAM_SOURCES`: the records as plain data, per source, shaped like the published streams and
  *    fields of that connector's manifest. A website can import it with no server.
@@ -41,11 +46,14 @@
  * the shop's own record. `SAM_TWINS` names every pair (Amazon orders only: Uber and Venmo are not sources).
  */
 
-import { defineScene, done, record, type SceneStep } from "../scene-types.ts"
-import { generatedChats, LARCH_SUBJECT, LEASE_SUBJECT, localDay, MAYA_DINNER, MAYA_MARATHON, SAM_EMAIL, SAM_GROUPME_ID, samLifeSources, SCENE_DAY } from "./site-person-life.ts"
+import { defineScene, done, record, type SceneMessage, type SceneStep } from "../scene-types.ts"
+import { addDays, generatedChats, LARCH_SUBJECT, LEASE_SUBJECT, localDay, MAYA_DINNER, MAYA_MARATHON, SAM_EMAIL, SAM_GROUPME_ID, samLifeSources, SCENE_DAY } from "./site-person-life.ts"
 
 export const SAM_FROM = "2026-10-01"
 export const SAM_TO = SCENE_DAY
+/** Sam added the nine data sources this many days before the scene day: a record with no date of its own arrived then, not today. */
+export const CONNECTED_DAYS_BEFORE = 21
+export const CONNECTED_ON = addDays(SCENE_DAY, -CONNECTED_DAYS_BEFORE)
 export const SAM_QUESTION = "What did my move to Portland cost, all in?"
 
 export interface SamRecord {
@@ -158,6 +166,7 @@ const YNAB_ROWS: readonly Row[] = [
   amazon("amzn-blanket", "2026-11-15", "6J2PU1V73", 3199),
   // After the move: a new transaction for Today.
   spent("morning-coffee", SAM_TO, "Juniper Street Coffee", "JUNIPER STREET COFFEE", "PORTLAND OR", 550),
+  spent("lunch-groceries", SAM_TO, "New Seasons Market", "NEW SEASONS MARKET", "PORTLAND OR", 3817),
   // Money in from two clients (the third, Henderson & Co., has not paid). Not moving costs.
   received("brightline", "2026-10-22", "Brightline Studio", "BRIGHTLINE STUDIO PAYMENT", null, 180000),
   received("okafor", "2026-10-27", "Okafor Design", "OKAFOR DESIGN PAYMENT", null, 95000),
@@ -194,7 +203,7 @@ const ynabSource: SamSource = {
       rec(BUDGET_ID, {
         currency_decimal_digits: 2, currency_decimal_separator: ".", currency_group_separator: ",", currency_iso_code: "USD", currency_symbol: "$",
         currency_symbol_first: true, date_format_string: "MM/DD/YYYY", deleted: false, first_month: "2026-08-01", id: BUDGET_ID,
-        last_modified_on: `${SAM_TO}T08:00:00Z`, last_month: "2026-11-01", name: "Sam's budget",
+        last_modified_on: `${CONNECTED_ON}T08:00:00Z`, last_month: "2026-11-01", name: "Sam's budget",
       }),
     ]),
     stream("accounts", [
@@ -708,8 +717,35 @@ function minutesToSceneAfternoon(): string {
   return `${minutes < 0 ? "-" : "+"}${Math.abs(minutes)}m`
 }
 
+/**
+ * Each stream's own date field: the one the app places a record by. A stream not named here has no date of its own
+ * (a profile, an address book, a library, an account), and the app places its records by when they arrived.
+ */
+const OWN_DATE_FIELD: Readonly<Record<string, string>> = {
+  "amazon/order_items": "order_date", "amazon/orders": "order_date", "chatgpt/conversations": "update_time", "chatgpt/messages": "create_time",
+  "gmail/messages": "received_at", "groupme/group_messages": "created_at", "jellyfin/items": "last_played_date", "reddit/saved": "created_utc",
+  "steam/owned_games": "rtime_last_played", "ynab/budgets": "last_modified_on", "ynab/transactions": "date",
+}
+
+/** When a record happened, by its own date field: the day in Sam's zone, and the instant when the field carries a time. Null when it has none (a game never played). */
+export function ownTime(connector: string, streamName: string, data: Record<string, unknown>): { readonly day: string; readonly instant: number | null } | null {
+  const field = OWN_DATE_FIELD[`${connector}/${streamName}`]
+  const value = field ? data[field] : null
+  if (value === null || value === undefined) return null
+  if (typeof value === "string" && value.length === 10) return { day: value, instant: null }
+  const instant = typeof value === "number" ? value * 1000 : Date.parse(String(value))
+  return { day: localDay(instant), instant }
+}
+
+const happenedToday = (connector: string, streamName: string, data: Record<string, unknown>): boolean => ownTime(connector, streamName, data)?.day === SCENE_DAY
+
+/** The records of a source split by when they reach the app: those that happened today arrive in today's sync, all others when Sam added the source. */
+function arrivals(source: SamSource, today: boolean): SceneMessage[] {
+  return source.streams.flatMap(s => s.records.filter(r => happenedToday(source.connector, s.stream, r.data) === today).map(r => record(s.stream, r.key, r.data)))
+}
+
 function connect(source: SamSource): SceneStep {
-  const messages = source.streams.flatMap(s => s.records.map(r => record(s.stream, r.key, r.data)))
+  const messages = arrivals(source, false)
   return {
     as: source.as,
     connect: source.connector,
@@ -718,6 +754,12 @@ function connect(source: SamSource): SceneStep {
     first: { messages: [...messages, done(messages.length)] },
     secret: { password: "scene-fixture-value", username: EMAIL },
   }
+}
+
+/** Today's sync: what happened since the last one (a message, an email, a purchase), and the source reads "Synced just now". */
+function syncToday(source: SamSource): SceneStep {
+  const messages = arrivals(source, true)
+  return { run: source.as, script: { messages: [...messages, done(messages.length)] }, via: "owner" }
 }
 
 // The dedicated client registrations below let the same app ask for another
@@ -776,14 +818,14 @@ export const sitePerson = defineScene({
   id: "site-person",
   pages: [
     {
-      // Records that carry no date of their own (a library, a profile, contacts) are dated by when they arrived, so on the
-      // day of the first sync they lead Today; Maya's message of 1:42 pm sits below them and is shown on Explore.
-      absent: ["Needs you", "The last sync stopped"],
+      // Sam added the nine sources three weeks ago, so a library, a profile or contacts (records with no date of their own, dated by when
+      // they arrived) is not new today: Today leads with what happened today, Maya's message first. "Hades II" is a game never played.
+      absent: ["Needs you", "The last sync stopped", "Hades II"],
       also: [
         ...["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
-        { in: "New in your data", text: "Hades II" },
+        ...["See you at seven!", "Maya Chen", "Your table at Larch, 7:00 pm"].map(text => ({ in: "New in your data", text })),
       ],
-      expect: "At least 20 new records today.", heading: "Today", name: "home", path: "/",
+      expect: "See you at seven!", heading: "Today", name: "home", path: "/",
     },
     { absent: ["Needs you", "The last sync stopped"], expect: "YNAB", heading: "Data sources", name: "sources", path: "/data-sources" },
     { expect: "See you at seven!", heading: "Explore", name: "explore", path: "/explore" },
@@ -797,12 +839,17 @@ export const sitePerson = defineScene({
   steps: [
     { clock: daysToSceneDay() },
     { clock: minutesToSceneAfternoon() },
+    // Sam added the nine sources three weeks ago: records with no date of their own (a library, a profile, contacts) arrived then.
+    { clock: `-${CONNECTED_DAYS_BEFORE}d` },
     ...SAM_SOURCES.map(connect),
     {
       sql: ["UPDATE connector_instances SET status = 'active' WHERE status = 'draft'"],
       store: "previously connected accounts",
       why: "Sam's sources already finished setup; the scripted first run does not carry the coverage counts that would mark them active.",
     },
+    // Then today: each source syncs once more, and only what happened today (before 3:30 pm) is new.
+    { clock: `+${CONNECTED_DAYS_BEFORE}d` },
+    ...SAM_SOURCES.map(syncToday),
     ...appGrants,
     appReadHistory,
   ],

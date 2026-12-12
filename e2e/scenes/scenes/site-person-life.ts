@@ -198,6 +198,7 @@ const FILMS: readonly (readonly [string, number])[] = [
   ["Alien", 1979], ["Back to the Future", 1985], ["Paddington", 2014], ["Spotlight", 2015], ["Columbus", 2017],
 ]
 const FILMS_PLAYED_2025 = 18
+const LAST_NIGHT = addDays(SCENE_DAY, -1)
 const FILM_LIBRARY = "jf-library-films"
 
 function filmItems(): Record<string, unknown>[] {
@@ -205,6 +206,8 @@ function filmItems(): Record<string, unknown>[] {
   const titles = shuffled(next, FILMS)
   const slots = YEAR_WEEKS.flatMap(week => shuffled(next, week.days).slice(0, week.films).map(day => ({ at: at(day, clock(next, 19 * 60, 22 * 60 + 30)), day })))
   slots.sort((a, b) => a.day.localeCompare(b.day))
+  // The newest film was watched last night (Thursday evening), so on the scene day it sits under "Yesterday". Same week, so every weekly count holds.
+  slots[slots.length - 1] = { at: at(LAST_NIGHT, "21:10"), day: LAST_NIGHT }
   const item = (index: number, lastPlayed: string | null) => {
     const [name, year] = titles[index]!
     return {
@@ -395,6 +398,8 @@ const MAILS: readonly Mail[] = [
   { day: "2026-11-16", from: { email: "people@northgate-analytics.example.com", name: "Northgate Analytics People Team" }, snippet: "Please review the agenda before Thursday.", subject: "Team offsite agenda", time: "09:40" },
   { day: "2026-11-19", from: { email: "billing@verizon.example.com", name: "Verizon" }, snippet: "Your latest bill is ready to view online.", subject: "Your bill is ready", time: "11:20" },
   { day: SCENE_DAY, from: { email: "reservations@larch.example.com", name: "Larch" }, snippet: "Party of 2 on Friday, November 20 at 7:00 pm. Your table is confirmed; reply to this email to change it.", subject: LARCH_SUBJECT, time: "11:05" },
+  // This morning, before the Larch confirmation. Appended, so the ids above do not move.
+  { day: SCENE_DAY, from: { email: "hello@eastside-boulders.example.com", name: "Eastside Boulders" }, snippet: "See you Saturday at 10 am. Bring chalk; shoes are on us.", subject: "You're booked: Saturday at 10 am", time: "08:25" },
 ]
 
 const gmailMessages = MAILS.map((mail, index) => {
@@ -445,9 +450,10 @@ const appleContactsSource = source(
 // ---------------------------------------------------------------- Steam
 
 const STEAM_ID = "76561198000000042"
+/** `lastPlayed` is a day ("2026-11-08", played at 9 pm) or a day and a clock time ("2026-11-20 12:20"). */
 const game = (appid: number, name: string, hours: number, lastPlayed: string | null) => ({
   appid, id: String(appid), name, playtime_forever: Math.round(hours * 60), playtime_linux: 0, playtime_mac: 0, playtime_windows: Math.round(hours * 60),
-  rtime_last_played: lastPlayed ? Math.floor(Date.parse(at(lastPlayed, "21:00")) / 1000) : null, steamid: STEAM_ID,
+  rtime_last_played: lastPlayed ? Math.floor(Date.parse(at(lastPlayed.slice(0, 10), lastPlayed.slice(11) || "21:00")) / 1000) : null, steamid: STEAM_ID,
 })
 const steamSource = source(
   "steam", "Steam",
@@ -458,7 +464,7 @@ const steamSource = source(
     game(504230, "Celeste", 27, "2026-09-02"),
     game(413150, "Stardew Valley", 89, "2026-10-12"),
     game(367520, "Hollow Knight", 38, "2026-07-19"),
-    game(646570, "Slay the Spire", 65, "2026-11-15"),
+    game(646570, "Slay the Spire", 65, `${SCENE_DAY} 12:20`),
     game(632470, "Disco Elysium", 29, "2026-05-21"),
     game(620, "Portal 2", 14, "2026-03-30"),
     game(653530, "Return of the Obra Dinn", 10, "2026-02-08"),
