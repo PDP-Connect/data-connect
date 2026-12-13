@@ -21,6 +21,7 @@
 
 import type { ConfigRevisionWire, ConnectionConfigWire } from "../sources/[connector]/connection-config-view-model.ts";
 import { describeErrorText } from "./describe-error.ts";
+import { requireAvailableControlTarget } from "./load-local-collector-support.ts";
 import { getOwnerToken, getRsInternalUrl, referenceFetch, ReferenceServerUnreachableError } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 
@@ -134,6 +135,7 @@ export interface ProposeConfigInput {
  * concurrent change is rejected as a 409 rather than merged.
  */
 export async function proposeConnectionConfig(input: ProposeConfigInput): Promise<ConfigRevisionWire> {
+  await requireAvailableControlTarget("connections", input.connectionId);
   return (await configFetch(`${configPath(input.connectionId)}/revisions`, {
     body: JSON.stringify({
       base_epoch: input.baseEpoch,
@@ -157,6 +159,7 @@ export async function confirmConnectionConfigRevision(
   connectionId: string,
   revision: number
 ): Promise<ConfigRevisionWire> {
+  await requireAvailableControlTarget("connections", connectionId);
   return (await configFetch(`${configPath(connectionId)}/revisions/${revision}/confirm`, {
     body: "{}",
     method: "POST",

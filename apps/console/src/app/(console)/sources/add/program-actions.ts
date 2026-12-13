@@ -6,7 +6,7 @@
 import { pdppEnrolledCollectorRunCommand, pdppLocalCollectorSetupCommand } from "@/lib/pdpp-cli-command.ts";
 import { addressReach } from "../../connect/remote-access.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import { loadLocalCollectorTemplates } from "../../lib/load-local-collector-support.ts";
+import { loadLocalCollectorTemplates, requireDeviceSources } from "../../lib/load-local-collector-support.ts";
 import { resolveLocalCollectorEnrollmentKey } from "../../lib/local-collector-support.ts";
 import { getReferencePublicOrigin } from "../../lib/owner-token.ts";
 import { createDeviceEnrollmentCode, listConnectorSummaries, listDeviceExporterSourceInstances } from "../../lib/ref-client.ts";
@@ -31,6 +31,7 @@ export type ProgramProgress =
 export async function createProgramCommandAction(connectorKey: string, allowLocal = false): Promise<ProgramCommandResult> {
   await requireDashboardAccess("/data-sources/add");
   try {
+    await requireDeviceSources();
     const browserOrigin = await getReferencePublicOrigin();
     const browserReach = addressReach(browserOrigin).kind;
     const remoteOrigin = browserReach === "this-computer" && !allowLocal ? await publishedCollectorOrigin() : null;
@@ -78,6 +79,7 @@ async function publishedCollectorOrigin(): Promise<string | null> {
 /** Look up the enrolled binding, then read the same source summary as Home and Data sources. */
 export async function readProgramProgressAction(connectorKey: string, since: string): Promise<ProgramProgress> {
   await requireDashboardAccess("/data-sources/add");
+  await requireDeviceSources();
   const wanted = canonicalConnectorKey(connectorKey);
   const sinceMs = Date.parse(since);
   const { data } = await listDeviceExporterSourceInstances();

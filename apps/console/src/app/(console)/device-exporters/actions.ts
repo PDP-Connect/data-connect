@@ -5,7 +5,7 @@
 
 import { unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { loadLocalCollectorTemplates } from "../lib/load-local-collector-support.ts";
+import { loadLocalCollectorTemplates, requireDeviceSources } from "../lib/load-local-collector-support.ts";
 import { resolveLocalCollectorEnrollmentKey } from "../lib/local-collector-support.ts";
 import { createDeviceEnrollmentCode, type DeviceEnrollmentCode, revokeDeviceExporter } from "../lib/ref-client.ts";
 
@@ -18,6 +18,7 @@ export async function createEnrollmentCodeAction(
   _previous: EnrollmentActionState,
   formData: FormData
 ): Promise<EnrollmentActionState> {
+  await requireDeviceSources();
   const connectorId = String(formData.get("connector_id") ?? "").trim();
   const localBindingName = String(formData.get("local_binding_name") ?? "").trim();
   const displayName = String(formData.get("display_name") ?? "").trim();
@@ -63,12 +64,14 @@ export async function revokeDeviceExporterAction(formData: FormData): Promise<vo
   if (!deviceId || formData.get("confirm_revoke") !== "yes") {
     return;
   }
+  await requireDeviceSources();
   await revokeDeviceExporter(deviceId);
   revalidatePath("/device-exporters");
 }
 
 
 export async function revokeUnusedDeviceExportersAction(deviceIds: string[]): Promise<string[]> {
+  await requireDeviceSources();
   const failed: string[] = [];
   for (const deviceId of new Set(deviceIds)) {
     try {

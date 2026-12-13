@@ -19,6 +19,7 @@ import {
 } from "./connection-control-result.ts";
 import { parseRunNowRejection } from "./connector-implementation.ts";
 import { describeError } from "./describe-error.ts";
+import { guardDeviceSourceControlPath } from "./load-local-collector-support.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 
 export type { CancelRunOutcome, CancelRunResult } from "./cancel-run-result.ts";
@@ -50,6 +51,7 @@ function readBody(res: Response): Promise<unknown> {
 }
 
 async function fetchAs(path: string, init: RequestInit): Promise<Response> {
+  await guardDeviceSourceControlPath(path);
   try {
     return await referenceFetch(
       `${getAsInternalUrl()}${path}`,

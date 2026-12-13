@@ -1,3 +1,4 @@
+import { deviceSourcesAvailable } from "../../lib/load-local-collector-support.ts";
 import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { NEEDS_YOU, recordsKept } from "@pdpp/display/standing-words";
 import { isActiveOrRawRunStatus, isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus, isWaitingForPersonRunStatus } from "@pdpp/display/run-status";
@@ -605,7 +606,7 @@ export async function loadConnectorPageModel(
     resolveConnectionForRecordsRoute(routeId, explicitConnectionId),
     listConnectorManifests(),
   ]);
-  if (!summary) {
+  if (!summary || (summary.source_kind === "local_device" && !(await deviceSourcesAvailable()))) {
     notFound();
   }
   // A draft connection has no health/coverage/schedule evidence to render on

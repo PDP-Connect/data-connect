@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { deviceSourcesAvailable } from "../../../lib/load-local-collector-support.ts";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import { isDeterministicSourcesReadError } from "../../../sources/read-error-classification.ts";
 import { findCatalogEntry, readAddSourceCatalog } from "../../../sources/add/add-source-catalog-read.ts";
@@ -48,6 +49,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     const block = addSourceBlockCopy(connectorKey, read.catalogTransientlyUnavailable ? "unchecked" : "unsupported");
     return <RecordroomShellWithPalette><CannotBeAddedHere block={block} name={connectorKey} /></RecordroomShellWithPalette>;
   }
+  if (isProgramService(entry) && !(await deviceSourcesAvailable())) notFound();
   const { card, block } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
   const service = { connectorKey: entry.connectorKey, definition: entry.definition, icon: entry.icon, name: entry.displayName };
   const development = entry.publicTier === "development";

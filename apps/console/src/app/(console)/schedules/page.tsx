@@ -8,6 +8,7 @@ import {
   loadConnectorSummaryPage,
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
+import { deviceSourcesAvailable } from "../lib/load-local-collector-support.ts";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
 import { connectionsThatAlwaysWait } from "./owner-waits.ts";
@@ -77,7 +78,10 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     );
   }
 
-  const summaries = scheduledSources(page.items);
+  const liveEntries = page.items;
+  const includesDeviceRows = liveEntries.some((source) => source.source_kind === "local_device");
+  const showDeviceRows = practice !== null || !includesDeviceRows || await deviceSourcesAvailable();
+  const summaries = scheduledSources(showDeviceRows ? liveEntries : liveEntries.filter((source) => source.source_kind !== "local_device"));
   const waits = practice ? new Set<string>() : await connectionsThatAlwaysWait(summaries.flatMap((summary) => summary.connection_id && summary.schedule?.enabled ? [summary.connection_id] : []));
   const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
   const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));

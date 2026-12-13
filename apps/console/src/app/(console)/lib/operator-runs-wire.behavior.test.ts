@@ -4,6 +4,10 @@
 import assert from "node:assert/strict";
 import { mock, test, type TestContext } from "node:test";
 
+mock.module(new URL("./load-local-collector-support.ts", import.meta.url).href, {
+  exports: { guardDeviceSourceControlPath: async () => {} },
+});
+
 const seen: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
 class ReferenceServerUnreachableError extends Error {
   constructor(message: string, cause?: unknown) {

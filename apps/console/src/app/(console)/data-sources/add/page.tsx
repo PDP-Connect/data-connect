@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { deviceSourcesAvailable } from "../../lib/load-local-collector-support.ts";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -35,9 +36,10 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
     const inventory = await loadOwnerSessionInventory("/data-sources/add");
     const invited = isInvitedPerson(inventory);
     if (!inventory.enabled && invited) notFound();
+    const hideDevicePrograms = invited || !(await deviceSourcesAvailable());
     const reads = startAddSourceCatalogReads({ boundedCatalog: true, checkKeyStorage: true, retryToken });
-    // Both deliveries keep the existing member check: a source set up on the host belongs to an admin.
-    const listModel = (read: AddSourceCatalogRead) => buildAddSourceList(invited
+    // Apply the same switch and member rules to both catalog deliveries.
+    const listModel = (read: AddSourceCatalogRead) => buildAddSourceList(hideDevicePrograms
       ? { ...read, catalog: read.catalog.filter((entry) => setupGroup(entry) !== "computer") }
       : read);
     const { read, statusPending } = await reads.initial;

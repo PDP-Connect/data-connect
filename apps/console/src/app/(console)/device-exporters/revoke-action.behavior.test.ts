@@ -7,7 +7,7 @@ import test, { mock } from "node:test";
 const revoked: string[] = [];
 
 mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
-mock.module("../lib/load-local-collector-support.ts", { namedExports: { loadLocalCollectorTemplates: async () => null } });
+mock.module("../lib/load-local-collector-support.ts", { namedExports: { loadLocalCollectorTemplates: async () => null, requireDeviceSources: async () => {} } });
 mock.module("../lib/local-collector-support.ts", { namedExports: { resolveLocalCollectorEnrollmentKey: () => null } });
 mock.module("../lib/ref-client.ts", {
   namedExports: {

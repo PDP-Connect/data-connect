@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { onAt } from "../../settings/remote-access-snapshots.fixture.ts";
 
+
+
 const origin = { value: "http://127.0.0.1:7664" };
 let route: ReturnType<typeof onAt> | null = null;
 let minted = 0;
 const stub = (path: string, exports: Record<string, unknown>) => mock.module(new URL(path, import.meta.url).href, { exports });
 stub("../../lib/dashboard-access.ts", { requireDashboardAccess: async () => {} });
-stub("../../lib/load-local-collector-support.ts", { loadLocalCollectorTemplates: async () => [{}] });
+stub("../../lib/load-local-collector-support.ts", { loadLocalCollectorTemplates: async () => [{}], requireDeviceSources: async () => {} });
 stub("../../lib/local-collector-support.ts", { resolveLocalCollectorEnrollmentKey: () => "practice" });
 stub("../../lib/owner-token.ts", { getReferencePublicOrigin: async () => origin.value });
 stub("../../lib/ref-client.ts", {
