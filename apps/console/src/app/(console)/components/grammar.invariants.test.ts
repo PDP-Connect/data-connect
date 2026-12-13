@@ -24,17 +24,29 @@ import { join, relative } from "node:path";
 import test from "node:test";
 import postcss from "postcss";
 import {
+  createCompilerHost,
+  createProgram,
   createSourceFile,
   forEachChild,
+  isCallExpression,
+  isExpressionStatement,
+  isFunctionLike,
+  isIdentifier,
+  isImportDeclaration,
+  isImportSpecifier,
+  isFunctionDeclaration,
   isJsxAttribute,
   isJsxExpression,
   isNumericLiteral,
   isObjectLiteralExpression,
   isPropertyAssignment,
+  isReturnStatement,
   isStringLiteral,
   type Node,
+  type ReturnStatement,
   ScriptKind,
   ScriptTarget,
+  SyntaxKind,
 } from "typescript";
 import { APP, appFiles, filledButtonScreens, filledButtons, PATTERNS, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
@@ -270,6 +282,77 @@ function rawCssFontSizes(source: string): string[] {
 test("every page is drawn by a page kind, or is named as exempt or not yet moved", () => {
   const unnamed = pages().filter((page) => !usesPageKind(page) && !(page in EXEMPT) && !NOT_YET_MOVED.has(page));
   assert.deepEqual(unnamed, [], "draw these pages with ListPage, ThingPage, TaskPage or CheckPage");
+});
+
+function redirectPageSource(source: string) {
+  const file = createSourceFile("redirect-page.tsx", source, ScriptTarget.Latest, true, ScriptKind.TSX);
+  const page = file.statements.find((statement) =>
+    isFunctionDeclaration(statement) &&
+    statement.modifiers?.some((modifier) => modifier.kind === SyntaxKind.DefaultKeyword)
+  );
+  const body = page && isFunctionDeclaration(page) ? page.body : undefined;
+  return { body, file };
+}
+
+function redirectExemptionIssue(source: string): string | undefined {
+  const { body, file } = redirectPageSource(source);
+  if (!body) return "has no default page function";
+
+  const returns: ReturnStatement[] = [];
+  let rendersJsx = false;
+  function inspect(node: Node): void {
+    if (node.kind === SyntaxKind.JsxElement || node.kind === SyntaxKind.JsxSelfClosingElement ||
+        node.kind === SyntaxKind.JsxFragment) rendersJsx = true;
+    if (isReturnStatement(node)) returns.push(node);
+    if (!isFunctionLike(node)) forEachChild(node, inspect);
+  }
+  forEachChild(body, inspect);
+  if (rendersJsx) return "renders JSX; draw the page with a page kind instead";
+
+  // Bind the call to its import using only this file (a local function with the same name is not a redirect).
+  const options = { noLib: true, noResolve: true, types: [] };
+  const host = createCompilerHost(options);
+  host.getSourceFile = (name) => name === file.fileName ? file : undefined;
+  host.fileExists = (name) => name === file.fileName;
+  host.readFile = (name) => name === file.fileName ? source : undefined;
+  const checker = createProgram([file.fileName], options, host).getTypeChecker();
+  function callsRedirect(expression: Node | undefined): boolean {
+    if (!expression || !isCallExpression(expression) || !isIdentifier(expression.expression)) return false;
+    return checker.getSymbolAtLocation(expression.expression)?.declarations?.some((declaration) => {
+      if (!isImportSpecifier(declaration) || declaration.isTypeOnly || declaration.parent.parent.isTypeOnly) return false;
+      const imported = (declaration.propertyName ?? declaration.name).text;
+      const statement = declaration.parent.parent.parent;
+      return (imported === "redirect" || imported === "permanentRedirect") &&
+        isImportDeclaration(statement) && isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === "next/navigation";
+    }) ?? false;
+  }
+
+  // A redirect in a helper or one conditional branch is not a substitute for ending the default page with a redirect.
+  const last = body.statements.at(-1);
+  if (!last || !(isExpressionStatement(last) || isReturnStatement(last)) || !callsRedirect(last.expression)) {
+    return "does not end with a call imported from next/navigation";
+  }
+  if (returns.some(({ expression }) => !callsRedirect(expression))) return "can return without redirecting";
+  return undefined;
+}
+
+test("pages exempt as redirects call a navigation redirect instead of drawing a page", () => {
+  const redirects = Object.entries(EXEMPT).filter(([, reason]) => reason.startsWith("redirect"));
+  for (const [page] of redirects) {
+    assert.equal(redirectExemptionIssue(readFileSync(join(APP, page), "utf8")), undefined, page);
+  }
+
+  const redirectSource = readFileSync(join(APP, "(console)/server-checks/page.tsx"), "utf8");
+  const { body, file } = redirectPageSource(redirectSource);
+  assert.ok(body, "the redirect fixture has a default page body");
+  const renderedSource = redirectSource.slice(0, body.getStart(file)) +
+    "{ return <main>hello</main>; }" + redirectSource.slice(body.end);
+  assert.match(redirectExemptionIssue(renderedSource) ?? "", /renders JSX/);
+
+  const alias = 'import { permanentRedirect as go } from "next/navigation";';
+  assert.equal(redirectExemptionIssue(alias + ' export default function Page() { /* <main> */ return go("/settings"); }'), undefined);
+  assert.match(redirectExemptionIssue(alias + ' export default function Page() { const go = () => null; return go(); }') ?? "", /next\/navigation/);
 });
 
 test("the not-yet-moved list only shrinks: a page that now uses a kind leaves it", () => {
