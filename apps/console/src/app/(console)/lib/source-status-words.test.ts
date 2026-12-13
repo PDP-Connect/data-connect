@@ -9,7 +9,7 @@ import { toSourceInstanceView, toSourcesView, sourceRowMenuItems } from "../sour
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { countNoun, gapDetailSentences } from "./not-copied-words.ts";
-import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, canStartSync, NO_UPDATE_READY, stopNeedsUpdate, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
+import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, canStartSync, NO_UPDATE_READY, stopNeedsUpdate, manifestCredentialKind, sourceAnswer, sourceListStatus, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
 import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -314,6 +314,16 @@ test("row 17 on a source far behind its schedule is the one overdue sentence, no
 });
 test("row 18 words a completed import", () => assertRow(18, "Imported 2 hours ago", "plain"));
 test("row 19 says up to date when healthy, green, observed and on time", () => assertRow(19, "Up to date · synced 2 hours ago", "plain"));
+test("only the Sources age column replaces redundant healthy status words", () => {
+  const healthy = sourceStatusWords(fixture(19), { now: NOW });
+  assert.equal(sourceListStatus(healthy, false), "Up to date · synced 2 hours ago");
+  assert.equal(sourceListStatus(healthy, true), "");
+  assert.equal(sourceListStatus(sourceStatusWords(fixture(20), { now: NOW }), true), "");
+  assert.equal(sourceListStatus(sourceStatusWords(fixture(10), { now: NOW }), true), "Paused");
+  assert.equal(sourceListStatus(sourceStatusWords(fixture(14), { now: NOW }), true), "Some optional data is missing");
+  assert.equal(sourceListStatus({ row: 20, words: "No records are waiting to be sent" }, true), "No records are waiting to be sent");
+});
+
 test("row 20 words a healthy source without a proven on-time schedule", () => assertRow(20, "Synced 2 hours ago", "plain"));
 test("row 21 words a source with a past successful sync and no measured state", () => assertRow(21, "Synced 2 hours ago", "plain"));
 test("the unchecked pill belongs to row 21, not the row 20 fixture", () => {

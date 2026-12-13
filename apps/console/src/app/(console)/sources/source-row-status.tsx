@@ -3,6 +3,7 @@
 
 import { LiveRunStatus } from "../components/live-run-status.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
+import { sourceListStatus } from "../lib/source-status-words.ts";
 import type { SourceInstanceView } from "./sources-view-model.ts";
 
 const TIME_SEPARATOR = " · ";
@@ -21,43 +22,15 @@ function splitStatusWhen(words: string): { head: string; when: string | null } {
   return { head: words.slice(0, at), when: words.slice(at + TIME_SEPARATOR.length) };
 }
 
-/**
- * The status words with their last-synced time taken out, for a row that
- * already shows that time once beside the status (the list row's trailing
- * "Last synced …", from the one relative-time function). Only the separable
- * time clause goes: "Up to date · synced 3 minutes ago" keeps "Up to date",
- * "Synced 3 minutes ago" keeps "Synced", and words that say nothing but the
- * time ("Last synced 3 minutes ago.") leave nothing. A different time in the
- * words (a next sync, a failure sentence) is not this fact and stays.
- */
-function withoutLastSync(words: string): string {
-  const manual = words.match(/^Last synced .+?\. (DataConnect checks .+)$/);
-  if (manual) return manual[1] ?? words;
-  if (/^Last synced .+$/.test(words)) return "";
-  const { head, when } = splitStatusWhen(words);
-  if (when && /^(last synced|synced) /i.test(when)) return head;
-  const bare = words.match(/^(Synced|Imported) .+$/);
-  if (bare) return bare[1] ?? words;
-  return words;
-}
-
 export function SourceRowStatus({ instance, lastSyncShown = false }: {
   instance: SourceInstanceView;
   /** True where the row itself shows when it last synced, so the status must not say it again. */
   lastSyncShown?: boolean;
 }) {
-  const { tone, words } = instance.statusWords;
-  const shown = lastSyncShown ? withoutLastSync(words) : words;
+  const { tone } = instance.statusWords;
+  const shown = sourceListStatus(instance.statusWords, lastSyncShown);
   const { head, when } = splitStatusWhen(shown);
-  if (!head && !when) {
-    return (
-      <span
-        className="rr-s-row__status"
-        data-source-id={instance.connectionId ?? instance.id}
-        data-status-row={instance.statusWords.row}
-      />
-    );
-  }
+  if (!head && !when) return null;
   return (
     <span
       className="rr-s-row__status"

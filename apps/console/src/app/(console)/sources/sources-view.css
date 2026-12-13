@@ -2,6 +2,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/* One aligned age column, even when only some rows have actions. On a phone
+   the same time moves into the row with its own label. */
+.rr-s-last-sync-column {
+  display: none;
+}
+.rr-s-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-tight);
+}
+.rr-s-row__actions > * {
+  max-width: 100%;
+}
+
 .rr-s-row__last-sync {
   /* Wraps rather than running over the status beside it at phone width. */
   overflow-wrap: anywhere;
@@ -533,6 +547,20 @@
 
 /* Keep the desktop count in the usual right-hand Row slot without a second copy. */
 @media (width > 600px) {
+  .rr-s { --rr-s-actions-width: 8rem; }
+  .rr-s-last-sync-column {
+    display: block;
+    padding-inline-end: calc(var(--need-row-menu-clearance) + var(--rr-s-actions-width) + var(--gap-tight));
+    color: var(--muted-foreground);
+    font-size: var(--text-second);
+    text-align: end;
+  }
+  .rr-s-row__last-sync-prefix { display: none; }
+  .rr-s-row__actions {
+    flex: 0 0 var(--rr-s-actions-width);
+    justify-content: flex-end;
+  }
+
   .rr-s-count-row[data-time-flow] {
     grid-template-rows: auto auto;
     align-content: center;
@@ -554,6 +582,11 @@
 
 /* R6: Data sources only */
 @media (max-width: 600px) {
+  .rr-s-row__actions:empty { display: none; }
+  .rr-s-row__actions { flex: 1 1 100%; }
+  .rr-s-row__actions > .rr-g-need-action { flex: 1; }
+  .rr-s-row__actions form > button { width: 100%; }
+
   .rr-g-need-row[data-menu] .rr-g-row__mark { align-self: start; }
   .rr-g-need-row > .rr-s-menu-trigger {
     top: calc(var(--row-pad) + var(--row-mark) / 2);

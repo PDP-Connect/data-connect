@@ -383,19 +383,33 @@ export type SourceRowMenuItem =
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
+/** Whether the existing row action starts a sync (including a scoped retry). */
+export function sourceRowActionStartsSync(instance: SourceInstanceView): boolean {
+  const action = instance.statusWords.action;
+  return action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
+    (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable === true &&
+      (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
+}
+
+function canOfferSourceRowSync(instance: SourceInstanceView): boolean {
+  return instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
+    !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
+    instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning &&
+    !instance.manualStartWithheld &&
+    (sourceRowActionStartsSync(instance) || (instance.primaryVerdictAction === null && instance.nextAction === null));
+}
+
+/** A manual row always names Sync now. A file import opens its flow; the ordinary start still needs admission.
+ * A paused schedule may admit an active connection, whereas a paused connection only resumes. */
+export function manualSourceRowSync(instance: SourceInstanceView): "upload" | "start" | "unavailable" {
+  if (instance.manualUploadHref && instance.sourceScope !== "paused") return "upload";
+  return instance.sourceScope !== "rejected" && canOfferSourceRowSync(instance) ? "start" : "unavailable";
+}
+
 /** Only actions and destinations belong in the row menu; status words stay on the row. */
 export function sourceRowMenuItems(instance: SourceInstanceView, interactive = true): SourceRowMenuItem[] {
-  const action = instance.statusWords.action;
-  const rowStartsSync = action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
-    (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
-      (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
-  const serverActionBelongsElsewhere = instance.primaryVerdictAction !== null || instance.nextAction !== null;
-  const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
-    !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
-    instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
-
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
+  if (canOfferSourceRowSync(instance) && !sourceRowActionStartsSync(instance)) {
     items.push({ kind: "sync", label: "Sync now" });
   }
   if (instance.manualUploadHref) {

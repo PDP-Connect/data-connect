@@ -1134,6 +1134,19 @@ export function sourceStatusWords(source: RefConnectorSummary, options: SourceSt
   delete status.problem;
   return status;
 }
+/** The Sources list has its own age column. Keep only the fact the age does not say. Detail and Home retain the full status. */
+export function sourceListStatus(words: Pick<SourceStatusWords, "row" | "words">, lastSyncShown: boolean): string {
+  if (!lastSyncShown) return words.words;
+  const { row, words: label } = words;
+  if (row === 19 || ([18, 20, 21, 23].includes(row) && /^(?:Synced|Imported)(?: |$)/.test(label))) return "";
+  const manual = label.match(/^Last synced .+?\. (DataConnect checks .+)$/);
+  if (manual) return manual[1] ?? label;
+  if (/^Last synced .+$/.test(label)) return "";
+  // Under degraded/paused rows the separable last-sync clause is redundant, but a failure,
+  // backoff or next-sync time is a different fact and stays.
+  return label.replace(/ · (?:last synced|synced) .+$/i, "");
+}
+
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
   const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(backoff.next_run_at, options.now.getTime(), personOf(options))}` : "";

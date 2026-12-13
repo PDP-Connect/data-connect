@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import postcss from "postcss";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
@@ -15,7 +16,6 @@ import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import { buildSourcesDemoSummaries, statusSampleConnectionId } from "./sources-demo-data.ts";
 import { SourcesView } from "./sources-view.tsx";
-import { closeBrowser, launchBrowser, openShippedPage } from "../explore/compiled-console-css.harness.ts";
 import { filterSourcesForList, orderSourcesForList, sourceRowMenuItems, toSourcesView } from "./sources-view-model.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -424,14 +424,24 @@ test("only disconnected data sources: they are the list, with no sentence saying
   assert.doesNotMatch(renderSourcesView([base, { ...gone, id: "gone" }]), /<details[^>]*\bopen\b/);
 });
 
-test("a paused row says Paused with its last sync and offers Resume on the row", () => {
+test("a paused manual row has one known sync age plus separate Sync now and Resume controls", () => {
   const paused = seededViews("mixed").instances.find((instance) => instance.statusWords.row === 10 && instance.statusWords.action?.kind === "resume");
   assert.ok(paused, "the sample list has a paused source with a resume");
-  const row = new JSDOM(renderSourcesView([paused])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  const at = new Date(Date.now() - 3 * 60_000).toISOString();
+  const account = { ...paused, sourceScope: "active" as const, sourceKind: "account" as const, manualStartWithheld: false, listSync: { at, scheduled: false, overdue: false, olderNeed: false } };
+  const html = renderSourcesView([account], false, true);
+  assert.match(html, /You sync these yourself/);
+  const row = new JSDOM(html).window.document.querySelector(`[data-source-row="${account.id}"]`);
   assert.ok(row);
-  assert.match(row.textContent ?? "", /Paused/);
-  assert.match(paused.statusWords.words, /^Paused( · last synced .+)?$/);
-  assert.ok([...row.querySelectorAll("button")].some((button) => button.textContent === "Resume"), "Resume is a button on the row, not only in the menu");
+  assert.equal(row.querySelector(".rr-s-row__status")?.textContent, "Paused");
+  assert.equal(row.querySelector("time")?.getAttribute("datetime"), at);
+  const controls = Array.from(row.querySelectorAll("button:not([disabled])"), (button) => button.textContent);
+  assert.equal(controls.filter((label) => label === "Resume").length, 1);
+  assert.equal(controls.filter((label) => label === "Sync now").length, 1);
+
+  const refusedRow = new JSDOM(renderSourcesView([{ ...account, manualStartWithheld: true }], false, true)).window.document;
+  assert.ok(Array.from(refusedRow.querySelectorAll("button[disabled]")).some((button) => button.textContent === "Sync now"));
+  assert.ok(Array.from(refusedRow.querySelectorAll("button:not([disabled])")).some((button) => button.textContent === "Resume"));
 });
 
 test("a source waiting for a security code leads to the sync where the code is entered", () => {
@@ -581,7 +591,7 @@ function stoppedInstance(connector_error: unknown, { armed, updateReady, manual_
 
 function manualStarts(instance: ReturnType<typeof stoppedInstance>) {
   const html = renderSourcesView([instance], false, true);
-  const controls = [...html.matchAll(/<(?:button|a)\b[^>]*>(Sync now|Sync again|Try again|Retry sync)<\/(?:button|a)>/g)].map((match) => match[1]);
+  const controls = [...html.matchAll(/<(?:button(?![^>]*\bdisabled=)|a)\b[^>]*>(Sync now|Sync again|Try again|Retry sync)<\/(?:button|a)>/g)].map((match) => match[1]);
   const menu = sourceRowMenuItems(instance).filter((item) => item.kind === "sync").map((item) => item.label);
   return { html, controls, menu };
 }
@@ -668,13 +678,13 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   assert.equal(ordinary.manualStartWithheld, false);
 });
 
-test("one record count follows the status in row details, separate from Last synced", () => {
+test("one record count stays in row details, separate from Last synced", () => {
   const { instances } = seededViews("healthy");
   const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
   assert.ok(source);
   const html = renderSourcesView([{ ...source, recordsLabel: "7,431", totalRecords: 7431 }]);
   assert.equal((html.match(/7,431 records/g) ?? []).length, 1);
-  assert.match(html, /rr-g-row__second[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-s-row__record-count[^>]*>7,431 records<\/span>/);
+  assert.match(html, /rr-g-row__second[^>]*>[\s\S]*?rr-s-row__record-count[^>]*>7,431 records<\/span>/);
   assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
   assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /rr-s-row__record-count/);
 });
@@ -696,9 +706,7 @@ test("a data source row shows its status and never the unchecked-definition line
   assert.doesNotMatch(renderedCopy(markup), /checked|added this data source|Added on this server/i);
 });
 
-// Phone walk at 390x844: an up-to-date Jellyfin row drew "Last synced 3 minutes ago"
-// over "synced 3 minutes ago" under "Up to date". The row shows when it last synced
-// once, from the trailing relative time; the status keeps only its own words.
+// A healthy row has one fact, not an Up to date status followed by the same age twice.
 function upToDateRow(words: string) {
   const { instances } = seededViews("healthy");
   const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
@@ -710,48 +718,54 @@ function upToDateRow(words: string) {
   };
 }
 
-test("a source row shows when it last synced exactly once", () => {
-  for (const words of ["Up to date \u00b7 synced 3 minutes ago", "Last synced 3 minutes ago."]) {
-    const html = renderSourcesView([upToDateRow(words)]);
-    const copy = renderedCopy(html).replace(/\s+/g, " ");
-    assert.equal((copy.match(/3 minutes ago/g) ?? []).length, 1, words);
-    assert.match(copy, /Last synced 3 minutes ago/);
-    if (words.startsWith("Up to date")) assert.match(copy, /Up to date/);
-    // The one time flows with the status line, so narrow widths stack or wrap it
-    // instead of squeezing a trailing column against the status.
-    assert.match(html, /rr-s-count-row[^>]*data-time-flow/);
-    const { document } = new JSDOM(html).window;
-    assert.ok(document.querySelector(".rr-g-row__details .rr-s-row__last-sync"), "last synced sits in the row details flow");
-    assert.doesNotMatch(document.querySelector(".rr-s-row__status")?.textContent ?? "", /synced/i);
+test("healthy rows have one column heading, one age per row and no status line", () => {
+  const first = upToDateRow("Up to date · synced 3 minutes ago");
+  const second = { ...upToDateRow("Last synced 3 minutes ago."), id: `${first.id}-2` };
+  const html = renderSourcesView([first, second]);
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelectorAll(".rr-s-last-sync-column").length, 1);
+  assert.equal(document.querySelector(".rr-s-last-sync-column")?.textContent, "Last synced");
+  assert.equal(document.querySelectorAll(".rr-g-row__details .rr-s-row__last-sync").length, 2);
+  for (const row of document.querySelectorAll(".rr-g-need-row[data-source-row]")) {
+    assert.equal(row.querySelector(".rr-s-row__status"), null);
+    assert.equal((row.textContent?.match(/3 minutes ago/g) ?? []).length, 1);
+    assert.doesNotMatch(row.textContent ?? "", /Up to date/);
   }
 });
 
-test("at 390px the status and last-synced boxes do not intersect", async () => {
-  const html = renderSourcesView([upToDateRow("Up to date \u00b7 synced 3 minutes ago")]);
-  const extraCss = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
-  const browser = await launchBrowser();
-  try {
-    const page = await openShippedPage(browser, html, { extraCss, width: 390, viewportWidth: 390 });
-    try {
-      // A string, not a function: the test loader adds helpers the page does not have.
-      const boxes = (await page.evaluate(`(() => {
-        const box = (selector) => {
-          const element = document.querySelector(selector);
-          if (!element) return null;
-          const rect = element.getBoundingClientRect();
-          return { bottom: rect.bottom, left: rect.left, right: rect.right, top: rect.top };
-        };
-        return { lastSync: box(".rr-s-row__last-sync"), status: box(".rr-s-row__status") };
-      })()`)) as Record<"lastSync" | "status", { bottom: number; left: number; right: number; top: number } | null>;
-      assert.ok(boxes.status && boxes.lastSync, "status and last synced both drawn");
-      const intersects = boxes.status.left < boxes.lastSync.right && boxes.lastSync.left < boxes.status.right &&
-        boxes.status.top < boxes.lastSync.bottom && boxes.lastSync.top < boxes.status.bottom;
-      assert.equal(intersects, false, JSON.stringify(boxes));
-      assert.ok(boxes.lastSync.left >= 0 && boxes.lastSync.right <= 390, JSON.stringify(boxes));
-    } finally {
-      await page.close();
-    }
-  } finally {
-    await closeBrowser(browser);
-  }
+test("the age has a phone label and a separate wide-only column header", async () => {
+  const html = renderSourcesView([upToDateRow("Up to date · synced 3 minutes ago")]);
+  const { document } = new JSDOM(html).window;
+  const headingSelector = ".rr-s-last-sync-column";
+  const prefixSelector = ".rr-s-row__last-sync-prefix";
+  const heading = document.querySelector(headingSelector);
+  const row = document.querySelector(".rr-g-need-row[data-source-row]");
+  const age = row?.querySelector("time.rr-s-row__last-sync");
+  assert.ok(heading && row && age);
+  assert.equal(document.querySelectorAll(headingSelector).length, 1);
+  assert.equal(heading.textContent, "Last synced");
+  assert.equal(age.querySelectorAll(prefixSelector).length, 1);
+  assert.equal(age.textContent, "Last synced 3 minutes ago");
+  assert.equal((row.textContent?.match(/Last synced/g) ?? []).length, 1);
+  assert.equal(row.querySelector(".rr-s-row__status"), null);
+  const withoutPhoneLabel = age.cloneNode(true) as HTMLElement;
+  withoutPhoneLabel.querySelector(prefixSelector)?.remove();
+  assert.equal(withoutPhoneLabel.textContent, "3 minutes ago");
+
+  // Pin the actual stylesheet rules selecting the two labels, without depending
+  // on an installed browser. This does not assert rendered pixel geometry.
+  const css = postcss.parse(await readFile(new URL("./sources-view.css", import.meta.url), "utf8"));
+  const displayRules = (selector: string) => {
+    const matches: Array<[string | null, string]> = [];
+    css.walkRules((rule) => {
+      if (!rule.selectors.includes(selector)) return;
+      rule.walkDecls("display", (decl) => {
+        const parent = rule.parent;
+        matches.push([parent?.type === "atrule" && parent.name === "media" ? parent.params : null, decl.value]);
+      });
+    });
+    return matches;
+  };
+  assert.deepEqual(displayRules(headingSelector), [[null, "none"], ["(width > 600px)", "block"]]);
+  assert.deepEqual(displayRules(prefixSelector), [["(width > 600px)", "none"]]);
 });
