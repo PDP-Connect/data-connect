@@ -19,7 +19,6 @@ const RUN_ID = "run_render_1";
 const CONNECTION_ID = "conn_strava_1";
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/strava";
 const OPEN_BROWSER_RE = /Open the browser/;
-const CANCEL_INTERACTION_RE = /Cancel interaction/;
 const DONE_RE = /Done/;
 const ANSWER_FORM_RE = /Answer this request/;
 const WHAT_COLLECTED_RE = /What it collected/;
@@ -242,7 +241,7 @@ interface Scenario {
 const scenarios: Record<string, Scenario> = {
   "needs-code": {
     events: [started, progress, otpRequest],
-    expect: [/Waiting for your response\./, /Submit code/, /Cancel interaction/],
+    expect: [/Waiting for your response\./, /Submit code/],
     status: statusFor("active"),
     terminal: null,
   },
@@ -348,7 +347,7 @@ const BANNED: [string, RegExp][] = [
   ["raw id", /\b(?:run|conn|assist|evt|grt|trc)_[a-z0-9_]+/i],
 ];
 
-async function renderScenario(name: string, scenarioOverride?: Scenario): Promise<{ details: string; visible: string }> {
+async function renderScenario(name: string, scenarioOverride?: Scenario): Promise<{ details: string; visible: string; buttonLabels: string[] }> {
   const scenario = scenarioOverride ?? scenarios[name];
   assert.ok(scenario, name);
   timeline = {
@@ -375,7 +374,8 @@ async function renderScenario(name: string, scenarioOverride?: Scenario): Promis
     const attributes = [...document.querySelectorAll("[aria-label],[placeholder],[title]")].flatMap((node) =>
       ["aria-label", "placeholder", "title"].map((attr) => node.getAttribute(attr) ?? ""),
     );
-    return { details: detailsText, visible: [document.body.textContent ?? "", ...attributes].join("\n") };
+    const buttonLabels = [...document.querySelectorAll("button")].map((button) => button.textContent?.trim() ?? "");
+    return { buttonLabels, details: detailsText, visible: [document.body.textContent ?? "", ...attributes].join("\n") };
   } finally {
     mock.timers.reset();
   }
@@ -396,10 +396,16 @@ for (const name of Object.keys(scenarios)) {
   });
 }
 
+test("sync page, needs-code: the secondary button is exactly Cancel", async () => {
+  const { buttonLabels } = await renderScenario("needs-code");
+  assert.ok(buttonLabels.includes("Cancel"));
+  assert.ok(!buttonLabels.includes("Cancel interaction"));
+});
+
 test("sync page, needs-browser: remote browser steps link to the browser page", async () => {
-  const { visible } = await renderScenario("needs-browser");
+  const { buttonLabels, visible } = await renderScenario("needs-browser");
   assert.match(visible, OPEN_BROWSER_RE);
-  assert.doesNotMatch(visible, CANCEL_INTERACTION_RE);
+  assert.ok(!buttonLabels.includes("Cancel"));
 });
 
 test("sync page, fieldless request: non-browser steps have a Done answer", async () => {

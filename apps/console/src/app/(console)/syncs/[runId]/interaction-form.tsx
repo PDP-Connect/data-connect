@@ -144,7 +144,7 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
             {isPending ? "Submitting…" : effectiveSubmitLabel}
           </Button>
           {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
-            Cancel interaction
+            Cancel
           </Button> : null}
         </div>
       )}

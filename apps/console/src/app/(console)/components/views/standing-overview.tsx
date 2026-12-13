@@ -25,7 +25,7 @@ import { activePendingCodeRunId } from "../../lib/source-status-words.ts";
 import type { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { FailureNotice } from "../failure-notice.tsx";
 import { TryAgainLink } from "../try-again.tsx";
-import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
+import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine, homeSourceStatusLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { connectorInstanceIdForConnection } from "../../sources/connection-id.ts";
 import { HomeNeedSync } from "./home-need-sync.tsx";
@@ -73,10 +73,14 @@ export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" |
   </>;
 }
 
+function HomeSourceStatusText({ status }: Pick<ComponentProps<typeof SourceStatusText>, "status">) {
+  return <SourceStatusText status={{ ...status, words: homeSourceStatusLine(status.words) }} />;
+}
+
 function HomeNeedItemRow({ need, notificationOffer }: { need: HomeNeedItem; notificationOffer?: ReactNode }) {
   const second = need.status && need.source ? (
     <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
-      <SourceStatusText status={need.status} />
+      <HomeSourceStatusText status={need.status} />
     </span>
   ) : need.detail;
   const codeRunId = need.source ? activePendingCodeRunId(need.source) : null;
@@ -150,7 +154,7 @@ export function NeedsBlock({ data, notificationOffer, allowPrimary }: { data: Ho
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
   return <Row href={source.href} name={<SourceName value={source.name} />} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
-    second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
+    second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><HomeSourceStatusText status={source.status} /></span>}
     time={sourceRecordCountLabel(source.source)} />;
 }
 

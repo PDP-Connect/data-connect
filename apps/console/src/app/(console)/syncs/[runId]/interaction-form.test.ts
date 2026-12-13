@@ -16,7 +16,7 @@ test("cancelling a request asks for confirmation before submitting the cancellat
   assert.match(source, /Yes, cancel interaction/);
   assert.match(source, /Keep answering/);
   // DIRECTION.md, “What must stay true” #4: preserve the existing interaction-cancel control.
-  assert.match(source, /Cancel interaction/);
+  assert.match(source, /onClick=\{handleCancel\}[^>]*>\s*Cancel\s*<\/Button>/);
 });
 
 test("a manual request with no fields has a Done action", () => {

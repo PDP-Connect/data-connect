@@ -90,6 +90,21 @@ for (const [count, state, expected] of [
   });
 }
 
+test("Home data source lines omit a final full stop", async () => {
+  const { StandingOverview } = await import("./standing-overview.tsx");
+  const data = homeData();
+  const words = ["Synced just now.", "Synced 3 minutes ago", "Some records are missing. Last synced yesterday."];
+  data.dataSources = data.dataSources.slice(0, words.length).map((row, i) => ({
+    ...row,
+    status: { ...row.status, words: words[i]! },
+  }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  const { document } = new JSDOM(html).window;
+  const sourceLines = [...document.querySelectorAll("[data-source-id][data-status-row]")].map((line) => line.textContent?.trim());
+  assert.deepEqual(sourceLines, ["Synced just now", "Synced 3 minutes ago", "Some records are missing. Last synced yesterday"]);
+  assert.ok(sourceLines.every((line) => line && !line.endsWith(".")));
+});
+
 test("the setup page is only for a person with no data source: add a source now, assistant and first question later", async () => {
   const { HomeSetup } = await import("./home-setup.tsx");
   const inputs = buildDemoInputs("calm", homeHrefs);

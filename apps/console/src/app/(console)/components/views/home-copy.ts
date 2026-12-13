@@ -68,6 +68,11 @@ export function homeRecordsTodayLine(records: number, sources: number, partial: 
 	return `${count} today from ${formatCount(sources, language)} data source${sources === 1 ? "" : "s"}.`;
 }
 
+/** Home source rows are labels, not sentences; keep any punctuation inside the label. */
+export function homeSourceStatusLine(words: string): string {
+  return words.trimEnd().replace(/\.+$/, "");
+}
+
 export function homeLastSyncedLine(when: string): string {
   return `Last synced ${when}`;
 }
