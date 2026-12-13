@@ -42,6 +42,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { exploreSourceAccount } from "./explore-account-label.ts";
 import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
@@ -1732,13 +1733,6 @@ function connectionsFacetRestartHref(explorePath: string): string {
   params.delete("connections_page_cursor");
   const qs = params.toString();
   return qs ? `${explorePath}?${qs}` : explorePath;
-}
-
-function exploreSourceAccount(label: string) {
-  // Account labels use either a display separator or a spaced hyphen before an email.
-  // Never split a service's ordinary hyphenated name.
-  const match = /^(.+?) (?:—|·) (.+)$|^(.+?) - (\S+@\S+)$/.exec(label);
-  return match ? { name: match[1] ?? match[3] ?? label, account: match[2] ?? match[4] ?? "" } : undefined;
 }
 
 export function ConnectionFacets({
