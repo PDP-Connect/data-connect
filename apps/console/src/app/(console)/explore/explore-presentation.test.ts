@@ -4,8 +4,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
+import { RecordRow } from "../components/record-row.tsx";
+import { NewRecords } from "../components/views/new-records.tsx";
 import { buildExploreDemoData, type ExploreDemoState } from "./explore-demo-data.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 import {
@@ -104,6 +108,62 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     title: "Demo order D-1048",
   });
   assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct\u00a01");
+});
+
+test("Home and Explore share the sender-first line for a declared sender", () => {
+  Object.assign(globalThis, { React });
+  const now = Date.UTC(2026, 10, 30, 13);
+  const displayAt = "2026-11-30T12:00:00Z";
+  const mail: ExplorerFeedEntry = {
+    connectionDisplayName: "Gmail",
+    connectionId: "mail",
+    connectorId: "gmail",
+    declaredListSender: "Cedar Workshop",
+    displayAt,
+    displayIsSemantic: true,
+    emittedAt: displayAt,
+    preview: { author: "Cedar Workshop", kind: "message", title: "Shelf delivery" },
+    recordId: "delivery",
+    sourceName: "Gmail",
+    stream: "messages",
+  };
+  const renderBoth = (record: ExplorerFeedEntry) => [
+    renderToStaticMarkup(React.createElement(NewRecords, {
+      entries: [record], failed: false, language: "en-US", now, timezoneOffset: 0,
+    })),
+    renderToStaticMarkup(React.createElement(RecordRow, {
+      account: null, entry: record, hideKind: true, hideSource: true, language: "en-US", now, underDayHeading: true, zone: 0,
+    })),
+  ] as const;
+  const senderPattern = /title="Cedar Workshop · Messages · Gmail">Cedar Workshop · Messages · Gmail<\/span>/;
+  for (const html of renderBoth({ ...mail, accountLabel: "work@example.test" })) {
+    assert.match(html, senderPattern);
+    assert.ok(!html.includes("@example.test"));
+    assert.match(html, />12:00[ \u00a0\u202f]PM</);  // both timeline rows retain the landed time-only clock
+  }
+  for (const html of renderBoth({ ...mail, accountLabel: "Family inbox" })) {
+    assert.ok(html.includes(">Cedar Workshop · Messages · Family inbox</span>"));
+  }
+
+  const addressOnly = {
+    ...mail,
+    declaredListSender: "sender@example.test",
+    preview: { ...mail.preview!, author: "sender@example.test" },
+  };
+  for (const html of renderBoth(addressOnly)) {
+    assert.ok(!html.includes("sender@example.test"));
+    assert.doesNotMatch(html, senderPattern);
+  }
+
+  const [home, explore] = renderBoth({
+    ...mail,
+    declaredListSender: undefined,
+    preview: { kind: "message", title: "Shelf delivery", body: "Two parcels arrived." },
+  });
+  assert.ok(home.includes(">Gmail · Two parcels arrived.</span>"));
+  assert.ok(explore.includes(">Two parcels arrived.</span>"));
+  assert.doesNotMatch(home, senderPattern);
+  assert.doesNotMatch(explore, senderPattern);
 });
 
 test("Explore rejects impossible stored dates and keeps a written clock as written", () => {

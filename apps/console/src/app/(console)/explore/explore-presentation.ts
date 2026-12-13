@@ -435,6 +435,21 @@ export function exploreAccountLabel(savedName: string | null | undefined, connec
   return name.toLowerCase() === connector ? undefined : connectionDisplayName(name, exploreKindLabel(connectorId), connectorId);
 }
 
+/** A sender or its display labels must not expose a mailbox, even when embedded in another label. */
+function labelWithoutMailbox(value: string | null | undefined): string | undefined {
+  const label = value?.trim();
+  return label && !label.includes("@") ? label : undefined;
+}
+
+/** One sender-first line for timeline rows, using only the assembler's declared actor, never a guessed sender. */
+export function recordSenderLine(entry: Pick<ExplorerFeedEntry, "accountLabel" | "connectionDisplayName" | "declaredListSender" | "sourceName" | "stream">): string | undefined {
+  const sender = humanTitleText(labelWithoutMailbox(entry.declaredListSender), true);
+  if (!sender) return undefined;
+  const app = labelWithoutMailbox(exploreKindLabel(entry.stream));
+  const account = labelWithoutMailbox(entry.accountLabel) ?? labelWithoutMailbox(entry.sourceName) ?? labelWithoutMailbox(entry.connectionDisplayName);
+  return [sender, app, account].filter(Boolean).join(" · ");
+}
+
 /**
  * A row's one second line. It names the account only when the person has more than one account for
  * the source (`account`), the kind only when the page does not already say it (`hideKind`), and
@@ -450,7 +465,7 @@ export function exploreRecordSecond(
   const named = namedRecordTitle(entry.preview);
   const fromKind = named === undefined;
   const title = named?.title ?? "";
-  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
+  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? labelWithoutMailbox(entry.preview?.author?.replace(/\s+/g, " ")) : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
   if (options.hideKind || fromKind || own) return joined([options.account, own]);

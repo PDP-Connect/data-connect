@@ -7,7 +7,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
 import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
-import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead, recordSenderLine } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
@@ -46,8 +46,10 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
       language, now, zone, showInstant: timeLabel === undefined,
     });
   const subtitle = sourceList ? row.subtitle : undefined;
-  const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
-  const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
+  const senderLine = sourceList ? undefined : recordSenderLine(entry);
+  const legacyDetail = detail?.includes("@") ? undefined : detail;
+  const second = senderLine ?? legacyDetail ?? subtitle ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const lead = senderLine === undefined && legacyDetail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
