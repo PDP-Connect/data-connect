@@ -51,7 +51,7 @@ const CALLS_NOT_FOUND = /notFound\(\)/;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
 const BRITTLE_REGEX = /\/\\\(404\\\)\//;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
-const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value, zone, language, now\) \? display\.value : record\.emitted_at;[\s\S]*?const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate language=\{language\} zone=\{zone\} now=\{now\} value=\{sourceUpdatedAt\} \/>;/;
+const SOURCE_TIME_FALLBACK_RE = /const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = displayIsSemantic\s*\? <RecordDate language=\{language\} zone=\{zone\} now=\{now\} value=\{sourceUpdatedAt\} \/>\s*: formatAddedDate\(record\.emitted_at, zone, language, now\);/;
 const HIDDEN_SOURCE_TIME_FIELD_RE = /<RecordInspector[\s\S]*?hiddenBodyFields=\{semanticTs \? \[semanticTs\.field\] : undefined\}/;
 
 test("record detail page imports the typed ResourceServerHttpError so it can branch on status", async () => {

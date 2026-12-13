@@ -41,7 +41,7 @@ import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../../lib/owner-token.ts";
-import { pickSemanticTimestamp } from "../../../../lib/record-timestamps.ts";
+import { formatAddedDate, pickSemanticTimestamp } from "../../../../lib/record-timestamps.ts";
 import {
   type ExpandCapability,
   getRecord,
@@ -308,17 +308,20 @@ export default async function RecordDetailPage({
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
   const { language, now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
-  const displayAt = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : record.emitted_at;
+  const displayIsSemantic = display.isSemantic && Boolean(exploreRecordCalendarDate(display.value, zone, language, now));
+  const displayAt = displayIsSemantic ? display.value : record.emitted_at;
   const fieldProperties = childManifestStream?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const detail = recordDetailModel(
     record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, streamSingularLabel(streamName, childManifestStream, summary),
-    { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes, identifiers,
+    { displayAt: displayIsSemantic ? displayAt : undefined, language, now, sourceName: sourceLabel, zone }, declaredTypes, identifiers,
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
-  const updatedAt = <RecordDate language={language} zone={zone} now={now} value={sourceUpdatedAt} />;
+  const updatedAt = displayIsSemantic
+    ? <RecordDate language={language} zone={zone} now={now} value={sourceUpdatedAt} />
+    : formatAddedDate(record.emitted_at, zone, language, now);
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
@@ -479,6 +482,7 @@ export default async function RecordDetailPage({
       {technical ? <TechnicalPage intro="Ids and raw values for whoever is helping you with a problem." title="Technical details for this record" trail={navTrail("/data-sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
 
       <RecordInspector
+        dateContext={{ language, now, zone }}
         fieldLabels={keepVisibleFields(fieldLabels)}
         streamLabel={sourceRecordLabel(streamName, connectorStreams as never)}
         fieldSchemaTypes={keepVisibleFields(deriveFieldSchemaTypes(recordMetadata))}

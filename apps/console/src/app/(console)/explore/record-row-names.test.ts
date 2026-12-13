@@ -103,9 +103,9 @@ test("a thread with no subject is named from its first message through the decla
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {
   const unnamed = [record("gmail", "threads", "t1", { id: "t1", subject: null }, "2026-12-05T10:00:00Z")];
   const shipped = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [manifestOf("gmail")], queryRecords: async () => { throw new Error("must not be asked"); } } as never);
-  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec\u00a05");
+  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Gmail");
   const failing = await presentTimelineRecords(unnamed, [gmailSource], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
-  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec\u00a05");
+  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Gmail");
 });
 
 test("a title is borrowed only from the record's own connection, never from another account of the same source", async () => {
@@ -115,7 +115,7 @@ test("a title is borrowed only from the record's own connection, never from anot
   // The record names a connection the page does not know; the first summary of the same source is another account.
   const unmatched = record("gmail", "threads", "t1", { id: "t1", subject: null });
   const [entry] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-gone" }], [other], dataSource);
-  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec\u00a05");
+  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Your conversation from Gmail");
   assert.deepEqual(asked, []);
   // Matched exactly, with two accounts present, the right one is asked.
   const [known] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-2" }], [gmailSource, other], dataSource);
@@ -144,7 +144,7 @@ test("an indexed forward relationship trusts the server child line and never add
   ], [gmailSource], dataSource);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), [
     "Indexed first message",
-    "Your conversation from Dec\u00a05",
+    "Your conversation from Gmail",
   ]);
   assert.deepEqual(asked, []);
 });
@@ -179,6 +179,12 @@ test("a run of date-fallback rows opens to every record in it, and a single sour
     children: run.map(member => React.createElement(RecordRow, { language: "en-US", entry: member, hideMark: true, key: member.recordId, now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 })) }));
   assert.match(html, /<details/);
   assert.match(html, /2 messages from ChatGPT/);
+  const copySummary = renderToStaticMarkup(React.createElement(RecordRunRow, {
+    at: run[0]!.displayAt, connectorId: "chatgpt", label: item.label, language: "en-US", now: NOW_ROW, source: "ChatGPT", zone: 0,
+    copyAt: run[0]!.displayAt,
+    children: null,
+  }));
+  assert.match(copySummary, /added Dec\s5/u);
   assert.equal(html.split('href="/data-sources/chatgpt-1/messages/').length - 1, 2, "both records stay reachable");
   assert.doesNotMatch(html, /rr-g-row__mark/, "no icon in a single source's list");
   // Left to itself the row names the source plainly: never the saved "Source - account" label.

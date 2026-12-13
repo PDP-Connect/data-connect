@@ -92,6 +92,7 @@ test("record inspector uses the shared field formatter and keeps both raw times 
     semanticTimestamp: { field: "source_updated_at", label: "source_updated_at", value: "2026-11-25T18:50:00.000Z" },
   };
   const markup = renderToStaticMarkup(createElement(RecordInspector, {
+      dateContext: { language: "en-US", now: Date.UTC(2026, 11, 12), zone: "UTC" },
       // Spotify `followers` has schema `type: integer` and no declared presentation type.
       fieldSchemaTypes: { followers: "integer", genres: "array" },
       hiddenBodyFields: ["source_updated_at"],
@@ -108,7 +109,7 @@ test("record inspector uses the shared field formatter and keeps both raw times 
   // Round 4 item 3: keep the source and arrival timestamps under folded Details.
   assert.doesNotMatch(visible, /2026-11-25T18:(?:50|55):00\.000Z/);
   assert.match(details, /Source time · source_updated_at<\/dt><dd>2026-11-25T18:50:00\.000Z/);
-  assert.match(details, /Ingested<\/dt><dd>2026-11-25T18:55:00\.000Z/);
+  assert.match(details, /On this server<\/dt><dd><time dateTime="2026-11-25T18:55:00\.000Z">added Nov\s25<\/time>/u);
 });
 
 test("record inspector hides only identifier fields, not content fields that end in or contain id", () => {

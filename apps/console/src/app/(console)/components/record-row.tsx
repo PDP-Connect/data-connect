@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
+import { formatAddedDate, recordCopyTimestamp } from "../lib/record-timestamps.ts";
 import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead, recordSenderLine } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
@@ -38,10 +39,15 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const time = displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
     ? row.time
     : formatReadRelativeTime(displayTime, { language, now, zone });
+  const copyAt = recordCopyTimestamp(entry);
+  const groupedClock = underDayHeading ? recordClockLabel(copyAt ?? displayAt, zone, language) : null;
   const date = underDayHeading
-    ? { dateTime: entry.placement?.at ?? null, label: recordClockLabel(displayAt, zone, language) }
+    ? {
+      dateTime: copyAt ?? entry.placement?.at ?? null,
+      label: copyAt ? formatAddedDate(copyAt, zone, language, now, groupedClock) || null : groupedClock,
+    }
     : presentRecordRowDate({
-      displayAt, placement: entry.placement, legacyEventAt: entry.preview?.eventAt,
+      displayAt, placement: entry.placement, displayIsSemantic: entry.eventAt ? true : entry.displayIsSemantic, legacyEventAt: entry.preview?.eventAt,
       fallbackLabel: timeLabel === undefined ? time : timeLabel,
       language, now, zone, showInstant: timeLabel === undefined,
     });
@@ -71,9 +77,11 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, children }: {
+export function RecordRunRow({ at, copyAt, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, children }: {
   /** The newest record's time. */
   at: string;
+  /** The run's newest record was placed by when it was added, not when it happened. */
+  copyAt?: string | undefined;
   connectorId: string;
   label: string;
   language: string;
@@ -88,6 +96,9 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
   open?: boolean;
   children: ReactNode;
 }) {
+  const clock = underDayHeading ? recordClockLabel(copyAt ?? at, zone, language) : undefined;
+  const time = copyAt ? formatAddedDate(copyAt, zone, language, now, clock)
+    : underDayHeading ? clock : exploreRecordTime(at, now, zone, language);
   return (
     <details className="rr-g-run" open={open}>
       <summary className="rr-g-run__summary">
@@ -96,7 +107,7 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
           second={<span className="rr-g-record-second">Show them</span>}
           oneLine
           mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={<span>{underDayHeading ? recordClockLabel(at, zone, language) : exploreRecordTime(at, now, zone, language)}</span>}
+          time={<span>{time}</span>}
         />
       </summary>
       {children}

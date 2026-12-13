@@ -10,6 +10,7 @@ import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../lib/connection-display-name.ts";
+import { formatAddedDate, recordCopyTimestamp } from "../lib/record-timestamps.ts";
 import { midSentenceKind } from "../lib/source-record-label.ts";
 import { declaredRecordDateTime, recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
@@ -21,10 +22,11 @@ export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 export const EXPLORE_RESTARTED_MESSAGE = "Explore restarted from the top because it was updated.";
 
 export function presentRecordRowDate({
-  displayAt, placement, legacyEventAt, fallbackLabel, language, now, zone, showInstant,
+  displayAt, placement, displayIsSemantic, legacyEventAt, fallbackLabel, language, now, zone, showInstant,
 }: {
   displayAt: string;
   placement: RecordPlacement | null | undefined;
+  displayIsSemantic?: boolean | undefined;
   legacyEventAt: string | undefined;
   fallbackLabel: string | null;
   language: string;
@@ -38,10 +40,12 @@ export function presentRecordRowDate({
     : placement?.kind === "event" && !writtenRecordDay(sortValue) ? sortValue : undefined;
   const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language, now) : null;
   if (instant) return { sortValue, dateTime: instant.dateTime, label: instant.label };
-  const label = fallbackLabel && (placement?.kind === "added" || placement?.kind === "saved")
-    ? `${placement.kind} ${fallbackLabel}`
-    : fallbackLabel;
-  return { sortValue, dateTime: placement?.at ?? null, label };
+  const copy = recordCopyTimestamp({ displayAt, displayIsSemantic, eventAt: legacyEventAt, placement });
+  if (copy) {
+    const label = formatAddedDate(copy, zone, language, now);
+    return { sortValue, dateTime: copy, label: label || null };
+  }
+  return { sortValue, dateTime: placement?.at ?? null, label: fallbackLabel };
 }
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
@@ -125,7 +129,7 @@ function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefi
   return undefined;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" | "recordTitleLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" | "recordTitleLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "displayIsSemantic" | "eventAt" | "placement" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
@@ -153,15 +157,21 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: strin
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number | undefined };
 
-export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
+export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, displayIsSemantic, eventAt, placement, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
   const named = namedRecordTitle(preview);
   if (named) return { fromKind: false, ...named };
   const parentTitle = humanTitleText(parentFacts?.title);
   if (parentTitle) return { fromKind: false, title: parentTitle };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (hideSource ? "" : connectionDisplayName?.trim());
-  // Every row is from one source: name the kind, never "Untitled record".
-  if (!from) return { fromKind: true, title: hideSource ? recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream) : "Untitled record" };
-  return { fromKind: true, title: `${recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream)} from ${from}` };
+  const copy = displayAt && recordCopyTimestamp({ displayAt, displayIsSemantic, eventAt, placement, preview });
+  const kind = recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream);
+  const source = hideSource ? "" : connectionDisplayName?.trim();
+  // A copy date cannot say when the record is from. Use the source only when the kind does not already name it.
+  if (copy && (!source || ` ${kind.toLowerCase()} `.includes(` ${source.toLowerCase()} `))) {
+    return { fromKind: true, title: kind };
+  }
+  const from = (displayAt && !copy ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || source;
+  if (!from) return { fromKind: true, title: hideSource ? kind : "Untitled record" };
+  return { fromKind: true, title: `${kind} from ${from}` };
 }
 
 /**

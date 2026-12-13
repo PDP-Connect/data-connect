@@ -1,40 +1,27 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatTimestamp } from "./rs-client.ts";
+import type { RecordPlacement } from "@pdpp/display";
+import { formatReadDate, readStoredTime, type PersonZone } from "@pdpp/display/date-words";
 
-import { pickSemanticTimestamp, type SemanticTimestamp } from "./semantic-timestamp.ts";
+export { pickSemanticTimestamp, type SemanticTimestamp } from "./semantic-timestamp.ts";
 
-export { pickSemanticTimestamp, type SemanticTimestamp };
-
-const UNDERSCORE_RE = /_/g;
-const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-export function humanizeFieldName(field: string): string {
-  return field.replace(UNDERSCORE_RE, " ");
+/** Copy dates are never inferred by comparing them to happened dates: both may be the same instant. */
+export function recordCopyTimestamp({ displayAt, displayIsSemantic, eventAt, placement, preview }: {
+  displayAt: string;
+  displayIsSemantic?: boolean | undefined;
+  eventAt?: string | undefined;
+  placement?: RecordPlacement | null | undefined;
+  preview?: { eventAt?: string | undefined } | undefined;
+}): string | undefined {
+  if (placement !== undefined) return placement && placement.kind !== "event" ? placement.at : undefined;
+  return displayIsSemantic === false && !eventAt && !preview?.eventAt ? displayAt : undefined;
 }
 
-export function formatSemanticTimestamp(value: string): string {
-  if (ISO_DATE_ONLY_RE.test(value)) {
-    return value;
-  }
-  return formatTimestamp(value);
-}
-
-export function primaryTimestamp(
-  semanticTimestamp: SemanticTimestamp,
-  emittedAt: string
-): { value: string; label: string; secondary: { label: string; value: string } | null } {
-  if (semanticTimestamp) {
-    return {
-      label: humanizeFieldName(semanticTimestamp.field),
-      secondary: { label: "ingested", value: formatTimestamp(emittedAt) },
-      value: formatSemanticTimestamp(semanticTimestamp.value),
-    };
-  }
-  return {
-    label: "ingested",
-    secondary: null,
-    value: formatTimestamp(emittedAt),
-  };
+/** A copy's day in the reader's zone, or its clock alone if the row is already under a day heading. */
+export function formatAddedDate(value: string, zone: PersonZone, language: string, now: number, clockLabel?: string | null): string {
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  const label = clockLabel === undefined ? formatReadDate(read, zone, language, now) : clockLabel;
+  return label ? `added ${label}` : "";
 }

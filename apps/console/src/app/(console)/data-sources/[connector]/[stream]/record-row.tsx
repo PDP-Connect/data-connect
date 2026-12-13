@@ -17,6 +17,7 @@ import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
 export function StreamRecordRow({
   connectionDisplayName,
   displayAt,
+  displayIsSemantic,
   href,
   language = DEFAULT_LANGUAGE,
   lead,
@@ -28,6 +29,7 @@ export function StreamRecordRow({
 }: {
   connectionDisplayName: string;
   displayAt: string;
+  displayIsSemantic?: boolean | undefined;
   href: string;
   language?: string;
   /** What a record with no text of its own leads with, in place of the second line. */
@@ -38,9 +40,9 @@ export function StreamRecordRow({
   stream: string;
   zone: PersonZone;
 }) {
-  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
+  const row = exploreRecordRow({ connectionDisplayName, displayAt, displayIsSemantic, placement, preview, stream }, now, zone, language);
   const date = presentRecordRowDate({
-    displayAt, placement, legacyEventAt: preview?.eventAt, fallbackLabel: row.time,
+    displayAt, displayIsSemantic, placement, legacyEventAt: preview?.eventAt, fallbackLabel: row.time,
     language, now, zone, showInstant: true,
   });
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });

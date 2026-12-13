@@ -46,6 +46,7 @@ import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
+import { recordCopyTimestamp } from "../lib/record-timestamps.ts";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
@@ -1903,7 +1904,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow underDayHeading at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
+    <RecordRunRow underDayHeading at={recordTimeValue(first)} copyAt={recordCopyTimestamp(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -3789,6 +3790,7 @@ export function ExploreCanvas({
 
       {/* ── Record inspector (shared) ── */}
       <RecordInspector
+        dateContext={{ language, now: exploreNow, zone }}
         record={feedStateOnly ? null : data.peek}
         recordHref={!feedStateOnly && data.peek?.readUrl ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}

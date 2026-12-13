@@ -16,7 +16,7 @@ import { recordDateLabel, sourceDateLabel } from "../sources/[connector]/source-
 Object.assign(globalThis, { React });
 
 // These tests run with the server in UTC (see run-test), the case that exposed the fault:
-// a record saved at 23:00 on Dec 4 in a US zone is already Dec 5 in UTC.
+// a record dated 23:00 on Dec 4 in a US zone is already Dec 5 in UTC.
 const SAVED = "2026-12-05T04:00:00Z"; // 20:00\u00a0Dec\u00a04 in Los Angeles, 23:00\u00a0Dec\u00a04 in New York
 const NOW = Date.parse("2026-12-05T06:00:00Z");
 const LOS_ANGELES = "America/Los_Angeles";
@@ -28,7 +28,7 @@ const entry = (displayAt: string): ExplorerFeedEntry =>
     connectionId: "cin_1",
     connectorId: "gmail",
     displayAt,
-    displayIsSemantic: false,
+    displayIsSemantic: true,
     emittedAt: displayAt,
     kind: "generic",
     preview: { kind: "generic" },

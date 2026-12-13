@@ -262,7 +262,8 @@ test("record kinds use human names, known counts, and dates", async () => {
   const row = dom.window.document.querySelector('a[href$="stream=messages"]');
   assert.match(row?.textContent ?? "", /Messages/);
   assert.match(row?.textContent ?? "", /428/);
-  assert.match(row?.textContent ?? "", /newest/);
+  assert.match(row?.textContent ?? "", /last added \S/u);
+  assert.doesNotMatch(row?.textContent ?? "", /newest/u);
 });
 
 test("connected sources show What is here only when there is a record detail or action", async () => {

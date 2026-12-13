@@ -11,6 +11,7 @@ import { recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
+import { recordCopyTimestamp } from "../../lib/record-timestamps.ts";
 import { readSourceName, type HistorySource } from "../../history/source-names.ts";
 import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
 
@@ -156,7 +157,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
           <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
         )}
         {run ? (
-          <RecordRunRow underDayHeading={day !== null} language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
+          <RecordRunRow underDayHeading={day !== null} language={language} at={recordTimeValue(entry)} copyAt={recordCopyTimestamp(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
             {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={day !== null} timeLabel={day === null ? homeUngroupedRecordTimeLabel(recordTimeValue(member), now, language) : undefined} detail={member.preview?.author} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (

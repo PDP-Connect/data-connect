@@ -19,6 +19,8 @@ import type {
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { type DeclaredFieldTypes, formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
 import { browseKindLinkText } from "../lib/record-field-words.ts";
+import { formatAddedDate } from "../lib/record-timestamps.ts";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import type { ParentBackLink, RelatedLink, ReverseChildListLink } from "../sources/lib/relationships.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { COULD_NOT_BE_LOADED } from "./load-failure-words.ts";
@@ -34,6 +36,7 @@ export interface RecordInspectorRelationships {
 }
 
 export interface RecordInspectorProps {
+  dateContext?: { language: string; now: number; zone: PersonZone };
   /** Labels the source's manifest declares, by field name. */
   fieldLabels?: Readonly<Record<string, string>>;
   /** What the stream is called ("Your owned games"); names the kind the link opens. */
@@ -195,11 +198,12 @@ function BlobAffordanceView({
   );
 }
 
-export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
+export function RecordInspector({ dateContext, fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
   if (!record) {
     return null;
   }
 
+  const copiedOn = formatAddedDate(record.emittedAt, dateContext?.zone ?? "UTC", dateContext?.language ?? DEFAULT_LANGUAGE, dateContext?.now ?? Date.now());
   const body = parseRecordBody(record);
   const hiddenBodyFieldNames = new Set(hiddenBodyFields);
   const withheldFieldNames = new Set(record.fields.filter((field) => field.state === "withheld").map((field) => field.name));
@@ -290,10 +294,12 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
                   <dd>{record.semanticTimestamp.value}</dd>
                 </div>
               ) : null}
-              <div className="rr-x-inspector-details__row">
-                <dt>Ingested</dt>
-                <dd>{record.emittedAt}</dd>
-              </div>
+              {copiedOn ? (
+                <div className="rr-x-inspector-details__row">
+                  <dt>On this server</dt>
+                  <dd><time dateTime={record.emittedAt}>{copiedOn}</time></dd>
+                </div>
+              ) : null}
             </dl>
             <p>{visibleFieldCount} of {record.fields.length} fields readable</p>
             {withheld.length > 0 ? <p>Withheld fields: {withheld.map((field) => field.name).join(" · ")}</p> : null}

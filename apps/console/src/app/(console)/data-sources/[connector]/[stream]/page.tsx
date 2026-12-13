@@ -40,7 +40,7 @@ import { readPersonLanguage, readPersonZone } from "../../../history/server-day.
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
-import { pickSemanticTimestamp, primaryTimestamp } from "../../../lib/record-timestamps.ts";
+import { pickSemanticTimestamp } from "../../../lib/record-timestamps.ts";
 import type { RefCollectionReportEntry, RefConnectorRunSummary } from "../../../lib/ref-client.ts";
 import {
   computeDefaultColumns,
@@ -421,19 +421,19 @@ export default async function StreamPage({
         (() => {
           const listed = page.data.map((record) => {
             const preview = recordPreviewFor(record);
-            const displayAt = record.placement === undefined
-              ? primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at).value
-              : record.placement?.at ?? "";
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName };
+            const sourceTime = pickSemanticTimestamp(listStreamMetadata, record.data);
+            const displayAt = record.placement === undefined ? sourceTime?.value ?? record.emitted_at : record.placement?.at ?? "";
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt, displayIsSemantic: sourceTime !== null, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName };
           });
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
-          const renderRecord = ({ displayAt, lead, record: r, preview }: (typeof listed)[number]) => {
+          const renderRecord = ({ displayAt, displayIsSemantic, lead, record: r, preview }: (typeof listed)[number]) => {
             return (
               <li className="py-2" key={r.id}>
                 <StreamRecordRow
                   connectionDisplayName={sourceLabel}
                   displayAt={displayAt}
+                  displayIsSemantic={displayIsSemantic}
                   href={recordHref(r.id)}
                   language={language}
                   lead={lead}
