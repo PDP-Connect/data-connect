@@ -1892,7 +1892,7 @@ function FeedRow({
   const account = multiAccountConnectors.has(entry.connectorId)
     ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} zone={zone} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -1903,7 +1903,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
+    <RecordRunRow underDayHeading at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );

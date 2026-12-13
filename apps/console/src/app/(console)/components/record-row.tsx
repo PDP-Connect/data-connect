@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { recordTimeValue } from "../explore/record-calendar-day.ts";
+import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
@@ -19,7 +19,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   /** The person's own zone, so a record's date is the day it was on for them. */
   zone: PersonZone;
   underDayHeading?: boolean;
-  timeLabel?: string | null;
+  timeLabel?: string | null | undefined;
   detail?: string | undefined;
   /** Whose it is: the source's plain name and, only when the person has two accounts of that source, the account beside it. null when the list already says it. Left out, the source's plain name. */
   account?: string | null | undefined;
@@ -35,16 +35,16 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
   const displayTime = readStoredTime(displayAt);
-  const time = underDayHeading
-    ? null
-    : displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
-      ? row.time
-      : formatReadRelativeTime(displayTime, { language, now, zone });
-  const date = presentRecordRowDate({
-    displayAt, placement: entry.placement, legacyEventAt: entry.preview?.eventAt,
-    fallbackLabel: timeLabel === undefined ? time : timeLabel,
-    language, now, zone, showInstant: !underDayHeading && timeLabel === undefined,
-  });
+  const time = displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
+    ? row.time
+    : formatReadRelativeTime(displayTime, { language, now, zone });
+  const date = underDayHeading
+    ? { dateTime: entry.placement?.at ?? null, label: recordClockLabel(displayAt, zone, language) }
+    : presentRecordRowDate({
+      displayAt, placement: entry.placement, legacyEventAt: entry.preview?.eventAt,
+      fallbackLabel: timeLabel === undefined ? time : timeLabel,
+      language, now, zone, showInstant: timeLabel === undefined,
+    });
   const subtitle = sourceList ? row.subtitle : undefined;
   const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
@@ -69,7 +69,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, children }: {
+export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
@@ -81,6 +81,7 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
   /** The person's own zone: the day the run's time reads in. */
   zone: PersonZone;
   hideMark?: boolean;
+  underDayHeading?: boolean;
   /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
   open?: boolean;
   children: ReactNode;
@@ -93,7 +94,7 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
           second={<span className="rr-g-record-second">Show them</span>}
           oneLine
           mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={<span>{exploreRecordTime(at, now, zone, language)}</span>}
+          time={<span>{underDayHeading ? recordClockLabel(at, zone, language) : exploreRecordTime(at, now, zone, language)}</span>}
         />
       </summary>
       {children}

@@ -7,7 +7,7 @@ import { Fragment, type ReactNode } from "react";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
-import { recordClockLabel, recordTimeValue } from "../../explore/record-calendar-day.ts";
+import { recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
@@ -116,8 +116,7 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice:
   return twice ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : known.serviceName ?? readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
 }
 
-function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
-  if (offset !== null) return recordClockLabel(value, { offset, timeZone });
+function homeUngroupedRecordTimeLabel(value: string, now: number, language: string): string | null {
   const time = readStoredTime(value);
   switch (time.kind) {
     case "calendar-day": return formatReadDate(time, "UTC", language, now);
@@ -157,11 +156,11 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
           <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
         )}
         {run ? (
-          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
-            {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
+          <RecordRunRow underDayHeading={day !== null} language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
+            {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={day !== null} timeLabel={day === null ? homeUngroupedRecordTimeLabel(recordTimeValue(member), now, language) : undefined} detail={member.preview?.author} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (
-          <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now, language)} detail={entry.preview?.author} account={accountFor(entry)} />
+          <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={day !== null} timeLabel={day === null ? homeUngroupedRecordTimeLabel(recordTimeValue(entry), now, language) : undefined} detail={entry.preview?.author} account={accountFor(entry)} />
         )}
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>

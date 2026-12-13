@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { dayOfReadTime, formatReadDateTime, formatReadTime, readStoredTime } from "@pdpp/display/date-words";
-import { personDay, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
-
-// Keep the established 24-hour clock on rows that have no language setting of their own.
-const RECORD_CLOCK_LOCALE = "en-GB";
+import { personDay, type PersonZone } from "../history/day-cut.ts";
 
 export type ViewerTimeZone = PersonZone;
 
@@ -26,11 +23,11 @@ export function recordCalendarDay(value: string, zone: ViewerTimeZone): string {
   return personDay(value, zone);
 }
 
-/** A written clock stays as written. A date alone has no clock. */
-export function recordClockLabel(value: string, clock: PersonClock): string | null {
+/** A row under a day heading needs just the clock, in the request language and that day's zone. */
+export function recordClockLabel(value: string, zone: ViewerTimeZone, language: string): string | null {
   const read = readStoredTime(value);
   if (read.kind === "calendar-day" || read.kind === "unreadable") return null;
-  return formatReadTime(read, zoneOfClock(clock), RECORD_CLOCK_LOCALE, "2-digit");
+  return formatReadTime(read, zone, language);
 }
 
 /**

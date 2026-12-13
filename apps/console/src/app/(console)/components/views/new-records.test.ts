@@ -52,15 +52,15 @@ test("Today gives dated records their declared names, author or source subtitles
   assert.ok(html.includes("Market pickup") && html.includes("Cedar Market"));
   assert.ok(html.includes("Game night") && html.includes("Owned games · Games"));
   assert.match(html, FIGURE);
-  assert.ok(html.includes("12:00") && html.includes("10:15"));
+  assert.ok(html.includes("12:00\u00a0PM") && html.includes("10:15\u00a0AM"));
   assert.match(html, TODAY);
   assert.match(html, YESTERDAY);
 });
 
 test("Home clocks use the person’s offset from the server", () => {
   const rows = [named("Shelf delivery", "12:00")];
-  assert.match(show(rows, 360), />06:00</);
-  assert.match(show(rows, 0), />12:00</);
+  assert.match(show(rows, 360), />6:00\u00a0AM</);
+  assert.match(show(rows, 0), />12:00\u00a0PM</);
 });
 
 test("day headings use the viewer’s timezone near midnight", () => {
@@ -167,9 +167,9 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   const dateOnly = { ...named("Park ride", "00:00", "Rides"), displayAt: "2026-11-25" };
   const html = show([ride, dateOnly], 360);
   assert.match(html, />Friday, November\u00a027</);
-  assert.match(html, />08:00</);
+  assert.match(html, />8:00\u00a0AM</);
   assert.match(html, />Wednesday, November\u00a025</);
-  assert.doesNotMatch(html, />Thursday, November\u00a026<|>Tuesday, November\u00a024<|>18:00</);
+  assert.doesNotMatch(html, />Thursday, November\u00a026<|>Tuesday, November\u00a024<|>6:00\u00a0PM</);
 });
 
 test("Home keeps a written day and clock before the viewer zone is known", () => {

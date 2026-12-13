@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sinceForRange } from "./explore-control-state.ts";
 import { customRangeInputs, DAY_TZ, dateChipLabel, dateNavFromLift, resolveCustomRange } from "./explore-date.ts";
+import { recordClockLabel } from "./record-calendar-day.ts";
 
 // Pin the clock so the sliding-preset matching is deterministic. 2026-06-18 in UTC.
 const NOW_MS = Date.parse("2026-06-18T15:00:00Z");
@@ -255,4 +256,14 @@ test("customRangeInputs: a bare date is that day in the zone, so Custom reopens 
   assert.deepEqual(customRangeInputs("2026-12-04T06:00:00.000Z", "2026-12-07T06:00:00.000Z", chicago), { from: "2026-12-04", to: "2026-12-06" });
   // East of UTC too.
   assert.deepEqual(customRangeInputs("2026-12-04", "2026-12-04", "Asia/Kolkata"), { from: "2026-12-04", to: "2026-12-04" });
+});
+
+test("the grouped row clock uses the request locale and explicit zone, not a fixed hour cycle", () => {
+  const instant = "2026-11-30T19:42:00Z";
+  const zone = "America/Chicago";
+  assert.equal(recordClockLabel(instant, zone, "en-US"), "1:42\u00a0PM");
+  assert.equal(recordClockLabel(instant, zone, "en-GB"), "13:42");
+  assert.equal(recordClockLabel(instant, zone, "en-US-u-hc-h23"), "13:42");
+  assert.equal(recordClockLabel(instant, "UTC", "en-GB"), "19:42");
+  assert.equal(recordClockLabel("2026-11-30", zone, "en-US"), null);
 });
