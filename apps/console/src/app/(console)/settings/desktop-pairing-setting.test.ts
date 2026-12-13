@@ -5,8 +5,10 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { JSDOM } from "jsdom"
 import * as React from "react"
-import { createElement } from "react"
+import { act, createElement } from "react"
+import { createRoot } from "react-dom/client"
 Object.assign(globalThis, { React })
 import { renderToStaticMarkup } from "react-dom/server"
 
@@ -54,6 +56,36 @@ test("before a code exists the section offers only the button and the one-line r
   assert.doesNotMatch(html, /Create pairing code/)
   assert.doesNotMatch(html, /Expires in/)
   assert.doesNotMatch(html, /vana:\/\//)
+})
+
+test("the expanded pairing row uses the same name as its introduction", async () => {
+  const { DesktopPairingSetting } = await loadSetting()
+  const dom = new JSDOM('<div id="root"></div>')
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true }
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  Object.assign(globalThis, globals)
+  const container = dom.window.document.getElementById("root")
+  assert.ok(container)
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(createElement(DesktopPairingSetting)))
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')
+    assert.ok(toggle)
+    await act(async () => toggle.click())
+    assert.equal(toggle.getAttribute("aria-expanded"), "true")
+
+    const html = container.innerHTML
+    assert.equal(html.match(/Connect another device/gu)?.length, 1)
+    assert.match(html, /Use DataConnect’s app on another device with this data[.]/u)
+    assert.doesNotMatch(html, /another computer/u)
+  } finally {
+    await act(async () => root.unmount())
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key])
+      else Reflect.deleteProperty(globalThis, key)
+    }
+    dom.window.close()
+  }
 })
 
 test("a live code shows the address, code, Server ID and link, three copy buttons, the countdown and the instruction", async () => {

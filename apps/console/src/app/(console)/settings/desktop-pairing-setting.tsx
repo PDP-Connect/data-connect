@@ -125,7 +125,7 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
     <Row expanded={expanded} label="pairing" name="Connect another device" onClick={() => setExpanded(!expanded)}>
       {expanded ? (
         <div className="rr-g-stack">
-          <p>Use DataConnect’s app on another computer with this data.</p>
+          <p>Use DataConnect’s app on another device with this data.</p>
           {error ? (
             <>
               <p role="alert">
