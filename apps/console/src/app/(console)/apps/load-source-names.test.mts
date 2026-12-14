@@ -42,11 +42,10 @@ test("an incomplete inventory read fails instead of presenting an empty inventor
   await assert.rejects(loadSourceNames(), { message: "inventory unavailable" });
 });
 
-test("unnamed accounts share the source list’s added dates across inventory pages", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-15T12:00:00Z") });
+test("unnamed accounts use the same numbered labels across inventory pages", async () => {
   fail = false;
   duplicateLabels = true;
-  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · added Jan\u00a01", "Gmail · added Dec\u00a012"]);
+  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · Account 1", "Gmail · Account 2"]);
 });
 
 test("a removed data source's kept records stand alone as \"<name> (removed)\" and give the live account no number", async () => {

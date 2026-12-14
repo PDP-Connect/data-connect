@@ -52,8 +52,12 @@ test("Activity history uses the local date, preserves written clocks and follows
   assert.equal(personHistoryTime(" 2026-01-15 ", "America/New_York", "en-US", july), "");
   assert.equal(personHistoryTime("2026-01-15T05:30:00", "America/New_York", "en-US", july), "Jan\u00a015, 5:30\u00a0AM");
   assert.equal(personHistoryTime("2026-02-30T05:30:00Z", "America/New_York", "en-US", july), "Time not available");
-  assert.equal(history.clockLabel("2026-01-15T05:30:00Z", -300), "00:30");
-  assert.equal(history.clockLabel("2026-01-15T05:30:00", -300), "05:30");
+  // Intl's own en-GB clock has no leading zero.
+  assert.equal(history.clockLabel("2026-01-15T05:30:00Z", -300, "en-GB"), "0:30");
+  assert.equal(history.clockLabel("2026-01-15T05:30:00", -300, "en-GB"), "5:30");
+  // One clock, the person's own: en-US reads 12-hour where en-GB reads 24-hour.
+  assert.match(history.clockLabel("2026-01-15T18:42:00Z", 0, "en-US"), /6:42\sPM/);
+  assert.equal(history.clockLabel("2026-01-15T18:42:00Z", 0, "en-GB"), "18:42");
 });
 
 

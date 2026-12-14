@@ -12,8 +12,9 @@ import { TechnicalDetailsLink } from "./technical-details-link.tsx";
  * the content. What the record is related to comes last. A page has one fold: the link to its
  * technical details sits at the end of it, and at the foot only when there is no fold.
  */
-export function RecordPage({ title, origin, trail, technical, text, named, fields, related, foldFields, author, sender, body, bodyMarkdown }: {
+export function RecordPage({ title, recordTitle, origin, trail, technical, text, named, fields, related, foldFields, author, sender, body, bodyMarkdown }: {
   title: string;
+  recordTitle?: boolean | undefined;
   /** Source and date, directly under the title. */
   origin: ReactNode;
   /** A declared actor, for an individual piece of authored text. */
@@ -36,7 +37,7 @@ export function RecordPage({ title, origin, trail, technical, text, named, field
 }) {
   const folded = Boolean(fields && foldFields);
   return (
-    <ThingPage title={title} intro={sender ? <>From {sender}{origin ? <> · {origin}</> : null}</> : origin} trail={trail} technical={folded ? undefined : technical}>
+    <ThingPage title={title} recordTitle={recordTitle} intro={sender ? <>From {sender}{origin ? <> · {origin}</> : null}</> : origin} trail={trail} technical={folded ? undefined : technical}>
       {author ? <p className="rr-g-record-author">{author}</p> : null}
       {body ? <RowGroup><RecordBodyText text={body} markdown={bodyMarkdown} /></RowGroup> : null}
       {text}

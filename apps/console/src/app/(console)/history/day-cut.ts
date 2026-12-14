@@ -6,7 +6,7 @@ import {
   fixedOffsetOrUtc,
   formatReadDate,
   formatReadDayHeading,
-  formatReadTime,
+  personTime as sharedTime,
   isValidPersonZone,
   personDayWindow,
   personDate as sharedDate,
@@ -75,8 +75,9 @@ export function dayLabel(day: string, offset: PersonZone, language: string, now 
   return formatReadDayHeading(read, language, personDay(now, offset).slice(0, 4));
 }
 
-export function clockLabel(at: string, zone: PersonZone): string {
-  return formatReadTime(readStoredTime(at), zone, "en-GB", "2-digit");
+/** One clock style everywhere: the person's language, Intl deciding 12h/24h. */
+export function clockLabel(at: string, zone: PersonZone, language: string): string {
+  return sharedTime(at, zone, language);
 }
 
 /** A history row already sits under its day heading, so a day-only value needs no additional text. */

@@ -468,9 +468,43 @@
   white-space: nowrap;
 }
 
+/* The account is shown whole on its own grey line, wrapping only if it cannot fit. */
+.explore-page .rr-x-facet__identity > .rr-x-facet__account {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .explore-page .rr-x-facet__account {
   color: var(--muted-foreground);
   font-size: var(--text-small);
+}
+
+/* A facet row never wraps its trailing controls onto a line of their own: the
+   name shrinks, the disclosure chevron and the round exclude button stay
+   beside the count. */
+.explore-page .rr-x-facet-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.explore-page .rr-x-facet {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.explore-page .rr-x-facet-not,
+.explore-page .rr-x-source-disclosure {
+  flex: 0 0 auto;
+}
+
+.explore-page .rr-x-source-disclosure__chevron,
+.explore-page .rr-x-upcoming__chevron {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
 }
 
 .explore-page .rr-x-source-disclosure {
