@@ -184,7 +184,8 @@
 .rr-g-page__source-name {
   min-width: 0;
 }
-.rr-g-page__source-name .rr-g-page__title {
+.rr-g-page__source-name .rr-g-page__title,
+.rr-first-sync-result .rr-g-page__title {
   display: block;
   -webkit-line-clamp: initial;
   overflow: visible;
