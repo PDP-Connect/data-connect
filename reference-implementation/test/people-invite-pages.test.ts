@@ -102,7 +102,7 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
   // The recovery-code way, as ruled: what to do above the form, the new password's rule under its field, and what a
   // reset does before the button. Each is said once.
-  const instruction = html.indexOf("<p>Enter your recovery code and choose a new password.</p>");
+  const instruction = html.indexOf('<p class="pdpp-body">Enter your recovery code and choose a new password.</p>');
   const field = html.indexOf('id="r-pw"');
   const rule = html.indexOf('<span id="r-pw-hint">At least 15 characters.</span>');
   const effect = html.indexOf("This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.");
