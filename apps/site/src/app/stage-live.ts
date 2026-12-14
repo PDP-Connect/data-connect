@@ -45,3 +45,9 @@ export function subscribeLiveOffered(listener: () => void): () => void {
     listeners.delete(listener);
   };
 }
+
+/**
+ * How many tabs sit in a row where they wrap (a phone). Rows of at most three, as even as they can be: two or three tabs are one row,
+ * four are two rows of two, five are three and two, six are two rows of three.
+ */
+export const tabColumns = (count: number): number => (count < 1 ? 1 : Math.ceil(count / Math.ceil(count / 3)));

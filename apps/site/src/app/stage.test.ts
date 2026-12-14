@@ -49,3 +49,9 @@ test("one card: the card and the marks, with no tab bar, no progress line and no
 test("no card: nothing is drawn, no marks and no card", () => {
   assert.equal(stageOf([]), "");
 });
+
+test("the tabs carry how many sit in a row where they wrap, written into the page itself so it holds with no script", () => {
+  for (const [tabs, columns] of [[["A", "B"], 2], [["A", "B", "C"], 3], [["A", "B", "C", "D"], 2], [["A", "B", "C", "D", "E"], 3], [["A", "B", "C", "D", "E", "F"], 3]] as const) {
+    assert.match(stageOf(tabs), new RegExp(`class="site-stage__tabs"[^>]*style="--site-tab-columns:${columns}"`), `${tabs.length} tabs`);
+  }
+});

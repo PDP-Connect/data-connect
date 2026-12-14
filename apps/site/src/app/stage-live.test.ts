@@ -11,7 +11,7 @@ import { type Catalog, wallState } from "./catalog.ts";
 import { LIFE_AREAS, momentsOffered, SAME_SERVICE, servicesOf } from "./life.ts";
 import { catalogOffering, NINE } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
-import { cardShowing, offeredCards, offeredIds, stageNow } from "./stage-live.ts";
+import { cardShowing, offeredCards, offeredIds, stageNow, tabColumns } from "./stage-live.ts";
 
 const tiersOf = (catalog: Catalog) => wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
 
@@ -74,4 +74,15 @@ test("when the card showing goes, the first card left shows; otherwise the same 
   assert.equal(cardShowing([0, 2, 3], 1), 0);
   assert.equal(cardShowing([2, 3], 0), 2);
   assert.equal(cardShowing([], 1), 0);
+});
+
+test("on a phone the tabs wrap into the most even rows of at most three: 2 and 3 in one row, 4 as two and two, 5 as three and two, 6 as three and three", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(tabColumns), [1, 2, 3, 2, 3, 3]);
+  for (let count = 1; count <= 6; count += 1) {
+    const columns = tabColumns(count);
+    assert.ok(columns >= 1 && columns <= 3, `${count} tabs: ${columns} columns`);
+    // No row is more than one tab shorter than another.
+    const rows = Math.ceil(count / columns);
+    assert.ok(rows * columns - count < columns, `${count} tabs in ${rows} rows of ${columns} leave a row empty`);
+  }
 });

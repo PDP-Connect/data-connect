@@ -12,7 +12,7 @@
 // no longer offers is taken away, with its tab, and so is that service's mark; the stage then follows the same rules for the cards left.
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { cardShowing, liveOffered, noLiveOffered, stageNow, subscribeLiveOffered } from "./stage-live.ts";
+import { cardShowing, liveOffered, noLiveOffered, stageNow, subscribeLiveOffered, tabColumns } from "./stage-live.ts";
 import { spotsFor } from "./stage-spots.ts";
 
 export interface StageTile {
@@ -97,7 +97,7 @@ export function Stage({
 
   useLayoutEffect(measure, [measure]);
 
-  // On a narrow screen the tabs scroll sideways; keep the one showing in view without moving the page.
+  // Where the tabs are too many for one row and do not wrap, they scroll sideways; keep the one showing in view without moving the page.
   useEffect(() => {
     const list = tabList.current;
     const tab = list?.children[position];
@@ -163,7 +163,7 @@ export function Stage({
         </div>
       </div>
       {now.cards.length > 1 ? (
-        <div aria-label={label} className="site-stage__tabs" ref={tabList} role="tablist">
+        <div aria-label={label} className="site-stage__tabs" ref={tabList} role="tablist" style={{ "--site-tab-columns": tabColumns(now.cards.length) } as CSSProperties}>
           {now.cards.map((index) => (
             <button aria-selected={index === active} className="site-stage__tab" key={`${index}-${tabs[index]}`} onClick={() => show(index)} role="tab" type="button">
               {tabs[index]}

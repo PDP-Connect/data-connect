@@ -581,6 +581,24 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   transform-origin: left;
 }
 
+/* On a phone the tabs wrap into rows of at most three, as even as they can be (stage-live.ts, tabColumns), like the assistant chooser
+   in step three: none is hidden off the side. */
+@media not all and (min-width: 560px) {
+  .site-stage__tabs {
+    display: grid;
+    grid-template-columns: repeat(var(--site-tab-columns), minmax(0, 1fr));
+    width: var(--site-full);
+    overflow: visible;
+    border-radius: var(--site-radius-bubble);
+  }
+
+  .site-stage__tab {
+    min-width: 0;
+    padding-inline: var(--scale-4);
+    border-radius: var(--site-radius-bubble);
+  }
+}
+
 /* ---------------------------------------------------------------- One moment: who, the question, the answer, the proof */
 
 .site-moment {
