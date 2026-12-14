@@ -20,7 +20,7 @@ before(async () => {
 
 function withEarly(element: React.ReactElement, developmentSources: boolean): React.ReactElement {
   return React.createElement(EarlyFeaturesProvider, {
-    flags: { chat: false, developmentSources, deviceSources: false }, children: element,
+    flags: { chat: false, developmentSources, deviceSources: true }, children: element,
   });
 }
 function renderWithEarly(element: React.ReactElement): string {
@@ -341,7 +341,7 @@ test("a server with only computer services still draws the list, with no heading
     existingConnectionIds: {},
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: onlyComputerSetup, query: "" }));
+  const html = renderWithEarly(React.createElement(AddSourceList, { model: onlyComputerSetup, query: "" }));
   assert.match(html, /data-testid="add-source-list"/);
   assert.match(html, /Claude Code/);
   assert.match(html, /run a short command on the computer that has the data/);

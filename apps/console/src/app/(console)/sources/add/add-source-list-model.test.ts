@@ -50,6 +50,31 @@ test("a catalog without the computer sources lists none and finds none by name",
   assert.equal(result.kind, "no-match");
 });
 
+test("device sources are offered on Add only while the deviceSources early feature is on", () => {
+  // claudeCode is a real catalogue entry: a local collector set up on the person's own computer.
+  assert.equal(setupGroup(claudeCode), "computer");
+  const model = build();
+  const off = searchAddSourceList(model, "", false, false);
+  assert.equal(off.kind, "rows");
+  if (off.kind === "rows") {
+    assert.equal(off.rows.some((row) => row.connectorKey === claudeCode.connectorKey), false);
+    assert.equal(off.blocked.some((row) => row.connectorKey === claudeCode.connectorKey), false);
+  }
+  assert.deepEqual(searchAddSourceList(model, "Claude Code", false, false), { kind: "no-match", query: "Claude Code" });
+  const on = searchAddSourceList(model, "Claude Code", false, true);
+  assert.equal(on.kind, "rows");
+  if (on.kind === "rows") {
+    assert.deepEqual(on.rows[0]?.action, { href: "/data-sources/add/claude-code", label: "Set up on your computer" });
+  }
+  // Already connected stays visible with the switch off, but Add offers no new setup.
+  const saved = searchAddSourceList(build({ "claude-code": ["cin_cc"] }), "Claude Code", false, false);
+  assert.equal(saved.kind, "rows");
+  if (saved.kind === "rows") {
+    assert.equal(saved.rows[0]?.accountCount, 1);
+    assert.deepEqual(saved.rows[0]?.action, { href: "/data-sources/claude-code?connection_id=cin_cc", label: "View accounts" });
+  }
+});
+
 test("names that differ only in case or number sort the way a person reads them", () => {
   const names = ["Library 10", "library 2", "Library 1", "Zebra", "apple"];
   const catalog = names.map((displayName, index) => ({ ...chase, connectorKey: `n-${index}`, displayName }));

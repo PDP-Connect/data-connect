@@ -418,7 +418,7 @@ export type AddSourceSearchResult =
   | { readonly kind: "rows"; readonly rows: readonly AddSourceRow[]; readonly blocked: readonly AddSourceRow[] }
   | { readonly kind: "no-match"; readonly query: string };
 
-export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
+export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false, deviceSources = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => {
     const names = [row.displayName, row.serviceName]
@@ -433,7 +433,10 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
+  // Device sources (set up on a person's own computer) are only offered while
+  // their Early features switch is on; existing accounts stay reachable below.
+  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode)
+    && (deviceSources || row.group !== "computer");
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a))

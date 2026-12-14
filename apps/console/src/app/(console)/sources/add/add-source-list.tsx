@@ -24,6 +24,7 @@ import { SourceSetupLink } from "./source-setup-link.tsx";
 import { isUncheckedDefinition } from "../../lib/connector-definition.ts";
 import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
+import { useDeviceSources } from "../../lib/early-features-context.tsx";
 import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
 /**
@@ -166,7 +167,8 @@ export function AddSourceList({
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
-  const result = searchAddSourceList(model, searchText, developerMode);
+  const deviceSources = useDeviceSources();
+  const result = searchAddSourceList(model, searchText, developerMode, deviceSources);
   const searchNeedle = searchText.trim().toLowerCase();
   const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
   const shownRows = result.kind === "rows" ? result.rows : [];
