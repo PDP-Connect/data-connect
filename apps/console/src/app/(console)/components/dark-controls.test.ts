@@ -49,23 +49,25 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 			return getComputedStyle(element, pseudo);
 		};
 		const canvas = document.createElement("canvas");
-		canvas.width = canvas.height = 1;
+		canvas.width = 2;
+		canvas.height = 1;
 		const ctx = canvas.getContext("2d", { willReadFrequently: true });
 		if (!ctx) throw new Error("No canvas context");
 
-		// Composite paint in sRGB, including opacity on the element, before
-		// calculating WCAG relative luminance.
-		const luminance = (surface: string, paint = surface, opacity = 1, fill = surface) => {
-			ctx.clearRect(0, 0, 1, 1);
+		// Paint the control into the first pixel, then composite the entire
+		// control over its surface in the second pixel at the element's opacity.
+		const luminance = (surface: string, paint = surface, opacity = 1, fill = "transparent") => {
+			ctx.clearRect(0, 0, 2, 1);
 			ctx.globalAlpha = 1;
-			ctx.fillStyle = surface;
+			ctx.fillStyle = fill;
 			ctx.fillRect(0, 0, 1, 1);
-			for (const color of [fill, paint]) {
-				ctx.globalAlpha = opacity;
-				ctx.fillStyle = color;
-				ctx.fillRect(0, 0, 1, 1);
-			}
-			const rgb = ctx.getImageData(0, 0, 1, 1).data;
+			ctx.fillStyle = paint;
+			ctx.fillRect(0, 0, 1, 1);
+			ctx.fillStyle = surface;
+			ctx.fillRect(1, 0, 1, 1);
+			ctx.globalAlpha = opacity;
+			ctx.drawImage(canvas, 0, 0, 1, 1, 1, 0, 1, 1);
+			const rgb = ctx.getImageData(1, 0, 1, 1).data;
 			const linear = (value: number) => {
 				const channel = value / 255;
 				return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
@@ -118,7 +120,7 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 			knobLight: luminance(onKnob.backgroundColor),
 			trackLight: luminance(onTrack.backgroundColor),
 			panelEdge: contrast(luminance(surface, dialog.borderTopColor), dialogLight),
-			tileBorder: contrast(luminance(surface, tileBorder), tileLight),
+			tileBorder: contrast(luminance(surface, tileBorder, 1, tile.backgroundColor), tileLight),
 			tileLabel: contrast(luminance(surface, tile.color), tileLight),
 			laterStep: contrast(edge('[data-state="later"] .rr-g-steps-path__number'), dialogLight),
 			stepLine: contrast(luminance(surface, style('[data-state="later"]', "::before").backgroundColor), dialogLight),
