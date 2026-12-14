@@ -207,7 +207,7 @@ export const peopleScenes = [
       },
       {
         // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
-        absent: ["Sync now", "No app can read this yet."],
+        absent: ["Sync now", "No app can read your data yet."],
         also: ["No app can read this.", "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
