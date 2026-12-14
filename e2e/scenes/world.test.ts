@@ -16,7 +16,7 @@ import { bootEnvironment, DEFAULT_DIALS, DialError, parseDial, readDials, withDi
 import { readCalls } from "./world/call-log.ts"
 import { connectorKind, kindId, kindsOf } from "./world/kinds.ts"
 import { artifactDigest, createWorldRegistry, publish, readShippedManifests } from "./world/registry.ts"
-import { applyAutostartCommands, startDesktopService } from "./world/desktop-service.ts"
+import { startDesktopService } from "./world/desktop-service.ts"
 import { olderVersion, oneOfEachKind } from "./world/worlds.ts"
 
 const repo = resolve(import.meta.dirname, "../..")
@@ -48,34 +48,39 @@ test("dials: boot dials become the server's own environment", () => {
   assert.equal(bootEnvironment(withDials(DEFAULT_DIALS, ["password=desktop"]), "/w").PDPP_OWNER_PASSWORD_SOURCE, "desktop_generated")
 })
 
-test("desktop service stand-in: reports launch at login off, then answers a change command", () => {
+test("desktop service reports launch at login and answers commands until stopped", t => {
   assert.equal(DEFAULT_DIALS.desktopService, "absent")
   assert.deepEqual(parseDial("desktopService=present"), ["desktopService", "present"])
+  t.mock.timers.enable({ apis: ["setInterval"] })
   const dir = scratch()
-  try {
-    const dataDir = join(dir, "data")
-    const worldDir = join(dataDir, "world")
-    const stop = startDesktopService(dataDir, worldDir)
-    try {
-      const state = JSON.parse(readFileSync(join(dataDir, "autostart-state.json"), "utf8"))
-      assert.equal(state.enabled, false)
-      assert.equal(state.error, null)
-      // The command the server writes when the owner turns launch at login on.
-      const command = { commandId: "ast_practicecommand00001", kind: "set_autostart_enabled", desiredEnabled: true, createdAt: "2026-01-01T00:00:00.000Z" }
-      writeFileSync(join(dataDir, "autostart-commands", `${command.commandId}.json`), JSON.stringify(command))
-      assert.equal(applyAutostartCommands(dataDir, worldDir), 1)
-      assert.equal(JSON.parse(readFileSync(join(dataDir, "autostart-state.json"), "utf8")).enabled, true)
-      const result = JSON.parse(readFileSync(join(dataDir, "autostart-results", `${command.commandId}.json`), "utf8"))
-      assert.equal(result.status, "succeeded")
-      assert.equal(result.enabled, true)
-      // Answered once: a second pass changes nothing.
-      assert.equal(applyAutostartCommands(dataDir, worldDir), 0)
-    } finally {
-      stop()
-    }
-  } finally {
-    rmSync(dir, { force: true, recursive: true })
-  }
+  t.after(() => rmSync(dir, { force: true, recursive: true }))
+  const stop = startDesktopService(dir, join(dir, "world"))
+  t.after(stop)
+  const statePath = join(dir, "autostart-state.json")
+  const commandsDir = join(dir, "autostart-commands")
+  const resultsDir = join(dir, "autostart-results")
+  const initial = JSON.parse(readFileSync(statePath, "utf8"))
+  assert.equal(initial.enabled, false)
+  assert.equal(initial.error, null)
+
+  writeFileSync(join(commandsDir, "ast_corruptcommand00000000.json"), "{")
+  const command = { commandId: "ast_practicecommand0000001", kind: "set_autostart_enabled", desiredEnabled: true, createdAt: "2026-01-01T00:00:00.000Z" }
+  writeFileSync(join(commandsDir, `${command.commandId}.json`), JSON.stringify(command))
+  t.mock.timers.tick(250)
+  const enabled = JSON.parse(readFileSync(statePath, "utf8"))
+  assert.equal(enabled.enabled, true)
+  const result = JSON.parse(readFileSync(join(resultsDir, `${command.commandId}.json`), "utf8"))
+  assert.equal(result.status, "succeeded")
+  assert.equal(result.enabled, true)
+  t.mock.timers.tick(250)
+  assert.equal(JSON.parse(readFileSync(statePath, "utf8")).revision, enabled.revision)
+
+  stop()
+  const stopped = { ...command, commandId: "ast_practicecommand0000002", desiredEnabled: false }
+  writeFileSync(join(commandsDir, `${stopped.commandId}.json`), JSON.stringify(stopped))
+  t.mock.timers.tick(250)
+  assert.equal(existsSync(join(resultsDir, `${stopped.commandId}.json`)), false)
+  assert.equal(JSON.parse(readFileSync(statePath, "utf8")).enabled, true)
 })
 
 test("kinds come from manifest fields, not names; every shipped connector has exactly one", () => {

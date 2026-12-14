@@ -33,6 +33,7 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { isCommandFileName } from "../../../reference-implementation/server/autostart-store.ts"
 import { logCall } from "./call-log.ts"
 
 interface AutostartCommand {
@@ -58,25 +59,26 @@ function reportAutostart(dataDir: string, enabled: boolean): void {
   })
 }
 
-/**
- * Answer every autostart change command the server has written and not yet
- * had answered, the way the desktop watcher does. Returns how many were
- * answered, so a test can drive it without waiting for the watcher tick.
- */
-export function applyAutostartCommands(dataDir: string, worldDir: string): number {
+/** Answer the server's published autostart commands in acceptance order. */
+function applyAutostartCommands(dataDir: string, worldDir: string): void {
   const commandsDir = join(dataDir, "autostart-commands")
-  if (!existsSync(commandsDir)) return 0
   const commands: AutostartCommand[] = []
   for (const name of readdirSync(commandsDir)) {
-    if (/^ast_[A-Za-z0-9_-]+\.json$/.test(name)) {
-      commands.push(JSON.parse(readFileSync(join(commandsDir, name), "utf8")) as AutostartCommand)
+    if (!isCommandFileName(name) || existsSync(join(dataDir, "autostart-results", name))) continue
+    let command: AutostartCommand | null
+    try {
+      command = JSON.parse(readFileSync(join(commandsDir, name), "utf8")) as AutostartCommand | null
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      continue
     }
+    if (command?.commandId !== name.slice(0, -5) || command.kind !== "set_autostart_enabled" ||
+        typeof command.desiredEnabled !== "boolean" || typeof command.createdAt !== "string") continue
+    commands.push(command)
   }
   commands.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  let answered = 0
   for (const command of commands) {
     const resultPath = join(dataDir, "autostart-results", `${command.commandId}.json`)
-    if (existsSync(resultPath)) continue
     reportAutostart(dataDir, command.desiredEnabled)
     writeJson(resultPath, { ...command, status: "succeeded", enabled: command.desiredEnabled, error: null })
     logCall(worldDir, {
@@ -87,15 +89,13 @@ export function applyAutostartCommands(dataDir: string, worldDir: string): numbe
       dial: "present",
       operation: "autostart-command",
     })
-    answered += 1
   }
-  return answered
 }
 
 /**
  * Start the stand-in in a world's data directory: report launch at login
  * off, then watch for change commands. The timer is unref'd, so it never
- * keeps a scene process alive; the returned stop is for tests.
+ * keeps a scene process alive. Stop it when the world is torn down.
  */
 export function startDesktopService(dataDir: string, worldDir: string): () => void {
   mkdirSync(join(dataDir, "autostart-commands"), { recursive: true })
@@ -109,13 +109,7 @@ export function startDesktopService(dataDir: string, worldDir: string): () => vo
     dial: "present",
     operation: "autostart-report",
   })
-  const timer = setInterval(() => {
-    try {
-      applyAutostartCommands(dataDir, worldDir)
-    } catch {
-      // A half-written command file is answered on the next tick.
-    }
-  }, 250)
+  const timer = setInterval(() => applyAutostartCommands(dataDir, worldDir), 250)
   timer.unref()
   return () => clearInterval(timer)
 }
