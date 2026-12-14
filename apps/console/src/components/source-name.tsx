@@ -10,7 +10,7 @@ export function SourceName({ value }: { value: string }) {
     <bdi className="rr-source-name">
       {parts.length > 1 ? parts.map((part, index) => (
         <Fragment key={`${index}:${part}`}>
-          {index > 0 ? " " : null}<span className="rr-source-name__part">{part}</span>
+          {index > 0 ? " " : null}<span className="rr-source-name__part" data-source-address={/\S+@\S+/u.test(part) || undefined}>{part}</span>
         </Fragment>
       )) : sourceNameBreakParts(value).map((part, index) => (
         <Fragment key={`${index}:${part}`}>{part}{/[@.-]$/u.test(part) ? <wbr /> : null}</Fragment>
