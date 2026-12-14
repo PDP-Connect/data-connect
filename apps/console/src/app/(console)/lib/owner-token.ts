@@ -21,6 +21,7 @@ import { unstable_rethrow } from "next/navigation";
 
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
+import { CONSOLE_BEARER_PROOF_ENV } from "pdpp-reference-implementation/reference-local-defaults";
 import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
 import {
   resolveReferenceBrowserOrigin,
@@ -265,6 +266,7 @@ const BEARER_TOKEN_SYNTAX = /^[A-Za-z0-9\-._~+/]+=*$/;
 
 async function mintOwnerToken(): Promise<string> {
   const asUrl = getAsInternalUrl();
+  const proof = process.env[CONSOLE_BEARER_PROOF_ENV];
 
   let res: Response;
   try {
@@ -273,7 +275,10 @@ async function mintOwnerToken(): Promise<string> {
       await withOwnerSessionCookie({
         body: JSON.stringify({ client_id: CLIENT_ID }),
         cache: "no-store",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(proof ? { "x-pdpp-console-bearer-proof": proof } : {}),
+        },
         method: "POST",
       })
     );

@@ -3,7 +3,6 @@
 import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
-import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadOwnerSessionInventory } from "../settings/owner-sessions-data.ts";
 import { type AppAccess, pendingApprovalAppName } from "./app-access.ts";
@@ -41,7 +40,7 @@ export async function loadFullAccess(demo?: string) {
     });
   }
   for (const bearer of session?.bearers ?? []) {
-    if (covered.has(bearer.id) || bearer.internal === true || bearer.clientId === LEGACY_POLYFILL_OWNER_CLIENT_ID) continue;
+    if (covered.has(bearer.id) || bearer.internal === true) continue;
     const id = bearer.clientId ?? bearer.id;
     const app = apps.get(id) ?? { id, name: pendingApprovalAppName(bearer.label, "Unnamed app"), tokens: [] };
     app.tokens.push({ id: bearer.id, createdAt: bearer.createdAt });
@@ -60,15 +59,18 @@ export function groupFullAccess(full: readonly FullAccessApp[], approvals: reado
   const stoppedWithFullAccess = approvals.filter((app) =>
     app.state === "stopped" && app.clientIds.some((id) => idsWithFullAccess.has(id)));
   const reading = approvals.filter((app) => app.state === "reading");
-  const groups = presentAppRegistrations(reading);
+  const ended = approvals.filter((app) => app.state === "stopped");
+  const groups = presentAppRegistrations([...reading, ...ended]);
   const groupByApp = new Map(groups.flatMap((group) =>
     [group.hrefId, ...group.earlier.map((app) => app.hrefId)].map((id) => [id, group] as const)));
   const fullRows = new Map<string, FullAccessApp>();
   const promoted = new Set(stoppedWithFullAccess.map((app) => app.hrefId));
   for (const access of full) {
-    const approved = reading.find((app) => app.clientIds.includes(access.id));
+    const approved = reading.find((app) => app.clientIds.includes(access.id)) ??
+      ended.find((app) => app.clientIds.includes(access.id));
     const group = approved && groupByApp.get(approved.hrefId);
-    if (!group) {
+    const primary = group && reading.find((app) => app.hrefId === group.hrefId);
+    if (!group || !primary) {
       fullRows.set(`client:${access.id}`, access);
       continue;
     }
@@ -78,8 +80,7 @@ export function groupFullAccess(full: readonly FullAccessApp[], approvals: reado
     if (existing) {
       existing.tokens.push(...access.tokens);
     } else {
-      const primary = reading.find((app) => app.hrefId === id);
-      fullRows.set(key, { ...access, name: primary?.name ?? access.name, approvalId: id, tokens: [...access.tokens] });
+      fullRows.set(key, { ...access, name: primary.name, approvalId: id, tokens: [...access.tokens] });
     }
     promoted.add(id);
     for (const earlier of group.earlier) promoted.add(earlier.hrefId);

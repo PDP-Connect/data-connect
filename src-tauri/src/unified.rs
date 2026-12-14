@@ -1403,6 +1403,12 @@ fn managed_desktop_environment(
         OsString::from("PDPP_DATA_DIR"),
         data_dir.as_os_str().to_os_string(),
     )]);
+    if let Some(proof) = console_bearer_proof_key() {
+        env.insert(
+            OsString::from("PDPP_CONSOLE_BEARER_PROOF"),
+            OsString::from(proof),
+        );
+    }
     if remote_access_configuration_supported() {
         env.insert(
             OsString::from(MANAGED_DESKTOP_HOST_ENV),
@@ -2181,6 +2187,16 @@ fn origin_proof_key() -> &'static str {
         }
         hex::encode(bytes)
     })
+}
+
+// The console and reference server share this proof. No browser or connector receives it.
+fn console_bearer_proof_key() -> Option<&'static str> {
+    static KEY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes).ok().map(|()| hex::encode(bytes))
+    })
+    .as_deref()
 }
 
 /// A random proof generated once per app process, held by the desktop's own

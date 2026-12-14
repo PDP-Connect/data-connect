@@ -67,6 +67,7 @@ import { recordReceivedHead } from "./continuation-budget.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
 import { READS_THROUGH_READ_AUTHORITY } from "./read-authority.ts";
 import { runAsRequest } from "./person-scope.ts";
+import { CONSOLE_BEARER_PROOF_HEADER } from "./reference-local-defaults.ts";
 
 // Header name the reference sets on responses to expose the protocol trace
 // ID (handler-set via setReferenceTraceId in server/index.js).
@@ -84,6 +85,7 @@ const REDACT_PATHS = [
   "interaction_response",
   "INTERACTION_RESPONSE",
   "req.headers.authorization",
+  `req.headers["${CONSOLE_BEARER_PROOF_HEADER}"]`,
   "*.access_token",
   "*.refresh_token",
 ];

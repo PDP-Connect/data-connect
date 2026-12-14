@@ -24,6 +24,9 @@ export interface DefaultPreRegisteredPublicClient {
 
 /** The client the console mints its owner bearer as. */
 export const CONSOLE_OWNER_CLIENT_ID = "dataconnect-console";
+/** Shared only by the authorization server and the console's server process. */
+export const CONSOLE_BEARER_PROOF_ENV = "PDPP_CONSOLE_BEARER_PROOF";
+export const CONSOLE_BEARER_PROOF_HEADER = "x-pdpp-console-bearer-proof";
 
 /** The fixed pre-registered client that issued the old Polyfill owner bearer. */
 export const LEGACY_POLYFILL_OWNER_CLIENT_ID = "pdpp-polyfill-owner-bootstrap";

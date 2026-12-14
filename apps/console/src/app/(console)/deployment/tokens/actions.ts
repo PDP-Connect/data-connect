@@ -122,9 +122,12 @@ export async function revokeOwnerTokenAction(formData: FormData) {
   try {
     const inventory = await listOwnerIssuedClients();
     const client = inventory.data.find((candidate) => candidate.client_id === clientId);
-    if (client && !client.full_access_tokens) throw new Error("Couldn’t check which tokens have full access.");
-    for (const token of client?.full_access_tokens ?? []) {
-      await revokeOwnerClientToken(clientId, token.id);
+    const tokens = client?.full_access_tokens;
+    if (!tokens?.length) throw new Error("Couldn’t find full access for this credential.");
+    for (const token of tokens) {
+      if (!(await revokeOwnerClientToken(clientId, token.id)).revoked) {
+        throw new Error("Full access could not be removed.");
+      }
     }
   } catch (err) {
     unstable_rethrow(err);

@@ -3,6 +3,7 @@
 
 import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
+import { CONSOLE_BEARER_PROOF_HEADER } from "pdpp-reference-implementation/reference-local-defaults";
 import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
 import { markIfFromElsewhere } from "../lib/forward-incoming-request.ts";
 import { preparingRecordsNote, referenceIsStarting } from "./(console)/lib/reference-ready.ts";
@@ -87,6 +88,7 @@ export function buildProxyHeaders(request: Request, url: URL, path: readonly str
     headers.delete(header);
   }
   headers.delete(OWNER_LOGIN_TUNNEL_CLIENT_IP_HEADER);
+  headers.delete(CONSOLE_BEARER_PROOF_HEADER);
   headers.delete("host");
   headers.delete("content-length");
   headers.set("x-forwarded-host", request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host);

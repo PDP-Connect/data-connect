@@ -6,6 +6,7 @@ import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { CONSOLE_BEARER_PROOF_HEADER } from "pdpp-reference-implementation/reference-local-defaults";
 import { POST as postOwner } from "./owner/[...path]/route.ts";
 import { buildProxyHeaders, proxyReferenceRequest } from "./reference-proxy.ts";
 
@@ -239,4 +240,10 @@ test("owner login proxy stamps private limiter markers only on the owner login r
     ["v1", "connectors"]
   );
   assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), null);
+});
+
+test("the public proxy does not forward an internal console bearer proof", () => {
+  const url = new URL("https://console.test/oauth/owner_bearer");
+  const request = new Request(url, { headers: { [CONSOLE_BEARER_PROOF_HEADER]: "fixture" }, method: "POST" });
+  assert.equal(buildProxyHeaders(request, url).has(CONSOLE_BEARER_PROOF_HEADER), false);
 });

@@ -137,6 +137,17 @@ test("an earlier approval for a verified app still shows its full access", async
   const html = await renderAppDetail(earlier.hrefId);
   assert.match(html, /Can read everything/);
   assert.match(html, /Remove approved access/);
+
+  const { default: ListPage } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  apps = apps.map((app) => app.hrefId === earlier.hrefId ? { ...app, state: "stopped" } : app);
+  data = [{
+    client_id: earlier.clientIds[0]!, client_name: earlier.name, created_at: latest.since, active_token_count: 1,
+    full_access_tokens: [{ id: "earlier-revoke-handle", createdAt: latest.since }],
+  }];
+  const list = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await ListPage({ searchParams: Promise.resolve({}) })));
+  assert.match(list, /href="\/apps\/later-grant"/);
+  assert.doesNotMatch(list, /href="\/apps\/full-access-|Can read your data/);
 });
 
 test("the app detail shows when it could only check the approval", async () => {
@@ -177,4 +188,26 @@ test("an ended approval does not say the app lost access when it still holds ful
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
   assert.match(html, /Can read everything/);
   assert.doesNotMatch(html, /No longer have access/);
+});
+
+test("a full-access detail shows Try again when its bearer inventory is unavailable", async () => {
+  memberWithApproval();
+  failed = true;
+  const html = await renderAppDetail("full-access-hidden-until-read");
+  assert.match(html, /Couldn’t check all full-access apps/);
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /Can read everything/);
+});
+
+test("a member can see a legacy owner key whose provenance is unknown", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  memberWithApproval();
+  bearers.push({
+    id: "legacy-revoke-handle", clientId: "pdpp-polyfill-owner-bootstrap", label: "You (owner key)",
+    createdAt: "2026-12-01T12:00:00Z", expiresAt: null,
+  });
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+  assert.match(html, /You \(owner key\)/);
+  assert.match(html, /Can read everything/);
 });

@@ -754,6 +754,10 @@ PDPP_RS_URL=http://reference:7663
 Do not use `localhost` for cross-container AS/RS calls; inside Docker,
 `localhost` means the current container.
 
+With separately launched Console and reference services, set the same private 32-byte,
+hex-encoded `PDPP_CONSOLE_BEARER_PROOF` on both services to identify Console-only credentials.
+Without matching proof, the inventory lists issued credentials as available outside the Console.
+
 Persistent mounts are defined for:
 
 - `packages/polyfill-connectors/.pdpp-data/` bind-mounted to `/var/lib/pdpp`,

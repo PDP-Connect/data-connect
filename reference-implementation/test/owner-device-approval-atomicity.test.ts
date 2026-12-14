@@ -78,15 +78,19 @@ test("server-issued credentials carry internal provenance and old credentials ke
     metadata: { client_name: "Console fixture", token_endpoint_auth_method: "none" },
   }]);
   const subject = "owner-bearer-provenance";
-  const issued = await issueFirstPartyOwnerBearer(CONSOLE_OWNER_CLIENT_ID, scopeFor(subject));
+  const issued = await issueFirstPartyOwnerBearer(CONSOLE_OWNER_CLIENT_ID, scopeFor(subject), { internalConsole: true });
   assert.equal(typeof issued.access_token, "string");
   const stored = getDb().prepare("SELECT internal_owner_bearer FROM tokens WHERE token_id = ?")
     .get<{ internal_owner_bearer: number }>(issued.access_token);
   assert.equal(stored?.internal_owner_bearer, 1);
   getDb().prepare("INSERT INTO tokens(token_id, subject_id, client_id, token_kind) VALUES(?, ?, ?, 'owner')")
     .run("fixture-existing-owner-bearer", subject, CONSOLE_OWNER_CLIENT_ID);
-  const bearers = await getOwnerSessionStore().listOwnerBearers(subject, Date.now() / 1000);
-  assert.deepEqual(bearers.map((bearer) => bearer.internal === true).sort(), [false, true]);
+  const inventory = () => getOwnerSessionStore().listOwnerBearers(subject, Date.now() / 1000);
+  assert.deepEqual((await inventory()).map((bearer) => bearer.internal === true).sort(), [false, true]);
+
+  const shared = await issueFirstPartyOwnerBearer(CONSOLE_OWNER_CLIENT_ID, scopeFor(subject));
+  assert.equal(shared.access_token, issued.access_token);
+  assert.ok((await inventory()).every((bearer) => bearer.internal === undefined));
 });
 
 function countRows(table: string, where = "1 = 1"): number {

@@ -93,9 +93,11 @@ export function createOwnerDeviceAuthStore({
     async issueFirstPartyBearer(
       clientId: string,
       scope: PersonScope,
-      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+      authorizationFence: { credentialRevision?: string | null; sessionIdHash?: string } | undefined,
+      internalConsole: boolean
     ): Promise<unknown> {
       return issueFirstPartyOwnerBearer(clientId, scope, {
+        internalConsole,
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
     },
