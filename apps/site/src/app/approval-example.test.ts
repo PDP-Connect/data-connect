@@ -37,7 +37,7 @@ test("who asks and which source are the approval's, and the headline is the one 
   assert.deepEqual(model.sources.map((source) => source.name), sliceView().sources.map((source) => source.name));
   // The console's files draw with the classic JSX transform, which reads React from the global scope (as its own parity test does).
   Object.assign(globalThis, { React });
-  const { ExampleScreen } = await import("./approval-example/example-screen.tsx");
+  const { ExampleScreen } = await import("./(example)/approval-example/example-screen.tsx");
   const html = renderToStaticMarkup(createElement(ExampleScreen, { model }));
   const heading = /<h1[^>]*>([\s\S]*?)<\/h1>/u.exec(html)?.[1]?.replace(/<[^>]+>/gu, "");
   assert.equal(heading, approvalExampleHeadline(model));
@@ -55,7 +55,7 @@ test("a change to the manifest's wording for a type changes the page", async () 
 
 test("the example's own address is kept out of search, and says it is not a real request", async () => {
   Object.assign(globalThis, { React });
-  const { metadata } = await import("./approval-example/page.tsx");
+  const { metadata } = await import("./(example)/approval-example/page.tsx");
   assert.deepEqual(metadata.robots, { follow: false, index: false });
   assert.match(String(metadata.title), /not a real request/u);
 });

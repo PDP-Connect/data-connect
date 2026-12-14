@@ -1496,7 +1496,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   padding: var(--scale-24) var(--scale-16);
 }
 
-/* The app's own approval page, drawn by its own component in a page of its own (src/app/approval-example), seen through a frame at a phone's
+/* The app's own approval page, drawn by its own component in a page of its own (src/app/(example)/approval-example), seen through a frame at a phone's
    size: the page takes the narrow layout and the Allow bar at its foot that it takes on a phone. Where the panel is narrower than the phone the
    frame is scaled down to fit (the app's phone pictures do the same); the page inside is never restyled. */
 .site-approval {

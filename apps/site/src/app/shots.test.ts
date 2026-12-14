@@ -114,7 +114,7 @@ test("shots.json says which scene and app commit the pictures show", () => {
 });
 
 test("every picture of the app the page shows is in public/shots, the phone pictures too", () => {
-  const shown = shownPictures(readFileSync(join(APP, "page.tsx"), "utf8"));
+  const shown = shownPictures(readFileSync(join(APP, "(site)", "page.tsx"), "utf8"));
   assert.ok(shown.length > 0, "the page shows no pictures of the app");
   assert.equal(shown.filter((name) => name.includes("-phone-")).length, shown.length / 2, "half the pictures the page shows are the phone's");
   assert.deepEqual(shown.filter((name) => !existsSync(join(SHOTS, name))), []);

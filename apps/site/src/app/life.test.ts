@@ -54,7 +54,7 @@ test("the numbers in the page's copy are the catalog's", () => {
   assert.equal(renderToStaticMarkup(createElement(Count, { tier: "offered" })), `<span class="site-count" data-count="offered">${counts.offered}</span>`);
   assert.equal(renderToStaticMarkup(createElement(Count, { tier: "development" })), `<span class="site-count" data-count="development">${counts.development}</span>`);
   // The page writes no service count by hand: every one is a <Count>.
-  const page = readFileSync(join(HERE, "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
+  const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
   assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
   // The line under the opening sentence (written for some and for none) and the legend: two counts of offered, three of development.
   assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 2);
@@ -127,7 +127,7 @@ test("the catalog the page is built with shows exactly the cards whose every ser
 });
 
 test("with no card the opening draws no stage and keeps Star on GitHub among the buttons", () => {
-  const page = readFileSync(join(HERE, "page.tsx"), "utf8");
+  const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8");
   assert.match(page, /data-stage=\{moments\.length === 0 \? "none" : undefined\}/);
   assert.match(page, /\{moments\.length > 0 \? \(\s*<>\s*<figure className="site-open__picture/);
   assert.match(readFileSync(join(HERE, "../styles/site.css"), "utf8"), /\.site-open\[data-stage="none"\] \[data-star="row"\] \{\s*display: inline-flex;/);
@@ -141,7 +141,7 @@ test("with no card the opening draws no stage and keeps Star on GitHub among the
 // sentence): see sentences.test.ts. What stays here is that every service a kind names is on the wall, and that the page writes both sentences from the lists.
 test("every service a kind of data names is on the wall, and the page writes both sentences from the lists through the one filter", () => {
   for (const kind of [...OPENING_KINDS, ...WALL_KINDS]) assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
-  const page = readFileSync(join(HERE, "page.tsx"), "utf8");
+  const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8");
   assert.match(page, /<KindsSentence kinds=\{kindsOffered\(OPENING_KINDS, BUILT_OFFERED\)\} which="opening" \/>/);
   assert.match(page, /<KindsSentence kinds=\{kindsOffered\(WALL_KINDS, BUILT_OFFERED\)\} which="wall" \/>/);
   assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["email", "group chats", "money", "orders", "AI chats"]);

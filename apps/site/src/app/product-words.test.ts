@@ -15,7 +15,7 @@ import ts from "typescript";
 import { productNouns, productPageNames } from "@pdpp/display/product-words";
 
 const APP = dirname(new URL(import.meta.url).pathname);
-const COPY_FILES = ["page.tsx", "life.ts", "layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "sentences.ts", "kinds-sentence.tsx", "preview-line.tsx"];
+const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "sentences.ts", "kinds-sentence.tsx", "preview-line.tsx"];
 
 /** JSX attributes whose values are addresses, keys or classes, not words a visitor reads. */
 const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|target|loading|tier|htmlFor|d|viewBox|rx|width|height|aria-labelledby|aria-hidden|data-[\w-]+)$/;
@@ -149,14 +149,14 @@ test("every kept exception still appears in the copy", () => {
 });
 
 test("the pictures of the app name its pages by the app's page names", () => {
-  assert.deepEqual(viewNameViolations(appViews(read("page.tsx")), Object.values(productPageNames)), []);
+  assert.deepEqual(viewNameViolations(appViews(read("(site)/page.tsx")), Object.values(productPageNames)), []);
 });
 
 test("the site bar's link to the wall is the app's name for that page", () => {
   const dataSources = productPageNames.dataSources;
   assert.ok(dataSources, "the app's page names have no dataSources; the site bar's link has no name to follow");
   assert.equal(dataSources.toLowerCase(), productNouns.dataSource.other, "the page is named for the noun");
-  assert.equal(navLabel(read("page.tsx"), "#sources"), dataSources);
+  assert.equal(navLabel(read("(site)/page.tsx"), "#sources"), dataSources);
 });
 
 test("the word checks catch what they are for", () => {

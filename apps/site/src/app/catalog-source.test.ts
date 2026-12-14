@@ -47,7 +47,7 @@ test("the preview line renders nothing without the setting, and with it says how
 });
 
 test("the page shows the line only for a pinned build, above the bar, and a pinned build asks for no newer catalog", () => {
-  const page = read("src/app/page.tsx");
+  const page = read("src/app/(site)/page.tsx");
   assert.match(page, /<div className="site-page">\s*<PreviewLine pinned=\{PINNED_BUILD\} \/>\s*<header className="site-bar">/);
   assert.match(page, /follow=\{!PINNED_BUILD\}/);
   assert.match(read("src/app/built-catalog.tsx"), /export const PINNED_BUILD = isPinnedBuild\(process\.env\.SITE_PINNED_CATALOG\);/);

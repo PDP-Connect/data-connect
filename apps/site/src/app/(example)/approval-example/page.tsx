@@ -6,9 +6,9 @@
 
 import { approvalLabels } from "@pdpp/display";
 import type { Metadata } from "next";
-import { approvalExampleModel } from "../approval-example.ts";
+import { approvalExampleModel } from "../../approval-example.ts";
 import { ExampleScreen } from "./example-screen.tsx";
-import { FOLLOW_THEME, LEAVE_UNFRAMED, startAt } from "./frame-scripts.ts";
+import { LEAVE_UNFRAMED, startAt } from "./frame-scripts.ts";
 
 // Not a request anyone made: it is never indexed or followed, and the page is not in any list of pages.
 export const metadata: Metadata = {
@@ -23,7 +23,6 @@ export default async function Page() {
       <ExampleScreen model={model} />
       <script dangerouslySetInnerHTML={{ __html: LEAVE_UNFRAMED }} />
       <script dangerouslySetInnerHTML={{ __html: startAt(approvalLabels.read) }} />
-      <script dangerouslySetInnerHTML={{ __html: FOLLOW_THEME }} />
     </>
   );
 }

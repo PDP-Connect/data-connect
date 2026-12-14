@@ -4,10 +4,10 @@
 import { brandMono, brandSans } from "@pdpp/brand/fonts";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { BUILT_OFFERED } from "./built-catalog.tsx";
-import "./globals.css";
-import { OPENING_KINDS } from "./life.ts";
-import { kindsOffered, openingSentence } from "./sentences.ts";
+import { BUILT_OFFERED } from "../built-catalog.tsx";
+import "../globals.css";
+import { OPENING_KINDS } from "../life.ts";
+import { kindsOffered, openingSentence } from "../sentences.ts";
 
 export const metadata: Metadata = {
   title: "DataConnect: your AI, meet your life",

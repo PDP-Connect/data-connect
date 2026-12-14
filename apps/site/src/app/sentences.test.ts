@@ -88,7 +88,7 @@ test("with no newer catalog the filter keeps every kind, so the built sentence s
 
 test("the description a search result or a pasted link shows is the opening sentence, not a second sentence typed beside it", async () => {
   const { readFileSync } = await import("node:fs");
-  const layout = readFileSync(new URL("./layout.tsx", import.meta.url), "utf8");
+  const layout = readFileSync(new URL("./(site)/layout.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(layout, /gathers your/u, "layout.tsx types its own list of kinds");
   assert.match(layout, /description: `\$\{openingSentence\(kindsOffered\(OPENING_KINDS, BUILT_OFFERED\)\)\} Free and open source\.`/u);
 });
