@@ -84,6 +84,7 @@ import {
   PKCE_CODE_VERIFIER_RE,
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
+import { HostedMcpPackageCommitUnknown } from "./hosted-mcp-package-error.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
@@ -10825,7 +10826,7 @@ async function persistHostedPackageAtomically(input: {
       });
       crashPoint("package-create:before-commit");
       return packageToken;
-    });
+    }, { commitInDoubt: (cause) => new HostedMcpPackageCommitUnknown(input.packageId, cause) });
   }
   // SQLite transactions must remain synchronous, including every spine insert.
   return transaction(() => {

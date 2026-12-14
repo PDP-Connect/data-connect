@@ -1649,6 +1649,8 @@ export async function withPostgresTransaction<T>(
     lockConnectorInstanceIds?: readonly string[];
     /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
     bounds?: PostgresTransactionBounds | undefined;
+    /** Reports that a failed COMMIT may have persisted the writes. */
+    commitInDoubt?: (cause: unknown) => Error;
   }
 ): Promise<T> {
   // Inside a connector-instance write the transaction shares that write's liveness bound (see
@@ -1656,6 +1658,7 @@ export async function withPostgresTransaction<T>(
   const writeSignal = currentConnectorInstanceWriteSignal();
   return await runPostgresTransaction(getPostgresPool(), fn, {
     bounds: options?.bounds,
+    commitInDoubt: options?.commitInDoubt,
     liveness: writeSignal
       ? {
           boundMs: connectorInstanceWriteHoldLimitMs(),

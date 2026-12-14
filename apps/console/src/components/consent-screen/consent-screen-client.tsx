@@ -1188,15 +1188,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   }
 
   if (submitError?.terminal) {
-    return (
-      <div className={styles.page} ref={pageRef}>
-        <TaskPage
-          title={submitError.message}
-          intro={<span role="alert">Go back to {approvalSentenceName(vouchedName, "middle")} and try again.</span>}
-          submit={<BackToApps />}
-        />
-      </div>
-    );
+    return <ConsentInterrupted appName={vouchedName} message={submitError.message} />;
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
@@ -1536,6 +1528,21 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bo
       <CalendarDateInput aria-label={zone ? approvalEndDateLabel : approvalEndDateLabelUtc} className={styles.dateInput} min={bounds.min} max={bounds.max} value={expiry} onChange={event => setExpiry(event.target.value)} />
     </label> : null}
   </div>;
+}
+
+export function ConsentInterrupted({ appName = null, message = approvalSubmissionInterrupted }: {
+  appName?: string | null;
+  message?: string;
+}) {
+  return (
+    <div className={styles.page}>
+      <TaskPage
+        title={message}
+        intro={<span role="alert">Go back to {approvalSentenceName(appName, "middle")} and try again.</span>}
+        submit={<BackToApps />}
+      />
+    </div>
+  );
 }
 
 function BackToApps() {

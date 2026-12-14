@@ -747,14 +747,17 @@ async function capture(
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
-              if (scenePage.failSubmit) {
-                await page.route("**/*", route => route.request().headers()["next-action"]
-                  ? route.abort("failed")
-                  : route.continue())
+              if (scenePage.approvalSubmitRetryable !== undefined) {
+                if (!asProxy) throw new Error("The authorization-server proxy is missing")
+                asProxy.approvalSubmitRetryable = scenePage.approvalSubmitRetryable
               }
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
-            await waitForSceneText(page, scenePage.expect)
+            try {
+              await waitForSceneText(page, scenePage.expect)
+            } finally {
+              if (asProxy) asProxy.approvalSubmitRetryable = undefined
+            }
             if (scenePage.actions?.length) await settleAnimations(page)
           }
           if (await rejectCapture(page, errors, loading)) {
