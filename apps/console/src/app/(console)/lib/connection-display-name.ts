@@ -3,8 +3,8 @@
 export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "@pdpp/display";
 export type { ConnectionNameRow } from "@pdpp/display";
 import type { ConnectionNameRow } from "@pdpp/display";
-import { connectionPresentationNames } from "@pdpp/display";
-export { connectionPresentationNames };
+import { connectionPresentationNames } from "../../../../../../reference-implementation/vendor/display/src/identity/connection-display-name.ts";
+export { connectionPresentationNames } from "../../../../../../reference-implementation/vendor/display/src/identity/connection-display-name.ts";
 /**
  * THE name of a data source, the same on every page (Home, Data sources, Sync history, an app's
  * page, Explore): the Dec 9 presentation line for each connection id, e.g. "Steam · added Dec 12"

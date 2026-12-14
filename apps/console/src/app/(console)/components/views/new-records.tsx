@@ -11,7 +11,7 @@ import { recordClockLabel, recordTimeValue } from "../../explore/record-calendar
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
-import { readSourceName, type HistorySource } from "../../history/source-names.ts";
+import { sourceName, type HistorySource } from "../../history/source-names.ts";
 import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
 
 export const HOME_RECORD_SAMPLE = 32;
@@ -102,7 +102,7 @@ function carriedSourceName(entry: ExplorerFeedEntry): string | null {
 /** Prefer the same source name as the rest of Home, if the inventory carries this connection. */
 function homeRecordSourceName(sources: HistorySource[], entry: ExplorerFeedEntry): string | null {
   if (sources.some(source => source.id === entry.connectionId)) {
-    return readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
+    return sourceName(sources, entry.connectionId ?? null, entry.connectorId);
   }
   return carriedSourceName(entry);
 }
