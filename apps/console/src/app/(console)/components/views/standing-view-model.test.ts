@@ -1504,7 +1504,7 @@ test("Home names the first two sources in a group, then how many more", () => {
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
 });
 
-test("Home omits a saved caption only when its inventory proves a single live account", () => {
+test("Home keeps the saved account name regardless of inventory size", () => {
   const office = statusSource(20, "Parcel service - Office", {
     connection_id: "parcel-office",
     connector_id: "parcel",
@@ -1515,7 +1515,7 @@ test("Home omits a saved caption only when its inventory proves a single live ac
   const model = (sources: RefConnectorSummary[], hasMore: boolean) => buildHomeViewModel(
     { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
   );
-  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
+  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service · Office");
   assert.equal(model([office], true).dataSources[0]?.name, "Parcel service · Office");
   assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
     new Set(["Parcel service · Home", "Parcel service · Office"]));

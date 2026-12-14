@@ -1383,6 +1383,13 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
 // kinds, so the event-time filter matches nothing — but the source HAS records, so Newest
 // records shows them (newest first, in the order the read returned) instead of saying
 // "No records yet." Only a source with zero records is empty.
+// Sweep 12-14 row 40: on a data source's own page, "Newest records" rows do not repeat the source.
+test("newest records rows do not repeat the source on its own page", async () => {
+  const source = (await import("node:fs")).readFileSync(new URL("./source-page.tsx", import.meta.url), "utf8");
+  assert.match(source, /groupDateFallbackRuns\(model\.newestRecords, undefined, language, \(\) => null\)/);
+  assert.equal(source.match(/hideMark hideSource sourceList/g)?.length, 2, "single rows and run members both hide the source");
+});
+
 test("newest records keeps a source’s undated records when the timed kinds hold none", async () => {
   const { selectNewestRecords } = await import("./newest-records.ts");
   const declarations = [

@@ -13,6 +13,7 @@ import {
   type DeclaredFieldTypes,
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
+  connectionPresentationNames,
   sourceAccountLabels,
   sourceConnectionDisplayName,
   formatConnectionDisplayName,
@@ -216,11 +217,11 @@ function parseCursorTrail(value: string | string[] | undefined): string[] {
  * `ConnectorSummary`/`RefConnectorSummary` row for the same connection: both
  * carry identical values for every field this function reads.
  */
-function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnectionFacet {
+function toConnectionFacet(summary: RefConnectorIdentitySummary, displayName: string): ExplorerConnectionFacet {
   return {
     connectionId: summary.connection_id,
     connectorId: summary.connector_id,
-    displayName: connectorSummaryDisplayName(summary),
+    displayName,
     // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
     streams: [...(summary.streams ?? [])].sort(),
   };
@@ -228,16 +229,6 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
 
 function connectorSummaryDisplayName(summary: TimelineSource): string {
   return sourceConnectionDisplayName(summary);
-}
-
-/** The account a connection is for, without the source's name in front: "me@example.com", not "ChatGPT - me@example.com". */
-function connectorAccountLabel(summary: TimelineSource, sourceName: string, connectionDisplayName: string): string | undefined {
-  const own = summary.connection_account_label?.trim();
-  if (own) {
-    return own;
-  }
-  const rest = connectionDisplayName.startsWith(`${sourceName} - `) ? connectionDisplayName.slice(sourceName.length + 3).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
-  return rest || undefined;
 }
 
 function summaryByConnectionId(
@@ -3154,20 +3145,20 @@ function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries
     byId.set(summary.connection_id, summary);
     if (summary.connector_instance_id) byId.set(summary.connector_instance_id, summary);
   }
+  const names = connectionPresentationNames(summaries);
   return entries.map((entry) => {
     if (!entry.connectionId) return entry;
     const summary = byId.get(entry.connectionId);
-    if (!summary) {
+    const name = summary && names.get(summary.connection_id);
+    if (!name) {
       // The connection's facts could not be read: name the service only. Never decide from the service whether it
       // was removed, and never borrow another connection's account.
       return { ...entry, accountLabel: "", connectionDisplayName: entry.sourceName ?? formatConnectionDisplayName(null, null, entry.connectorId) };
     }
-    const name = connectorSummaryDisplayName(summary);
-    if (isArchivedSource({ source_visibility: summary.source_visibility ?? null })) {
-      return { ...entry, accountLabel: "", connectionDisplayName: name, sourceName: name };
+    if (summary && isArchivedSource({ source_visibility: summary.source_visibility ?? null })) {
+      return { ...entry, accountLabel: "", connectionDisplayName: name.line, sourceName: name.line };
     }
-    const service = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id);
-    return { ...entry, accountLabel: connectorAccountLabel(summary, service, name), sourceName: entry.sourceName ?? service };
+    return { ...entry, accountLabel: name.under ?? "", connectionDisplayName: name.line, sourceName: name.title };
   });
 }
 
@@ -3677,8 +3668,11 @@ async function loadExploreConnectionsFacet(
     summariesById.set(s.connection_id, s);
   }
 
+  const names = connectionPresentationNames([...summariesById.values()]);
   return {
-    connections: labelledPage.map(toConnectionFacet).sort((a, b) => compareNames(a.displayName, b.displayName)),
+    connections: labelledPage.map(summary => toConnectionFacet(
+      summary, names.get(summary.connection_id)?.line ?? "Data source"
+    )).sort((a, b) => compareNames(a.displayName, b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,

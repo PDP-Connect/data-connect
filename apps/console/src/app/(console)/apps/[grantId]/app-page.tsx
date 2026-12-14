@@ -1,4 +1,5 @@
 "use client";
+import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { appAccessEndLine, appAccessKindLine, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
@@ -177,9 +178,11 @@ export function AppPage({
   // The connections of a joined or on-this-computer app are its approvals: one line each, so the list of approvals is not drawn twice.
   const approvalsAreConnections = joined || (local && connections.length > 0);
   // "Allowed Dec 9 · 32 data sources · last used 29 minutes ago". The sources are counted, not listed again: "What it can read" lists them.
+  // One connection's line counts the rows "What it can read" lists for it, archived entries included:
+  // sourceKeys drops rows the inventory filter does not survive, so it can say fewer than the list shows.
   const approvalLine = (connection: (typeof connections)[number], allowed: string) => [
     allowed,
-    connection.sourceKeys.length > 0 ? countWords(connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
+    (connections.length === 1 ? visibleRows.length : connection.sourceKeys.length) > 0 ? countWords(connections.length === 1 ? visibleRows.length : connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
     connection.lastRead ? `${local ? "last used" : "last read"} ${relativeTime(connection.lastRead, relativeOptions)}` : null,
   ].filter(Boolean).join(" · ");
   const approvalLabel = (day: string, count: number) =>
@@ -216,6 +219,8 @@ export function AppPage({
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading && !local;
+            const label = joinList(source.accountNames ?? [], language) || name;
+            const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
             return (
               <Row
                 action={canRead ? (
@@ -229,7 +234,7 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={sourceHref ? <Link href={sourceHref}>{joinList(source.accountNames ?? [], language) || name}</Link> : joinList(source.accountNames ?? [], language) || name}
+                name={sourceHref ? <Link href={sourceHref}>{sourceLabel}</Link> : sourceLabel}
                 second={[
                   // An archived entry: this app's grant names a data source that was removed, and the server still
                   // returns its saved records to it (test/people-archived-source-app-reads.test.ts).

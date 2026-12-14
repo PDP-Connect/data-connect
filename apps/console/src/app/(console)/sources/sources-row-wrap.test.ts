@@ -74,7 +74,7 @@ test("source: the 600px layout puts the one count in the status flow without a s
   const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
   const phone = mediaBlock(css, "(max-width: 600px)");
   assert.match(phone, /\.rr-s-count-row\[data-time-flow\]\s*\{[^}]*grid-template-columns:\s*var\(--row-mark\) minmax\(0,\s*1fr\)\s*;/);
-  assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap/);
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/);
   assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
 });
 
