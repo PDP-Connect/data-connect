@@ -47,8 +47,9 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
     language, now, zone, showInstant: !underDayHeading && timeLabel === undefined,
   });
   // One second line everywhere: exploreRecordSecond names the sender first. A source's own
-  // list keeps its declared-date subtitle only when that line has nothing to say.
-  const second = exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind }) ?? (sourceList ? row.subtitle : undefined);
+  // list shows its declared sender and date instead, so a declared date on another day is
+  // still said, labelled, rather than displaced by the kind and source the page already names.
+  const second = (sourceList ? row.subtitle : undefined) ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = entry.preview?.author ? undefined : recordLead(entry);
   return (
     <Row
