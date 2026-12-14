@@ -56,6 +56,9 @@ const APP_VIEWS = [
   },
 ] as const;
 
+/** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (public/shots/MAKING.md). */
+const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688, width: 780 } } as const;
+
 /** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */
 const EXAMPLE_ADDRESS = "https://your-address/mcp";
 
@@ -319,10 +322,24 @@ export default async function Page() {
                 </div>
                 <div className="site-window__shots">
                   {APP_VIEWS.flatMap((view, index) =>
-                    (["light", "dark"] as const).map((theme) => (
-                      // One picture per page and theme; the stylesheet shows the one for the chosen page and the page's theme.
-                      <img alt={view.alt} className="site-window__shot" data-n={index} data-shot={theme} height={1500} key={`${view.key}-${theme}`} loading="lazy" src={`/shots/${view.key}-${theme}.webp`} width={2400} />
-                    )),
+                    (["light", "dark"] as const).flatMap((theme) =>
+                      (["laptop", "phone"] as const).map((device) => (
+                        // One picture per page, theme and screen; the stylesheet shows the one for the chosen page, the page's theme and the screen: on a phone the
+                        // app's own phone picture of the page, at its real size, never the laptop picture made small. Pictures that are not shown are not fetched.
+                        <img
+                          alt={view.alt}
+                          className="site-window__shot"
+                          data-device={device}
+                          data-n={index}
+                          data-shot={theme}
+                          height={SHOT_SIZE[device].height}
+                          key={`${view.key}-${theme}-${device}`}
+                          loading="lazy"
+                          src={`/shots/${view.key}${device === "phone" ? "-phone" : ""}-${theme}.webp`}
+                          width={SHOT_SIZE[device].width}
+                        />
+                      )),
+                    ),
                   )}
                 </div>
               </div>

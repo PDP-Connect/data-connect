@@ -1,6 +1,6 @@
 # How the app pictures were made
 
-Date: 2026-12-12. The pictures are three pages of the app (Today, Explore, Data sources) on the practice scene `site-person`: Sam Reyes, the site's one example person, with 9 invented data sources (Amazon, Apple Contacts, ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam, YNAB) and about 2,100 records. No real person's data.
+Date: 2026-12-12 (the laptop pictures), 2026-12-14 (the phone pictures). The pictures are three pages of the app (Today, Explore, Data sources), each in light and dark, once for a laptop (`today-light.webp`) and once for a phone (`today-phone-light.webp`), on the practice scene `site-person`: Sam Reyes, the site's one example person, with 9 invented data sources (Amazon, Apple Contacts, ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam, YNAB) and about 2,100 records. No real person's data.
 
 Start from a checkout with the scene committed and nothing else changed, in the repository root. Run one build at a time: a package build deletes a `dist` folder other suites read. The scene starts its own stack on ports 18700-18749 and its own data directory under `TEST_TMPDIR`; it opens no other instance and no browser profile of yours.
 
@@ -25,9 +25,24 @@ node -e 'const f="shots.json",r=JSON.parse(require("fs").readFileSync(f,"utf8"))
 
 Take `app_commit` before you commit the pictures, with the scene already committed; the files are 2400x1500.
 
+### The phone pictures
+
+The same scene at the phone size the tool names (`phone`: a 390x844 window; at device scale 2 the files are 780x1688). The page shows them below 560px wide, in a plain frame at no more than 390px wide, so the words in them are the size they are in the app. Take them in the same checkout and with the same environment as above (nothing else running; one build at a time):
+
+```sh
+pnpm --dir e2e run -s scenes shoot --scene site-person --size phone --theme light,dark --device-scale 2 --out <dir>
+for t in light dark; do
+  magick <dir>/shots/site-person--01-home--phone-$t.png    -quality 86 -define webp:method=6 today-phone-$t.webp
+  magick <dir>/shots/site-person--03-explore--phone-$t.png -quality 86 -define webp:method=6 explore-phone-$t.webp
+  magick <dir>/shots/site-person--02-sources--phone-$t.png -quality 86 -define webp:method=6 sources-phone-$t.webp
+done
+```
+
+Use the pictures named `…--phone-<theme>.png` (the window as the phone shows it), not the `--full.png` ones (the whole page). Do not resize them: the page relies on 780x1688. `shots.json` records them in `phone` (window size, scale and the day); `app_commit` is the commit for all twelve, so retake the laptop and the phone pictures together when the app or the scene moves. The phone Today page shows "At least 7 new records today.", the Explore page its search box and the same day's rows, and Data sources "Synced" with "Last synced just now" under each source it lists (ChatGPT first, under "You sync these yourself"; the window ends partway down the list).
+
 `shots.json` says which commit of the app the pictures show; `src/app/shots.test.ts` fails when that commit is not in the branch's history or a picture the page shows is missing.
 
-Look at all six before you commit them: every data source "Synced", no error or warning banner, no source named "Needs you", no placeholder name, dates near Friday 2026-11-20.
+Look at all twelve before you commit them: every data source "Synced", no error or warning banner, no source named "Needs you", no placeholder name, dates near Friday 2026-11-20.
 
 Known gaps:
 - The scene also declares the Apps and Activity pages, which are not shown. Activity is checked at `/activity?days=7`, because its first page holds only today's approvals and the reads are on the days before.

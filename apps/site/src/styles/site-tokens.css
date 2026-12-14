@@ -128,6 +128,8 @@
   --site-dab-height: 6px;
   --site-dot: 10px;
   --site-shot-width: 215%;
+  /* The app's phone picture is taken at this width (public/shots/MAKING.md) and is shown no wider: the words in it stay the size they are in the app. */
+  --site-shot-phone: 390px;
   /* The wall of services: a service still in development is drawn quieter; the wall fills in once on arrival. */
   --site-chip-dev-line: var(--border-strong);
   --site-chip-dev-mark: 0.55;

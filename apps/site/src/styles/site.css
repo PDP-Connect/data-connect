@@ -974,6 +974,36 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   transition: opacity 0.3s ease, visibility 0s 0.3s;
 }
 
+/* Below 560 the page shows the app's phone picture of the page, in a plain frame (no window bar), at no more than the width it was taken
+   at; from 560 up, the laptop picture in the window. A picture the screen does not show is not drawn, so it is not fetched. */
+@media not all and (min-width: 560px) {
+  .site-window {
+    padding-bottom: var(--site-stage-inset);
+  }
+
+  .site-window__frame {
+    max-width: var(--site-shot-phone);
+    margin-inline: auto;
+    border-bottom: var(--site-frame-border);
+    border-radius: var(--site-frame-radius);
+  }
+
+  .site-window__bar,
+  .site-window__shot[data-device="laptop"] {
+    display: none;
+  }
+
+  .site-window__shot {
+    width: var(--site-full);
+  }
+}
+
+@media (min-width: 560px) {
+  .site-window__shot[data-device="phone"] {
+    display: none;
+  }
+}
+
 .site-app:has(input[value="0"]:checked) .site-window__shot[data-n="0"],
 .site-app:has(input[value="1"]:checked) .site-window__shot[data-n="1"],
 .site-app:has(input[value="2"]:checked) .site-window__shot[data-n="2"] {
