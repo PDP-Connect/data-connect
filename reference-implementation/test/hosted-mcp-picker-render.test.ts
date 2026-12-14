@@ -1443,8 +1443,12 @@ test("consent source names resolve from their single connection id and fall back
 
   const rawLookup = createConsentSourceNameLookup(makeCaps());
   const lookup = (source: Parameters<typeof rawLookup>[0]) => rawLookup(source, "owner_local");
-  assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening", icon: { kind: "letter-tile" } });
-  assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), { name: "Spotify", accountLabel: undefined, icon: { kind: "letter-tile" } });
+  const known = await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" });
+  assert.equal(typeof known === "object" && known?.name, "Spotify · Personal listening");
+  assert.equal(typeof known === "object" && known?.accountLabel, "Personal listening");
+  assert.equal(typeof known === "object" && known?.icon?.kind, "inline_svg");
+  const unnamed = await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" });
+  assert.equal(typeof unnamed === "object" && unnamed?.name, "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);
 });
 

@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorIconLike } from "./connector-icon.tsx";
+import type { ConnectorIconLike } from "./connector-icon-types.ts";
 import { connectorLetterTile, resolveConnectorIcon, validatedConnectorIcon } from "./resolve-connector-icon.ts";
 import { resolveConnectorIconFromManifestPath } from "./resolve-connector-icon-path.ts";
+
 type DisplayMarkSource = "manifest" | "bundled";
 
 interface ManifestIconDeclaration {
@@ -24,15 +25,15 @@ export interface DisplayMarkLayers {
   fallback?: ConnectorIconLike | null;
 }
 
-const DISPLAY_MARK_ORDER = ["manifest", "template", "fallback", "bundled"] as const;
+const DISPLAY_MARK_ORDER = ["manifest", "template", "bundled", "fallback"] as const;
 
 /**
  * The one precedence rule for a connector's display mark, first hit wins:
  *   1. `manifest`: a mark the manifest owns;
  *   2. `template`: the server-projected template mark, used when the console
  *      has no manifest mark of its own (the server copy is not normalized);
- *   3. `fallback`: the generated letter for a manifest without its own artwork;
- *   4. `bundled`: the shipped mark for the connector identity;
+ *   3. `bundled`: the shipped mark for the connector identity;
+ *   4. `fallback`: the generated letter for a manifest with no resolved artwork;
  *   5. nothing, which renders the deterministic monogram.
  * Every surface reaches a mark through this function, so no two surfaces can
  * order the same layers differently.
@@ -65,10 +66,7 @@ export async function resolveManifestDisplayMark(
   manifestsDir: string | null
 ): Promise<{ icon: ConnectorIconLike | null; source: DisplayMarkSource | undefined }> {
   const declaredBackground = manifest.brand?.background_color;
-  // A manifest that deliberately publishes no artwork supplies a letter, even if a legacy bundled icon exists.
-  const ownsArtwork = (manifest.icon?.kind === "inline_svg" && typeof manifest.icon.svg === "string" && manifest.icon.svg.trim() !== "") || Boolean(manifest.brand?.icon);
-  if (!ownsArtwork) return { icon: connectorLetterTile(declaredBackground), source: undefined };
-  const inline = validatedConnectorIcon(manifest.icon, declaredBackground);
+  const inline = validatedConnectorIcon(manifest.icon?.kind === "inline_svg" ? manifest.icon : null, declaredBackground);
   const fromPath =
     !inline && manifestsDir && manifest.brand?.icon
       ? validatedConnectorIcon(
@@ -81,5 +79,5 @@ export async function resolveManifestDisplayMark(
     resolveConnectorIcon(manifest.connector_id ?? "") ??
     (manifest.connector_key ? resolveConnectorIcon(manifest.connector_key) : null);
   const { icon, layer } = pickDisplayMark({ bundled, manifest: owned });
-  return { icon, source: layer };
+  return { icon: icon ?? connectorLetterTile(declaredBackground), source: layer };
 }

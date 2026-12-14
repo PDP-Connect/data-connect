@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorIconLike } from "./connector-icon.tsx";
+import type { ConnectorIconLike } from "./connector-icon-types.ts";
 import { hexColorOrNull } from "./hex-color.ts";
 import { sanitizeSvg } from "./sanitize-svg.ts";
 import { connectorIconIdentityKeys } from "./connector-icon-identity.ts";

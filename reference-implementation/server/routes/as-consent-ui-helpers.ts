@@ -18,7 +18,8 @@
 import { escapeHtml } from "../hosted-ui.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
-import type { ConnectorIconLike } from "../../vendor/brand-react/src/connector-icon.tsx";
+import { connectorIconMask } from "../../vendor/brand-react/src/connector-icon-mask.ts";
+import type { ConnectorIconLike } from "../../vendor/brand-react/src/connector-icon-types.ts";
 import { resolvePackagedConnectorAssetDir } from "../../vendor/brand-react/src/connector-manifests-dir.ts";
 import { LETTER_TILE_KIND, resolveSourceIcon } from "../../vendor/brand-react/src/resolve-connector-icon.ts";
 import { resolveManifestDisplayMark } from "../../vendor/brand-react/src/resolve-manifest-display-mark.ts";
@@ -1542,6 +1543,10 @@ function renderApprovalSourceCount(count: number, ui: Pick<ConsentUiRenderer, "e
 function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, name: string): string {
   const backdrop = hexColorOrNull(icon?.backgroundColor);
   const color = hexColorOrNull(icon?.color);
+  const mask = icon && connectorIconMask(icon);
+  if (mask) {
+    return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-mask" aria-hidden="true" style="mask-image:${escapeHtml(mask)}"></span>`;
+  }
   if (icon?.kind === "inline_svg" && icon.svg) {
     // The display resolver has validated the artwork and stripped active SVG content.
     const style = `${backdrop ? `background-color:${backdrop};` : ""}${color ? `color:${color};` : ""}`;

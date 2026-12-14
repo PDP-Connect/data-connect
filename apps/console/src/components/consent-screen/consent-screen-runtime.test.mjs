@@ -947,7 +947,7 @@ for (const [label, value] of [
       brand: { background_color: value },
       icon: { kind: "inline_svg", svg: whiteGlyph },
     });
-    assert.equal(invalidModel.sources[0].icon.backgroundColor, null);
+    assert.equal(invalidModel.sources[0].icon.backgroundColor, undefined);
     const tile = renderModel(invalidModel).container.querySelector("section .pdpp-connector-icon");
     // Add-page decision 5: a single-colour glyph with no valid brand tile is
     // drawn as a text-colour mask (a white glyph would vanish on the light
@@ -974,7 +974,7 @@ test("a short hex brand background is accepted", async () => {
 
 test("a brand background without a manifest glyph is not applied to the resolved identity mark", async () => {
   const noGlyphModel = await buildModelFor({ ...manifest, brand: { background_color: "#1DB954" }, icon: undefined });
-  assert.equal(noGlyphModel.sources[0].icon, null, "the background only travels with a manifest glyph");
+  assert.notEqual(noGlyphModel.sources[0].icon.backgroundColor, "#1DB954", "the manifest backdrop requires its own glyph");
   const tile = renderModel(noGlyphModel).container.querySelector("section .pdpp-connector-icon");
   assert.ok(tile?.querySelector("svg"), "the resolved identity mark still renders");
   assert.notEqual(

@@ -1385,6 +1385,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   box-shadow: var(--shadow-tile);
 }
 .hosted-ui-consent-source-glyph > svg:not([fill]) { fill: currentColor; }
+.hosted-ui-consent-source-mask {
+  background: var(--foreground);
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: 60% 60%;
+}
 
 /* Approval-only type roles. Other hosted pages retain their existing size scale. */
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) {

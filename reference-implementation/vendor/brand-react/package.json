@@ -17,6 +17,7 @@
     "./resolve-connector-icon-path": "./src/resolve-connector-icon-path.ts",
     "./resolve-manifest-display-mark": "./src/resolve-manifest-display-mark.ts",
     "./connector-manifests-dir": "./src/connector-manifests-dir.ts",
+    "./connector-icon-mask": "./src/connector-icon-mask.ts",
     "./connector-icon-corpus": "./src/connector-icons/sanitized-assets.json",
     "./sanitize-svg": "./src/sanitize-svg.ts",
     "./shell.css": "./src/shell.css",

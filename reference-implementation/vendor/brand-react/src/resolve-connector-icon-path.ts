@@ -3,7 +3,7 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import type { ConnectorIconLike } from "./connector-icon.tsx";
+import type { ConnectorIconLike } from "./connector-icon-types.ts";
 import { sanitizeSvg } from "./sanitize-svg.ts";
 
 /**

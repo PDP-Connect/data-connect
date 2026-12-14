@@ -97,10 +97,10 @@ test("preserves the valid inline owner-template mark over the pinned asset", asy
   assert.deepEqual(icons.github, INLINE_TEMPLATE_MARK);
 });
 
-test("a template mark beats a manifest's fallback mark but not the manifest's own", async () => {
+test("a template mark beats a bundled mark but not the manifest's own", async () => {
   const bundled = await resolveManifestDisplayMark({ connector_id: "github", connector_key: "github" }, "/nonexistent");
-  assert.equal(bundled.source, undefined);
-  assert.equal(bundled.icon?.kind, "letter-tile");
+  assert.equal(bundled.source, "bundled");
+  assert.equal(bundled.icon?.kind, "inline_svg");
   const withFallback = await buildConnectorIconMap(
     [{ connector_id: "github", connector_key: "github", icon: bundled.icon, resolvedIconSource: bundled.source }],
     [{ connector_id: "github", connector_key: "github", icon: INLINE_TEMPLATE_MARK }]
