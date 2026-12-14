@@ -56,7 +56,7 @@ test("a search check that could not run says so in the neutral tone", () => {
   const rows = plainServerChecks(inputs, model.address, model.probe);
   const search = rows.find(row => row.name === "Search")!;
   assert.match(search.sentence, /could not check/);
-  assert.equal(search.status, "ok");
+  assert.equal(search.status, "info");
 });
 
 test("the checks headline groups a large count in the reader's language", () => {

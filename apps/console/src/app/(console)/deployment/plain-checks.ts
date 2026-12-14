@@ -147,7 +147,10 @@ export function plainServerChecks(
       inputs.embeddingDownloadAllowed === false)
   const searchUnchecked = !searchOff && !(inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent)
     && warm?.status !== "failed" && warm?.status !== "downloading" && warm?.status !== "not_started";
-  const searchStatus = searchOff || searchUnchecked
+  // Search by meaning that could not be checked is neutral (info), not a pass and not amber: search by words still works.
+  const searchStatus = searchUnchecked
+      ? "info"
+      : searchOff
       ? "ok"
       : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
         ? "ok"

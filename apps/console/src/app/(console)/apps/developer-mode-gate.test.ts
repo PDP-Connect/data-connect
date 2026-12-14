@@ -51,4 +51,9 @@ test("the gate's link target exists: the page it points to draws the anchor it n
   assert.equal(path, "/settings");
   assert.match(await readFile(`${HERE}../settings/page.tsx`, "utf8"), /<EarlyFeatureRows /);
   assert.match(await readFile(`${HERE}../settings/early-feature-rows.tsx`, "utf8"), new RegExp(`id="${anchor}"`));
+  // The admin's "Open Early features" link names the switch row itself; that row must keep its id.
+  const { DEVELOPER_SWITCH_HREF } = await import("./developer-mode-gate.tsx");
+  const [switchPath, switchAnchor] = DEVELOPER_SWITCH_HREF.split("#");
+  assert.equal(switchPath, "/settings");
+  assert.match(await readFile(`${HERE}../settings/early-feature-rows.tsx`, "utf8"), new RegExp(`id=\{[^}]*"${switchAnchor}"`));
 });
