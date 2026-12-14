@@ -92,7 +92,7 @@ test("setup passwords keep the current, new and confirmation form", async () => 
   const html = await render({ source: "app" })
   for (const label of ["Current password", "New password", "Confirm new password", "Change password"]) assert.ok(html.includes(label))
   const words = html.replace(/\s+/g, " ")
-  assert.match(words, /This browser stays signed in\. Your other devices are signed out\./)
+  assert.match(words, /Changing your password signs out your other devices\. This browser stays signed in\./)
   assert.doesNotMatch(words, /other sessions are ended/)
 })
 test("a person's own password form does not repeat the per-person sentence; the admin's desktop state keeps it", async () => {
