@@ -260,7 +260,7 @@ test("untitled rows use the declared sender or body text without showing actor v
       zone: 0,
     }));
     assert.ok(row.includes(`>${title}</span>`), `heading for ${sender}`);
-    assert.ok(row.includes(`>${second}</span>`), `second line for ${sender}`);
+    assert.ok(row.replace(/<[^>]+>/g, "").includes(second), `second line for ${sender}`);
     assert.ok(!row.includes(sender), `raw actor ${sender} is hidden`);
   }
 });

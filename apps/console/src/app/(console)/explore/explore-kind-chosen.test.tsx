@@ -70,7 +70,7 @@ test("no kind filter is active: the repeated date-fallback records fold into one
 test("source facets start closed even for included sources, with a separate account and named exclusion", async () => {
   const { ConnectionFacets } = await import("./explore-canvas.tsx");
   const id = "amazon-account";
-  const label = "Amazon - family@example.test";
+  const label = "Amazon · family@example.test";
   const html = renderToStaticMarkup(createElement(ConnectionFacets, {
     connectorIcons: {},
     connections: [{ connectionId: id, connectorId: "amazon", displayName: label, streams: ["orders"] }],
@@ -90,8 +90,8 @@ test("source facets start closed even for included sources, with a separate acco
     onToggleExcludeStream: () => undefined,
   }));
   assert.match(html, /rr-x-facet__account">family@example\.test</u);
-  assert.match(html, /title="Amazon - family@example\.test"/u);
-  assert.match(html, /title="Exclude Amazon - family@example\.test"/u);
+  assert.match(html, /title="Amazon · family@example\.test"/u);
+  assert.match(html, /title="Exclude Amazon · family@example\.test"/u);
   assert.match(html, /aria-expanded="false" aria-label="Show types of data for Amazon/u);
   assert.doesNotMatch(html, /rr-x-source-group/u);
 });
