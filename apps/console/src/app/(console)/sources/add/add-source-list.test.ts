@@ -349,6 +349,62 @@ test("Add hides device setup and keeps other ways to add a source while device s
   assert.match(on, /data-testid="add-source-row-claude-code"/);
 });
 
+test("Add keeps a known device account reachable while the accounts read is incomplete", () => {
+  const model = buildAddSourceList({
+    catalog: [claudeCode],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: true,
+    existingConnectionIds: { "claude-code": ["saved"] },
+    lifecycleFor: () => installed("claude-code"),
+  });
+  const list = React.createElement(AddSourceList, { model, query: "" });
+  const off = renderToStaticMarkup(withEarly(list, false, false));
+  const on = renderToStaticMarkup(withEarly(list, false, true));
+  const accountHref = /href="\/data-sources\/claude-code\?connection_id=saved"/g;
+  assert.equal([...off.matchAll(accountHref)].length, 1);
+  assert.doesNotMatch(off, /Add another account|\d+ accounts? connected/);
+  assert.match(on, /href="\/data-sources\/claude-code\?connection_id=saved"[^>]*>View account<\/a>/);
+  assert.match(on, /href="\/data-sources\/add\/claude-code"[^>]*>Add another account/);
+  assert.doesNotMatch(on, /\d+ accounts? connected/);
+});
+
+test("Add shows the default development note when the manifest supplies only a refresh rationale", () => {
+  const rationale = "Background refresh depends on the owner authentication policy.";
+  const manifest = {
+    capabilities: {
+      public_listing: { tier: "development" as const },
+      refresh_policy: { rationale },
+    },
+    connector_id: practiceSource,
+    display_name: practiceName,
+  };
+  const catalog = buildOwnerConnectorCatalog([manifest], [{
+    connector_id: practiceSource,
+    connector_modality: "api_network",
+    display_name: practiceName,
+    public_listing: { tier: "development" },
+    registration_status: "registered",
+    setup_plan: {
+      catalog_disposition: "provider_auth_proof_gated",
+      deployment_readiness: { blockers: [], guidance: null, state: "ready" },
+      next_step_kind: "open_provider_auth",
+      owner_actionable: false,
+      setup_modality: "provider_authorization",
+      support_state: "experimental",
+    },
+  }]);
+  const model = buildAddSourceList({
+    catalog,
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: () => installed(practiceSource),
+  });
+  const html = renderWithEarly(React.createElement(AddSourceList, { model, query: practiceName }));
+  assert.ok(html.includes("In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet. Test it with non-critical data."));
+  assert.ok(!html.includes(rationale));
+});
+
 test("a server with only computer services still draws the list, with no heading over nothing", () => {
   const onlyComputerSetup = buildAddSourceList({
     catalog: [claudeCode],
