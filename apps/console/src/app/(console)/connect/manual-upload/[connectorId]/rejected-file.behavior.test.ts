@@ -196,7 +196,8 @@ test("server file errors explain the reason and a successful check shows plain f
       await Promise.resolve();
     });
     const emptyAlert = container.querySelector('[role="alert"]');
-    assert.ok(emptyAlert?.textContent?.includes("No records were found in this file."));
+    assert.ok(emptyAlert);
+    assert.ok(emptyAlert.textContent?.includes("No records were found in this file."));
     assert.ok(!emptyAlert.textContent?.includes(replacementName));
     assert.equal(container.querySelector('[data-testid="file-picker-names"]')?.textContent, replacementName);
   } finally {
