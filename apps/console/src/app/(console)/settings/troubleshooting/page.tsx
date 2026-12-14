@@ -80,7 +80,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
       <RecordroomShellWithPalette>
         <CheckPage title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
           {installation}
-          <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Try again</a>.</p>
+          <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
           <SupportCopy kind="load_failed" />
         </CheckPage>
       </RecordroomShellWithPalette>

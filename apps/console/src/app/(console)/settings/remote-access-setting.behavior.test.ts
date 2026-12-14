@@ -548,7 +548,7 @@ test("a server that is still settling after start-up is a wait, not an error car
 
 test("a service that does not answer pauses the page without an error card; one that answers an error shows its words", async () => {
   await withScreen({ "/state": fail("service_unreachable") }, async ({ text }) => {
-    assert.match(text(), /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\. Changes are paused\./u);
+    assert.match(text(), /DataConnect can’t check remote access right now\. Quit DataConnect and open it again\. Changes are paused\./u);
   });
   await withScreen({ "/state": fail("host_policy_denied") }, async ({ text }) => {
     assert.match(text(), /This computer’s settings don’t allow remote access\./u);

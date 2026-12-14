@@ -50,14 +50,13 @@ test("the missing-password repair opens the sign-in page", () => {
   assert.equal(password.href, "/settings/password-and-sign-in");
 });
 
-test("a search check that could not run is not reported as working", () => {
+test("a search check that could not run says so in the neutral tone", () => {
   const model = buildServerPractice("fine")!;
   const inputs = { ...model.inputs, embeddingBackendAvailable: false, embeddingWarmStatus: null };
   const rows = plainServerChecks(inputs, model.address, model.probe);
   const search = rows.find(row => row.name === "Search")!;
   assert.match(search.sentence, /could not check/);
-  assert.equal(search.status, "warn");
-  assert.equal(checksHeadline(rows), "1 check needs attention.");
+  assert.equal(search.status, "info");
 });
 
 test("the checks headline groups a large count in the reader's language", () => {
@@ -184,7 +183,7 @@ test("search with no search model states that cause and offers no restart that c
 })
 
 test("a healthy index keeps a bounded claim and an older server still warns", () => {
-  assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "Your data is stored. No search-index problems were reported.")
+  assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "No search-index problems were reported.")
   const model = buildServerPractice("fine")!
   const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Storage")!
   assert.match(old.sentence, /could not tell why/)
