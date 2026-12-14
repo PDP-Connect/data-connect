@@ -13,5 +13,7 @@ import type { ConsentActionResult, ConsentScreenModel } from "../../../../../con
 const doNothing = async (): Promise<ConsentActionResult> => ({ ok: true, redirectUrl: "" });
 
 export function ExampleScreen({ model }: { model: ConsentScreenModel }) {
-  return <ConsentScreen acceptAction={doNothing} demoOnly model={model} openKinds rejectAction={doNothing} />;
+  // The app's own route gives the page a link to its technical details (apps/console/src/app/consent/page.tsx), and with one the page
+  // carries that link in place of the whole request folded into it. The example has no such page and cannot be operated, so the link stays here.
+  return <ConsentScreen acceptAction={doNothing} demoOnly model={model} openKinds rejectAction={doNothing} technicalHref="#" />;
 }
