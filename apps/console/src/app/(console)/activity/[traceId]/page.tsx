@@ -393,10 +393,10 @@ export default async function TraceDetailPage({
 
       {/* ─── Pivot links ─── */}
       {grantIds.length > 0 || runIds.length > 0 ? (
-        <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
+        <div className="mb-6" data-trace-pivots="" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
           {grantIds.map((id) => (
             <a
-              className="pdpp-caption rr-g-wrap-anywhere max-w-full border border-border text-foreground"
+              className="pdpp-caption border border-border text-foreground"
               href={`/apps/${encodeURIComponent(id)}`}
               key={`grant:${id}`}
               style={{
@@ -414,7 +414,7 @@ export default async function TraceDetailPage({
           ))}
           {runIds.map((id) => (
             <a
-              className="pdpp-caption rr-g-wrap-anywhere max-w-full border border-border text-foreground"
+              className="pdpp-caption border border-border text-foreground"
               href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{

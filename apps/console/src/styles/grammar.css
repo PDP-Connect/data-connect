@@ -248,6 +248,11 @@
   min-width: 0;
 }
 
+[data-trace-pivots] a {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* Keep the event, time and report visible on narrow activity pages. */
 .rr-trace-timeline .pdpp-table__row > * {
   min-width: 0;
@@ -1221,6 +1226,15 @@ button.rr-g-chip:focus-visible {
 .rr-s-filter__note {
   margin: 0;
   font-size: var(--text-second);
+}
+
+.rr-g-developer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-stack);
+  padding-block: var(--gap-tight);
+  border-bottom: var(--hairline) solid var(--border);
 }
 
 /* One line of filters over a technical list (FilterLine in components/filter-line.tsx). */

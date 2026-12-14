@@ -30,7 +30,7 @@ export function DeveloperModeAccessTools() {
   const enabled = useDevelopmentSources();
   if (!enabled) return null;
   return (
-    <nav aria-label="Developer tools" className="flex flex-wrap items-center gap-4 border-b border-border py-2">
+    <nav aria-label="Developer tools" className="rr-g-developer-tools">
       <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">Packages</Link>
       <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Developer request tool</Link>
     </nav>

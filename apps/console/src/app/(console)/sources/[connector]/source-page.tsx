@@ -1193,9 +1193,10 @@ function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSumm
         one: "older record of a type this source no longer provides is kept and is not shown.",
         other: "older records of types this source no longer provides are kept and are not shown.",
       }, language)}</p>
-      <ul className="mt-2 text-sm text-muted-foreground">
-        {kinds.map(({ stream }) => <li key={stream}><code>{stream}</code></li>)}
-      </ul>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {countForm(kinds.length, { one: "Record type", other: "Record types" })}:{" "}
+        {kinds.map(({ stream }, index) => <span key={stream}>{index > 0 ? ", " : null}<code>{stream}</code></span>)}
+      </p>
     </RowGroup>
   );
 }
