@@ -115,10 +115,10 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
         : inputs.vectorIndexState === "stale" && !health
           ? "DataConnect could not tell why search may be missing recent records."
           : noIndexYet
-            ? "Your data is stored. A search index has not been set up yet."
+            ? "A search index has not been set up yet."
             : unknownIndex
-              ? "Your data is stored. DataConnect could not check the search index."
-              : "Your data is stored. No search-index problems were reported.",
+              ? "DataConnect could not check the search index."
+              : "No search-index problems were reported.",
     ...(rebuilding
       ? { action: "Check again.", href: "/server-checks" }
       : (inputs.vectorIndexState === "stale" && !health) || unknownIndex
@@ -145,7 +145,12 @@ export function plainServerChecks(
     warm?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false &&
       inputs.embeddingDownloadAllowed === false)
-  const searchStatus = searchOff
+  const searchUnchecked = !searchOff && !(inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent)
+    && warm?.status !== "failed" && warm?.status !== "downloading" && warm?.status !== "not_started";
+  // Search by meaning that could not be checked is neutral (info), not a pass and not amber: search by words still works.
+  const searchStatus = searchUnchecked
+      ? "info"
+      : searchOff
       ? "ok"
       : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
         ? "ok"

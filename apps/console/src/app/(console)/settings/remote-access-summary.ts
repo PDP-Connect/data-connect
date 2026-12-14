@@ -58,5 +58,6 @@ export function remoteAccessRowNeedsAttention(result: { ok: true; data: unknown 
     const words = remoteAccessWords(result.data as RemoteAccessSummaryState);
     return words === NEEDS_YOU || words === HEADLINE_DOWN || words === POSSIBLY_LIVE;
   }
+  if (isServiceDownCode(result.code)) return false;
   return Object.hasOwn(ERROR_MESSAGES, result.code) && ERROR_MESSAGES[result.code] !== GENERIC_ERROR;
 }

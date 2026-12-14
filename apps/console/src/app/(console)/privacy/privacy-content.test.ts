@@ -18,7 +18,7 @@ function render(builtInDesktopServer = false) {
 test("Privacy opens with the approved overview and one closed keyboard disclosure", () => {
   const document = render();
   const overview = document.querySelector('[data-testid="privacy-overview"]')?.textContent ?? "";
-  assert.ok(overview.includes("Where that copy is stored depends on your setup"));
+  assert.equal(overview.includes("Where that copy is stored"), false);
   const details = [...document.querySelectorAll("details")];
   // One fold: the technical part of "Who can see your data". The storage and network notes are plain sections.
   assert.deepEqual(
@@ -59,7 +59,7 @@ test("without a confirmed built-in server Privacy states both storage conditions
 test("Privacy distinguishes future access, copies already read, and retained history", () => {
   const document = render();
   const text = document.body.textContent;
-  assert.ok(document.querySelector("#deleting-records")?.textContent?.includes("Deleting the data source removes its records and schedule"));
+  assert.ok(document.querySelector("#storage")?.textContent?.includes("Deleting the data source removes its records and schedule"));
   assert.ok(document.querySelector("#collecting-records")?.textContent?.includes("can also contact other services"));
   assert.ok(text.includes("It does not delete copies an app already has"));
   assert.ok(text.includes("keeps its activity and sync history"));

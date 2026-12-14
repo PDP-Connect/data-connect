@@ -24,7 +24,8 @@ test("desktop: a stopped background service offers Restart DataConnect and no qu
 test("anywhere else: no restart button, and the sentence says what to do", () => {
   const html = renderToStaticMarkup(createElement(RecoveryContext.Provider, { value: recover() }, createElement(ErrorNotice, { error })));
   assert.doesNotMatch(html, /Restart DataConnect/);
-  assert.match(html, /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\./);
+  assert.match(html, />DataConnect can’t check remote access right now\.</);
+  assert.match(html, />Quit DataConnect and open it again\.</);
 });
 
 test("on a technical page the page's own support button is the only one", () => {
@@ -32,8 +33,14 @@ test("on a technical page the page's own support button is the only one", () => 
   assert.doesNotMatch(html, /Copy details for support/);
 });
 
-test("a Try again with nothing to press is a real Try again button, once", () => {
+test("quit and open again stands alone: no Try again beside it", () => {
   const html = renderToStaticMarkup(createElement(RecoveryContext.Provider, { value: recover() }, createElement(ErrorNotice, { error })));
+  assert.doesNotMatch(html, /Try again/);
+});
+
+test("a Try again with nothing to press is a real Try again button, once", () => {
+  const timedOut = toDisplayError(new ReachabilityFailure(publicError("prepare_timed_out")), "load");
+  const html = renderToStaticMarkup(createElement(RecoveryContext.Provider, { value: recover() }, createElement(ErrorNotice, { error: timedOut })));
   assert.doesNotMatch(html, /<p[^>]*>Try again\.<\/p>/, "not faint text");
   assert.equal(html.match(/Try again/g)?.length, 1);
   assert.match(html, /<button[^>]*data-slot="button"[^>]*>Try again<\/button>/);

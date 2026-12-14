@@ -396,7 +396,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
 
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate>
+      <DeveloperModeGate title="Developer request tool">
         <PageHeader
           actions={<HeaderActions ownerLoginUrl={ownerLoginUrl} />}
           breadcrumbs={navTrail("/apps", { label: "Developer request tool" })}

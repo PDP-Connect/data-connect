@@ -26,10 +26,11 @@ async function row(read: unknown) {
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 }
 
-test("a stopped background service is marked on the row and the row says what to do", async () => {
+test("a stopped background service is neutral on the row and the row says what to do", async () => {
   const shown = await row({ ok: false, ...publicError("host_supervisor_unavailable") });
-  assert.equal(shown.attention, true);
-  assert.match(shown.text, /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\./);
+  // A failed read cannot tell whether remote access was on, so the row stays neutral.
+  assert.equal(shown.attention, false);
+  assert.match(shown.text, /DataConnect can’t check remote access right now\. Quit DataConnect and open it again\./);
 });
 
 test("a read the card cannot name is plain words with no mark", async () => {

@@ -497,7 +497,16 @@ if (POSTGRES_URL) {
            VALUES ($1, $2, $3, $4, $5::vector)`,
           ["vector-only", "cin_vector_only", '["messages","body"]', "row", vector]
         );
-        // Deliberately no retained_size_stream estimate for this fixture.
+        // Deliberately no retained_size_stream estimate for this fixture, so
+        // only the retirer's exact inventory sees this connection. Block the
+        // partial's name with an unrelated index so the retire-step build
+        // cannot succeed and the tuned global index must stay.
+        const partialName = await postgresQuery<{ idx: string }>(
+          "SELECT 'idx_pg_semantic_hnsw_hot_' || left(md5($1), 16) AS idx",
+          ["cin_vector_only"]
+        );
+        await postgresQuery("CREATE TABLE hnsw_partial_name_blocker (n integer)");
+        await postgresQuery(`CREATE INDEX ${partialName.rows[0]?.idx} ON hnsw_partial_name_blocker (n)`);
         await postgresQuery(
           `CREATE INDEX idx_pg_semantic_search_embedding_hnsw ON semantic_search_blob
              USING hnsw ((embedding::vector(384)) vector_cosine_ops) WITH (m = 32)
@@ -509,13 +518,73 @@ if (POSTGRES_URL) {
             WHERE ns.nspname = current_schema() AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
         );
         const before = await read();
-        await runPostgresSemanticHnswMaintenance();
+        const logs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => logs.push(line) });
         const after = await read();
         assert.equal(after.rows[0]?.oid, before.rows[0]?.oid, "missing vector coverage preserves the original index");
         assert.ok(after.rows[0]?.definition.includes("m='32'"));
         const state = await postgresQuery("SELECT state, last_error FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'");
         assert.equal(state.rows[0]?.state, "failed");
         assert.match(String(state.rows[0]?.last_error), /lacks a verified partial/);
+        assert.ok(
+          String(state.rows[0]?.last_error).includes("cin_vector_only"),
+          "the kept-global error names the connection still missing a partial"
+        );
+        assert.ok(
+          logs.some((line) => line.includes("kept global index") && line.includes("cin_vector_only")),
+          "the kept-global log names the connection still missing a partial"
+        );
+      } finally {
+        if (minimum === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = minimum;
+      }
+    });
+  });
+
+  // The measured dead end: a connection with plenty of 384-dim vectors whose
+  // retained_size_stream record_count is 0 for every stream. The candidate
+  // loop's estimate skips it, so only the retirer's exact inventory sees it;
+  // the retire step must build its partial itself and then drop the global.
+  test("the retire step builds a partial for a connection whose retained size is zero, then drops the global index", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const minimum = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "2";
+      try {
+        const instance = "cin_zero_retained_size";
+        const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+        await postgresQuery(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           SELECT $1, $2, $3, n::text, $4::vector FROM generate_series(1, 2) n`,
+          ["zero-size", instance, '["messages","body"]', vector]
+        );
+        await postgresQuery(
+          `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+           VALUES ($1, $2, 'messages', 0, 0), ($1, $2, 'files', 0, 0)`,
+          [instance, "zero-size"]
+        );
+        await postgresQuery(
+          `CREATE INDEX idx_pg_semantic_search_embedding_hnsw ON semantic_search_blob
+             USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+             WHERE (vector_dims(embedding) = 384)`
+        );
+
+        const logs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => logs.push(line) });
+
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(instance), true, "the retire step built the missing partial");
+        const retired = await postgresQuery("SELECT to_regclass('idx_pg_semantic_search_embedding_hnsw') AS name");
+        assert.equal(retired.rows[0]?.name, null, "the global index is dropped once the partial verifies");
+        assert.ok(
+          logs.some((line) => line.includes("building missing per-connection indexes") && line.includes(instance)),
+          "the log names the connection whose partial the retire step built"
+        );
+        assert.ok(logs.some((line) => line.includes("retired the global index")));
+        const state = await postgresQuery<{ state: string; last_error: string | null }>(
+          "SELECT state, last_error FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'"
+        );
+        assert.equal(state.rows[0]?.state, "ready");
+        assert.equal(state.rows[0]?.last_error, null);
       } finally {
         if (minimum === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
         else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = minimum;

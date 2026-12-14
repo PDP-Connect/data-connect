@@ -87,7 +87,7 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <DeveloperModeGate>
+          <DeveloperModeGate title="Apps">
             <ThingPage title="Apps">
               <ServerUnreachable />
             </ThingPage>
@@ -150,7 +150,7 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate>
+      <DeveloperModeGate title={appName}>
         <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
 
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}

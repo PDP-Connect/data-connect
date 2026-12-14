@@ -52,7 +52,7 @@ const homeHrefs = {
 for (const { sources, apps, primaryHref, primaryLabel } of [
   { sources: false, apps: false, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
   { sources: false, apps: true, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
-  { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect your assistant" },
+  { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect an app" },
   { sources: true, apps: true, primaryHref: null, primaryLabel: null },
 ]) {
   test(`Today message order with sources=${sources} and apps=${apps}`, async () => {
