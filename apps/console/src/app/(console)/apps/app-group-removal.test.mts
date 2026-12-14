@@ -127,7 +127,7 @@ test("removing an approval stays explicit when full access could not be checked"
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, group.clientIds);
   await screen.findByText(/The approval is no longer in place/);
-  assert.doesNotMatch(screen.getByRole("main").textContent ?? "", /No longer has access|To let it read again/);
+  assert.doesNotMatch(document.body.textContent ?? "", /No longer has access|To let it read again/);
 });
 
 test("the connections fold after three, and show all on request", async () => {

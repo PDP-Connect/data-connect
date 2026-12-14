@@ -51,6 +51,9 @@ export function AppPage({
   const keepsFullAccess = fullAccess
     ? `${app.name} keeps its full access and anything it already read.`
     : "Any full access stays in place. It keeps anything it already read.";
+  const earlierRemovalEffect = approvalOnly
+    ? keepsFullAccess
+    : "It will no longer be able to read your data. It keeps anything it already read.";
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -119,7 +122,7 @@ export function AppPage({
       <>
         {entry.confirmationOpen ? confirmation(
           "Remove this earlier connection?",
-          action ? (approvalOnly ? keepsFullAccess : "It will no longer be able to read your data. It keeps anything it already read.") : "This connection is already gone.",
+          action ? earlierRemovalEffect : approvalOnly ? "This approval is no longer listed." : "No longer has access.",
           action?.retry,
           "Remove connection",
           removal.cancelEarlier,
