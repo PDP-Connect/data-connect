@@ -45,7 +45,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
   const grouped = Boolean(name);
   // Each way links to its own accounts rather than claiming a total for the whole service.
   const accountCount = row.accountHref ? row.accountCount : 0;
-  const accountLink = accountCount > 0 ? row.accountHref : undefined;
+  const accountLink = accountCount > 0 || row.accountHref !== action?.href ? row.accountHref : undefined;
   const isSimpleLink = action && !block && !accountLink;
   const accessibleName = extraLabel ? `${way?.accessibleName ?? shownName}, ${extraLabel}` : way?.accessibleName;
   const method = block ? null : row.method;
@@ -60,7 +60,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} tileSize="subject" />}
         name={shownName}
         prefetch={false}
-        second={way || method || matchedWay || extraLabel || accountCount > 0 || isUncheckedDefinition(row.definition?.origin) ? (
+        second={way || method || matchedWay || extraLabel || accountLink || isUncheckedDefinition(row.definition?.origin) ? (
           <>
             {way ? <>
               <span className="block">{way.title}</span>
@@ -69,7 +69,11 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
               {matchedWay && matchedWay !== method ? <span className="block">{matchedWay}</span> : null}
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
-             {accountLink ? <Link className="block tabular-nums underline underline-offset-4" href={accountLink}>{connectedAccountCountWords(accountCount)}</Link> : null}
+            {accountLink ? (
+              <Link className="block tabular-nums underline underline-offset-4" href={accountLink}>
+                {accountCount > 0 ? connectedAccountCountWords(accountCount) : ADD_SOURCE_COPY.viewAccount}
+              </Link>
+            ) : null}
             <DefinitionOriginNote definition={row.definition} />
           </>
         ) : undefined}
