@@ -15,7 +15,7 @@
  * grant; the AS still validates every field.
  */
 
-import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged, approvalPickerNeedsSource, approvalSubmissionRetry } from "@pdpp/display";
 import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
 import type { ConsentDecision, ConsentScreenModel, ConsentSourceModel } from "./consent-screen-model.ts";
 
@@ -31,13 +31,14 @@ export const PICK_FIELD = {
 } as const;
 
 /** Why a form could not be turned into a decision. The page shows fixed words for each code, never text from the request. */
-export type PickProblem = "no-source" | "unconfirmed" | "stale" | "refused";
+export type PickProblem = "no-source" | "unconfirmed" | "stale" | "refused" | "retry";
 
 const PROBLEM_MESSAGES: Readonly<Record<PickProblem, string>> = {
   "no-source": approvalPickerNeedsSource,
   unconfirmed: approvalNeedsConfirmation,
   stale: approvalPageChanged,
   refused: approvalNotCompleted,
+  retry: approvalSubmissionRetry,
 };
 
 export function pickProblemMessage(code: string | undefined): string | null {

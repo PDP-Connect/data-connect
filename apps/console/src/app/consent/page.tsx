@@ -20,7 +20,7 @@
 import type { Metadata } from "next";
 import { getReferencePublicOrigin } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
-import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
+import { ConsentScreen, ConsentUnavailable, ConsentFinished, ConsentInterrupted } from "@/components/consent-screen/consent-screen-client.tsx";
 import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
 import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import { resolveConsentDemoState } from "@/components/consent-screen/consent-screen-demo.ts";
@@ -109,6 +109,7 @@ export default async function ConsentPage({
   await verifyDashboardSession(challenge ? `/consent?challenge=${encodeURIComponent(challenge)}` : "/consent");
 
   if (!challenge) return <ConsentUnavailable kind="unavailable" />;
+  if (params.problem === "interrupted") return <ConsentInterrupted />;
   const model = await loadChallenge(challenge);
   // The AS collapses an unknown, expired and already-answered challenge into one 404, so this page cannot tell them
   // apart. It says one plain thing for all three, and offers no link back: nothing here has verified one.

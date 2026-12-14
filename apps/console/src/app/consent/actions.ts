@@ -19,7 +19,7 @@
  * owner-facing copy for the page to show.
  */
 
-import { approvalNotCompleted, approvalSubmissionInterrupted } from "@pdpp/display";
+import { approvalNotCompleted, approvalSubmissionInterrupted, approvalSubmissionRetry } from "@pdpp/display";
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
@@ -107,7 +107,7 @@ async function postChallenge(
       return { ok: false, message: approvalSubmissionInterrupted, terminal: true };
     }
     if (detail?.retryable === true) {
-      return { ok: false, message: `${approvalSubmissionInterrupted} Try again.` };
+      return { ok: false, message: approvalSubmissionRetry, retryable: true };
     }
     const message = safeFailureMessage(detail);
     if (response.status === 404 || detail?.error === "expired_token" || detail?.error === "invalid_grant") {

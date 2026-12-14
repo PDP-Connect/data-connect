@@ -41,6 +41,7 @@ import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, GRANT_END_DATE_FIELD, GRANT_EXPIRY_ZONE_FIELD, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
+import { HostedMcpPackageCommitUnknown } from "../hosted-mcp-package-error.ts";
 import {
   type StreamScopeError,
   type StreamScopeSelection,
@@ -1301,34 +1302,31 @@ async function issueHostedMcpDecision(
     return;
   }
 
-  // If package creation itself fails, nothing was minted, so the challenge is
-  // released to pending and the owner can retry. Once a package exists, any
-  // downstream auth-code failure must NOT release the challenge: retrying the
-  // same accepted decision would create another package. Instead, best-effort
-  // revoke the created package and leave the challenge terminal.
-  let packageResult: Awaited<ReturnType<MountAsAuthorizeContext["createHostedMcpGrantPackage"]>>;
+  let packageId: string | undefined;
   try {
-    packageResult = await ctx.createHostedMcpGrantPackage(grant);
-  } catch (err) {
-    const retryable = await approval.releaseChallenge();
-    if (!req.wantsJson) throw err;
-    return ctx.oauthError(
-      res,
-      400,
-      (err as { code?: string }).code || "invalid_request",
-      (err as Error).message || "Consent challenge approval rejected",
-      { retryable }
-    );
-  }
-  try {
+    const packageResult = await ctx.createHostedMcpGrantPackage(grant);
+    packageId = packageResult.package_id;
     return await issuePackageAuthCodeRedirect(req, res, packageResult, pkce, ctx);
   } catch (err) {
+    if (err instanceof HostedMcpPackageCommitUnknown) packageId = err.packageId;
+    if (!packageId) {
+      // A failed mint can be retried only after the store confirms that it reopened the request.
+      const retryable = await approval.releaseChallenge();
+      if (!req.wantsJson) throw err;
+      return ctx.oauthError(
+        res,
+        400,
+        (err as { code?: string }).code || "invalid_request",
+        (err as Error).message || "Consent challenge approval rejected",
+        { retryable }
+      );
+    }
+    // Once a package exists or may have committed, keep the request spent to prevent a second mint.
     if (ctx.revokeGrantPackage) {
       try {
-        await ctx.revokeGrantPackage(packageResult.package_id, { request_id: null });
+        await ctx.revokeGrantPackage(packageId, { request_id: null });
       } catch {
-        // Preserve the original issuance failure. The challenge remains
-        // accepted, so the same approval cannot create a second package.
+        // Cleanup is best effort. The challenge remains accepted.
       }
     }
     return ctx.oauthError(
@@ -1747,20 +1745,30 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   const ctx: MountAsAuthorizeContext = { ...rawCtx, requireOwnerSession };
   const consentChallengeStore = ctx.consentChallengeStore ?? createConsentChallengeStore();
 
+  async function reportApprovalStorageFailure(req: RouteRequest, res: RouteResponse, id: string): Promise<unknown> {
+    // A failed claim may have reached storage. Offer another try only if the request still reads as pending.
+    const pending = await consentChallengeStore.readPending(consentScopeFromRequest(req), id).catch(() => null);
+    return ctx.oauthError(res, 500, "server_error", "Unable to complete approval", { retryable: pending !== null });
+  }
+
   async function consumeApprovalChallenge(req: RouteRequest, res: RouteResponse, id: string, nonce?: string): Promise<boolean> {
-    const consumed = await consentChallengeStore.consume(
-      consentScopeFromRequest(req),
-      id,
-      "accepted",
-      typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null,
-      undefined,
-      nonce
-    );
-    if (!consumed) {
-      ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    try {
+      const consumed = await consentChallengeStore.consume(
+        consentScopeFromRequest(req),
+        id,
+        "accepted",
+        typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null,
+        undefined,
+        nonce
+      );
+      if (consumed) return true;
+    } catch (err) {
+      if (!req.wantsJson) throw err;
+      await reportApprovalStorageFailure(req, res, id);
       return false;
     }
-    return true;
+    ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    return false;
   }
 
   // Undoes `consumeApprovalChallenge` after a failed mint, so the owner's
@@ -2113,6 +2121,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         }
         return res.json({ redirect_url: url });
       } catch (err) {
+        if (err instanceof ActiveBindingLookupError) return reportApprovalStorageFailure(req, res, id);
         const { streams } = err as { streams?: readonly string[] };
         return ctx.oauthError(
           res,

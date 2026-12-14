@@ -40,6 +40,7 @@ export {
   approvalNeedsConfirmation,
   approvalNotCompleted,
   approvalSubmissionInterrupted,
+  approvalSubmissionRetry,
   approvalCopies,
   approvalHeldDataDisclosure,
   approvalHeldDataLabel,

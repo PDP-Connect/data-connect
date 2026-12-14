@@ -10,11 +10,16 @@ mock.module(new URL("../(console)/lib/owner-token.ts", import.meta.url).href, {
   namedExports: {
     referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => asUrl,
+    getOwnerSessionCookieHeader: async () => "test-owner",
     withOwnerSessionCookie: async (init: RequestInit) => init,
   },
 });
 mock.module(new URL("../(console)/lib/verify-session.ts", import.meta.url).href, {
   namedExports: { verifyDashboardSession: async () => {} },
+});
+
+mock.module(new URL("../(console)/apps/load-grant-connector-manifests.ts", import.meta.url).href, {
+  namedExports: { loadGrantConnectorManifests: async () => ({ manifests: [] }) },
 });
 
 const loadActions = () => import("./actions.ts");
@@ -159,7 +164,7 @@ for (const retryable of [true, false]) {
     );
     try {
       assert.deepEqual(await acceptConsentChallenge("challenge", "client", { ...decision, confirmed: true }), retryable
-        ? { ok: false, message: "This request could not be completed. Try again." }
+        ? { ok: false, message: "This request could not be completed. Try again.", retryable: true }
         : { ok: false, message: "This request could not be completed.", terminal: true });
     } finally {
       fetchMock.mock.restore();
@@ -190,6 +195,47 @@ test("an accept without the person's tick sends a false confirmation and shows t
         redirectUrl: "https://app.example/return",
       });
       assert.equal(sent[1]?.confirm_reviewed_decision, true, "only the ticked decision sends true");
+    } finally {
+      fetchMock.mock.restore();
+    }
+  }
+});
+
+
+test("the plain approval form preserves the server's recovery decision", async () => {
+  const { acceptConsentForm } = await import("./form-actions.ts");
+  const { pickProblemMessage } = await import("../../components/consent-screen/consent-form-decision.ts");
+  const model = {
+    client: { id: "client" },
+    grantExpiry: { options: [{ id: "90d" }] },
+    reviewDigest: "review-digest",
+    sources: [{ id: "spotify:account", streams: [{ id: "spotify:account:saved_tracks", name: "saved_tracks", fields: [] }] }],
+  };
+  const form = new FormData();
+  form.set("stream", "spotify:account:saved_tracks");
+  form.set("confirm_reviewed_decision", "1");
+  form.set("duration", "90d");
+  form.set("review_digest", model.reviewDigest);
+
+  for (const retryable of [true, false]) {
+    let posts = 0;
+    const fetchMock = mock.method(globalThis, "fetch", async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "POST") return apiResponse(model, 200);
+      posts += 1;
+      return apiResponse({ error: "server_error", retryable }, 500);
+    });
+    try {
+      await assert.rejects(acceptConsentForm("challenge", form), (error: unknown) => {
+        assert.ok(error instanceof Error && error.message === "NEXT_REDIRECT" && "digest" in error);
+        const url = new URL(String(error.digest).split(";")[2] ?? "", asUrl);
+        assert.equal(url.pathname, "/consent");
+        assert.equal(url.searchParams.get("challenge"), "challenge");
+        const problem = url.searchParams.get("problem");
+        assert.equal(problem, retryable ? "retry" : "interrupted");
+        if (retryable) assert.equal(pickProblemMessage(problem ?? undefined), "This request could not be completed. Try again.");
+        return true;
+      });
+      assert.equal(posts, 1, "the plain form attempted the approval");
     } finally {
       fetchMock.mock.restore();
     }

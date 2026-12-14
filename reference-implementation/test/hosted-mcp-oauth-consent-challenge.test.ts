@@ -10,6 +10,8 @@ import test from "node:test";
 import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { countGrantPackagesForOwner, getGrantPackageAccess } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
+import { closePostgresStorage, getPostgresPool, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { hostedMcpSourceKey } from "../server/hosted-mcp-selection.ts";
 import { scopeFieldsInputName, scopeSinceInputName, scopeUntilInputName } from "../server/hosted-mcp-stream-scope.ts";
 import { computeHostedMcpDecisionDigest } from "../server/routes/as-consent-ui-helpers.ts";
@@ -1725,5 +1727,73 @@ test("separate network requests with one token each check it", async () => {
     assert.deepEqual([...countsByToken()], [[accessToken, 2]]);
   } finally {
     await closeTestServer(server);
+  }
+});
+
+
+test("approval recovery follows the persisted challenge after database failures", { skip: !configuredPostgresTestUrl }, async (t) => {
+  const server = await startOpenTestServer(configuredPostgresTestUrl);
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    await registerAuthorizedSpotify(asUrl);
+    const app = await registerAuthCodeClient(asUrl);
+    const challenge = await startConsentChallenge(asUrl, app, "approval-recovery");
+    const model = await fetchConsentChallengeModel(asUrl, challenge);
+    const source = mustExist(model.sources[0], "approval source");
+    const body = consentChallengeAcceptBody({ chosen: [{ source, streams: source.streams }], client: app, model });
+    const approve = () => postConsentChallenge(asUrl, challenge, "accept", body);
+
+    const pool = getPostgresPool();
+    const query = pool.query.bind(pool);
+    const beforeClaim = [];
+    for (const statement of [/FROM connector_instances\s+WHERE owner_subject_id = \$1 AND connector_id = \$2 AND status = 'active'/u, /UPDATE consent_challenges SET status = \$3/u]) {
+      let failed = false;
+      const fault = t.mock.method(pool, "query", (sql: string, ...params: unknown[]) => {
+        if (!failed && statement.test(sql)) {
+          failed = true;
+          return Promise.reject(new Error("injected approval storage failure"));
+        }
+        return Reflect.apply(query, undefined, [sql, ...params]);
+      });
+      try {
+        beforeClaim.push((await approve()).body.retryable);
+        assert.equal(failed, true, "the approval reached the failing statement");
+      } finally {
+        fault.mock.restore();
+      }
+    }
+
+    const connect = pool.connect.bind(pool);
+    let lostAcknowledgment = false;
+    const fault = t.mock.method(pool, "connect", (...args: unknown[]) => {
+      if (args.length) return Reflect.apply(connect, undefined, args);
+      return connect().then((client) => {
+        const send = client.query.bind(client);
+        let creatingPackage = false;
+        t.mock.method(client, "query", (sql: string, ...params: unknown[]) => {
+          if (sql === "BEGIN") creatingPackage = false;
+          if (sql.includes("INSERT INTO grant_packages(")) creatingPackage = true;
+          const result = Reflect.apply(send, undefined, [sql, ...params]);
+          if (sql !== "COMMIT" || !creatingPackage || lostAcknowledgment) return result;
+          return Promise.resolve(result).then(() => {
+            lostAcknowledgment = true;
+            throw Object.assign(new Error("lost package commit acknowledgment"), { code: "08006" });
+          });
+        });
+        return client;
+      });
+    });
+    const uncertain = await approve().finally(() => fault.mock.restore());
+    assert.equal(lostAcknowledgment, true);
+    const repeat = await approve();
+    const packages = await postgresQuery("SELECT status FROM grant_packages WHERE client_id = $1", [app.client_id]);
+    assert.deepEqual(
+      { beforeClaim, retryable: uncertain.body.retryable, repeated: repeat.status, packages: packages.rows },
+      { beforeClaim: [true, true], retryable: false, repeated: 404, packages: [{ status: "revoked" }] }
+    );
+  } finally {
+    t.mock.restoreAll();
+    await closeServer(server);
+    await closePostgresStorage();
   }
 });
