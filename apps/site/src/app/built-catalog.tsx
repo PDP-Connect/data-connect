@@ -8,6 +8,7 @@
 import builtCatalog from "../../public/catalog.json";
 import { byOffered, readCatalog, type WallTier, wallState } from "./catalog.ts";
 import { LIFE_AREAS, type LifeArea, SAME_SERVICE, type Source } from "./life.ts";
+import { offeredIds } from "./stage-live.ts";
 
 export const BUILT_CATALOG = readCatalog(builtCatalog);
 
@@ -22,6 +23,9 @@ export const wallAreas = (areas: readonly LifeArea[], tiers: Readonly<Record<str
     areas.map((area) => ({ ...area, sources: area.sources.filter((source) => tiers[source.id] !== undefined) })).filter((area) => area.sources.length > 0),
     (area) => area.sources.filter((source) => tiers[source.id] === "offered").length,
   );
+
+/** The ids of the services the built catalog offers: what the marks, the cards and the sentences' kinds are all held to. */
+export const BUILT_OFFERED: ReadonlySet<string> = new Set(offeredIds(BUILT_WALL.tiers));
 
 export const BUILT_AREAS = wallAreas(LIFE_AREAS, BUILT_WALL.tiers);
 

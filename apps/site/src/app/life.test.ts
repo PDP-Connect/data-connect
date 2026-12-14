@@ -135,19 +135,14 @@ test("with no card the opening draws no stage and keeps Star on GitHub among the
   assert.deepEqual(readFileSync(join(HERE, "live-catalog.tsx"), "utf8").match(/, in development/g), null);
 });
 
-test("every kind of data the opening sentence names is held by a service offered today", () => {
-  for (const kind of OPENING_KINDS) {
-    assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
-    assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] === "offered"), `the opening sentence promises "${kind.words}", and no service that holds it is offered today`);
-  }
-});
-
-test("every kind of thing the wall's sentence names is held by a service offered today", () => {
-  for (const kind of WALL_KINDS) {
-    assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
-    assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] === "offered"), `the wall's sentence promises "${kind.words}", and no service that holds it is offered today`);
-  }
-  // The page writes the sentence from the list, so the words it promises are the ones checked here.
-  assert.match(readFileSync(join(HERE, "page.tsx"), "utf8"), /every \{listOf\(WALL_KINDS\.map\(\(kind\) => kind\.words\)\)\}, kept current/);
+// Replaced: "every kind of data the opening sentence names is held by a service offered today" and the same for the wall's sentence. Those held only for a
+// catalog that happened to offer a service of every kind. The rule now holds for any catalog (a kind with no offered service is left out of its
+// sentence): see sentences.test.ts. What stays here is that every service a kind names is on the wall, and that the page writes both sentences from the lists.
+test("every service a kind of data names is on the wall, and the page writes both sentences from the lists through the one filter", () => {
+  for (const kind of [...OPENING_KINDS, ...WALL_KINDS]) assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
+  const page = readFileSync(join(HERE, "page.tsx"), "utf8");
+  assert.match(page, /<KindsSentence kinds=\{kindsOffered\(OPENING_KINDS, BUILT_OFFERED\)\} which="opening" \/>/);
+  assert.match(page, /<KindsSentence kinds=\{kindsOffered\(WALL_KINDS, BUILT_OFFERED\)\} which="wall" \/>/);
+  assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["email", "group chats", "money", "orders", "AI chats"]);
   assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["email", "message", "order", "game", "chat"]);
 });

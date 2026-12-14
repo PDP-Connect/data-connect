@@ -16,11 +16,13 @@ import { Row, RowGroup } from "../../../console/src/app/(console)/components/row
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { IN_DEVELOPMENT } from "./catalog.ts";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
+import { KindsSentence } from "./kinds-sentence.tsx";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { sliceView, stageMoments } from "./moments.ts";
+import { kindsOffered, listOf } from "./sentences.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
 import { Stage } from "./stage.tsx";
 import { ThemeToggle } from "./theme-toggle.tsx";
@@ -73,9 +75,6 @@ const streamLabel = (name: string): string => {
   const [first = "", ...rest] = words.map((word) => word.toLowerCase());
   return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
 };
-
-const listOf = (names: readonly string[]): string =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
 function Mark() {
   return (
@@ -210,8 +209,7 @@ export default async function Page() {
               Your AI, meet <span className="site-ink">your life.</span>
             </h1>
             <p className="site-lede site-open__lede">
-              DataConnect gathers your {listOf(OPENING_KINDS.map((kind) => kind.words))} onto your own computer, so ChatGPT, Claude or any AI you choose can
-              finally work with all of it.{" "}
+              <KindsSentence kinds={kindsOffered(OPENING_KINDS, BUILT_OFFERED)} which="opening" />{" "}
               <span className="site-open__count">
                 It works with <Count tier="offered" /> services today; <Count tier="development" /> more are {IN_DEVELOPMENT}.
               </span>
@@ -272,8 +270,7 @@ export default async function Page() {
               Your life is scattered across dozens of apps. Bring it home.
             </h2>
             <p className="site-lede">
-              Sign in to a service once and DataConnect keeps your own copy of what is yours: every {listOf(WALL_KINDS.map((kind) => kind.words))}, kept current on a schedule
-              you set.
+              <KindsSentence kinds={kindsOffered(WALL_KINDS, BUILT_OFFERED)} which="wall" />
             </p>
           </div>
           <ul className="site-areas">
