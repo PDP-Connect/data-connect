@@ -64,6 +64,22 @@ test("practice draws the real full-screen dialog, controls and panel without a b
   } finally { globalThis.fetch = originalFetch; await render(null); }
 });
 
+// Row 20: a page lost before the overlay opens (card-error) keeps the
+// full-screen frame with Stop, like browser-trouble inside the overlay,
+// instead of dropping to the ordinary page.
+test("a lost page before opening keeps the full-screen frame and Stop", async () => {
+  for (const state of ["card-error", "browser-trouble"]) {
+    await render(React.createElement(SignInPreview, { key: state, state }));
+    const dialog = dom.window.document.querySelector('[role="dialog"]');
+    assert.ok(dialog, state);
+    assert.match(dialog.className, /pdpp-stream-dialog/);
+    assert.ok(dialog.querySelector('button[aria-label="Stop signing in"]'), state);
+    assert.match(dialog.textContent ?? "", /Try again/, state);
+    assert.match(dialog.textContent ?? "", /Couldn’t reach the browser\./, state);
+  }
+  await render(null);
+});
+
 test("the button that ends a step follows the step’s kind, not the service", async () => {
   const cases = [
     { kind: "manual_action", message: "Finish signing in to Northwind in the page above.", step: /Step 1 of 2: Sign in/, button: "I’ve signed in" },
@@ -221,6 +237,9 @@ test("the helper’s text area scrolls instead of growing past the screen, and t
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("./stream.css", import.meta.url), "utf8");
   assert.match(css, /\[data-slot="interaction"\]\s*\.pdpp-stream-toast-bubble\s*\{[^}]*max-block-size:[^;]*;[^}]*overflow-y:\s*auto/);
-  assert.match(css, /\[data-slot="interaction"\]\[data-position="top"\]\s*\{[^}]*inset-block-start/);
-  assert.match(css, /\[data-slot="interaction"\]\[data-collapsed="true"\]\s*\{[^}]*inset-inline:\s*auto/);
+  // In flow below the page (row 18), not an absolute overlay; at the top the
+  // surface is ordered below it, and folded it is a small pill at the edge.
+  assert.match(css, /\[data-slot="interaction"\]\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto;/);
+  assert.match(css, /data-position="top"[^}]*> \.pdpp-stream-surface\s*\{\s*order:\s*1;/);
+  assert.match(css, /\[data-slot="interaction"\]\[data-collapsed="true"\]\s*\{[^}]*align-self:\s*flex-start/);
 });

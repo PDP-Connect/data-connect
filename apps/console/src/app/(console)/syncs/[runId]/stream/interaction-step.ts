@@ -12,7 +12,8 @@ export function interactionStepLabel(kind: string | undefined | null, message?: 
   return isCodeStep(kind, message) ? "Step 2 of 2: Enter the security code" : "Step 1 of 2: Sign in";
 }
 
-function isCodeStep(kind: string | undefined | null, message?: string | null): boolean {
+/** A code step: the helper's own code field, or a browser step whose message asks for a code. */
+export function isCodeStep(kind: string | undefined | null, message?: string | null): boolean {
   return kind === "otp" || (message ? CODE_PROMPT.test(message) : false);
 }
 

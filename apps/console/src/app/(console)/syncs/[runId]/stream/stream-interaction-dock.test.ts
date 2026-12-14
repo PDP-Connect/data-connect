@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const source = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
+const css = readFileSync(fileURLToPath(new URL("./stream.css", import.meta.url)), "utf8");
 const manualCompletionLabelPattern = /let submitLabel = interactionDoneLabel\(interactionKind, message\);/;
 const submitButtonUsesLabelPattern = /<Button tone="filled" className="shrink-0" disabled=\{isPending[^>]*type="submit">\s*\{submitLabel\}/;
 const hideInstructionsPattern = /folded \? "Show steps" : "Hide steps"/;
@@ -134,4 +135,22 @@ test("the first tap in the remote page folds the card once and never unfolds it"
   assert.doesNotMatch(source, /setCollapsed\(false\);\s*\}\s*,\s*\[(interactionKind, )?remoteTapped/);
   assert.match(source, /onPointerDownCapture=\{handleRemotePageTap\}/);
   assert.match(source, /closest\("\[data-pdpp-stream-ui\]"\)/);
+});
+
+// Row 18: the helper panel is in flow below the remote page, never an
+// overlay the page runs under; every surface can shrink (min-h-0) so it
+// re-measures into the space above the panel, on phone and desktop alike.
+test("the sign-in panel is in flow and the page surface shrinks above it", () => {
+  assert.match(
+    css,
+    /\.pdpp-stream-toast-zone\[data-slot="interaction"\] \{[^}]*position: relative;[^}]*flex: 0 0 auto;/
+  );
+  assert.doesNotMatch(
+    css,
+    /\.pdpp-stream-toast-zone\[data-slot="interaction"\] \{[^}]*position: absolute/
+  );
+  // Moved to the top, the surface is ordered below the in-flow panel.
+  assert.match(css, /data-position="top"[^}]*> \.pdpp-stream-surface \{\s*order: 1;/);
+  assert.equal((source.match(/pdpp-stream-surface[^"]*min-h-0 flex-1/g) ?? []).length, 3);
+  assert.match(source, /atTop \? "Use the page below\." : "Use the page above\."/);
 });
