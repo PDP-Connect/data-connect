@@ -1286,7 +1286,4 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
   .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; }
   .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
-  /* Sync history filters stay on one line on a phone, "Go to date" included. */
-  .rr-g-filters { flex-wrap: nowrap; overflow-x: auto; }
-  .rr-g-filters > * { flex: none; }
 }

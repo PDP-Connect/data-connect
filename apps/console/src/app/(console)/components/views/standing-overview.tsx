@@ -199,7 +199,8 @@ function DataSourcesBlock({ data, language }: { data: HomeData; language: string
 
 /** While something needs the person, the sources list would show a second, different problem list; one line points to it. */
 function SourcesSummary({ data, language }: { data: HomeData; language: string }) {
-  const only = data.shownSourceCount === 1 ? [...data.dataSources, ...data.needingSources][0] : undefined;
+  // One row stands in for the list only when the list is complete: a partial check keeps its "Checked N" row.
+  const only = data.partialSourceCount === null && data.shownSourceCount === 1 ? [...data.dataSources, ...data.needingSources][0] : undefined;
   return (
     <RowGroup label="Data sources">
       {data.dataSourceError ? (
@@ -226,7 +227,7 @@ function leadsWithAssistant(data: HomeData): boolean {
 
 export function AppsBlock({ data }: { data: HomeData }) {
   // Unread apps are not "no apps": until the reads arrive the section says nothing about them.
-  if (data.appsState === "not-read") return <AppsPending appsHref={data.appsHref} />;
+  if (data.appsState === "not-read") return <AppsPending />;
   const lead = leadsWithAssistant(data);
   return (
     <RowGroup label="Apps that can read your data" action={
@@ -280,10 +281,10 @@ export function AppsBlock({ data }: { data: HomeData }) {
 }
 
 /** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
-export function AppsPending({ appsHref }: { appsHref: string }) {
+export function AppsPending() {
   return (
     <div className="rr-home-apps__pending">
-      <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
+      <RowGroup label="Apps that can read your data">
         <div className="rr-g-stack"><BoundedLoading><p aria-busy="true" className="rr-g-second">Checking app access…</p></BoundedLoading></div>
       </RowGroup>
     </div>

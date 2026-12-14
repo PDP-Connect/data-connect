@@ -278,7 +278,7 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
   const sentence = finishedSyncWords(source, options);
   // The row's status line carries no full stop (the healthy path's "Synced {when}"); the source page's sentence keeps it.
-  const words = /^(?:Last synced|Synced)\b[^.]*\.$/u.test(sentence) ? sentence.slice(0, -1) : sentence;
+  const words = sentence.replace(/\.$/u, "");
   if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: sentence, slot: null } };
   return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: sentence, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
 }

@@ -1292,7 +1292,7 @@ test("a source whose newest sync succeeded with a permanent gap says what was no
     assert.doesNotMatch(answer.sentence.text, STOP_WORDS, resolver);
     assert.doesNotMatch(answer.words, STOP_WORDS, resolver);
     assert.equal(answer.sentence.text, "Not copied: attachments. Last synced 2 hours ago.", resolver);
-    assert.equal(answer.words, answer.sentence.text, resolver);
+    assert.equal(answer.words, answer.sentence.text.replace(/\.$/u, ""), `${resolver}: the row line drops only the closing full stop`);
     assert.equal(answer.action, null, `${resolver}: the fix belongs to a maintainer, so no filled step is offered`);
     assert.equal(answer.needsYou, false, resolver);
   }
@@ -1719,7 +1719,7 @@ test("a finished sync with a known timeout gap says what was not copied and name
     const answer = sourceAnswer(timeoutGapSource(status), { now: NOW });
     assert.match(answer.sentence.text, /^Not copied: friends\./, status);
     assert.doesNotMatch(answer.sentence.text, /stop|took too long|did not finish|know why/i, status);
-    assert.equal(answer.words, answer.sentence.text, status);
+    assert.equal(answer.words, answer.sentence.text.replace(/\.$/u, ""), status);
   }
 });
 
