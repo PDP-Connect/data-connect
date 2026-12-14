@@ -123,7 +123,7 @@ test("approval purpose displays known codes, prefers free text and omits unknown
   assert.equal(approvalPurpose(app, "", ""), "");
 });
 
-test("account labels prefer sign-in, then saved name, then added date", async () => {
+test("account labels prefer sign-in, then saved name, then a number", async () => {
   const { connectionAccountLabels } = await import("@pdpp/display");
   const service = "steam";
   const addedAt = "2026-03-03T12:00:00Z";
@@ -134,10 +134,10 @@ test("account labels prefer sign-in, then saved name, then added date", async ()
     { id: "cin_to_hide1234", service, displayName: "hide1234" },
     { id: "cin_legacy5678", service: "mail", displayName: "Account · gacy5678" },
   ]);
-  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added Mar\u00a03", "", ""]);
+  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "Account 1", "Account 2", ""]);
 });
 
-test("a service with one connection has no added date; two of them keep the date to tell them apart", async () => {
+test("a service with one connection needs no label and two anonymous connections get numbers", async () => {
   const { connectionAccountLabels } = await import("@pdpp/display");
   const one = connectionAccountLabels([{ id: "only", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null }]);
   assert.equal(one.get("only"), "", "a single connection says nothing about when it was added");
@@ -145,25 +145,25 @@ test("a service with one connection has no added date; two of them keep the date
     { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
     { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
   ]);
-  assert.deepEqual([...two.values()], ["added Dec\u00a09", "added Dec\u00a08"]);
+  assert.deepEqual([...two.values()], ["Account 2", "Account 1"]);
   const other = connectionAccountLabels([
     { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
     { id: "g", service: "github", addedAt: "2026-12-09T10:00:00Z", displayName: null },
   ]);
   assert.deepEqual([...other.values()], ["", ""], "each service is counted on its own");
-  // A recovered archive is saved records, not another account, so one live connection beside it still has no date.
+  // A recovered archive is saved records, not another account, so one live connection beside it still needs no number.
   const withArchive = connectionAccountLabels([
     { id: "live", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
     { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
   ]);
-  assert.equal(withArchive.get("live"), "", "an archive beside one live connection does not make it need a date");
+  assert.equal(withArchive.get("live"), "", "an archive beside one live connection does not make it need a number");
   assert.equal(withArchive.get("kept"), "", "the archive is named by what it stated, not by a date");
   const twoWithArchive = connectionAccountLabels([
     { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
     { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
     { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
   ]);
-  assert.deepEqual([twoWithArchive.get("a"), twoWithArchive.get("b")], ["added Dec\u00a09", "added Dec\u00a08"]);
+  assert.deepEqual([twoWithArchive.get("a"), twoWithArchive.get("b")], ["Account 2", "Account 1"]);
 });
 
 test("same-name accounts get stable numbers from the complete account inventory", async () => {
@@ -193,4 +193,16 @@ test("duplicate labels are numbered by added or first-seen time before id", asyn
   assert.equal(labels.get("latest-id"), "Work · Account 1");
   assert.equal(labels.get("earliest-id"), "Work · Account 2");
   assert.equal(labels.get("middle-id"), "Work · Account 3");
+});
+
+test("History account names stay distinct across UTC midnight and on the same local day", async () => {
+  const { connectionPresentationNames } = await import("@pdpp/display");
+  const rows = [
+    { connection_id: "a", connector_id: "gmail", connector_display_name: "Gmail", connection_added_at: "2026-01-02T03:00:00Z" },
+    { connection_id: "b", connector_id: "gmail", connector_display_name: "Gmail", connection_added_at: "2026-01-03T03:00:00Z" },
+    { connection_id: "c", connector_id: "gmail", connector_display_name: "Gmail", connection_added_at: "2026-01-02T23:00:00Z" },
+  ];
+  const names = connectionPresentationNames(rows);
+  assert.deepEqual([...names.values()].map(name => name.line), ["Gmail · Account 1", "Gmail · Account 3", "Gmail · Account 2"]);
+  assert.deepEqual(connectionPresentationNames([...rows].reverse()), names);
 });

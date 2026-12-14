@@ -7,7 +7,7 @@ import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { shortestAccountLabel } from "./source-presentation-name.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
-import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+import { personDate, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
 
@@ -127,15 +127,6 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
   return "";
 }
 
-function preferredAccountLabel(account: ConnectionAccount): string {
-  const stated = statedConnectionAccount(account);
-  if (stated) return stated;
-  // The year is left off by passing the stored time itself as "now": the date is always in its own year.
-  const stored = account.addedAt?.trim();
-  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
-  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
-}
-
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
   const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
   return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -147,22 +138,13 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
-  // The date only tells two connections of one service apart. A service with one live connection needs none,
-  // and a recovered archive is no second connection, so it does not count.
-  const perService = new Map<string, Set<string>>();
-  for (const account of accounts) {
-    if (account.archived) continue;
-    const ids = perService.get(account.service) ?? new Set<string>();
-    perService.set(account.service, ids.add(account.id));
-  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
     if (account.archived) {
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const stated = statedConnectionAccount(account);
-    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
+    const label = statedConnectionAccount(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
