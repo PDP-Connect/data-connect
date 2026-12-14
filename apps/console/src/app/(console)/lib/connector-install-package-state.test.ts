@@ -28,7 +28,6 @@ const reddit: ConnectorCatalogEntry = {
   ownerActionUrl: null,
   proofGate: null,
   publicTier: "supported",
-  refreshPolicyRationale: null,
   runbookPath: null,
   setupDescription: null,
   setupHelpText: null,

@@ -47,6 +47,7 @@ interface UploadState {
   message?: string;
   ok: boolean | null;
   preview?: ManualUploadPreview;
+  rejectedFileName?: string;
   /** The line above the message when a file was refused (default: that the file could not be imported). */
   sentence?: string;
   progress?: {
@@ -539,6 +540,7 @@ export function ManualUploadForm({
   const [addToExisting, setAddToExisting] = useState(false);
   const acceptAttribute = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(",");
   const rejected = state.ok === false;
+  const rejectionDetail = state.rejectedFileName ? youChoseFile(state.rejectedFileName) : state.message;
   const canCheck = setup.validation_expectations.length > 0 && !state.preview;
   const choosesTarget = !targetConnectionId && existingSources.length > 0;
   const firstExisting = existingSources[0];
@@ -547,7 +549,7 @@ export function ManualUploadForm({
   /** A file of the wrong kind is named for what it is not and what was chosen; the data source's own declared label says what is expected. */
   function refusedFile(message: string, code: string | undefined, fileName: string | undefined): UploadState {
     return isWrongFileKind(code) && fileName
-      ? { message: youChoseFile(fileName), ok: false, sentence: notThisKindOfFile(fileLabel ?? `${name} export`) }
+      ? { ok: false, rejectedFileName: fileName, sentence: notThisKindOfFile(fileLabel ?? `${name} export`) }
       : { message, ok: false };
   }
 
@@ -645,8 +647,8 @@ export function ManualUploadForm({
           />
         </Field>
       ) : null}
-      {state.ok === false && state.message ? (
-        <StartFailed detail={state.message} sentence={state.sentence ?? fileCopy.failed} />
+      {rejected && rejectionDetail ? (
+        <StartFailed detail={rejectionDetail} sentence={state.sentence ?? fileCopy.failed} />
       ) : null}
       <Field
         help={
@@ -666,6 +668,7 @@ export function ManualUploadForm({
           onChange={(fileCount) => { setFileChosen(fileCount > 0); setState({ ok: null }); }}
           replacementLabel={rejected ? firstSyncWords.chooseDifferentFile : undefined}
           required
+          showNames={state.rejectedFileName === undefined}
         />
       </Field>
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
