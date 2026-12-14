@@ -7,17 +7,17 @@ import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { EmptyRows, Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
+import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
-import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
 import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
+import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
-import { Button } from "../components/button.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 
 /** The Apps page narrowed to one data source (the source page's "All N apps" link): only its apps, all shown. */
 export function AppsForSource({
@@ -25,6 +25,8 @@ export function AppsForSource({
   clock,
   language,
   demo,
+  fullAccess,
+  fullAccessKnown,
   now,
   sourceName,
 }: {
@@ -32,19 +34,33 @@ export function AppsForSource({
   clock?: PersonClock | null;
   language: string;
   demo?: string;
+  fullAccess: ListGroupData;
+  fullAccessKnown: boolean;
   now: number;
   sourceName: string;
 }) {
   const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
   const appRows = apps.filter((app) => presentation.has(app.hrefId));
   return (
-    <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
-      {apps.length ? (
-        <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
-      ) : (
-        <EmptyRows note={NO_APP_CAN_READ_YET} />
-      )}
-    </RowGroup>
+    <>
+      <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
+        {apps.length ? (
+          <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
+        ) : fullAccessKnown && !fullAccess.rows.length ? (
+          <ConnectAppEmptyState />
+        ) : null}
+      </RowGroup>
+      {fullAccess.rows.length ? <RowGroups groups={[fullAccess]} /> : null}
+    </>
+  );
+}
+
+function ConnectAppEmptyState() {
+  return (
+    <div className="rr-g-stack" data-empty-apps-action="">
+      <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
+      <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
+    </div>
   );
 }
 
@@ -54,6 +70,7 @@ export function AppsGroups({
   language,
   demo,
   fullAccess,
+  fullAccessKnown = true,
   now,
   waiting,
 }: {
@@ -62,6 +79,7 @@ export function AppsGroups({
   language: string;
   /** The Full access keys, drawn under the filter so one box searches every group. */
   fullAccess?: ListGroupData;
+  fullAccessKnown?: boolean;
   demo?: string;
   now: number;
   waiting?: { name: string; place: string; node: React.ReactNode }[];
@@ -203,13 +221,11 @@ export function AppsGroups({
             </>
           ) : null}
         </>
-      ) : (
+      ) : fullAccessKnown && !fullAccess?.rows.length ? (
         <RowGroup>
-          <p>
-            No app can read your data {stopped.length ? "now" : "yet"}. <Link href="/connect-an-app">Connect an app</Link> to let one read it.
-          </p>
+          <ConnectAppEmptyState />
         </RowGroup>
-      )}
+      ) : null}
       {stopped.length ? (
         <RowGroup label="No longer have access">
           <Row
