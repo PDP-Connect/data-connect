@@ -484,7 +484,7 @@ test("a finished manual source can sync despite the server’s measurement advis
     manual_start: { admitted: true as const },
     owner_state: { ...base.owner_state!, resolver: "blocked_maintainer" as const },
     rendered_verdict: { ...base.rendered_verdict, required_actions: [{
-      affects: [], audience: "maintainer", cta: "Some data from this source isn't being measured yet",
+      affects: [], audience: "maintainer", cta: "Some data from this source isn’t being measured yet".replace("’", "'"),
       kind: "code_fix", satisfied_when: { kind: "none" }, surface: { kind: "maintainer" },
       terminal: false, urgency: "soon",
     }] } as RefConnectorSummary["rendered_verdict"],
