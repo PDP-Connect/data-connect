@@ -390,9 +390,10 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
   const serverActionBelongsElsewhere = instance.primaryVerdictAction !== null || instance.nextAction !== null;
+  // A paused source can still be synced once by hand; Resume is beside it, not instead of it.
   const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
     !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
-    instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
+    instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
   if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
@@ -988,7 +989,8 @@ export function groupSourcesForList(instances: readonly SourceInstanceView[], so
   groups.needs.sort(name);
   groups.running.sort(name);
   groups.manual.sort((a, b) => (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b));
-  groups.scheduled.sort((a, b) => Number(b.listSync?.overdue ?? false) - Number(a.listSync?.overdue ?? false) || (sort === "last-synced" ? newest(a, b) : name(a, b)));
+  // A late row is marked by its age, never moved: the group keeps the order the person chose.
+  groups.scheduled.sort((a, b) => sort === "last-synced" ? newest(a, b) : name(a, b));
   groups.device.sort(name);
   return groups;
 }

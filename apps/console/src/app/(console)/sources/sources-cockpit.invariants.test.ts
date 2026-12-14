@@ -110,8 +110,8 @@ test("duplicate sources are not collapsed out of the list", async () => {
   // The grouping step gives each input to one bucket, without key deduplication.
   assert.match(view, /const groups = groupSourcesForList\(filteredRows, sort\)/);
   assert.match(model, /for \(const instance of instances\) \{[\s\S]*?groups\[key\]\.push\(instance\)/);
-  assert.match(view, /<NeedsYou entries=\{recentNeeds\}/);
-  assert.match(view, /entries=\{olderNeeds\}/);
+  assert.match(view, /<NeedsYou entries=\{needsEntries\}/);
+  assert.doesNotMatch(view, /Waiting more than a week/);
   for (const group of ["running", "manual", "scheduled", "device"]) {
     assert.match(view, new RegExp(`groups\\.${group}\\.map\\(\\(instance\\) => <SourceRow [^\\n]*key=\\{instance\\.id\\}`, "u"));
   }

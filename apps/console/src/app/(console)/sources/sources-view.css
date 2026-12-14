@@ -17,6 +17,26 @@
   font-weight: var(--weight-label);
 }
 
+/* Wide, "Last synced" is written once as the column heading and each row
+   carries the age alone; on a phone the row keeps the words as its one line. */
+.rr-s-last-sync-heading {
+  display: none;
+}
+
+@media (width > 600px) {
+  .rr-s-last-sync-heading {
+    display: block;
+    margin-bottom: calc(0px - var(--scale-12));
+    color: var(--foreground-faint);
+    font-size: var(--text-small);
+    text-align: end;
+  }
+
+  .rr-s-row__last-sync-label {
+    display: none;
+  }
+}
+
 @media (min-width: 900px) {
   .rr-s-count-row .rr-g-row__trail {
     flex: 0 0 11rem;
