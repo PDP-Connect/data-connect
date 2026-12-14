@@ -43,6 +43,8 @@ interface Props {
 	connectionId: string | null;
 	displayName: string;
   serviceName?: string;
+  firstCopy?: boolean;
+  removeName?: string;
   /** What the source saved ("username_password", a key…): the noun in "Your records and <noun> are kept". */
   credentialKind?: string | null;
 	error?: string;
@@ -56,8 +58,8 @@ interface Props {
 }
 
 export const sourceRemovalCopy = {
-	reset: (name: string, credentialKind?: string | null) =>
-		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
+	reset: (name: string, credentialKind?: string | null, firstCopy = false) =>
+		`${firstCopy ? `Copies all of ${name} for the first time.` : `Starts over and copies all of ${name} again.`} Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string, appNames: readonly string[] | null, language = "en-US") => {
 		const kept = `Stops syncing and signs DataConnect out of ${name}. ${recordsKept(language)} `;
 		if (appNames === null) return `${kept}Apps that can read them still can.`;
@@ -77,6 +79,8 @@ export function ConnectionDangerZone({
 	connectionId,
 	displayName,
   serviceName = displayName,
+  firstCopy = false,
+  removeName = displayName,
   credentialKind,
 	error,
 	message,
@@ -97,12 +101,13 @@ export function ConnectionDangerZone({
 	// GRAMMAR.md 4: "Copy everything again" is a row in Manage; Remove is its own group, last, its
 	// rows in the danger colour where they erase something, each with its consequence as the second line.
 	const reset = setupFailed || inactive ? null : connectorNotInstalled ? (
-		<p className="rr-g-second">Copying everything again needs {serviceName} to be installed again first.</p>
+		<p className="rr-g-second">Copying everything{firstCopy ? "" : " again"} needs {serviceName} to be installed again first.</p>
 	) : (
 		<ResetSourceForm
 			connectionId={connectionId}
 			displayName={displayName}
 			serviceName={serviceName}
+			firstCopy={firstCopy}
 			credentialKind={credentialKind}
 			initialOpen={initialDialog === "reset"}
 		/>
@@ -119,6 +124,7 @@ export function ConnectionDangerZone({
 				activeRunId={activeRunId}
 				connectionId={connectionId}
 				displayName={displayName}
+				removeName={removeName}
 				serviceName={serviceName}
 				initialOpen={initialDialog === "disconnect" || initialDialog === "delete"}
 				initialChoice={initialDialog === "delete" ? "erase" : "keep"}
@@ -206,12 +212,14 @@ function ResetSourceForm({
 	displayName,
   serviceName = displayName,
   credentialKind,
+  firstCopy,
 	initialOpen,
 }: {
 	connectionId: string;
 	displayName: string;
   serviceName?: string;
   credentialKind?: string | null;
+  firstCopy: boolean;
 	initialOpen: boolean;
 }) {
 	const router = useRouter();
@@ -221,8 +229,8 @@ function ResetSourceForm({
 		tone: "error" | "success";
 	} | null>(null);
 	const [isPending, startTransition] = useTransition();
-	const label = "Copy everything again";
-	const sentence = sourceRemovalCopy.reset(serviceName, credentialKind);
+	const label = firstCopy ? "Copy everything" : "Copy everything again";
+	const sentence = sourceRemovalCopy.reset(serviceName, credentialKind, firstCopy);
 	return (
 		<ActionRow label={label} sentence={sentence} open={open} onClick={() => setOpen(true)}>
 			{open ? (
@@ -243,7 +251,7 @@ function ResetSourceForm({
 								}
 								setMessage(
 									result.ok
-										? { text: "Started copying again.", tone: "success" }
+										? { text: firstCopy ? "Started copying." : "Started copying again.", tone: "success" }
 										: { text: result.message, tone: "error" },
 								);
 							});
@@ -279,6 +287,7 @@ function RemoveForm({
 	activeRunId,
 	connectionId,
 	displayName,
+	removeName,
 	serviceName = displayName,
 	initialOpen,
 	initialChoice,
@@ -290,6 +299,7 @@ function RemoveForm({
 	activeRunId: string | null;
 	connectionId: string;
 	displayName: string;
+	removeName: string;
 	serviceName?: string;
 	initialOpen: boolean;
 	initialChoice: RemoveChoice;
@@ -310,7 +320,7 @@ function RemoveForm({
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
 	const confirmed = !erasing || neverConnected || typed === displayName;
-	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(displayName) : "Delete and erase the records";
+	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(removeName) : "Delete and erase the records";
 	const sentence = neverConnected
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered

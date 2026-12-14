@@ -543,6 +543,26 @@ test("unverified files lead the source page, with the last good sync below the f
   assert.doesNotMatch(status, /\bSynced just now\./);
 });
 
+test("device sources name the computer separately and say whether this is a first copy", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  for (const copied of [false, true]) {
+    const source = {
+      ...base.source,
+      display_name: "this-computer",
+      source_kind: "local_device" as const,
+      last_successful_run: copied ? base.source.last_successful_run : null,
+      connection_health: { ...base.source.connection_health, last_success_at: copied ? NOW.toISOString() : null },
+      stream_records: [],
+    };
+    const { document } = await renderModelPage({ ...base, completeAccountCount: 2, source });
+    assert.equal(document.querySelector(".rr-g-page__source-account")?.textContent, "This computer");
+    const rows = [...document.querySelectorAll("button .rr-g-row__name")].map(node => node.textContent);
+    assert.ok(rows.includes(copied ? "Copy everything again" : "Copy everything"));
+    assert.ok(rows.includes(`Remove ${document.querySelector("h1")?.textContent}`));
+    assert.ok(!rows.some(label => label?.startsWith("Remove This computer")));
+  }
+});
+
 test("file verification does not hide Stop for a sync already running", async () => {
   const base = buildRecoveryDemoModel(11, false);
   const model = {

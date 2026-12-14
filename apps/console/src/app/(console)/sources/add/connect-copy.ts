@@ -153,7 +153,13 @@ export function uploadFileLabel(manifest: {
   return manifest?.setup?.manual_or_upload?.label?.trim() || `${name} export`;
 }
 
+/** The enrollment binding ID used as the display name for existing device connections. */
+export function collectorDeviceName(name: string | null | undefined) {
+  return name === "this-computer" ? programCopy.defaultDeviceName : name;
+}
+
 export const programCopy = {
+  defaultDeviceName: "This computer",
   preparing: "Preparing setup…",
   terminal: "Run this command in a terminal on the computer that has the data.",
   localTerminal: "Run this command in a terminal on this computer.",

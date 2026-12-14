@@ -5,6 +5,7 @@ import { selectNewestRecords } from "./newest-records.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import type { PersonZone } from "../../history/day-cut.ts";
+import { collectorDeviceName } from "../add/connect-copy.ts";
 import { LAST_SYNCED_LABEL } from "../sources-copy.ts";
 import { recordDateLabel, sourceDateLabel } from "./source-dates.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -40,7 +41,7 @@ import {
 } from "@pdpp/display";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
-import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
+import { lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "../../lib/schedule-words.ts";
 import { connectionsThatAlwaysWait } from "../../schedules/owner-waits.ts";
 import { WaitRecommendation } from "../../schedules/wait-recommendation.tsx";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
@@ -881,7 +882,9 @@ export function ConnectorPageView({
   } = model;
   const archived = isArchivedSource(source);
   const serviceName = archived ? archivedSourceName(manifest) : dataSourceServiceName(manifest, connectorId);
-  const displayName = connectionDisplayName(source.display_name, serviceName, source.connector_id);
+  const deviceSource = source.source_kind === "local_device";
+  const savedName = deviceSource ? collectorDeviceName(source.display_name) : source.display_name;
+  const displayName = connectionDisplayName(savedName, serviceName, source.connector_id);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
   const paused = !revoked && overview.connectionStatus === "paused";
@@ -1075,7 +1078,7 @@ export function ConnectorPageView({
             {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Sync history" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
-              currentLabel={connectionLabelSeed}
+              currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed) ?? "" : connectionLabelSeed}
               typeName={serviceName}
             /> : null}
             {revoked && !neverConnected && !headerDrawsSetUpAgain ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
@@ -1098,6 +1101,7 @@ export function ConnectorPageView({
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
+              firstCopy={deviceSource && !sourceHasSynced(source)}
               serviceName={serviceName}
               credentialKind={manifestCredentialKind(manifest)}
               initialDialog={model.initialDialog}
@@ -1112,6 +1116,7 @@ export function ConnectorPageView({
             section="remove"
             appNames={removalAppNames}
             dataHome={dataHome()}
+            removeName={deviceSource ? serviceName : displayName}
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
             connectionId={connectionId}
@@ -2075,7 +2080,7 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, overdueS
   const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : saidAbove ? null : overdueText ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
   const next = !overdue && !disconnected && !paused && !notInstalled && schedule?.enabled && schedule.effective_mode !== "manual" && schedule.next_due_at && new Date(schedule.next_due_at).getTime() > now.getTime() ? sourceTimeLabel(schedule.next_due_at, person) : null;
   const device = sourceInstances[0];
-  const deviceName = device?.device_display_name ?? device?.local_binding_name;
+  const deviceName = collectorDeviceName(device?.device_display_name ?? device?.local_binding_name);
   const heard = sourceTimeLabel(device?.last_heartbeat_at, person);
   if (!text && !next && !saidAbove && !(device && deviceName && heard)) return null;
   const said = Boolean(text || next || (device && deviceName && heard));

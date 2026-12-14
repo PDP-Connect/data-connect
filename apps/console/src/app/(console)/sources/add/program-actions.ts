@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { programCopy } from "./connect-copy.ts";
 import { pdppEnrolledCollectorRunCommand, pdppLocalCollectorSetupCommand } from "@/lib/pdpp-cli-command.ts";
 import { addressReach } from "../../connect/remote-access.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
@@ -45,6 +46,7 @@ export async function createProgramCommandAction(connectorKey: string, allowLoca
     const issuedAt = new Date().toISOString();
     const code = await createDeviceEnrollmentCode({
       connector_id: enrollmentKey,
+      display_name: programCopy.defaultDeviceName,
       expires_in_seconds: ENROLLMENT_LIFETIME_MINUTES * 60,
       local_binding_name: "this-computer",
     });
