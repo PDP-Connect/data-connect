@@ -72,6 +72,8 @@
   /* The frame around a live piece of the app: a picture, not a control. */
   --site-frame-border: var(--site-hair) solid var(--border);
   --site-frame-fill: var(--card);
+  /* A question's bubble inside a card: a soft fill that differs from the card's: a step darker than the white card in light, and, in dark, where the card is --muted, the app's own card surface. */
+  --site-bubble-fill: var(--muted);
   --site-frame-shadow: var(--shadow-raised);
 
   /* Things that float on the painting. */
@@ -171,6 +173,7 @@
 
   /* Dark: the hairline and one fill step carry the frame. */
   --site-frame-fill: var(--muted);
+  --site-bubble-fill: var(--card);
   --site-frame-shadow: none;
   --site-glass: color-mix(in oklab, var(--background) 62%, transparent);
   --site-shadow-float: 0 0 0 1px rgb(255 255 255 / 8%), 0 36px 72px -24px rgb(0 0 0 / 70%);
