@@ -2584,17 +2584,19 @@ async function healCleanZeroStreams(owner: string | null, db: RefreshSql): Promi
                       WHERE seed.connector_instance_id = wrong.connector_instance_id AND seed.seeded_at IS NOT NULL)
          AND ${seededLiveCount("wrong")} > 0
          AND ${liveRecordExists("wrong")})`;
-  const ownerFilter = `(CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`;
   // Connection first: the stream update below clears the predicate this one matches on. Both bump generation, as
   // every other dirty mark does, so a reconcile publishing this connection between the two updates misses its
   // generation guard and retries instead of storing totals summed from the still-wrong stream.
   await db.run(
-    `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE dirty = 0 AND ${wrong} AND ${ownerFilter}`,
+    `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1
+      WHERE dirty = 0 AND ${wrong}
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner]
   );
   await db.run(
     `UPDATE retained_size_stream SET dirty = 1, generation = generation + 1
-      WHERE dirty = 0 AND record_count = 0 AND ${ownerFilter}
+      WHERE dirty = 0 AND record_count = 0
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
         AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
                      WHERE seed.connector_instance_id = retained_size_stream.connector_instance_id
                        AND seed.seeded_at IS NOT NULL)
@@ -2874,9 +2876,12 @@ async function refreshStoredStream(
   );
   if (published > 0 && boundsProveWrongZero && Number(current.dirty) === 0) {
     // The connection's sums were published from the wrong zero and nothing else queues them again.
-    await db.run(`UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?`, [
-      row.connector_instance_id,
-    ]);
+    await db.run(
+      `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1
+        WHERE connector_instance_id = ?
+          AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+      [row.connector_instance_id, owner, owner]
+    );
   }
   return published > 0 ? "published" : "lost";
 }
