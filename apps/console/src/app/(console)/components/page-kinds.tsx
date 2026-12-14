@@ -115,10 +115,15 @@ export function TechnicalDisclosure({ label, children, open }: { label: string; 
   );
 }
 
-/** A name breaks after "·" only, never inside an address or a word; the label stays unchanged when copied. */
+/**
+ * A name with "·" breaks after "·" only, never inside an address or a word; a name without it (an
+ * account alone under the heading) breaks after "@" and ".". The label stays unchanged when copied.
+ */
 function SourceNameBreaks({ value }: { value: string }) {
-  return value.split(/(?<=· )/u).map((part, index) =>
-    <span key={`${index}:${part}`}>{part}{part.endsWith("· ") ? <wbr /> : null}</span>);
+  const at = value.includes("· ") ? /(?<=· )/u : /(?<=[@.])/u;
+  const after = value.includes("· ") ? /· $/u : /[@.]$/u;
+  return value.split(at).map((part, index) =>
+    <span key={`${index}:${part}`}>{part}{after.test(part) ? <wbr /> : null}</span>);
 }
 
 function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {

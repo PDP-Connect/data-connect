@@ -45,6 +45,11 @@ function withoutLastSync(words: string): string {
   return words;
 }
 
+/** "Started 5 minutes ago" for a running sync, or nothing when its start is unknown. */
+function startedWords(startedAt: string | null | undefined, dates: ReturnType<typeof usePersonDate>): string {
+  return startedAt && Number.isFinite(Date.parse(startedAt)) ? `Started ${formatRelative(startedAt, Date.now(), dates)}` : "";
+}
+
 export function SourceRowStatus({ instance, lastSyncShown = false, inSyncingGroup = false }: {
   instance: SourceInstanceView;
   /** True where the row itself shows when it last synced, so the status must not say it again. */
@@ -56,7 +61,7 @@ export function SourceRowStatus({ instance, lastSyncShown = false, inSyncingGrou
   const { tone, words } = instance.statusWords;
   const startedAt = instance.runningStartedAt;
   const groupWords = inSyncingGroup && words === "Syncing now"
-    ? startedAt && Number.isFinite(Date.parse(startedAt)) ? `Started ${formatRelative(startedAt, Date.now(), dates)}` : ""
+    ? startedWords(startedAt, dates)
     : null;
   const shown = groupWords ?? (lastSyncShown ? withoutLastSync(words) : words);
   const { head, when } = splitStatusWhen(shown);

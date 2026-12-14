@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "@pdpp/display";
 export type { ConnectionNameRow } from "@pdpp/display";
+import type { ConnectionNameRow } from "@pdpp/display";
 import { connectionPresentationNames } from "../../../../../../reference-implementation/vendor/display/src/identity/connection-display-name.ts";
 export { connectionPresentationNames };
 /**

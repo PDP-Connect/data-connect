@@ -108,7 +108,7 @@ test("source filters match the current page by name or account without changing 
   const rows = orderSourcesForList(instances);
   assert.deepEqual(
     filterSourcesForList(rows, "gmail").map((instance) => instance.displayName),
-    ["Gmail (personal)"]
+    ["Gmail · Gmail (personal)"]
   );
   assert.deepEqual(
     filterSourcesForList(rows, "youtube").map((instance) => instance.displayName),
@@ -297,14 +297,15 @@ test("rows show no kind count or kind line under the name", () => {
 });
 
 // Lead decision (list-pictures 2, item 2): a renamed data source still says what it is; an unrenamed one adds nothing.
-test("a renamed row shows the connector's name under it; an unrenamed row shows nothing", () => {
+// Sweep 12-14: one name for a data source everywhere. A renamed row is "<service> · <its name>",
+// so the service is in the name itself and no separate kind line repeats it.
+test("a renamed row carries the connector's name in its one name, with no kind line", () => {
   const { instances } = seededViews("mixed");
-  const renamed = instances.find((instance) => instance.displayName === "workstation");
+  const renamed = instances.find((instance) => instance.displayName === "Signal · workstation");
   assert.ok(renamed, "the mixed sample must hold a renamed row");
-  assert.equal(renamed.listKind, "Signal");
-  const html = renderSourcesView([renamed]);
-  assert.match(html, /Signal/);
-  const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
+  assert.equal(renamed.listKind, null);
+  assert.doesNotMatch(renderSourcesView([renamed]), /rr-s-row__kind/);
+  const same = instances.find((instance) => instance.displayName === "Gmail · Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
 });
