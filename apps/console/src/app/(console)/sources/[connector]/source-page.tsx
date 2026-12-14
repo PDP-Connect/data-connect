@@ -1067,7 +1067,7 @@ export function ConnectorPageView({
       {!practiceState && !neverConnected && !archived && !oneTime && schedule?.enabled && connectorInstanceId ? <Suspense fallback={null}>
         <SourceWaitRecommendation connectorId={connectorId} connectionId={connectorInstanceId} displayName={displayName} />
       </Suspense> : null}
-            {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
+            {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Sync history" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
               currentLabel={connectionLabelSeed}
@@ -1833,7 +1833,7 @@ function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {
 function RecentRunsSection({ language, now, recentRuns, zone }: { language: string; now: number; recentRuns: RunSummary[]; zone: PersonZone }) {
   if (recentRuns.length === 0) return null;
   return (
-    <RowGroup action={<Link className="text-primary hover:underline" href="/sync-history">All sync history</Link>} label="Recent syncs">
+    <RowGroup action={<Link className="text-primary hover:underline" href="/sync-history">All sync history</Link>} label="Sync history">
       {recentRuns.slice(0, 3).map((r) => (
         <Row
           href={`/sync-history/${encodeURIComponent(r.run_id)}`}

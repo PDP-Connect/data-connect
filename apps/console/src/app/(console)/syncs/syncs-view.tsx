@@ -301,7 +301,7 @@ function DuplicateSyncGroupPanel({ group, connectorIcons, language }: { group: D
   );
 }
 
-// ─── Recent syncs (one run per row) ───────────────────────────────────────────
+// ─── Sync history (one run per row) ───────────────────────────────────────────
 
 /**
  * One recent run. The whole row links to `/syncs/[runId]`, so the primary
