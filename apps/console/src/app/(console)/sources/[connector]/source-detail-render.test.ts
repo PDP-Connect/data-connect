@@ -556,10 +556,10 @@ test("unverified files lead the source page, with the last good sync below the f
 
 test("device sources name the computer separately and say whether this is a first copy", async () => {
   const base = buildRecoveryDemoModel(23, false);
-  for (const copied of [false, true]) {
+  for (const [copied, displayName] of [[false, "this-computer"], [true, "This computer Claude Code"]] as const) {
     const source = {
       ...base.source,
-      display_name: "this-computer",
+      display_name: displayName,
       source_kind: "local_device" as const,
       last_successful_run: copied ? base.source.last_successful_run : null,
       connection_health: { ...base.source.connection_health, last_success_at: copied ? NOW.toISOString() : null },

@@ -44,7 +44,7 @@ export const desktopWalkScenes = [
       { actions: localSetup, enrollCollector: { as: "a", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
       { expect: "Not synced yet", path: "/data-sources" },
-      { absent: ["Copy everything again"], also: ["This computer", "Copy everything", "Remove OpenAI Codex CLI"], expect: "Not synced yet", path: "/data-sources/{conn:a}" },
+      { absent: ["Copy everything again", "This computer OpenAI Codex CLI"], also: ["This computer", "Copy everything", "Remove OpenAI Codex CLI"], expect: "Not synced yet", path: "/data-sources/{conn:a}" },
     ],
   }),
   defineScene({
@@ -68,7 +68,7 @@ export const desktopWalkScenes = [
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
       { expect: "Synced ", path: "/data-sources" },
-      { also: ["This computer", "Copy everything again", "Remove OpenAI Codex CLI"], expect: "Synced ", path: "/data-sources/{conn:a}" },
+      { absent: ["This computer OpenAI Codex CLI"], also: ["This computer", "Copy everything again", "Remove OpenAI Codex CLI"], expect: "Synced ", path: "/data-sources/{conn:a}" },
       { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],

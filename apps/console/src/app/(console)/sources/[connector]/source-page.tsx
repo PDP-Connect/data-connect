@@ -883,7 +883,7 @@ export function ConnectorPageView({
   const archived = isArchivedSource(source);
   const serviceName = archived ? archivedSourceName(manifest) : dataSourceServiceName(manifest, connectorId);
   const deviceSource = source.source_kind === "local_device";
-  const savedName = deviceSource ? collectorDeviceName(source.display_name) : source.display_name;
+  const savedName = deviceSource ? collectorDeviceName(source.display_name, serviceName) : source.display_name;
   const displayName = connectionDisplayName(savedName, serviceName, source.connector_id);
   const earlyNotice = archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier);
   const running = overview.isRunning;
@@ -1081,7 +1081,7 @@ export function ConnectorPageView({
             {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Sync history" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
-              currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed) ?? "" : connectionLabelSeed}
+              currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed, serviceName) ?? "" : connectionLabelSeed}
               typeName={serviceName}
             /> : null}
             {revoked && !neverConnected && !headerDrawsSetUpAgain ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}

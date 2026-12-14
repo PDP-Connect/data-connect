@@ -153,9 +153,12 @@ export function uploadFileLabel(manifest: {
   return manifest?.setup?.manual_or_upload?.label?.trim() || `${name} export`;
 }
 
-/** The enrollment binding ID used as the display name for existing device connections. */
-export function collectorDeviceName(name: string | null | undefined) {
-  return name === "this-computer" ? programCopy.defaultDeviceName : name;
+/** Enrollment may have saved the binding ID or appended the service to the default device name. */
+export function collectorDeviceName(name: string | null | undefined, serviceName?: string) {
+  const defaultName = programCopy.defaultDeviceName;
+  return name === "this-computer" || (serviceName && (name === `this-computer ${serviceName}` || name === `${defaultName} ${serviceName}`))
+    ? defaultName
+    : name;
 }
 
 export const programCopy = {
