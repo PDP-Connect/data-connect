@@ -1054,6 +1054,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   package_id    TEXT,
   refresh_family_id TEXT,
   owner_session_id_hash TEXT,
+  internal_owner_bearer INTEGER NOT NULL DEFAULT 0,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -7194,6 +7195,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // Preserve unbound Console bearers for local-open mode; authenticated
   // introspection rejects this credential family without a session.
   addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  addColumnIfMissing(raw, "tokens", "internal_owner_bearer", "INTEGER NOT NULL DEFAULT 0");
   raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
     ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(

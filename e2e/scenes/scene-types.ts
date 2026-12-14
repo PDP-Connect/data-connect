@@ -203,6 +203,8 @@ export interface ScenePage {
   readonly absent?: readonly string[]
   /** Supply a healthy desktop host-status reply without installing a tunnel provider. */
   readonly healthyReachability?: true
+  /** Show a non-redeemable recovery code in this invitation capture. */
+  readonly practiceRecoveryCode?: true
   /**
    * Sentences a screen reader must hear exactly once. Read from the page's accessibility tree, which leaves out
    * what is behind an open dialog, so a copy of a sentence kept in the page under a dialog does not count.

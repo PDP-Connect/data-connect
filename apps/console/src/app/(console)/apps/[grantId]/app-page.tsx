@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -12,9 +12,10 @@ import { Menu } from "@base-ui/react/menu";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
+import { TryAgain } from "../../components/try-again.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
-import { appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
+import { appIdentityDescription, appNameSharedLine, approvalEnd } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
@@ -37,14 +38,23 @@ export function AppPage({
   demo,
   connectionRows = [],
   recent,
-  hasSeparateAccess = false,
+  fullAccess,
+  fullAccessUnknown = false,
 }: {
   app: AppAccess;
   demo?: string;
   connectionRows?: readonly AppConnectionRow[];
-  hasSeparateAccess?: boolean;
+  fullAccess?: React.ReactNode;
+  fullAccessUnknown?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
+  const approvalOnly = Boolean(fullAccess) || fullAccessUnknown;
+  const keepsFullAccess = fullAccess
+    ? `${app.name} keeps its full access and anything it already read.`
+    : "Any full access stays in place. It keeps anything it already read.";
+  const earlierRemovalEffect = approvalOnly
+    ? keepsFullAccess
+    : "It will no longer be able to read your data. It keeps anything it already read.";
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -113,7 +123,7 @@ export function AppPage({
       <>
         {entry.confirmationOpen ? confirmation(
           "Remove this earlier connection?",
-          action ? "It will no longer be able to read your data. It keeps anything it already read." : "No longer has access.",
+          action ? earlierRemovalEffect : approvalOnly ? "This approval is no longer listed." : "No longer has access.",
           action?.retry,
           "Remove connection",
           removal.cancelEarlier,
@@ -122,7 +132,7 @@ export function AppPage({
       </>
     ) : null;
   const state =
-    app.state === "waiting" ? (
+    fullAccess ? <span>{CAN_READ_EVERYTHING}.</span> : app.state === "waiting" ? (
       <>
         <span>{app.name} is waiting for your answer.</span>
         <Link
@@ -138,7 +148,7 @@ export function AppPage({
       </span>
     ) : (
       <span>
-        No longer has access.
+        {approvalOnly ? "The approval is no longer in place." : "No longer has access."}
         {justRemoved
           ? ` You removed it ${relativeTime(now, relativeOptions)}.`
           : app.stoppedAt
@@ -150,14 +160,16 @@ export function AppPage({
   // A row that joins several registrations lists them, and removes them one by one or all at once.
   const joined = connections.length > 1;
   const local = app.localSignIns === true;
-  const removeAllLabel = joined ? "Remove all" : "Remove access";
+  const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
     <>
       {question(
         "all",
-        `Remove ${app.name}’s access?`,
-        `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
+        approvalOnly ? `Remove ${app.name}’s approved access?` : `Remove ${app.name}’s access?`,
+        approvalOnly
+          ? keepsFullAccess
+          : `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
         () => void removal.remove("all"),
         removeAllLabel
       )}
@@ -202,16 +214,18 @@ export function AppPage({
         </>
       ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
-      title={!app.verifiedHost && app.place === "this computer" ? localAppName(app.name) : app.name}
+      title={app.name}
       trail={navTrail("/apps", { label: app.name })}
     >
-      {app.state !== "waiting" && !reading ? (
+      {fullAccessUnknown ? <p role="alert"><StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain /></p> : null}
+      {app.state !== "waiting" && !reading && !approvalOnly ? (
         <p className="rr-g-second">
           {lastSourceRemoved ? `${LAST_SOURCE_REMOVED} ` : ""}To let it read again, connect it again from {app.name}.
         </p>
       ) : null}
+      {fullAccess}
       {app.state === "waiting" ? null : (
-        <RowGroup label={reading ? "What it can read" : "What it could read"}>
+        <RowGroup label={approvalOnly ? "Data covered by the approval" : reading ? "What it can read" : "What it could read"}>
           {visibleRows.map((source) => {
             const key = JSON.stringify(source.source);
             const connectionId = source.source.connection_id;
@@ -219,6 +233,7 @@ export function AppPage({
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading && !local;
+            const removeSourceLabel = approvalOnly ? "Remove approval for this source" : "Stop reading this source";
             const label = joinList(source.accountNames ?? [], language) || name;
             const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
             return (
@@ -227,7 +242,7 @@ export function AppPage({
                   <Menu.Root>
                     <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
                     <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`Stop reading ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Stop reading this source</Menu.Item>
+                      <Menu.Item aria-label={approvalOnly ? `Remove approval for ${name}` : `Stop reading ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeSourceLabel}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 ) : undefined}
@@ -244,10 +259,10 @@ export function AppPage({
               >
                 {question(
                   key,
-                  `Stop ${app.name} reading ${name}?`,
-                  "It keeps anything it already read.",
+                  approvalOnly ? `Remove approval for ${name}?` : `Stop ${app.name} reading ${name}?`,
+                  approvalOnly ? keepsFullAccess : "It keeps anything it already read.",
                   () => void removal.remove(key, source.source),
-                  "Stop"
+                  approvalOnly ? "Remove approval" : "Stop"
                 )}
                 {failure(key, () => void removal.remove(key, source.source))}
               </Row>
@@ -263,7 +278,7 @@ export function AppPage({
             const name = connection.since
               ? `Allowed ${date(connection.since)}`
               : "Approval";
-            const removeApprovalLabel = `Remove ${app.name}`;
+            const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s approval` : `Remove ${app.name}`;
             return (
               <Row
                 action={
@@ -281,7 +296,7 @@ export function AppPage({
                 {question(
                   key,
                   removeConnectionQuestion(app.name, name),
-                  "That connection will no longer be able to read your data. It keeps anything it already read.",
+                  approvalOnly ? keepsFullAccess : "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
                   "Remove approval"
                 )}
@@ -312,7 +327,6 @@ export function AppPage({
           ) : null}
         </RowGroup>
       ) : null}
-      {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
