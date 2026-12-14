@@ -2096,7 +2096,11 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = challengeIdFromParams(req);
       try {
         const submitted = req.body || {};
-        const challenge = await consentChallengeStore.readPending(consentScopeFromRequest(req), id);
+        const challenge = await consentChallengeStore.readPending(consentScopeFromRequest(req), id).catch(async () => {
+          await reportApprovalStorageFailure(req, res, id);
+          return undefined;
+        });
+        if (challenge === undefined) return;
         if (!challenge) {
           return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
         }

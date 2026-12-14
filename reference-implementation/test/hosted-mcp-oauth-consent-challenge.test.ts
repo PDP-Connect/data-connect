@@ -1746,8 +1746,9 @@ test("approval recovery follows the persisted challenge after database failures"
     const pool = getPostgresPool();
     const query = pool.query.bind(pool);
     const activeLookup = /FROM connector_instances\s+WHERE owner_subject_id = \$1 AND connector_id = \$2 AND status = 'active'/u;
+    const firstRead = /SELECT id, owner_subject_id, authorization_request_json[\s\S]+FROM consent_challenges/u;
     const beforeClaim = [];
-    for (const statement of [activeLookup, /UPDATE consent_challenges SET status = \$3/u]) {
+    for (const statement of [firstRead, activeLookup, /UPDATE consent_challenges SET status = \$3/u]) {
       let failed = false;
       const fault = t.mock.method(pool, "query", (sql: string, ...params: unknown[]) => {
         if (!failed && statement.test(sql)) {
@@ -1805,7 +1806,7 @@ test("approval recovery follows the persisted challenge after database failures"
     const packages = await postgresQuery("SELECT status FROM grant_packages WHERE client_id = $1", [app.client_id]);
     assert.deepEqual(
       { beforeClaim, retryAfterDecline: alreadyDeclined.body.retryable, retryable: uncertain.body.retryable, repeated: repeat.status, packages: packages.rows },
-      { beforeClaim: [true, true], retryAfterDecline: false, retryable: false, repeated: 404, packages: [{ status: "revoked" }] }
+      { beforeClaim: [true, true, true], retryAfterDecline: false, retryable: false, repeated: 404, packages: [{ status: "revoked" }] }
     );
   } finally {
     t.mock.restoreAll();
