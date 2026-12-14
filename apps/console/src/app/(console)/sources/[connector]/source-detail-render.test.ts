@@ -1649,6 +1649,8 @@ test("the schedule section words its times in the page’s zone and language", a
   const device = [{ device_display_name: "Home laptop", device_id: "d1", last_heartbeat_at: "2026-11-14T03:00:00.000Z" }] as never;
   assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov\u00a013\./);
   assert.match(text({ person: PERSON, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov\u00a014\./);
+  const defaultDevice = [{ device_display_name: "This computer Steam", device_id: "d2", last_heartbeat_at: "2026-11-14T03:00:00.000Z" }] as never;
+  assert.match(text({ person: PERSON, schedule: null, sourceInstances: defaultDevice }), /It runs on This computer, last heard from Nov\u00a014\./);
 });
 
 test("recovery times are worded in the page’s zone and language", async (t) => {

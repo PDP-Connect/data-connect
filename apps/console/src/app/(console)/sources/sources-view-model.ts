@@ -398,9 +398,11 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
   const rowStartsSync = action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
     (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
-  // An unmeasured collection report is an advisory for maintainers. It does not block a sync.
-  const serverActionBelongsElsewhere = !instance.unmeasuredCompleteness &&
-    (instance.primaryVerdictAction !== null || instance.nextAction !== null);
+  // Disregard the measurement advisory while keeping any step the owner still needs to take.
+  const primaryAction = instance.primaryVerdictAction;
+  const measurementAdvisory = instance.unmeasuredCompleteness && primaryAction?.kind === "code_fix" && primaryAction.audience === "maintainer";
+  const serverActionBelongsElsewhere = instance.nextAction !== null || action?.label === ENTER_THE_CODE ||
+    (primaryAction !== null && !measurementAdvisory);
   // The server starts only active and draft connections (it never asks the controller about a paused one), so a
   // paused row offers Resume, not Sync now.
   const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&

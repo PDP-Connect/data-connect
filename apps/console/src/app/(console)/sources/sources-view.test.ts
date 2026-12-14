@@ -493,6 +493,16 @@ test("a finished manual source can sync despite the server’s measurement advis
   assert.ok(instance);
   assert.match(renderSourcesView([instance]), /You sync these yourself/);
   assert.deepEqual(manualStarts(instance).controls, ["Sync now"]);
+  const codeRequest = {
+    actionTarget: "connection_detail",
+    caveat: null,
+    label: "Enter the code",
+    notificationHint: null,
+    variant: "structured" as const,
+  };
+  assert.deepEqual(sourceRowMenuItems({ ...instance, nextAction: codeRequest }).filter(item => item.kind === "sync"), []);
+  const codeStatus = { ...instance.statusWords, action: { kind: "server_cta" as const, label: codeRequest.label, filled: true } };
+  assert.deepEqual(sourceRowMenuItems({ ...instance, statusWords: codeStatus }).filter(item => item.kind === "sync"), []);
   const [withheld] = toSourcesView([{ ...manual, manual_start: null }], { now: NOW });
   assert.ok(withheld);
   assert.deepEqual(manualStarts(withheld).controls, []);

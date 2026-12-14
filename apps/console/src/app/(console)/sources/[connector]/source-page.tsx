@@ -2074,7 +2074,7 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, overdueS
   const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : saidAbove ? null : overdueText ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
   const next = !overdue && !disconnected && !paused && !notInstalled && schedule?.enabled && schedule.effective_mode !== "manual" && schedule.next_due_at && new Date(schedule.next_due_at).getTime() > now.getTime() ? sourceTimeLabel(schedule.next_due_at, person) : null;
   const device = sourceInstances[0];
-  const deviceName = collectorDeviceName(device?.device_display_name ?? device?.local_binding_name);
+  const deviceName = collectorDeviceName(device?.device_display_name ?? device?.local_binding_name, displayName);
   const heard = sourceTimeLabel(device?.last_heartbeat_at, person);
   if (!text && !next && !saidAbove && !(device && deviceName && heard)) return null;
   const said = Boolean(text || next || (device && deviceName && heard));
