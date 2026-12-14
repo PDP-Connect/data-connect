@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { connectorIconIdentityKeys } from "./connector-icon-identity.ts";
-import corpus from "./connector-icons/sanitized-assets.json" with { type: "json" };
+import corpus from "@pdpp/brand-react/connector-icon-corpus" with { type: "json" };
 import { resolveConnectorIcon, resolveSourceIcon, withDistinctMarks } from "./resolve-connector-icon.ts";
 
 // The repository test harness transpiles source JSX with the classic runtime.

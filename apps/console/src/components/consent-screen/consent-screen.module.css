@@ -245,6 +245,7 @@
 }
 .sourceLabel > input,
 .streamRow > input,
+.confirmTick > input,
 .fieldOption input,
 .noEndDate input {
   width: var(--scale-18);
