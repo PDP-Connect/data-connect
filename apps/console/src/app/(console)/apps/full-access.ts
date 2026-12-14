@@ -3,6 +3,7 @@
 import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
+import { REUSED_OWNER_BEARER_CLIENT_IDS } from "pdpp-reference-implementation/reference-local-defaults";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadOwnerSessionInventory } from "../settings/owner-sessions-data.ts";
 import { type AppAccess, pendingApprovalAppName } from "./app-access.ts";
@@ -30,7 +31,7 @@ export async function loadFullAccess(demo?: string) {
   const apps = new Map<string, FullAccessApp>();
   const covered = new Set<string>();
   for (const client of clients?.data ?? []) {
-    if (client.client_id === "dataconnect-console" || !client.full_access_tokens?.length) continue;
+    if (REUSED_OWNER_BEARER_CLIENT_IDS.includes(client.client_id) || !client.full_access_tokens?.length) continue;
     const tokens = client.full_access_tokens.map((token) => ({ ...token, issuedClientId: client.client_id }));
     for (const token of tokens) covered.add(token.id);
     apps.set(client.client_id, {
@@ -40,7 +41,7 @@ export async function loadFullAccess(demo?: string) {
     });
   }
   for (const bearer of session?.bearers ?? []) {
-    if (covered.has(bearer.id) || bearer.clientId === "dataconnect-console" ||
+    if (covered.has(bearer.id) || (bearer.clientId && REUSED_OWNER_BEARER_CLIENT_IDS.includes(bearer.clientId)) ||
       (!bearer.clientId && bearer.label === "DataConnect console")) continue;
     const id = bearer.clientId ?? bearer.id;
     const app = apps.get(id) ?? { id, name: pendingApprovalAppName(bearer.label, "Unnamed app"), tokens: [] };

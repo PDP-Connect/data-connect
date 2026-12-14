@@ -15,12 +15,13 @@ let admin = true;
 let failed = true;
 let more = false;
 let apps: import("./app-access.ts").AppAccess[] = [];
+let bearers: import("../settings/owner-sessions-data.ts").OwnerBearerView[] = [];
 const tokens = [
   { client_id: "first", client_name: null, created_at: "2026-12-01T12:00:00Z", active_token_count: 1 },
   { client_id: "second", client_name: null, created_at: "2026-12-02T12:00:00Z", active_token_count: 1 },
 ];
 let data: import("../lib/ref-client.ts").OwnerIssuedClient[] = [];
-mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ isAdmin: admin, bearers: [] }) } });
+mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ isAdmin: admin, bearers }) } });
 mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps, approvals: [] }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
@@ -64,6 +65,10 @@ function memberWithApproval() {
   admin = false;
   failed = false;
   data = [registration];
+  bearers = [{
+    id: "sync-runtime-revoke-handle", clientId: "dataconnect-connector-runtime", label: "DataConnect connector runtime",
+    createdAt: registration.created_at, expiresAt: null,
+  }];
   apps = [{
     clientIds: [registration.client_id], expiresAt: null, grantIds: ["member-grant"], hrefId: "member-grant",
     lastRead: new Date().toISOString(), name: registration.client_name, place: "this computer", since: null,
