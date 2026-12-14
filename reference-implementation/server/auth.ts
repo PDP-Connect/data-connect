@@ -87,7 +87,8 @@ import {
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
-import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
+import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
@@ -538,6 +539,7 @@ interface OwnerDeviceApprovalInput {
    * transaction, so the request is never visible as pending.
    */
   insertPending?: boolean | undefined;
+  internalOwnerBearer: boolean;
   ownerSessionIdHash: string | null;
   pendingSnapshot: OwnerDeviceAuthRow;
   /**
@@ -3209,11 +3211,18 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await input.faultHook?.("before_token_insert");
         await client.query(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, created_at)
-           VALUES($1, NULL, $2, $3, 'owner', $4, $5, $6)`,
-          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, nowIso()]
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, internal_owner_bearer, created_at)
+           VALUES($1, NULL, $2, $3, 'owner', $4, $5, $6, $7)`,
+          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, input.internalOwnerBearer, nowIso()]
         );
         await input.faultHook?.("after_token_insert");
+      } else if (!input.internalOwnerBearer) {
+        // An approved device request can return the bearer outside the server.
+        await client.query(
+          `UPDATE tokens SET internal_owner_bearer = FALSE
+           WHERE token_id = $1 AND subject_id = $2 AND token_kind = 'owner' AND internal_owner_bearer`,
+          [reusedTokenId, input.subjectId]
+        );
       }
       await postgresEmitSpineEventInTransaction(
         client,
@@ -3550,10 +3559,15 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         input.faultHook?.("before_token_insert");
         getDb().prepare(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, created_at)
-           VALUES(?, NULL, ?, ?, 'owner', ?, ?, ?)`
-        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, nowIso());
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, internal_owner_bearer, created_at)
+           VALUES(?, NULL, ?, ?, 'owner', ?, ?, ?, ?)`
+        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, Number(input.internalOwnerBearer), nowIso());
         input.faultHook?.("after_token_insert");
+      } else if (!input.internalOwnerBearer) {
+        getDb().prepare(
+          `UPDATE tokens SET internal_owner_bearer = 0
+           WHERE token_id = ? AND subject_id = ? AND token_kind = 'owner' AND internal_owner_bearer = 1`
+        ).run(reusedTokenId, input.subjectId);
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
       if (!reusedTokenId) {
@@ -6046,7 +6060,7 @@ export async function deleteCimdDocument(
 /**
  * Operator-scoped listing of dynamic clients the dashboard registered on
  * behalf of a particular owner-session subject. Backs `GET /_ref/clients?owner=true`.
- * Returns `[{ client_id, client_name, created_at, active_token_count }]`.
+ * The registration count includes scoped client tokens. Full access comes from live owner bearers.
  *
  * Spec: openspec/changes/dcr-per-owner-token-with-revoke/specs/
  *       reference-implementation-architecture/spec.md
@@ -6056,7 +6070,17 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
     return [];
   }
   const store = getRegisteredClientStore();
-  const rows = await store.listByIssuerSubject(subjectId);
+  const [rows, bearers] = await Promise.all([
+    store.listByIssuerSubject(subjectId),
+    getOwnerSessionStore().listOwnerBearers(subjectId, Date.now() / 1000),
+  ]);
+  const fullAccess = new Map<string, { id: string; createdAt: string }[]>();
+  for (const { clientId, id, createdAt, internal } of bearers) {
+    if (!clientId || internal) continue;
+    const tokens = fullAccess.get(clientId) ?? [];
+    tokens.push({ id, createdAt });
+    fullAccess.set(clientId, tokens);
+  }
   const projected = await Promise.all(
     rows.map(async (row) => {
       const mapped = mapRegisteredClientRow(row);
@@ -6069,6 +6093,7 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
         client_id: mapped.client_id,
         client_name: mapped.metadata.client_name || null,
         created_at: mapped.created_at,
+        full_access_tokens: fullAccess.get(mapped.client_id) ?? [],
       };
     })
   );
@@ -13606,6 +13631,8 @@ interface OwnerDeviceApprovalOptions {
   approvalId?: string;
   authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
   faultHook?: OwnerDeviceApprovalFaultHook;
+  /** Set by the server-owned sync runtime, whose bearer stays in the parent process. */
+  internalRuntime?: boolean;
 }
 
 /**
@@ -13709,6 +13736,7 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
+      internalOwnerBearer: opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
       ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,

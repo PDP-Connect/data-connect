@@ -5,21 +5,19 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
 import { DayCut } from "../history/day-cut-client.tsx";
-import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { readPersonLanguage, readPersonZone } from "../history/server-day.ts";
 import { madeDate } from "../deployment/tokens/token-model.ts";
-import { appsReadingConnection, pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
-import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
+import { appsReadingConnection, UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsForSource, AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
-import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadApps, loadRefusedApp } from "./load-apps.ts";
 import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
-import { personMayChangeInstall } from "../settings/owner-sessions-data.ts";
+import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "./full-access.ts";
+import { CAN_READ_EVERYTHING, FULL_ACCESS, FULL_ACCESS_UNKNOWN, NO_APP_CAN_READ_YET, SCRIPT_OR_TOOL } from "./app-access-words.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
@@ -34,45 +32,37 @@ export default async function AppsPage({
   async function denyPracticeAction() {
     "use server";
   }
-  const [{ apps, approvals, clock, connectorDetailsUnavailable, sourceNames }, refusedApp] = await Promise.all([
+  const [{ apps, approvals, clock, connectorDetailsUnavailable, sourceNames }, refusedApp, full, zone, language] = await Promise.all([
     loadApps(demo),
     !query.approval_error && query.refused_request ? loadRefusedApp(query.refused_request) : null,
+    loadFullAccess(demo),
+    readPersonZone(),
+    readPersonLanguage(),
   ]);
   const waiting = new Map<string, typeof approvals>();
-  for (const approval of approvals) {
+  for (const approval of full.isMember ? [] : approvals) {
     const app = apps.find((item) => item.state !== "waiting" && item.clientIds.includes(approval.client_id || ""));
     const key = app ? JSON.stringify(app.clientIds) : approval.client_id || approval.approval_id;
     waiting.set(key, [...(waiting.get(key) || []), approval]);
   }
-  const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
-  const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
-  const keysIncomplete = keyPage === null || keyPage.has_more === true;
   const now = currentTime();
-  const zone = await readPersonZone();
-  const language = await readPersonLanguage();
-  // The full-access rows link into the server checks, which only an admin can
-  // act on; a member keeps the rows (their own full-access apps) without the link.
-  const canSeeServerChecks = demo ? true : await personMayChangeInstall();
-  const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
+  const { rows, promoted } = groupFullAccess(full.apps, apps);
+  const shownApps = apps.filter((app) => !promoted.has(app.hrefId) && (!full.isMember || app.state === "reading"));
+  const empty = !full.incomplete && shownApps.length === 0 && waiting.size === 0 && rows.length === 0;
   // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
   // source id or repeated source parameter leaves the normal page unfiltered.
   const forSource = typeof query.source === "string" && query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
-  const emptyAppBox = !keysIncomplete && keys.length === 0 &&
+  const emptyAppBox = !full.incomplete && rows.length === 0 &&
     (forSource ? forSource.apps.length === 0 : !apps.some(app => app.state === "reading"));
   const fullAccess: ListGroupData = {
     id: "full-access",
-    heading: "Full access",
-    rows: keys.map((client) => {
-      const name = pendingApprovalAppName(client.client_name, "Unnamed app");
-      // A key that shares an app's name is a script or tool, not that app: name it for what it is.
-      const sharesAppName = apps.some((app) => app.name === name);
-      return {
-        id: client.client_id,
-        title: sharesAppName ? `${name} (script or tool)` : name,
-        second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at, zone, language, now)}`,
-        href: canSeeServerChecks ? "/server-checks/access-for-scripts-and-tools" : undefined,
-      };
-    }),
+    heading: FULL_ACCESS,
+    rows: rows.map((app) => ({
+      id: app.id,
+      title: app.name,
+      second: [SCRIPT_OR_TOOL, CAN_READ_EVERYTHING, madeDate(app.tokens[0]?.createdAt ?? "", zone, language, now)].filter(Boolean).join(" · "),
+      href: `/apps/${encodeURIComponent(app.approvalId ?? fullAccessDetailId(app.id))}`,
+    })),
   };
   return (
     <RecordroomShellWithPalette>
@@ -93,9 +83,9 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
+        {full.incomplete ? <p role="alert"><StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain /></p> : null}
         {forSource ? (
-          <AppsForSource apps={forSource.apps} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!keysIncomplete} language={language} now={now} sourceName={forSource.name} />
+          <AppsForSource apps={forSource.apps.filter((app) => !promoted.has(app.hrefId))} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!full.incomplete} language={language} now={now} sourceName={forSource.name} />
         ) : null}
         {!forSource && empty ? (
           <RowGroup>
@@ -105,13 +95,14 @@ export default async function AppsPage({
             </div>
           </RowGroup>
         ) : null}
-        {!forSource && !empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
+        {!forSource && !empty && (shownApps.length > 0 || waiting.size > 0 || rows.length > 0) ? (
           <AppsGroups
-            apps={apps}
+            apps={shownApps}
             clock={clock}
             language={language}
             fullAccess={fullAccess}
-            fullAccessKnown={!keysIncomplete}
+            fullAccessKnown={!full.incomplete}
+            showUnused={!full.isMember && !full.incomplete}
             demo={demo}
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {

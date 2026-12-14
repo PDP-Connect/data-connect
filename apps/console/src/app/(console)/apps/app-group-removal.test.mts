@@ -37,7 +37,15 @@ mock.module("./remove-app-action.ts", {
     },
   },
 });
+const fullAccessCalls: unknown[] = [];
+mock.module("./remove-full-access.ts", {
+  namedExports: { removeFullAccess: async (token: unknown) => {
+    fullAccessCalls.push(token);
+    return true;
+  } },
+});
 const { AppPage } = await import("./[grantId]/app-page.tsx");
+const { FullAccessControls } = await import("./full-access-controls.tsx");
 const { AppAccessList } = await import("./app-access-list.tsx");
 const { groupGrantAccessByApp } = await import("./app-access.ts");
 afterEach(() => {
@@ -87,6 +95,39 @@ test("a connection is removed on its own, and the others stay", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, ["cli_3"]);
+});
+
+test("full access and approval can be removed independently from the same app", async () => {
+  const token = { id: "test-public-revoke-handle", createdAt: "2026-11-01T00:00:00Z", issuedClientId: "cli_0" };
+  const fullAccess = React.createElement(FullAccessControls, { name: group.name, tokens: [token] });
+  render(React.createElement(AppPage, { app: group, fullAccess }));
+  const fullAccessGroup = screen.getByRole("heading", { name: "Full access" }).closest("section");
+  assert.ok(fullAccessGroup);
+  fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
+  const approvalQuestion = screen.getByRole("alertdialog");
+  assert.match(approvalQuestion.textContent ?? "", /keeps its full access/);
+  fireEvent.click(within(approvalQuestion).getByRole("button", { name: "Remove approved access" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(fullAccessCalls, []);
+  fireEvent.click(within(fullAccessGroup).getByRole("button", { name: "Remove" }));
+  const fullQuestion = await screen.findByRole("dialog", { name: /Remove this full access/ });
+  fireEvent.click(within(fullQuestion).getByRole("button", { name: "Remove full access" }));
+  await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+  assert.deepEqual(fullAccessCalls, [token]);
+  assert.equal(calls.length, 1);
+});
+
+test("removing an approval stays explicit when full access could not be checked", async () => {
+  render(React.createElement(AppPage, { app: group, fullAccessUnknown: true }));
+  assert.match(screen.getByRole("alert").textContent ?? "", /Couldn’t check all full-access apps/);
+  fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
+  const question = screen.getByRole("alertdialog");
+  assert.match(question.textContent ?? "", /Any full access stays in place/);
+  fireEvent.click(within(question).getByRole("button", { name: "Remove approved access" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(calls[0]?.client_ids, group.clientIds);
+  await screen.findByText(/The approval is no longer in place/);
+  assert.doesNotMatch(document.body.textContent ?? "", /No longer has access|To let it read again/);
 });
 
 test("the connections fold after three, and show all on request", async () => {
@@ -193,8 +234,8 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   assert.equal(grouped.find((one) => one.clientIds.includes("cli_public"))?.sharesName, true);
   const { appRowData } = await import("./app-rows.tsx");
   const row = appRowData(local, { now: Date.parse(now), zone: 0 });
-  assert.equal(row.title, "Codex on this computer");
-  assert.equal(row.second, "8 connections");
+  assert.equal(row.title, "Codex");
+  assert.equal(row.second, "8 connections · Returns to this computer");
   render(React.createElement(AppPage, { app: local }));
   assert.ok(screen.getByText("Approvals"));
   assert.match(document.body.textContent ?? "", /last used/);

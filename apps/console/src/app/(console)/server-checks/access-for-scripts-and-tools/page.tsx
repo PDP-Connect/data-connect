@@ -84,7 +84,7 @@ export default async function TokensPage({
         ) : null}
         {["renamed", "revoked", "token_revoked"].includes(params.notice ?? "") ? (
           <p role="status">
-            {params.notice === "renamed" ? "Token renamed." : params.notice === "token_revoked" ? "Token removed. Other tokens on this credential still work." : "Credential revoked. Its tokens no longer work."}
+            {params.notice === "renamed" ? "Token renamed." : params.notice === "token_revoked" ? "Token removed. Other tokens on this credential still work." : "Full access removed. Any approvals still work."}
           </p>
         ) : null}
         {inventoryFailed ? (

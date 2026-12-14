@@ -113,6 +113,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
     switch (pathname) {
       case "/owner/session":
         return new Response(null, { status: 204 });
+      case "/owner/sessions":
+        return Response.json({ isAdmin: true, bearers: [] });
       case "/_ref/app-access":
         return Response.json({ data: apps });
       case "/_ref/approvals":
@@ -170,6 +172,8 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
       switch (new URL(String(input)).pathname) {
         case "/owner/session":
           return new Response(null, { status: 204 });
+        case "/owner/sessions":
+          return Response.json({ isAdmin: true, bearers: [] });
         case "/_ref/app-history":
           return Response.json({ mode: "days", data: [] });
         case "/_ref/app-history/last-read":

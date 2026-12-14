@@ -79,6 +79,7 @@ interface OwnerClientSummary {
   active_token_count: number;
   client_id: string;
   client_name: string;
+  full_access_tokens: { id: string; createdAt: string }[];
 }
 
 interface OwnerClientListBody {
@@ -391,6 +392,7 @@ test("DCR per owner token: owner-issued clients list and cascade-revoke owner be
     assert.ok(listedOwnerClient, "owner client must appear in owner client listing");
     assert.equal(listedOwnerClient.client_name, "laptop-export");
     assert.equal(listedOwnerClient.active_token_count, 0);
+    assert.deepEqual(listedOwnerClient.full_access_tokens, []);
 
     const token = await issueOwnerTokenViaDeviceFlow(asUrl, ownerClientId, sessionCookie);
     assert.ok(token.access_token);
@@ -407,6 +409,20 @@ test("DCR per owner token: owner-issued clients list and cascade-revoke owner be
     assert.equal(issuedClient.active_token_count, 1);
 
     const packageState = seedActiveHostedMcpPackageForClient(ownerClientId);
+    const live = issuedClient.full_access_tokens[0];
+    assert.ok(live, "the live owner token is visible");
+    assert.match(live.id, /^tok_[A-Za-z0-9_-]{43}$/u);
+    assert.notEqual(live.id, token.access_token);
+    const db = typedGetDb();
+    const insertOwnerToken = db.prepare(`
+      INSERT INTO tokens (token_id, client_id, subject_id, token_kind, expires_at, created_at, revoked)
+      VALUES (?, ?, ?, 'owner', ?, ?, FALSE)
+    `);
+    insertOwnerToken.run("expired-owner-token", ownerClientId, TEST_SUBJECT, "2000-01-01T00:00:00Z", "1999-01-01T00:00:00Z");
+    insertOwnerToken.run("another-person-token", ownerClientId, "different_subject", null, live.createdAt);
+    const mixed = (await listOwnerClients(asUrl, sessionCookie)).data.find((row) => row.client_id === ownerClientId);
+    assert.deepEqual(mixed?.full_access_tokens, [live], "only the signed-in person's live owner token confers full access");
+    db.prepare("DELETE FROM tokens WHERE token_id = ?").run("another-person-token");
 
     const deleteResp = await fetch(`${asUrl}/oauth/register/${encodeURIComponent(ownerClientId)}`, {
       headers: { Cookie: sessionCookie },
