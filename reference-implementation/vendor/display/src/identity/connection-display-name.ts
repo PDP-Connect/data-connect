@@ -123,12 +123,13 @@ export function connectionPresentationNames(
   for (const row of rows) {
     const serviceId = row.connector_id;
     const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
+    const hasDate = formatDate && row.connection_added_at && Number.isFinite(Date.parse(row.connection_added_at));
+    const account = row.connection_account_label ?? (statedAccountOf(row) || (hasDate ? "" : fallbackLabels.get(row.connection_id)));
     const input: SourcePresentationInput = {
       id: row.connection_id,
       serviceId,
       service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
-      account: row.connection_account_label ?? (formatDate && row.connection_added_at && Number.isFinite(Date.parse(row.connection_added_at))
-        ? statedAccountOf(row) : fallbackLabels.get(row.connection_id)),
+      account,
       connectedAt: row.connection_added_at,
     };
     // An archived entry is never a sibling: it gets no date, and it gives none to a live source of the same service.
