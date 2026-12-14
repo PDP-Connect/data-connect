@@ -22,7 +22,7 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { sourcePresentationLines } from "../../lib/connection-display-name.ts";
-import { personDate, personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
+import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
@@ -301,11 +301,10 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean, inventoryComplete = false): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
-  void inventoryComplete;
-  const lines = sourcePresentationLines(visible, (at) => personDate(at, person.zone, person.language, now.getTime()));
+  const lines = sourcePresentationLines(sources);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
@@ -440,7 +439,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors, input.sourcePage.kind === "ok" && !input.sourcePage.hasMore);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;

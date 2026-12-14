@@ -35,7 +35,7 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import { personDate, type PersonZone } from "../history/day-cut.ts";
+import { type PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -963,7 +963,7 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  const lines = sourcePresentationLines(summaries, (at) => personDate(at, options.zone ?? options.offset ?? 0, options.language ?? "en-US", now.getTime()));
+  const lines = sourcePresentationLines(summaries);
   return summaries.map(summary => toSourceInstanceView(summary, {
     ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: lines.get(summary.connection_id),
   }));

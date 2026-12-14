@@ -3,7 +3,6 @@
 
 import { isArchivedSource } from "@pdpp/display";
 import { sourceConnectionDisplayName, sourcePresentationLines } from "../lib/connection-display-name.ts";
-import { personDate } from "../history/day-cut.ts";
 import type { ConnectionNameRow } from "../lib/connection-display-name.ts";
 import { listConnectorSummaries } from "../lib/ref-client.ts";
 /** Lightweight identity inventory, once per page, never a read per app or permission. */
@@ -23,7 +22,7 @@ export async function loadSourceInventory(): Promise<SourceInventory> {
   const rows: ConnectionNameRow[] = [];
   const archived = new Set<string>();
   const finish = (): SourceInventory => {
-    const lines = sourcePresentationLines(rows, (at) => personDate(at, 0, "en-US"));
+    const lines = sourcePresentationLines(rows);
     const names = new Map(
       rows.map((row) => [
         row.connection_id,
