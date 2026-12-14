@@ -30,7 +30,7 @@ test("manual upload has two plain steps and no dead error query", async () => {
   assert.match(copy, /chooseStep: "Choose the file"/);
   assert.equal(acceptedFilesLine([], [], null), "Accepted: the file the data source exports.");
   assert.doesNotMatch(page, /resolvedSearchParams\.error|firstValue\(resolvedSearchParams\.error\)/);
-  assert.match(form, /state\.ok === false && state\.message/);
+  assert.match(form, /rejected && rejectionDetail \? \(\s*<StartFailed/);
   assert.match(page, /rel="noopener noreferrer"[\s\S]{0,40}target="_blank"/);
   // RAISE-RULES.md 7: all manual-upload help links have touch-sized targets.
   assert.match(page, /<OpenExternalLink[\s\S]{0,250}min-h-11 items-center underline decoration-dotted/);
