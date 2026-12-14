@@ -694,7 +694,7 @@ test("the technical practice route has its heading, explanation and way back", a
   const html = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "technical" }) });
   const document = new JSDOM(renderToStaticMarkup(html)).window.document;
   assert.equal(document.querySelector("h1")?.textContent, "Technical details for Claude Code workstation");
-  assert.match(document.body.textContent ?? "", /Ids, logs and measurements for whoever is helping you with a problem\./);
+  assert.match(document.body.textContent ?? "", /Where nothing has been measured, this page says “not measured”\. It never guesses\./);
   assert.ok(document.querySelector('nav a[href="/data-sources/cin_demo_claude_code_workstation"]'));
   assert.doesNotMatch(document.body.textContent ?? "", /Back to/);
 });

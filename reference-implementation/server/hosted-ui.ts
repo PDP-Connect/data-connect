@@ -938,10 +938,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   .hosted-ui-access-mode-option {
     min-height: 44px;
   }
-  .hosted-ui-option,
   .hosted-ui-stream-option,
   .hosted-ui-access-mode-option {
     align-items: center;
+  }
+  /* A source row's tick box stays level with its first line, as on desktop,
+     instead of centring against the whole multi-line entry. */
+  .hosted-ui-option {
+    align-items: start;
   }
   .hosted-ui-option input,
   .hosted-ui-stream-option input,
@@ -1269,6 +1273,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   width: 60%;
   height: 60%;
 }
+/* ConnectorMark's letter tile, matched exactly (server HTML cannot reuse
+   the React component): foreground tile, background letter, rounded tile. */
+.hosted-ui-consent-source-letter {
+  border-radius: 25%;
+  background: var(--foreground);
+  color: var(--background);
+  font-weight: 600;
+}
 [data-approval-field-limit]:empty { display: none; }
 .hosted-ui-approval-copies {
   grid-column: 1 / -1;
@@ -1397,7 +1409,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: var(--approval-row-size);
   line-height: var(--approval-row-leading);
 }
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-surface > h2.pdpp-title {
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-surface, .hosted-ui-picker-duration, .hosted-ui-picker-sources) > h2.pdpp-title {
   margin: 0 0 var(--gap-label);
   font-size: var(--text-label);
   font-weight: var(--weight-label);

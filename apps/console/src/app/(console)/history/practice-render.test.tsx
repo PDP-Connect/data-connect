@@ -87,6 +87,14 @@ for (const state of READ_STATES) test(`app reading day ${state} describes each s
   assertPlain(<ReadDayView language="en-US" app={app} day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} sources={historyPracticeSources()} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);
 });
 
+test("an empty first page with more to load does not say the day had nothing", () => {
+  const app = practiceHistoryApps("mixed")[0]!;
+  const day = personDay(Date.now(),120);
+  const text = (nextCursor: string | null) => new JSDOM(renderToStaticMarkup(<ReadDayView language="en-US" app={app} day={day} offset={120} rows={[]} sources={historyPracticeSources()} nextCursor={nextCursor} loadMore={async () => ({ rows: [], next: null })} />)).window.document.body.textContent ?? "";
+  assert.doesNotMatch(text("next"), /Nothing that day/);
+  assert.match(text(null), /Nothing that day/);
+});
+
 test("an app's recent reading uses the same day rows and stops at five", async () => {
   const { RecentReading } = await import("../apps/[grantId]/recent-reading.tsx");
   const {history,apps} = practiceAppHistory("mixed",120); if (history.mode !== "days") throw Error("wrong mode");

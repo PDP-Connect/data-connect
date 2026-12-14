@@ -76,7 +76,7 @@ export function AppPage({
   const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { includeTime: true, language, offsetMinutes: offset, ...(recent?.timeZone ? { timeZone: recent.timeZone } : {}), ...(recent?.now === undefined ? {} : { now: recent.now }) }) : "";
   const confirmation = (title: string, sentence: string, submit: (() => void) | undefined, label: string, cancel: () => void) => (
     <div aria-label={title} className="rr-g-stack" role="alertdialog">
-      <p>{title}</p>
+      <p><strong>{title}</strong></p>
       <p className="rr-g-second">{sentence}</p>
       <div className="rr-g-buttons">
         <Button tone="danger" disabled={removal.busy || !submit} onClick={submit}>
@@ -192,9 +192,11 @@ export function AppPage({
       state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
         <>
           {!local ? <>
-            <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
-              {removeAllLabel}
-            </Button>
+            {removal.question === "all" ? null : (
+              <Button tone="danger" aria-expanded={false} onClick={() => removal.setQuestion("all")}>
+                {removeAllLabel}
+              </Button>
+            )}
             {removeAllQuestion}
           </> : null}
         </>
@@ -314,9 +316,11 @@ export function AppPage({
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
-          <Row expanded={removal.question === "all"} label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
-            {removeAllQuestion}
-          </Row>
+          {removal.question === "all" ? removeAllQuestion : (
+            <Row label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
+              {removeAllQuestion}
+            </Row>
+          )}
         </RowGroup>
       ) : null}
       <EarlierConnections rows={[

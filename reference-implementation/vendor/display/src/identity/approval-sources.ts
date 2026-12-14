@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countOfWords, countWords, formatCount, joinList } from "../text/plain-words.ts";
+import { countOfWords, countWords, formatCount } from "../text/plain-words.ts";
 
 /**
  * How the two approval pages (the one the server draws and the one the console
@@ -80,14 +80,15 @@ export function approvalSourceMatches(shown: number, offered: number, language =
 }
 
 /**
- * The types a closed chooser row names: up to four, then "and 1 more" / "and N more".
+ * The types a closed chooser row names, as a list of labels separated by " · " (not a sentence):
+ * up to four, then "1 more" / "N more".
  * An opened row shows the count alone, because the types are listed beneath it, so
  * callers draw this only while the row is closed.
  */
 export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
   const named = labels.map(label => label.trim()).filter(Boolean);
-  if (named.length <= 4) return joinList(named, language);
-  return joinList([...named.slice(0, 4), `${formatCount(named.length - 4, language)} more`], language);
+  if (named.length <= 4) return named.join(" · ");
+  return [...named.slice(0, 4), `${formatCount(named.length - 4, language)} more`].join(" · ");
 }
 
 export interface DataSourceIcon {
@@ -101,7 +102,7 @@ export interface DataSourceIcon {
  * The one data-source icon both approval pages draw: the source's own declared
  * glyph, however the caller received it (a manifest icon object on the console,
  * a bare svg string on the server-drawn pages). Null means the source declared
- * no icon and the caller draws its stand-in.
+ * no icon and the caller draws its letter tile.
  */
 export function dataSourceIcon(input: {
   readonly icon?: { readonly svg?: string | null | undefined; readonly kind?: string | null | undefined; readonly color?: string | null | undefined; readonly backgroundColor?: string | null | undefined } | null | undefined;

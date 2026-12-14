@@ -78,9 +78,10 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
+        <CheckPage title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
           {installation}
           <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
+          <SupportCopy kind="load_failed" />
         </CheckPage>
       </RecordroomShellWithPalette>
     );
@@ -90,7 +91,6 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
     <RecordroomShellWithPalette>
       <CheckPage
         technical="/server-checks/technical"
-        technicalFold={params.error ? <SupportCopy kind="load_failed" /> : null}
         title="Troubleshooting"
         trail={settingsTrail("Troubleshooting")}
       >
@@ -101,8 +101,10 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
           </p>
         ) : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
+        {params.error ? <SupportCopy kind="load_failed" /> : null}
         {installation}
-        <SupportCopy kind="technical_details" />
+        {/* One "Copy details for support" button at a time: the error's own details replace the general ones. */}
+        {params.error ? null : <SupportCopy kind="technical_details" />}
         <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
       </CheckPage>
     </RecordroomShellWithPalette>

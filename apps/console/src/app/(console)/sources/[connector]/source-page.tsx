@@ -1335,6 +1335,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                 return facts ? (
                   <StreamCollectionFactsLine
                     facts={facts}
+                    label={sourceRecordLabel(stream.name, manifest.streams as StreamManifestEntry[])}
                     gapReason={gapReasonSentence(connectionRenderedVerdict?.streams.find((row) => row.stream_id === stream.name)?.gap_reason, displayName)}
                     key={stream.name}
                     ownerActionAvailable={collectionOwnerActionByStream[stream.name] ?? true}
@@ -1933,7 +1934,7 @@ function ConnectionIdentityLine({
   return (
     <>
       <span className="inline-flex items-center gap-1 align-middle" data-testid="connection-id-disclosure">
-        <code className="font-mono text-xs">{connectionId}</code>
+        <code className="break-all font-mono text-xs">{connectionId}</code>
         <CopyButton ariaLabel="Copy connection ID" value={connectionId} />
       </span>
       {connectionId === connectorId ? null : (
