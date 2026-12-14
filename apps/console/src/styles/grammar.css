@@ -1184,6 +1184,9 @@ button.rr-g-chip:focus-visible {
     display: inline;
     overflow: visible;
   }
+  .rr-g-record-preview-separator {
+    display: none;
+  }
   /* A currency figure or long date must not take the record title's entire
      column. Scope this to record rows: action and switch trails keep their size. */
   .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {

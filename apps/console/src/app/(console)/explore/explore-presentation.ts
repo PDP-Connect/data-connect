@@ -443,6 +443,9 @@ export function exploreAccountLabel(savedName: string | null | undefined, connec
   return name.toLowerCase() === connector ? undefined : connectionDisplayName(name, exploreKindLabel(connectorId), connectorId);
 }
 
+type RecordSecondEntry = Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined };
+type RecordSecondOptions = { account?: string | undefined; hideKind?: boolean };
+
 /**
  * A row's one second line, the same on every surface (Home, Explore, a type's page, search,
  * approval and answer rows). Who a record is from — the declared `actor`, carried as
@@ -450,10 +453,13 @@ export function exploreAccountLabel(savedName: string | null | undefined, connec
  * then the source/account the caller passes. With no declared actor, the record's own second
  * fact stands where it did; nothing when there is none.
  */
-export function exploreRecordSecond(
-  entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & {snippet?: string | undefined},
-  options: { account?: string | undefined; hideKind?: boolean } = {}
-): string | undefined {
+export function exploreRecordSecond(entry: RecordSecondEntry, options: RecordSecondOptions = {}): string | undefined {
+  const { context, preview } = exploreRecordSecondParts(entry, options);
+  return [context, preview].filter(Boolean).join(" · ") || undefined;
+}
+
+/** Keep sender and source labels apart from the preview so record rows can wrap them independently. */
+export function exploreRecordSecondParts(entry: RecordSecondEntry, options: RecordSecondOptions) {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
   // Only whether the record has a name of its own matters here; the date a nameless one is "from" is not used.
@@ -481,9 +487,9 @@ export function exploreRecordSecond(
     const account = options.account === actor ? undefined
       : declared?.who === "service" && options.account?.startsWith(`${actor} · `)
         ? options.account.slice(actor.length + 3) : options.account;
-    return joined([actor, options.hideKind || fromKind ? undefined : kind, account]);
+    return { context: joined([actor, options.hideKind || fromKind ? undefined : kind, account]) };
   }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
-  if (options.hideKind || fromKind || own) return joined([options.account, own]);
-  return joined([kind, options.account]);
+  if (options.hideKind || fromKind || own) return { context: options.account, preview: own };
+  return { context: joined([kind, options.account]) };
 }
