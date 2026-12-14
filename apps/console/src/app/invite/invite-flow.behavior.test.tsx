@@ -1012,6 +1012,9 @@ test("admin help is offered on the recovery step, off unless ticked, and turned 
       await reachRecoveryStep(container, password);
       const help = checkbox(container, "Also let Sam help if I lose this code.");
       assert.equal(help.checked, false, "off by default");
+      assert.equal(help.labels?.[0]?.textContent?.trim(), "Also let Sam help if I lose this code.");
+      const detail = container.querySelector(`#${help.getAttribute("aria-describedby")}`);
+      assert.match(detail?.textContent ?? "", /An admin can make a one-use link/);
       // The ruled On text, recovery-code sentence included: this step shows the code, so it exists.
       assert.ok((container.textContent ?? "").includes("CODE"));
       assert.ok((container.textContent ?? "").includes(

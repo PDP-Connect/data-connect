@@ -706,11 +706,21 @@ function SaveRecoveryCode({
           <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> {SAVED_LABEL}
         </label>
         {offerHelp ? (
-          <label className="rr-g-check">
-            <input checked={help} onChange={(event) => setHelp(event.currentTarget.checked)} type="checkbox" />{" "}
-            {joinHelpLabel(helper ?? "")}
-            {/* This page shows the person's new recovery code, so it exists. */} {helpOnSentences({ hasRecoveryCode: true })}
-          </label>
+          <>
+            <label className="rr-g-check">
+              <input
+                aria-describedby="invite-sign-in-help-detail"
+                checked={help}
+                onChange={(event) => setHelp(event.currentTarget.checked)}
+                type="checkbox"
+              />{" "}
+              {joinHelpLabel(helper ?? "")}
+            </label>
+            {/* This page shows the person's new recovery code, so it exists. */}
+            <p className="rr-g-second" id="invite-sign-in-help-detail">
+              {helpOnSentences({ hasRecoveryCode: true })}
+            </p>
+          </>
         ) : null}
         {problem ? <p role="alert">{problem}</p> : null}
       </div>
