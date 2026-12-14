@@ -75,6 +75,23 @@ test("device sources are offered on Add only while the deviceSources early featu
   }
 });
 
+test("a known device account stays reachable with the switch off when the accounts read is incomplete", () => {
+  const model = buildAddSourceList({
+    catalog: [claudeCode],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: true,
+    existingConnectionIds: { "claude-code": ["cin_cc"] },
+    lifecycleFor: () => notInstalled("claude-code"),
+  });
+  const result = searchAddSourceList(model, "Claude Code", false, false);
+  assert.equal(result.kind, "rows");
+  assert.equal(result.rows[0]?.accountCount, 0);
+  assert.deepEqual(result.rows[0]?.action, {
+    href: "/data-sources/claude-code?connection_id=cin_cc",
+    label: "View accounts",
+  });
+});
+
 test("names that differ only in case or number sort the way a person reads them", () => {
   const names = ["Library 10", "library 2", "Library 1", "Zebra", "apple"];
   const catalog = names.map((displayName, index) => ({ ...chase, connectorKey: `n-${index}`, displayName }));

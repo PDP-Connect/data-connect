@@ -170,10 +170,10 @@ export function AddSourceList({
   const deviceSources = useDeviceSources();
   const result = searchAddSourceList(model, searchText, developerMode, deviceSources);
   const searchNeedle = searchText.trim().toLowerCase();
-  const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
   const shownRows = result.kind === "rows" ? result.rows : [];
   const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
   const shownBlocked = result.kind === "rows" ? result.blocked : [];
+  const nothingToSearch = !searchNeedle && shownRows.length === 0 && shownBlocked.length === 0;
   const joinsService = (row: AddSourceRow) => row.serviceId && shownServiceIds.has(row.serviceId);
   const allServicesBlocked = !searchNeedle && shownRows.length === 0 && shownBlocked.length > 0;
   const groups = groupAddSourceWays([...shownRows, ...shownBlocked.filter(joinsService)]);
