@@ -19,7 +19,7 @@
  * owner-facing copy for the page to show.
  */
 
-import { approvalNotCompleted } from "@pdpp/display";
+import { approvalNotCompleted, approvalSubmissionInterrupted } from "@pdpp/display";
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
@@ -102,12 +102,16 @@ async function postChallenge(
 
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as ChallengeError | null;
-    return { ok: false, message: safeFailureMessage(detail) };
+    const message = safeFailureMessage(detail);
+    if (response.status === 404 || detail?.error === "expired_token" || detail?.error === "invalid_grant") {
+      return { ok: false, message, terminal: true };
+    }
+    return { ok: false, message };
   }
 
   const { redirect_url } = (await response.json()) as { redirect_url?: string };
   if (!redirect_url) {
-    return { ok: false, message: GENERIC_FAILURE_MESSAGE };
+    return { ok: false, message: approvalSubmissionInterrupted, terminal: true };
   }
   return { ok: true, redirectUrl: redirect_url };
 }

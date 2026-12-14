@@ -91,27 +91,9 @@ export function approvalTypePreview(labels: readonly string[], language = "en-US
   return [...named.slice(0, 4), `${formatCount(named.length - 4, language)} more`].join(" · ");
 }
 
-export interface DataSourceIcon {
-  readonly svg: string;
-  readonly kind?: string | null | undefined;
-  readonly color?: string | null | undefined;
-  readonly backgroundColor?: string | null | undefined;
-}
-
-/**
- * The one data-source icon both approval pages draw: the source's own declared
- * glyph, however the caller received it (a manifest icon object on the console,
- * a bare svg string on the server-drawn pages). Null means the source declared
- * no icon and the caller draws its letter tile.
- */
-export function dataSourceIcon(input: {
-  readonly icon?: { readonly svg?: string | null | undefined; readonly kind?: string | null | undefined; readonly color?: string | null | undefined; readonly backgroundColor?: string | null | undefined } | null | undefined;
-  readonly iconSvg?: string | null | undefined;
-}): DataSourceIcon | null {
-  const svg = (typeof input.icon?.svg === "string" && input.icon.svg.trim() ? input.icon.svg : null)
-    ?? (typeof input.iconSvg === "string" && input.iconSvg.trim() ? input.iconSvg : null);
-  if (!svg) return null;
-  return { svg, kind: input.icon?.kind, color: input.icon?.color, backgroundColor: input.icon?.backgroundColor };
+/** A chooser row uses its account label within a service group, where there is one. */
+export function approvalAccountRowName(serviceName: string, accountLabel?: string | null): string {
+  return accountLabel?.trim() || serviceName;
 }
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {
