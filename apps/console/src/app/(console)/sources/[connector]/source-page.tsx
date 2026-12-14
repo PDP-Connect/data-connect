@@ -1193,7 +1193,9 @@ function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSumm
         one: "older record of a type this source no longer provides is kept and is not shown.",
         other: "older records of types this source no longer provides are kept and are not shown.",
       }, language)}</p>
-      {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
+      <ul className="mt-2 text-sm text-muted-foreground">
+        {kinds.map(({ stream }) => <li key={stream}><code>{stream}</code></li>)}
+      </ul>
     </RowGroup>
   );
 }
@@ -1933,29 +1935,16 @@ function ConnectionIdentityLine({
 }) {
   return (
     <>
-      <span className="inline-flex items-center gap-1 align-middle" data-testid="connection-id-disclosure">
+      <span className="inline-flex max-w-full items-center gap-1 align-middle" data-testid="connection-id-disclosure">
         <code className="break-all font-mono text-xs">{connectionId}</code>
         <CopyButton ariaLabel="Copy connection ID" value={connectionId} />
       </span>
-      {connectionId === connectorId ? null : (
-        <>
-          {" · "}
-          <span>Type: {formatConnectorKeyForDisplay(connectorId)}</span>
-        </>
-      )}
-      {providerId ? (
-        <>
-          {" · "}
-          <span>Service id: {providerId}</span>
-        </>
-      ) : null}
+      {connectionId === connectorId ? null : <p>Type: {formatConnectorKeyForDisplay(connectorId)}</p>}
+      {providerId ? <p>Service id: {providerId}</p> : null}
       {deviceLabels.length > 0 ? (
-        <>
-          {" · "}
-          <span data-testid="records-device-labels">
-            {countForm(Math.max(1, deviceLabels.length), { one: "Device", other: "Devices" })}: {joinList(deviceLabels, language)}
-          </span>
-        </>
+        <p data-testid="records-device-labels">
+          {countForm(deviceLabels.length, { one: "Device", other: "Devices" })}: {joinList(deviceLabels, language)}
+        </p>
       ) : null}
     </>
   );

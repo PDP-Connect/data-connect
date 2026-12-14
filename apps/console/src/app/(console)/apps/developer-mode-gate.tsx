@@ -25,15 +25,14 @@ export function DeveloperModeGate({ children, title }: { children: ReactNode; ti
   );
 }
 
-export function DeveloperModeRequestLink() {
+/** Draw the tools and their separating rule only when the links are available. */
+export function DeveloperModeAccessTools() {
   const enabled = useDevelopmentSources();
   if (!enabled) return null;
-  return <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Developer request tool</Link>;
-}
-
-/** The way into the Grant packages page, which is for developers: nothing is drawn until Developer mode is on. */
-export function DeveloperModePackagesLink() {
-  const enabled = useDevelopmentSources();
-  if (!enabled) return null;
-  return <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">Packages</Link>;
+  return (
+    <nav aria-label="Developer tools" className="flex flex-wrap items-center gap-4 border-b border-border py-2">
+      <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">Packages</Link>
+      <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Developer request tool</Link>
+    </nav>
+  );
 }

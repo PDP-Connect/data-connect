@@ -229,7 +229,7 @@ export function runCountSentence(outcome: OneSyncModel["outcome"], count: number
 
 const classOrder: Record<SourceGapClass, number> = { needs_person: 3, not_retried: 2, automatic_retry: 1, informational: 0 };
 export function oneSyncSections(m: OneSyncModel) {
-  type Row = { kind: string | null; name: string; count: number; gap?: SourceGapClass; reason?: string; action?: string; canRetry?: boolean; setAside?: string[] };
+  type Row = { kind: string | null; name: string; count: number; gap?: SourceGapClass; reason?: string; action?: string; canRetry?: boolean; canRetryOnLaterSync?: boolean; setAside?: string[] };
   const items = new Map<string | null, Row>();
   const names = new Map<string, string>();
   for (const item of m.kinds ?? []) {
@@ -259,6 +259,10 @@ export function oneSyncSections(m: OneSyncModel) {
         ...(cause?.known && !(cause.stop && isUnknownStop(cause.stop)) ? { reason: cause.sentence } : {}),
         ...(cause?.action ? { action: cause.action } : {}),
         canRetry: gap.recovery_hint?.retryable === true,
+        // The runtime holds the checkpoint for a skipped stream without a continuation.
+        // A transient skip can be copied on a later run that includes the stream.
+        canRetryOnLaterSync: gap.kind === "skip_result" && kind !== null && !gap.recovery_hint &&
+          (gap.reason === "rate_limited" || gap.reason === "upstream_pressure"),
       } : {}),
     });
   }

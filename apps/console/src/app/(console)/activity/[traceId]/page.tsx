@@ -45,7 +45,7 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { formatCount } from "@pdpp/display/plain-words";
+import { countForm, formatCount } from "@pdpp/display/plain-words";
 import { readActivityClock, type ActivityClock } from "../activity-clock.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isManagedDesktopHost } from "../../settings/settings-host.ts";
@@ -384,10 +384,10 @@ export default async function TraceDetailPage({
 
       {/* ─── Stat strip ─── */}
       <Band className="mb-6">
-        <BandCell k={partial ? "events in trace" : "events"} v={formatCount(envelope.event_count, clock.language)} />
-        <BandCell k={partial ? "events on this page" : "page"} v={formatCount(events.length, clock.language)} />
-        {grantIds.length > 0 ? <BandCell k={`grants${partial ? " on this page" : ""}`} v={formatCount(grantIds.length, clock.language)} /> : null}
-        {runIds.length > 0 ? <BandCell k={`runs${partial ? " on this page" : ""}`} v={formatCount(runIds.length, clock.language)} /> : null}
+        <BandCell k={`${countForm(envelope.event_count, { one: "event", other: "events" })}${partial ? " in trace" : ""}`} v={formatCount(envelope.event_count, clock.language)} />
+        {partial ? <BandCell k={`${countForm(events.length, { one: "event", other: "events" })} on this page`} v={formatCount(events.length, clock.language)} /> : null}
+        {grantIds.length > 0 ? <BandCell k={`${countForm(grantIds.length, { one: "grant", other: "grants" })}${partial ? " on this page" : ""}`} v={formatCount(grantIds.length, clock.language)} /> : null}
+        {runIds.length > 0 ? <BandCell k={`${countForm(runIds.length, { one: "run", other: "runs" })}${partial ? " on this page" : ""}`} v={formatCount(runIds.length, clock.language)} /> : null}
         {envelope.truncated ? <BandCell k="truncated" v="yes" /> : null}
       </Band>
 
@@ -396,7 +396,7 @@ export default async function TraceDetailPage({
         <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
           {grantIds.map((id) => (
             <a
-              className="pdpp-caption border border-border text-foreground"
+              className="pdpp-caption rr-g-wrap-anywhere max-w-full border border-border text-foreground"
               href={`/apps/${encodeURIComponent(id)}`}
               key={`grant:${id}`}
               style={{
@@ -414,7 +414,7 @@ export default async function TraceDetailPage({
           ))}
           {runIds.map((id) => (
             <a
-              className="pdpp-caption border border-border text-foreground"
+              className="pdpp-caption rr-g-wrap-anywhere max-w-full border border-border text-foreground"
               href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{
@@ -445,7 +445,7 @@ export default async function TraceDetailPage({
         {events.length === 0 ? (
           <Caption className="text-muted-foreground">No events on this page.</Caption>
         ) : (
-          <Table cols="3rem 1fr 8rem 13rem 6rem">
+          <Table className="rr-trace-timeline" cols="3rem minmax(0, 1fr) 8rem 13rem 6rem">
             <TableHeaderRow>
               <TableHeader>#</TableHeader>
               <TableHeader>event · actor</TableHeader>
@@ -490,7 +490,7 @@ export default async function TraceDetailPage({
             )}
           </SheetBody>
         </Sheet>
-        <Caption className="mt-2 text-muted-foreground">
+        <Caption as="p" className="mt-2 text-muted-foreground">
           Needs{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
@@ -500,8 +500,8 @@ export default async function TraceDetailPage({
           </OpenExternalLink>{" "}
           installed. If sign-in is on, set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed>.
         </Caption>
-        <Caption className="mt-1 break-all text-muted-foreground">
-          raw: <Typed as="code">{rsUrl}</Typed>
+        <Caption as="p" className="mt-1 text-muted-foreground">
+          Server address: <Typed as="code">{rsUrl}</Typed>
         </Caption>
       </ProtocolSurface>
       </div>
