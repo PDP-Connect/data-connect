@@ -439,10 +439,11 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
+    // Open the removed-app list and see the revoked app with no active readers.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["No app can read your data yet.", "Connect an app", { in: "No longer have access", text: "Scene Assistant" }],
+      also: ["No app can read your data yet.", "Connect an app"],
+      absent: ["No longer have access"],
       expect: "Scene Assistant",
       path: "/apps",
     }],

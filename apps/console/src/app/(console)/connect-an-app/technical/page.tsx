@@ -27,7 +27,7 @@ import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { REPORTED_FAILURE_WORDS } from "../../settings/desktop-settings-words.ts";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
-import { claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
+import { assistantInstructions, claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { SameWifiPausedNotice } from "../../components/same-wifi-paused.tsx";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../../connect/remote-access.ts";
@@ -312,6 +312,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
+  const connectedApps = groupGrantAccessByApp(registrations, now, [], sourceNames);
   const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
@@ -377,23 +378,13 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         ) : null}
       </Section>
 
-      {reach === "public" ? (
-        <>
-          <Section title="ChatGPT">
-            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>In ChatGPT, open Settings and choose Apps.</li>
-              <li>Add a custom app and paste the address above.</li>
-            </ol>
-          </Section>
-
-          <Section title="Claude">
-            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>In Claude, open Settings and choose Connectors.</li>
-              <li>Add a custom connector and paste the address above.</li>
-            </ol>
-          </Section>
-        </>
-      ) : null}
+      {reach === "public" ? assistantInstructions.filter((assistant) => assistant.runsOn === "internet").map((assistant) => (
+        <Section key={assistant.id} title={assistant.name}>
+          <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground" data-prose>
+            {assistant.steps.map((step) => <li key={step}>{step}</li>)}
+          </ol>
+        </Section>
+      )) : null}
 
       <details className="group border-y border-border py-3">
         <summary className="rr-g-text-body min-h-11 cursor-pointer text-foreground">
@@ -458,9 +449,11 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         </Section>
       </details>
 
-      <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} language={await readPersonLanguage()} now={now} />
-      </Section>
+      {connectedApps.length ? (
+        <Section title="Connected apps">
+          <AppAccessList apps={connectedApps} language={await readPersonLanguage()} now={now} />
+        </Section>
+      ) : null}
       </TechnicalPage>
     </RecordroomShellWithPalette>
   );

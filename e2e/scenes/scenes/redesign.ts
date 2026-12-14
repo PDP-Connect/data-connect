@@ -57,8 +57,8 @@ export const redesignScenes = [
     advertisedOrigin: publicOrigin,
     steps: [],
     pages: [
-      healthyAssistantPage(`${publicOrigin}/mcp`),
-      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
+      { ...healthyAssistantPage(`${publicOrigin}/mcp`), also: ["Add custom MCP server"] },
+      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp`, also: ["Add custom MCP server"], absent: ["Connected apps"] },
     ],
   }),
   defineScene({
