@@ -7,8 +7,12 @@
 // time. The tiles a moment drew on wake up, and a thread runs from each to the card. The page renders every
 // card and tile on the server; this file only chooses which moment shows, and draws the threads.
 // With no script the first moment shows. With reduced motion nothing advances on its own; the tabs still work.
+// With two cards or more the tabs and their progress lines turn the cards; one card is shown alone, with no tabs and nothing that
+// advances; no card, and nothing is drawn. When the browser learns of a newer catalog (stage-live.ts), a card that draws on a service it
+// no longer offers is taken away, with its tab, and so is that service's mark; the stage then follows the same rules for the cards left.
 
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { cardShowing, liveOffered, noLiveOffered, stageNow, subscribeLiveOffered } from "./stage-live.ts";
 import { spotsFor } from "./stage-spots.ts";
 
 export interface StageTile {
@@ -30,13 +34,13 @@ export function Stage({
 }: {
   /** One card per moment, already drawn. */
   readonly cards: readonly ReactNode[];
-  /** For each moment, the tiles it drew on. */
+  /** For each moment, every service it draws on: the tiles it wakes, and what a newer catalog must still offer for the card to stay. */
   readonly drawnFrom: readonly (readonly string[])[];
   readonly label: string;
   readonly tabs: readonly string[];
   readonly tiles: readonly StageTile[];
 }) {
-  const [active, setActive] = useState(0);
+  const [chosen, setChosen] = useState(0);
   const [turn, setTurn] = useState(0);
   const [onScreen, setOnScreen] = useState(false);
   const [threads, setThreads] = useState<{ readonly box: string; readonly lines: readonly Thread[] }>({ box: "0 0 1 1", lines: [] });
@@ -44,12 +48,23 @@ export function Stage({
   const card = useRef<HTMLDivElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
 
+  // The cards that stay: all of them as built, fewer once a newer catalog no longer offers a service one of them draws on.
+  const newer = useSyncExternalStore(subscribeLiveOffered, liveOffered, noLiveOffered);
+  const now = stageNow(drawnFrom, tiles.map((tile) => tile.id), newer);
+  // When the card showing is the one that went, the first of those left shows (state set during render, so no frame shows a card that has gone).
+  const first = cardShowing(now.cards, chosen);
+  if (first !== chosen) {
+    setChosen(first);
+    setTurn((value) => value + 1);
+  }
+  const active = chosen;
+  const position = now.cards.indexOf(active);
   const awake = drawnFrom[active] ?? [];
   // A few marks sit on a table of their own, larger and in the open; with more marks than spots, only the spots are shown.
   const { density, spots } = spotsFor(tiles.length);
 
   const show = (index: number) => {
-    setActive(index);
+    setChosen(index);
     setTurn((value) => value + 1);
   };
 
@@ -85,10 +100,17 @@ export function Stage({
   // On a narrow screen the tabs scroll sideways; keep the one showing in view without moving the page.
   useEffect(() => {
     const list = tabList.current;
-    const tab = list?.children[active];
+    const tab = list?.children[position];
     if (!list || !(tab instanceof HTMLElement)) return;
     list.scrollTo({ behavior: "smooth", left: tab.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2 });
-  }, [active]);
+  }, [position]);
+
+  // With no card left there is no stage: the painted panel and the button under it go, and the button among the others shows.
+  const none = now.cards.length === 0;
+  useEffect(() => {
+    const opening = document.querySelector<HTMLElement>(".site-open");
+    if (none && opening) opening.dataset.stage = "none";
+  }, [none]);
 
   useEffect(() => {
     const element = stage.current;
@@ -102,6 +124,8 @@ export function Stage({
       watchScreen.disconnect();
     };
   }, [measure]);
+
+  if (none) return null;
 
   return (
     <div className="site-stage" data-on-screen={onScreen}>
@@ -119,6 +143,7 @@ export function Stage({
               <span
                 className="site-tile"
                 data-awake={awake.includes(tile.id)}
+                data-gone={now.gone.includes(tile.id) ? "true" : undefined}
                 data-size={spot.size}
                 data-tile={tile.id}
                 key={tile.id}
@@ -130,21 +155,23 @@ export function Stage({
           })}
         </div>
         <div className="site-stage__card" ref={card}>
-          {cards.map((content, index) => (
+          {now.cards.map((index) => (
             <div aria-hidden={index !== active} className="site-stage__moment" data-active={index === active} key={`${index}-${tabs[index]}`}>
-              {content}
+              {cards[index]}
             </div>
           ))}
         </div>
       </div>
-      <div aria-label={label} className="site-stage__tabs" ref={tabList} role="tablist">
-        {tabs.map((tab, index) => (
-          <button aria-selected={index === active} className="site-stage__tab" key={`${index}-${tab}`} onClick={() => show(index)} role="tab" type="button">
-            {tab}
-            {index === active ? <span className="site-stage__progress" key={turn} onAnimationEnd={() => show((active + 1) % tabs.length)} /> : null}
-          </button>
-        ))}
-      </div>
+      {now.cards.length > 1 ? (
+        <div aria-label={label} className="site-stage__tabs" ref={tabList} role="tablist">
+          {now.cards.map((index) => (
+            <button aria-selected={index === active} className="site-stage__tab" key={`${index}-${tabs[index]}`} onClick={() => show(index)} role="tab" type="button">
+              {tabs[index]}
+              {index === active ? <span className="site-stage__progress" key={turn} onAnimationEnd={() => show(now.cards[(now.cards.indexOf(active) + 1) % now.cards.length] ?? 0)} /> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

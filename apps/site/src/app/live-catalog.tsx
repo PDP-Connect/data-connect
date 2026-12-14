@@ -6,11 +6,12 @@
 // The wall of services, kept current. The page is built with every chip, its status and both counts in the HTML;
 // this file reads /catalog.json once and, when the published catalog is newer, sets each chip's status, drops the chip
 // of a service the catalog does not list, adds the services the page does not show to the "New" card, and sets every
-// count. It also fills the wall in once as it comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built
-// page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
+// count. It tells the opening's stage which services the catalog offers (stage-live.ts), from this one fetch. It also fills the wall
+// in once as it comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
 
 import { useEffect, useRef } from "react";
 import { byOffered, countsAt, fillStep, IN_DEVELOPMENT, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
+import { offeredIds, setLiveOffered } from "./stage-live.ts";
 
 /** A chip for a service the page was built without: a letter for a mark. Filled in and cloned by the script. */
 const CHIP = `<li class="site-chip" data-key="" data-tier="development"><span aria-hidden="true" class="site-chip__letter"></span><span class="site-chip__name"></span><span class="sr-only site-chip__status">, ${IN_DEVELOPMENT}</span></li>`;
@@ -100,6 +101,8 @@ export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly W
         const live = readCatalog(raw);
         if (!isNewer(live, { generated_at: builtAt })) return;
         const state = wallState(live, areas, sameService);
+        // The opening's stage learns of the same catalog from this one fetch: it hides a card, and a mark, the catalog no longer offers.
+        setLiveOffered(offeredIds(state.tiers));
         // The wall shows only what the catalog lists: a chip for a service the live catalog lacks goes, and an area left
         // with no chip goes with it. The "New" card's own chips are not the wall's and stay.
         for (const chip of chips()) {

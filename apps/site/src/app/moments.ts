@@ -22,7 +22,17 @@ const ASSISTANT_OF: Readonly<Record<string, Assistant>> = {
   "your-year": "Claude",
 };
 
-/** The stage's own key and tab for each moment. The early cards (life.ts, EARLY_MOMENTS) have their own and follow these. */
+/**
+ * The stage's own key and tab for each moment. Every card on the stage is one of these, drawn from the practice person's records.
+ *
+ * Two answers wait for the day their data sources join the practice person's account and are offered; none is written into the page by hand:
+ * - Not shown until Oura and DoorDash are in the practice person's account and offered: asked "Why am I so tired lately?", answered
+ *   "You sleep 52 minutes less on nights you order dinner after 10. That has happened nine times since September." (tab Health, from Sam
+ *   asking ChatGPT, with Oura and DoorDash as its sources.)
+ * - Not shown until Claude Code and GitHub are in the practice person's account and offered: asked "Where did I leave off yesterday?",
+ *   answered "In Claude Code you got the importer passing, except dates. The failing test is parse_iso_week, and your open pull request
+ *   still needs it." (tab Code, from Sam asking Codex, with Claude Code and GitHub as its sources.)
+ */
 const STAGE_OF: Readonly<Record<string, { readonly key: string; readonly tab: string }>> = {
   friends: { key: "friends", tab: "Friends" },
   paid: { key: "work", tab: "Work" },

@@ -380,6 +380,17 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   margin-top: calc(var(--scale-16) - var(--scale-40));
 }
 
+/* With no stage there is nothing for the button to sit under: it stays among the buttons at every width. The page sets this when it is
+   built with no card to show, and the stage sets it when a newer catalog leaves no card: the painted panel and the button below it go. */
+.site-open[data-stage="none"] [data-star="row"] {
+  display: inline-flex;
+}
+
+.site-open[data-stage="none"] .site-open__picture,
+.site-open[data-stage="none"] .site-open__star {
+  display: none;
+}
+
 .site-open__note {
   margin-top: var(--scale-16);
   color: var(--muted-foreground);
@@ -438,6 +449,11 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   flex: none;
   width: var(--site-tile-band);
   height: var(--site-tile-band);
+}
+
+/* A mark of a service a newer catalog no longer offers: gone, and the others stay where they are. */
+.site-tile[data-gone="true"] {
+  visibility: hidden;
 }
 
 .site-tile__body {
@@ -625,59 +641,6 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   height: var(--scale-22);
 }
 
-/* Sleep by night. The sentence above carries the finding; the bars only show it. */
-.site-nights {
-  margin: 0;
-}
-
-.site-nights__bars {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--scale-4);
-  height: var(--site-bars-height);
-}
-
-.site-nights__bar {
-  flex: 1;
-  height: calc((var(--hours) - 5) / 3.4 * var(--site-full));
-  border-radius: var(--scale-4) var(--scale-4) var(--scale-1) var(--scale-1);
-  background: var(--border-strong);
-  transform-origin: bottom;
-}
-
-.site-nights__bar[data-late="true"] {
-  background-color: var(--site-ink-fallback);
-  background-image: var(--site-ink-image);
-  background-position: 70% 20%;
-  background-size: var(--site-ink-size);
-}
-
-.site-nights__key {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--scale-12);
-  margin-top: var(--scale-8);
-  color: var(--muted-foreground);
-  font-size: var(--text-small);
-}
-
-.site-nights__late {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--scale-6);
-}
-
-.site-nights__late::before {
-  width: var(--site-dot);
-  height: var(--site-dot);
-  border-radius: var(--scale-2);
-  background-color: var(--site-ink-fallback);
-  background-image: var(--site-ink-image);
-  background-position: 70% 20%;
-  background-size: var(--site-ink-size);
-  content: "";
-}
-
 .site-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -742,11 +705,6 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 
 .site-from__mark + .site-from__mark {
   margin-left: calc(var(--scale-6) * -1);
-}
-
-/* The dot and "in development" on an early card's foot line move to the next line together: the line breaks before the dot, never after it or inside the words. */
-.site-from__status {
-  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------- Sections */
@@ -1890,10 +1848,6 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   to { translate: 0 var(--site-drift); }
 }
 
-@keyframes site-grow {
-  from { scale: 1 0; }
-}
-
 @keyframes site-window {
   from { opacity: 0.4; scale: 0.94; translate: 0 var(--scale-48); }
 }
@@ -1943,11 +1897,6 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   .site-stage__moment[data-active="true"] .site-moment > :nth-child(3) { animation-delay: 0.3s; }
   .site-stage__moment[data-active="true"] .site-moment > :nth-child(4) { animation-delay: 0.45s; }
   .site-stage__moment[data-active="true"] .site-moment > :nth-child(5) { animation-delay: 0.55s; }
-
-  .site-stage__moment[data-active="true"] .site-nights__bar {
-    animation: site-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-    animation-delay: calc(0.45s + var(--n) * 0.03s);
-  }
 
   @media (min-width: 1100px) {
     .site-tile__body {

@@ -6,6 +6,8 @@
 // (reference-implementation/test/fixtures/shipped-manifests/connectors/<key>), so the page can only show a
 // source the app really has; life.test.ts fails when a key is missing or a shipped source is left out.
 
+import { offeredCards } from "./stage-live.ts";
+
 export interface Source {
   /** The connector key the mark is drawn from. */
   readonly id: string;
@@ -204,55 +206,20 @@ export interface StageMoment {
   /** Connector keys of every source the message drew on. */
   readonly sources: readonly Source[];
   readonly rows?: readonly Evidence[];
-  /** Nights of sleep in hours, with the late-order nights marked. */
-  readonly nights?: readonly { readonly hours: number; readonly late: boolean }[];
   readonly stats?: readonly { readonly figure: string; readonly unit: string; readonly source: Source }[];
-  /** A card for data sources that are not offered yet: its foot line says "in development", and it joins the rotation, after the six, only on request (see EARLY_MOMENTS). */
-  readonly early?: { readonly flag: string };
 }
 
-// The two earlier cards, kept word for word. They name data sources that are not offered yet, so no mark wakes for
-// them. They reach the page only in a build with SITE_EARLY_CARDS set (for pictures), each saying "in development" in its foot line.
-export const EARLY_MOMENTS: readonly StageMoment[] = [
-  {
-    ask: "Why am I so tired lately?",
-    early: { flag: "sleep" },
-    key: "sleep",
-    message: "You sleep 52 minutes less on nights you order dinner after 10. That has happened nine times since September.",
-    nights: [
-      { hours: 7.6, late: false }, { hours: 7.9, late: false }, { hours: 6.4, late: true }, { hours: 7.4, late: false },
-      { hours: 8.1, late: false }, { hours: 6.7, late: true }, { hours: 7.7, late: false }, { hours: 7.5, late: false },
-      { hours: 6.2, late: true }, { hours: 7.8, late: false }, { hours: 8.0, late: false }, { hours: 6.6, late: true },
-      { hours: 7.3, late: false }, { hours: 7.9, late: false },
-    ],
-    sources: [source("oura", "Oura"), source("doordash", "DoorDash")],
-    tab: "Health",
-    who: "Sam asked ChatGPT",
-  },
-  {
-    ask: "Where did I leave off yesterday?",
-    early: { flag: "work" },
-    key: "early-work",
-    message: "In Claude Code you got the importer passing, except dates. The failing test is parse_iso_week, and your open pull request still needs it.",
-    rows: [
-      { id: "claude_code", source: "Claude Code", text: "Fix the importer's date parsing", when: "Yesterday" },
-      { id: "github", source: "GitHub", text: "#42 Importer: handle ISO weeks", when: "Open" },
-    ],
-    sources: [source("claude_code", "Claude Code"), source("github", "GitHub")],
-    tab: "Code",
-    who: "Sam asked Codex",
-  },
+/** Every service a card draws on, each once: its sources, its rows and its figures. */
+export const servicesOf = (moment: StageMoment): string[] => [
+  ...new Set([...moment.sources.map((source) => source.id), ...(moment.rows ?? []).map((row) => row.id), ...(moment.stats ?? []).map((stat) => stat.source.id)]),
 ];
 
 /**
- * The cards in the rotation. `cards` are the six drawn from the practice person's records (moments.ts). `flag` is the build's
- * SITE_EARLY_CARDS: a comma list of early cards ("sleep", "work"), which come after the six in EARLY_MOMENTS' order, whatever order the
- * list names them in, so an early card is never the first one shown. With no flag the rotation is exactly `cards`. A word that names
- * no early card is an error, so a typo cannot quietly leave a card out of a picture.
+ * The cards the opening shows: those whose every service is offered, in the order given. `offered` is the services a person can
+ * add today (stageServices in built-catalog.tsx), the same ones that have marks on the stage. A card that draws on a service
+ * that is not offered is left out, so the opening promises only what a person can do the day they download. The stage applies the
+ * same rule (offeredCards) in the browser when it learns of a newer catalog.
  */
-export function momentsWithEarly(flag: string | undefined, cards: readonly StageMoment[]): readonly StageMoment[] {
-  const wanted = (flag ?? "").split(",").map((word) => word.trim()).filter(Boolean);
-  const unknown = wanted.filter((word) => !EARLY_MOMENTS.some((moment) => moment.early?.flag === word));
-  if (unknown.length > 0) throw new Error(`SITE_EARLY_CARDS: no early card named ${unknown.join(", ")}`);
-  return [...cards, ...EARLY_MOMENTS.filter((early) => early.early !== undefined && wanted.includes(early.early.flag))];
+export function momentsOffered(moments: readonly StageMoment[], offered: readonly Source[]): StageMoment[] {
+  return offeredCards(moments.map(servicesOf), new Set(offered.map((service) => service.id))).flatMap((index) => moments[index] ?? []);
 }

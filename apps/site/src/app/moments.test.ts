@@ -83,3 +83,18 @@ test("an undated row follows the dated ones of its card, in the scene's order", 
     if (firstUndated >= 0 && !SAM_MOMENTS.some((moment) => moment.key === view.key && "show" in moment && moment.show)) assert.deepEqual(days.slice(firstUndated).filter((day) => day !== ""), [], view.key);
   }
 });
+
+test("every row on every stage card is the app's row for a record of the practice account, and the cards are the scene's moments", async () => {
+  const cards = await stageMoments();
+  const views = await momentViews();
+  // One card for each of the scene's moments that says something, in the scene's order: no card comes from anywhere else.
+  assert.equal(cards.length, views.length);
+  cards.forEach((card, index) => {
+    const records = views[index]?.rows ?? [];
+    assert.equal((card.rows ?? []).length, records.length, `${card.tab}: a row for each record shown, no more`);
+    for (const row of card.rows ?? []) {
+      assert.ok(records.some((record) => record.connectorId === row.id && record.name === row.text && record.source === row.source), `${card.tab}: "${row.text}" is not a row of a record of the account`);
+    }
+    assert.deepEqual((card.rows ?? []).map((row) => row.id), records.map((record) => record.connectorId), `${card.tab}: the rows keep the app's order`);
+  });
+});

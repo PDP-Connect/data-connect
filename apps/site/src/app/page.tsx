@@ -9,7 +9,7 @@
 import { buttonVariants, type ConnectorIconLike } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, approvalPickerNote } from "@pdpp/display";
 import { Check } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ConnectorMark } from "../../../console/src/app/(console)/components/connector-mark.tsx";
 import { assistantInstructions } from "../../../console/src/app/(console)/connect/assistant-instructions.ts";
 import { Row, RowGroup } from "../../../console/src/app/(console)/components/row.tsx";
@@ -18,7 +18,7 @@ import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { IN_DEVELOPMENT } from "./catalog.ts";
-import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, SAME_SERVICE, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { sliceView, stageMoments } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
@@ -117,21 +117,6 @@ function MomentCard({ moment }: { moment: StageMoment }) {
       <p className="site-moment__who">{moment.who}</p>
       {moment.ask ? <p className="site-moment__ask">{moment.ask}</p> : null}
       <p className="site-moment__message">{moment.message}</p>
-      {moment.nights ? (
-        <figure className="site-nights">
-          <div aria-hidden="true" className="site-nights__bars">
-            {moment.nights.map((night, index) => (
-              // Bars only tell nights apart; the sentence above carries the finding.
-              // biome-ignore lint/suspicious/noArrayIndexKey: the nights are a fixed, ordered list
-              <span className="site-nights__bar" data-late={night.late} key={index} style={{ "--hours": night.hours, "--n": index } as CSSProperties} />
-            ))}
-          </div>
-          <figcaption className="site-nights__key">
-            <span>Sleep, last 14 nights</span>
-            <span className="site-nights__late">Ordered after 10 pm</span>
-          </figcaption>
-        </figure>
-      ) : null}
       {moment.stats ? (
         <dl className="site-stats">
           {moment.stats.map((stat) => (
@@ -166,7 +151,6 @@ function MomentCard({ moment }: { moment: StageMoment }) {
         </span>
         <span>
           From {listOf(moment.sources.map((source) => source.name))}
-          {moment.early ? <> <span className="site-from__status">· {IN_DEVELOPMENT}</span></> : null}
         </span>
       </p>
     </article>
@@ -183,9 +167,9 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
 }
 
 export default async function Page() {
-  // The six cards are drawn from the practice person's records (moments.ts). SITE_EARLY_CARDS is read at build time, for pictures only;
-  // without it the rotation is exactly those six.
-  const moments = momentsWithEarly(process.env.SITE_EARLY_CARDS, await stageMoments());
+  // The cards are drawn from the practice person's records (moments.ts). A card shows only when every service it draws on is offered in
+  // the catalog the page is built with: the same services that have marks on the stage.
+  const moments = momentsOffered(await stageMoments(), STAGE_SERVICES);
   const slice = sliceView();
 
   return (
@@ -220,7 +204,7 @@ export default async function Page() {
       </header>
 
       <main id="top">
-        <section aria-labelledby="open-title" className="site-open">
+        <section aria-labelledby="open-title" className="site-open" data-stage={moments.length === 0 ? "none" : undefined}>
           <div className="site-open__text">
             <h1 className="site-display" id="open-title">
               Your AI, meet <span className="site-ink">your life.</span>
@@ -242,24 +226,29 @@ export default async function Page() {
             <p className="site-open__note">Free and open source. Runs on your computer, or on your own server with one Docker command.</p>
           </div>
 
-          <figure className="site-open__picture site-paint" data-paint="sand">
-            <PaintCanvas />
-            <Stage
-              cards={moments.map((moment) => (
-                <MomentCard key={moment.key} moment={moment} />
-              ))}
-              drawnFrom={moments.map((moment) => moment.sources.map((source) => source.id))}
-              label="Things an AI can do with your life as context"
-              tabs={moments.map((moment) => moment.tab)}
-              tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
-            />
-          </figure>
-          <p className="site-open__star">
-            <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
-              <GitHubMark />
-              Star on GitHub
-            </a>
-          </p>
+          {/* With no card to show there is no stage: no marks and no painted panel, and "Star on GitHub" stays among the buttons. */}
+          {moments.length > 0 ? (
+            <>
+              <figure className="site-open__picture site-paint" data-paint="sand">
+                <PaintCanvas />
+                <Stage
+                  cards={moments.map((moment) => (
+                    <MomentCard key={moment.key} moment={moment} />
+                  ))}
+                  drawnFrom={moments.map(servicesOf)}
+                  label="Things an AI can do with your life as context"
+                  tabs={moments.map((moment) => moment.tab)}
+                  tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
+                />
+              </figure>
+              <p className="site-open__star">
+                <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
+                  <GitHubMark />
+                  Star on GitHub
+                </a>
+              </p>
+            </>
+          ) : null}
         </section>
 
         <section aria-labelledby="sources-title" className="site-section" id="sources">

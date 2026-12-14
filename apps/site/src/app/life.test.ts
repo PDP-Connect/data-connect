@@ -10,10 +10,10 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
-import { readCatalog, wallState } from "./catalog.ts";
-import { IN_DEVELOPMENT } from "./catalog.ts";
-import { EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, type StageMoment, SAME_SERVICE, WALL_KINDS } from "./life.ts";
+import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES, stageServices } from "./built-catalog.tsx";
+import { type Catalog, readCatalog, wallState } from "./catalog.ts";
+import { LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, WALL_KINDS } from "./life.ts";
+import { catalogOffering, NINE } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
@@ -27,15 +27,14 @@ const known = new Set([
 ]);
 const shown = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
 
-/** Every service a card names: its sources, its rows and its figures. */
-const named = (moment: StageMoment): string[] => [
-  ...moment.sources.map((source) => source.id),
-  ...(moment.rows ?? []).map((row) => row.id),
-  ...(moment.stats ?? []).map((stat) => stat.source.id),
-];
+/** The tabs of the cards the opening shows when it is built with this catalog: the same offered services the marks come from. */
+const tabsShownWith = async (catalog: Catalog): Promise<string[]> =>
+  momentsOffered(await stageMoments(), stageServices(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers)).map((moment) => moment.tab);
+
+const SIX = ["Friends", "Play", "Money", "Memory", "Your year", "Work"];
 
 test("every source on the page is a connector with a manifest", async () => {
-  const ids = [...shown, ...STAGE_SERVICES.map((source) => source.id), ...[...(await stageMoments()), ...EARLY_MOMENTS].flatMap(named)];
+  const ids = [...shown, ...STAGE_SERVICES.map((source) => source.id), ...(await stageMoments()).flatMap(servicesOf)];
   assert.deepEqual(ids.filter((id) => !known.has(id)), []);
 });
 
@@ -74,47 +73,63 @@ test("the marks around the opening's card are exactly the wall's offered service
   assert.equal(STAGE_SERVICES.length, BUILT_WALL.counts.offered - BUILT_WALL.extras.filter((extra) => extra.tier === "offered").length);
 });
 
-test("every service the stage's six cards name is offered today and has a mark on the stage", async () => {
-  const marks = STAGE_SERVICES.map((source) => source.id);
-  for (const moment of await stageMoments()) {
-    const ids = named(moment);
-    assert.deepEqual(ids.filter((id) => BUILT_WALL.tiers[id] !== "offered"), [], `${moment.tab}: named a service the catalog does not offer`);
-    assert.deepEqual(ids.filter((id) => !marks.includes(id)), [], `${moment.tab}: named a service with no mark to wake`);
+test("no card the opening shows names a service its catalog does not offer, and every such service has a mark on the stage", async () => {
+  const everything = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
+  const catalogs: [string, Catalog][] = [
+    ["the one the page is built with", BUILT_CATALOG],
+    ["the nine", catalogOffering(NINE)],
+    ["every service there is", catalogOffering(everything)],
+    ["nothing", catalogOffering([])],
+    ["only Steam and Gmail", catalogOffering(["steam", "gmail"])],
+  ];
+  for (const [what, catalog] of catalogs) {
+    const tiers = wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
+    const offered = stageServices(LIFE_AREAS, tiers);
+    const marks = offered.map((source) => source.id);
+    for (const moment of momentsOffered(await stageMoments(), offered)) {
+      const ids = servicesOf(moment);
+      assert.deepEqual(ids.filter((id) => tiers[id] !== "offered"), [], `${what}: ${moment.tab} names a service the catalog does not offer`);
+      assert.deepEqual(ids.filter((id) => !marks.includes(id)), [], `${what}: ${moment.tab} names a service with no mark to wake`);
+    }
   }
+  // On the real built catalog the marks are STAGE_SERVICES itself.
+  for (const moment of momentsOffered(await stageMoments(), STAGE_SERVICES)) assert.deepEqual(servicesOf(moment).filter((id) => BUILT_WALL.tiers[id] !== "offered"), [], moment.tab);
 });
 
-test("the stage rotates six cards in order, each with its own key and tab, and none is an early card", async () => {
+test("the stage's cards are the six drawn from the records, each with its own key and tab, and nothing else exists to show", async () => {
   const cards = await stageMoments();
-  assert.deepEqual(cards.map((moment) => moment.tab), ["Friends", "Play", "Money", "Memory", "Your year", "Work"]);
+  assert.deepEqual(cards.map((moment) => moment.tab), SIX);
+  assert.deepEqual(cards.map((moment) => moment.key), ["friends", "play", "money", "memory", "year", "work"]);
   assert.equal(new Set(cards.map((moment) => moment.key)).size, cards.length);
-  assert.deepEqual(cards.filter((moment) => moment.early), []);
-  assert.deepEqual(EARLY_MOMENTS.filter((moment) => !moment.early), []);
-  // Early cards need not be offered: no mark wakes for them, and this file does not hold them to the rule above.
-  assert.deepEqual(cards.map((moment) => moment.key).filter((key) => EARLY_MOMENTS.some((early) => early.key === key)), []);
 });
 
-test("early cards join the rotation only when asked, after the six and in the order sleep then code, and a typo is an error", async () => {
-  const cards = await stageMoments();
-  const keys = (flag: string | undefined) => momentsWithEarly(flag, cards).map((moment) => moment.key);
-  const six = ["friends", "play", "money", "memory", "year", "work"];
-  assert.deepEqual(momentsWithEarly(undefined, cards), cards);
-  assert.deepEqual(momentsWithEarly("", cards), cards);
-  assert.deepEqual(keys("sleep"), [...six, "sleep"]);
-  assert.deepEqual(keys("work"), [...six, "early-work"]);
-  assert.deepEqual(keys("work, sleep"), [...six, "sleep", "early-work"]);
-  assert.deepEqual(keys("sleep,work"), [...six, "sleep", "early-work"]);
-  assert.equal(momentsWithEarly("work, sleep", cards)[0]?.key, "friends");
-  assert.throws(() => momentsWithEarly("slep", cards), /no early card named slep/);
+test("a card is shown when every service it draws on is offered: the nine give exactly the six, in order", async () => {
+  assert.deepEqual(await tabsShownWith(catalogOffering(NINE)), SIX);
 });
 
-test("an early card says it is in development in its foot line, and nothing else in the page names an early card", () => {
+test("a catalog that offers every service there is shows exactly the six: no other card exists", async () => {
+  const everything = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
+  assert.deepEqual(await tabsShownWith(catalogOffering(everything)), SIX);
+});
+
+test("a catalog without one service drops exactly the cards that draw on it and the rest keep their order", async () => {
+  assert.deepEqual(await tabsShownWith(catalogOffering(NINE.filter((key) => key !== "steam"))), ["Friends", "Money", "Memory", "Your year", "Work"]);
+  assert.deepEqual(await tabsShownWith(catalogOffering(NINE.filter((key) => key !== "gmail"))), ["Play", "Money", "Your year"]);
+  assert.deepEqual(await tabsShownWith(catalogOffering(NINE.filter((key) => key !== "ynab"))), ["Friends", "Play", "Memory", "Your year"]);
+});
+
+test("the catalog the page is built with shows exactly the cards whose every service the wall marks as offered", async () => {
+  const shown = momentsOffered(await stageMoments(), STAGE_SERVICES);
+  const expected = (await stageMoments()).filter((moment) => servicesOf(moment).every((id) => BUILT_WALL.tiers[id] === "offered"));
+  assert.deepEqual(shown.map((moment) => moment.key), expected.map((moment) => moment.key));
+  assert.deepEqual(shown.map((moment) => moment.tab), await tabsShownWith(BUILT_CATALOG));
+});
+
+test("with no card the opening draws no stage and keeps Star on GitHub among the buttons", () => {
   const page = readFileSync(join(HERE, "page.tsx"), "utf8");
-  // There is no "Early" tag beside the asker any more: the foot line carries the words, from the one place they are written.
-  assert.equal(page.includes("site-early"), false);
-  assert.match(page, /moment\.early \? <> <span className="site-from__status">· \{IN_DEVELOPMENT\}<\/span><\/> : null/);
-  assert.equal(IN_DEVELOPMENT, "in development");
-  // The page reads the flag once and takes its cards from momentsWithEarly; it names no early card itself.
-  assert.deepEqual(page.match(/EARLY_MOMENTS|SITE_EARLY_CARDS/g), ["SITE_EARLY_CARDS", "SITE_EARLY_CARDS"]);
+  assert.match(page, /data-stage=\{moments\.length === 0 \? "none" : undefined\}/);
+  assert.match(page, /\{moments\.length > 0 \? \(\s*<>\s*<figure className="site-open__picture/);
+  assert.match(readFileSync(join(HERE, "../styles/site.css"), "utf8"), /\.site-open\[data-stage="none"\] \[data-star="row"\] \{\s*display: inline-flex;/);
   // The words "in development" are written once: the page, the live catalog and the stylesheet take them from IN_DEVELOPMENT.
   assert.deepEqual(page.match(/in development/g), null);
   assert.deepEqual(readFileSync(join(HERE, "live-catalog.tsx"), "utf8").match(/, in development/g), null);
