@@ -18,7 +18,7 @@
 
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import type { AriaAttributes, ReactNode } from "react";
+import { Children, type AriaAttributes, type ReactNode } from "react";
 
 type Trailing =
   | { time: ReactNode; action?: never; control?: never }
@@ -179,6 +179,7 @@ export function RowGroup({
   id?: string | undefined;
   children: ReactNode;
 }) {
+  if (!note && !action && Children.toArray(children).length === 0) return null;
   return (
     <section className="rr-g-group" id={id}>
       {label || action ? (

@@ -50,6 +50,7 @@ test("a known OAuth code with a terse server description returns plain owner-fac
     assert.deepEqual(await rejectConsentChallenge("challenge"), {
       ok: false,
       message: "This request is no longer available. Nothing was shared.",
+      terminal: true,
     });
   } finally {
     fetchMock.mock.restore();

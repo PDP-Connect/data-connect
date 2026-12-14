@@ -15,7 +15,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { DeveloperModePackagesLink, DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
+import { DeveloperModeAccessTools } from "../developer-mode-gate.tsx";
 import { ServerUnreachable } from "../../components/shell.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } from "../../lib/ref-client.ts";
@@ -120,11 +120,8 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     <RecordroomShellWithPalette>
       <TechnicalPage title="Technical details for apps" intro={APP_TECHNICAL_DETAILS_INTRO}>
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-            <div className="mt-5 border-t border-border pt-3">
-        <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
-          <DeveloperModePackagesLink />
-          <DeveloperModeRequestLink />
-        </div>
+        <div className="mt-5 pt-3">
+        <DeveloperModeAccessTools />
         <FilterLine
           action="/apps/technical"
           clearHref="/apps/technical"

@@ -94,7 +94,7 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'396:div|"mb-6"|display,flexWrap,gap',
 		'402:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
 		'420:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'466:div|"pdpp-caption mt-4"|display,justifyContent',
+		'468:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
 	"app/(console)/activity/technical-page.tsx": [
 		'296:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',

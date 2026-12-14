@@ -45,7 +45,10 @@ export const desktopWalkScenes = [
   defineScene({
     id: "desktop-collector-after-sync",
     title: "The collector has records and skips retired diagnostics",
-    steps: [{ picker: { as: "reader", client: "Practice reader" } }],
+    steps: [
+      { enableEarlyFeature: "Data sources that copy from your own devices" },
+      { picker: { as: "reader", client: "Practice reader" } },
+    ],
     pages: [
       {
         actions: localSetup,

@@ -21,6 +21,8 @@ import { pendingCodeAssistance } from "../../lib/run-assistance.ts";
 import { RunCodeEntry } from "./pending-run-code.tsx";
 import { CUT_OFF_BY_CLOSE, firstSyncWords, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { currentStateBeyond, durationWords, notCopiedRowSecond, oneSyncHeading, oneSyncSections, oneSyncSentence, runCountFact, runCountPhrase, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
+const LATER_SYNC_CAN_RETRY = "A later sync can try to copy these records again.";
+
 /** Keep the default clock read out of the render body. */
 function clockNow(): number { return Date.now(); }
 export function OneSyncView({ model, offset, zone = offset, language, now = clockNow(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
@@ -102,10 +104,42 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     trail={navTrail("/sync-history")}
   >
     {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={[row.reason, row.count > 0 ? runCountPhrase(m.outcome, row.count, language) : null].filter(Boolean).join(" ") || undefined} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
-    {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count,language)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : null}
+    {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => {
+      let second: string | undefined;
+      if (row.gap === "automatic_retry") {
+        second = m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it.";
+      } else if (row.gap === "not_retried") {
+        const setAside = setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
+        second = setAside ?? (m.outcome === "finished" && row.canRetryOnLaterSync
+          ? [row.reason, LATER_SYNC_CAN_RETRY].filter(Boolean).join(" ")
+          : "Some could not be copied.");
+      }
+      return <Row
+        href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`}
+        key={row.kind}
+        name={row.name}
+        second={second}
+        time={runCountPhrase(m.outcome, row.count, language)}
+      />;
+    })}</RowGroup> : null}
     {copiedFact && (rejectionWarning === null || (m.total ?? 0) > 0) && (m.outcome === "failed" ? !totalIsShown : !sections.brought.length && !(sections.needsYou.length || sections.stillToCome.length || sections.notCopied.length)) ? <p>{copiedFact}</p> : null}
     {sections.stillToCome.length ? <RowGroup label="Still to come">{sections.stillToCome.map(row => <Row key={row.kind ?? "records"} name={row.name} second={m.retryArmed ? "DataConnect will keep trying on its own." : "Sync again to get it."} />)}</RowGroup> : null}
-    {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => <Row key={row.kind ?? "records"} name={row.kind === null ? "Some records" : row.name} second={notCopiedRowSecond(m.outcome, row, setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true), said)} action={m.retryHref && row.canRetry ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>Try again</Link> : undefined} />)}</RowGroup> : null}
+    {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => {
+      const setAside = setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
+      const reason = notCopiedRowSecond(m.outcome, row, setAside, said);
+      const retryHref = row.canRetry ? m.retryHref : null;
+      const next = m.outcome === "finished" && !retryHref && !setAside
+        ? row.canRetryOnLaterSync
+          ? LATER_SYNC_CAN_RETRY
+          : "DataConnect doesn’t know whether another sync can copy these records."
+        : null;
+      return <Row
+        key={row.kind ?? "records"}
+        name={row.kind === null ? "Some records" : row.name}
+        second={[reason, next].filter(Boolean).join(" ") || undefined}
+        action={retryHref ? <Link className={buttonClass({ tone: "outlined" })} href={retryHref}>Try again</Link> : undefined}
+      />;
+    })}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`Open ${m.name}`} /></RowGroup> : null}
   </ThingPage>;
 }
