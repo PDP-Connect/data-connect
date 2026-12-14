@@ -233,6 +233,22 @@ test("no selection and no off-page rows: no exact read at all", async () => {
   assert.deepEqual(connectionRouteCalls, [], "nothing selected and nothing shown off the page: nothing to read");
 });
 
+test("Explore spells a saved account name the same way in the source picker and record feed", async () => {
+  const ds = twoPageFleetDs();
+  const summary = {
+    ...makeSummary({ connection_id: PAGE_2_ONLY_ID, connector_id: "acme" }),
+    connector_display_name: "Acme",
+    connection_account_label: "Weekend",
+    display_name: "Weekend",
+  };
+  const result = await assembleExplorerData({}, {
+    ...ds,
+    listConnectorSummaries: () => Promise.resolve({ data: [summary], has_more: false, object: "list" }),
+  }, "https://rs.test");
+  assert.equal(result.connections[0]?.displayName, "Acme · Weekend");
+  assert.equal(result.feed[0]?.connectionDisplayName, "Acme · Weekend");
+});
+
 test("a selected connection that does not exist anywhere yields zero exact-selection results, not an error", async () => {
   const result = await assembleExplorerData({ connection: "does-not-exist" }, twoPageFleetDs(), "https://rs.test");
   assert.equal(result.feed.length, 0, "a nonexistent selected connection filters to an honestly empty feed");

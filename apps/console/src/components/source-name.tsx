@@ -3,15 +3,16 @@
 import { Fragment } from "react";
 import { sourceNameBreakParts } from "../app/(console)/lib/connection-display-name.ts";
 
-/**
- * A data source's name as every page draws it: never cut with "…", wrapping after "@", "." and "-"
- * first, and a word with none of them breaking anywhere only when it would overflow (grammar.css,
- * `.rr-source-name`). The name read or copied is unchanged: the break points are `<wbr>` and hold no text.
- */
+/** A joined source name wraps between its parts before breaking inside any part. */
 export function SourceName({ value }: { value: string }) {
+  const parts = value.split(/(?<=·) /u);
   return (
     <bdi className="rr-source-name">
-      {sourceNameBreakParts(value).map((part, index) => (
+      {parts.length > 1 ? parts.map((part, index) => (
+        <Fragment key={`${index}:${part}`}>
+          {index > 0 ? " " : null}<span className="rr-source-name__part" data-source-address={/\S+@\S+/u.test(part) || undefined}>{part}</span>
+        </Fragment>
+      )) : sourceNameBreakParts(value).map((part, index) => (
         <Fragment key={`${index}:${part}`}>{part}{/[@.-]$/u.test(part) ? <wbr /> : null}</Fragment>
       ))}
     </bdi>
