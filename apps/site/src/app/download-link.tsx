@@ -8,23 +8,17 @@
 // carries no styling code.
 
 import { useSyncExternalStore } from "react";
+import { computerName } from "./computer-name.ts";
 
 const RELEASES = "https://github.com/PDP-Connect/data-connect/releases/latest";
 
-function computerName(): string | null {
-  const agent = navigator.userAgent;
-  if (/iPhone|iPad|iPod|Android/i.test(agent)) return null;
-  if (/Mac/i.test(agent)) return "Mac";
-  if (/Windows/i.test(agent)) return "Windows";
-  if (/Linux|X11/i.test(agent)) return "Linux";
-  return null;
-}
+const thisComputer = (): string | null => computerName(navigator.userAgent, navigator.maxTouchPoints);
 
 const noChange = () => () => {};
 
 export function DownloadLink({ className, short = false }: { className: string; short?: boolean }) {
   // The server cannot know the computer, so the first paint is plain and the name arrives in the browser.
-  const computer = useSyncExternalStore(noChange, computerName, () => null);
+  const computer = useSyncExternalStore(noChange, thisComputer, () => null);
   return (
     <a className={className} href={RELEASES}>
       {short ? "Download" : computer ? `Download for ${computer}` : "Download DataConnect"}
