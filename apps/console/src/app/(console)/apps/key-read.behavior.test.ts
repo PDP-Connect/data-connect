@@ -80,7 +80,7 @@ function memberWithApproval() {
   failed = false;
   data = [registration];
   bearers = [{
-    id: "sync-runtime-revoke-handle", clientId: "dataconnect-connector-runtime", label: "DataConnect connector runtime",
+    id: "sync-runtime-revoke-handle", clientId: "dataconnect-connector-runtime", label: "DataConnect connector runtime", internal: true,
     createdAt: registration.created_at, expiresAt: null,
   }];
   apps = [{
@@ -146,4 +146,35 @@ test("the app detail shows when it could only check the approval", async () => {
   assert.match(html, /role="alert"/);
   assert.match(html, /Remove approved access/);
   assert.doesNotMatch(html, /Can read everything/);
+});
+
+test("an external full-access bearer stays visible even with a first-party client ID", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  memberWithApproval();
+  const [internal] = bearers;
+  assert.ok(internal);
+  bearers = [internal, {
+    id: "external-revoke-handle", clientId: "dataconnect-connector-runtime", label: internal.label,
+    createdAt: internal.createdAt, expiresAt: internal.expiresAt,
+  }];
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+  assert.match(html, /href="\/apps\/full-access-dataconnect-connector-runtime"/);
+  assert.match(html, /Can read everything/);
+  assert.match(html, /href="\/apps\/member-grant"/);
+});
+
+test("an ended approval does not say the app lost access when it still holds full access", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  memberWithApproval();
+  admin = true;
+  apps = apps.map((app) => ({ ...app, state: "stopped" }));
+  data = data.map((registration) => ({
+    ...registration,
+    full_access_tokens: [{ id: "bearer-revoke-handle", createdAt: registration.created_at }],
+  }));
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+  assert.match(html, /Can read everything/);
+  assert.doesNotMatch(html, /No longer have access/);
 });

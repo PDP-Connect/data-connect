@@ -102,7 +102,7 @@ export default async function AppsPage({
             language={language}
             fullAccess={fullAccess}
             fullAccessKnown={!full.incomplete}
-            showUnused={!full.isMember}
+            showUnused={!full.isMember && !full.incomplete}
             demo={demo}
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {

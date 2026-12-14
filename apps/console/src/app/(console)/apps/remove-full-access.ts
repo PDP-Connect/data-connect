@@ -12,8 +12,7 @@ export async function removeFullAccess(token: FullAccessToken): Promise<boolean>
   try {
     if (token.issuedClientId) {
       // Revoke just this bearer. Removing a client would also end its scoped approvals.
-      await revokeOwnerClientToken(token.issuedClientId, token.id);
-      return true;
+      return (await revokeOwnerClientToken(token.issuedClientId, token.id)).revoked;
     }
     return (await revokeOwnerBearerAction(token.id)).ok;
   } catch (error) {

@@ -3,7 +3,7 @@
 import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
-import { REUSED_OWNER_BEARER_CLIENT_IDS } from "pdpp-reference-implementation/reference-local-defaults";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadOwnerSessionInventory } from "../settings/owner-sessions-data.ts";
 import { type AppAccess, pendingApprovalAppName } from "./app-access.ts";
@@ -31,7 +31,7 @@ export async function loadFullAccess(demo?: string) {
   const apps = new Map<string, FullAccessApp>();
   const covered = new Set<string>();
   for (const client of clients?.data ?? []) {
-    if (REUSED_OWNER_BEARER_CLIENT_IDS.includes(client.client_id) || !client.full_access_tokens?.length) continue;
+    if (!client.full_access_tokens?.length) continue;
     const tokens = client.full_access_tokens.map((token) => ({ ...token, issuedClientId: client.client_id }));
     for (const token of tokens) covered.add(token.id);
     apps.set(client.client_id, {
@@ -41,8 +41,7 @@ export async function loadFullAccess(demo?: string) {
     });
   }
   for (const bearer of session?.bearers ?? []) {
-    if (covered.has(bearer.id) || (bearer.clientId && REUSED_OWNER_BEARER_CLIENT_IDS.includes(bearer.clientId)) ||
-      (!bearer.clientId && bearer.label === "DataConnect console")) continue;
+    if (covered.has(bearer.id) || bearer.internal === true || bearer.clientId === LEGACY_POLYFILL_OWNER_CLIENT_ID) continue;
     const id = bearer.clientId ?? bearer.id;
     const app = apps.get(id) ?? { id, name: pendingApprovalAppName(bearer.label, "Unnamed app"), tokens: [] };
     app.tokens.push({ id: bearer.id, createdAt: bearer.createdAt });
@@ -50,19 +49,22 @@ export async function loadFullAccess(demo?: string) {
   }
   return {
     apps: [...apps.values()],
-    incomplete: !clients || clients.has_more === true || !session ||
+    incomplete: !clients || clients.has_more === true || !session || session.enabled === false ||
       clients.data.some((client) => client.active_token_count > 0 && client.full_access_tokens === undefined),
     isMember: session?.isAdmin !== true,
   };
 }
 
 export function groupFullAccess(full: readonly FullAccessApp[], approvals: readonly AppAccess[]) {
+  const idsWithFullAccess = new Set(full.map((app) => app.id));
+  const stoppedWithFullAccess = approvals.filter((app) =>
+    app.state === "stopped" && app.clientIds.some((id) => idsWithFullAccess.has(id)));
   const reading = approvals.filter((app) => app.state === "reading");
   const groups = presentAppRegistrations(reading);
   const groupByApp = new Map(groups.flatMap((group) =>
     [group.hrefId, ...group.earlier.map((app) => app.hrefId)].map((id) => [id, group] as const)));
   const fullRows = new Map<string, FullAccessApp>();
-  const promoted = new Set<string>();
+  const promoted = new Set(stoppedWithFullAccess.map((app) => app.hrefId));
   for (const access of full) {
     const approved = reading.find((app) => app.clientIds.includes(access.id));
     const group = approved && groupByApp.get(approved.hrefId);

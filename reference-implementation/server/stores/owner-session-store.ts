@@ -32,6 +32,7 @@ interface OwnerBearerRow {
   client_name: string | null;
   created_at: string;
   expires_at: string | null;
+  internal_owner_bearer: boolean | number;
   owner_session_expires_at: number | string | null;
   token_id: string;
 }
@@ -76,6 +77,7 @@ function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
   return {
     id: publicBearerId(row.token_id),
     ...(row.client_id ? { clientId: row.client_id } : {}),
+    ...(row.internal_owner_bearer ? { internal: true } : {}),
     label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",
@@ -97,7 +99,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
     ? "AND t.client_id = $2 AND t.owner_session_id_hash IS NOT DISTINCT FROM $3"
     : "AND t.client_id = ? AND t.owner_session_id_hash IS ?";
   return postgres
-    ? `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, s.expires_at AS owner_session_expires_at,
+    ? `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, t.internal_owner_bearer, s.expires_at AS owner_session_expires_at,
               COALESCE(NULLIF(o.metadata_json->>'client_name', ''), NULLIF(o.metadata_json->>'name', '')) AS client_name
          FROM tokens AS t
          LEFT JOIN oauth_clients AS o ON o.client_id = t.client_id
@@ -105,7 +107,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
         WHERE t.subject_id = $1 AND t.token_kind = 'owner' AND t.revoked = FALSE AND ${hasSession}
           ${consoleBindingFilter} ${sessionFilter}
         ORDER BY t.created_at::timestamp DESC`
-    : `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, s.expires_at AS owner_session_expires_at,
+    : `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, t.internal_owner_bearer, s.expires_at AS owner_session_expires_at,
               COALESCE(NULLIF(json_extract(o.metadata_json, '$.client_name'), ''), NULLIF(json_extract(o.metadata_json, '$.name'), '')) AS client_name
          FROM tokens AS t
          LEFT JOIN oauth_clients AS o ON o.client_id = t.client_id

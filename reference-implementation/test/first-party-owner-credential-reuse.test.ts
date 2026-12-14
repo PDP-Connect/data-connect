@@ -595,6 +595,8 @@ test(
             ["DataConnect connector runtime", "DataConnect console"],
             `after ${i + 1} starts x (1 console mint + ${runsPerStart} runtime mints)`
           );
+          const bearers = await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds());
+          assert.ok(bearers.every((bearer) => bearer.internal === true), "the server marks credentials it keeps internally");
           assert.deepEqual(
             getDb().prepare("SELECT DISTINCT client_id FROM tokens ORDER BY client_id").all(),
             [{ client_id: RUNTIME_CLIENT }, { client_id: CONSOLE_CLIENT }],

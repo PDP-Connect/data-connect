@@ -1,6 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { REUSED_OWNER_BEARER_CLIENT_IDS } from "pdpp-reference-implementation/reference-local-defaults"
 import { personDate, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words"
 import type { PersonZone } from "../../history/day-cut.ts"
 import type { OwnerBearerView } from "../../settings/owner-sessions-data.ts"
@@ -33,7 +32,7 @@ export function tokenGroups(
   owners: OwnerBearerView[]
 ): TokenGroup[] {
   const covered = new Set<string>()
-  const groups: TokenGroup[] = clients.filter(client => !REUSED_OWNER_BEARER_CLIENT_IDS.includes(client.client_id)).map(client => {
+  const groups: TokenGroup[] = clients.map(client => {
     const tokens = (details[client.client_id] ?? []).map(token => {
       covered.add(token.token_id_public)
       return {
@@ -54,7 +53,7 @@ export function tokenGroups(
   })
   const byName = new Map<string, TokenGroup>()
   for (const token of owners) {
-    if (covered.has(token.id) || (token.clientId && REUSED_OWNER_BEARER_CLIENT_IDS.includes(token.clientId)) || token.label === "DataConnect console" || token.label === "dataconnect-console") continue
+    if (covered.has(token.id) || token.internal === true) continue
     const name = scriptName(token.label)
     let group = byName.get(name)
     if (!group) {

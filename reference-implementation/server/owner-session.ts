@@ -48,6 +48,7 @@ export interface OwnerSessionSummary {
 
 export interface OwnerBearerSummary {
   readonly clientId?: string;
+  readonly internal?: true;
   readonly id: string;
   readonly label: string;
   readonly createdAt: string;

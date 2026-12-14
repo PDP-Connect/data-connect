@@ -229,10 +229,12 @@ export function AppsGroups({
         </RowGroup>
       ) : null}
       {stopped.length ? (
-        <RowGroup label="No longer have access">
+        <RowGroup label={fullAccessKnown ? "No longer have access" : "Ended approvals"}>
           <Row
             expanded={stoppedOpen || filtering}
-            name={`${countWords(stopped.length, { one: "app no longer has access", other: "apps no longer have access" }, language)}${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${formatCount(MAX_STOPPED_SHOWN, language)} shown` : ""}`}
+            name={`${countWords(stopped.length, fullAccessKnown
+              ? { one: "app no longer has access", other: "apps no longer have access" }
+              : { one: "ended approval", other: "ended approvals" }, language)}${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${formatCount(MAX_STOPPED_SHOWN, language)} shown` : ""}`}
             onClick={() => setStoppedOpen(!stoppedOpen)}
           />
           {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} language={language} now={now} query={query} stopped /> : null}
