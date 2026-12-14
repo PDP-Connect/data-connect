@@ -98,7 +98,7 @@ function SetupScreen({
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
-  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, tested: settings.tested });
+  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, testFailed: settings.testFailed, tested: settings.tested });
 
   function onTest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -258,17 +258,22 @@ function saveBlockedReason({
   canTest,
   fields,
   registrationBlocked,
+  testFailed,
   tested,
 }: {
   canTest: boolean;
   fields: Record<"issuer" | "clientId" | "label", string>;
   registrationBlocked: boolean;
+  testFailed: boolean;
   tested: boolean;
 }): string | null {
   const empty = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
   if (empty.length === REQUIRED_BOXES.length) return "Fill in the three boxes above first.";
   if (empty.length) return `Fill in ${empty.map(({ name }) => name).join(" and ")} first.`;
-  if (!tested) return canTest ? "Run Test sign-in first." : null;
+  if (!tested) {
+    if (!canTest) return null;
+    return testFailed ? "Test sign-in must pass before you can save." : "Run Test sign-in first.";
+  }
   return registrationBlocked ? "Give these people a password, or remove them, first." : null;
 }
 

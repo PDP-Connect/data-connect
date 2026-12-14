@@ -240,7 +240,7 @@ export function checksHeadline(
     return `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
   if (rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
-    return "Search by meaning is still getting ready."
+    return "No checks need action."
   return EVERYTHING_WORKING
 }
 
