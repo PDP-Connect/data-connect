@@ -124,11 +124,9 @@ export async function revokeOwnerTokenAction(formData: FormData) {
     const client = inventory.data.find((candidate) => candidate.client_id === clientId);
     const tokens = client?.full_access_tokens;
     if (!tokens?.length) throw new Error("Couldn’t find full access for this credential.");
-    for (const token of tokens) {
-      if (!(await revokeOwnerClientToken(clientId, token.id)).revoked) {
-        throw new Error("Full access could not be removed.");
-      }
-    }
+    const results = await Promise.allSettled(tokens.map((token) => revokeOwnerClientToken(clientId, token.id)));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
   } catch (err) {
     unstable_rethrow(err);
     target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(errorMessage(err))}`;

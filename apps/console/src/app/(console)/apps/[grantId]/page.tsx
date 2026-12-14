@@ -26,7 +26,9 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   ]);
   const { apps } = loaded;
   const { rows } = groupFullAccess(full.apps, apps);
-  const fullOnly = full.apps.find((entry) => fullAccessDetailId(entry.id) === grantId);
+  const fullOnlyClient = full.apps.find((entry) => fullAccessDetailId(entry.id) === grantId);
+  const fullOnly = fullOnlyClient && rows.find((row) => row.tokens.some((token) =>
+    fullOnlyClient.tokens.some((original) => original.id === token.id)));
   if (fullOnly) {
     return <RecordroomShellWithPalette>
       <ThingPage state={CAN_READ_EVERYTHING} title={fullOnly.name} trail={navTrail("/apps", { label: fullOnly.name })}>
@@ -50,7 +52,7 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
     : [app];
   const approvalIds = new Set(related.map((item) => item.hrefId));
   const fullAccess = rows.find((row) => row.approvalId && approvalIds.has(row.approvalId)) ??
-    full.apps.find((entry) => related.some((item) => item.clientIds.includes(entry.id)));
+    rows.find((row) => related.some((item) => item.clientIds.includes(row.id)));
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now });
   return <RecordroomShellWithPalette>

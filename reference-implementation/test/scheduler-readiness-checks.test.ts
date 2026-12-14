@@ -186,6 +186,23 @@ test("defaultReadinessChecker ignores an unset env var name even when the tool i
     assert.deepEqual(result, { ready: true });
   }));
 
+test("external tool checks keep the Console bearer proof in the server", () =>
+  withEnv({ PDPP_CONSOLE_BEARER_PROOF: "fixture-proof" }, async () => {
+    const result = await defaultReadinessChecker(
+      schedule("fixture", {
+        external_tools: [{
+          name: "fixture tool",
+          detect: {
+            executable: process.execPath,
+            executable_env_override: "PDPP_CONSOLE_BEARER_PROOF",
+            args: ["-e", "process.exit(Number(Boolean(process.env.PDPP_CONSOLE_BEARER_PROOF)))"],
+          },
+        }],
+      })
+    );
+    assert.deepEqual(result, { ready: true });
+  }));
+
 test("defaultReadinessChecker never applies an override for a tool whose manifest does not declare executable_env_override", () =>
   withEnv({ SLACKDUMP_BIN: "/nonexistent/pdpp-test/slackdump-xyz" }, async () => {
     const result = await defaultReadinessChecker(
@@ -319,6 +336,28 @@ test("defaultReadinessChecker reports missing declared local source paths when f
       assertReasonMatches(result.reason, TOP_LEVEL_REGEX_6);
     }
   ));
+
+test("saved local path overrides cannot read the Console bearer proof as a path", () =>
+  withEnv({ PDPP_CONSOLE_BEARER_PROOF: "fixture-proof" }, async () => {
+    const result = await defaultReadinessChecker(
+      schedule("fixture", {
+        bindings: { filesystem: { required: true } },
+        local_paths: {
+          home_default_relative_to_user_home: ".pdpp-test-missing-home",
+          home_env_override: "PDPP_CONSOLE_BEARER_PROOF",
+          paths: [{
+            default_relative_to_home: "records",
+            env_override: "PDPP_CONSOLE_BEARER_PROOF",
+            label: "records directory",
+            required_for_readiness: true,
+          }],
+        },
+      })
+    );
+    assert.equal(result.ready, false);
+    assert.ok(result.reason?.includes(".pdpp-test-missing-home"));
+    assert.equal(result.reason?.includes("fixture-proof"), false);
+  }));
 
 test("defaultReadinessChecker is ready when the declared local source paths exist", () =>
   withEnv({ CODEX_SESSIONS_DIR: "/tmp", CODEX_STATE_DB: "/tmp" }, async () => {

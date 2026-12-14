@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CONSOLE_BEARER_PROOF_ENV } from "./reference-local-defaults.ts";
+
 /**
  * Environment names the reference server reads for its own configuration.
  *
@@ -18,6 +20,7 @@ const SERVER_OWNED_ENVIRONMENT: readonly string[] = [
   "PDPP_BROWSER_",
   "PDPP_CLIENT_",
   "PDPP_CONNECTOR_",
+  CONSOLE_BEARER_PROOF_ENV,
   "PDPP_CREDENTIAL_",
   "PDPP_DATABASE_",
   "PDPP_DB_",

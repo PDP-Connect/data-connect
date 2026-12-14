@@ -175,19 +175,26 @@ test("an external full-access bearer stays visible even with a first-party clien
   assert.match(html, /href="\/apps\/member-grant"/);
 });
 
-test("an ended approval does not say the app lost access when it still holds full access", async () => {
+test("a verified app with only ended approvals still appears once when it holds full access", async () => {
   const { default: Page } = await import("./page.tsx");
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   memberWithApproval();
   admin = true;
-  apps = apps.map((app) => ({ ...app, state: "stopped" }));
+  const [app] = apps;
+  assert.ok(app);
+  const ended = { ...app, state: "stopped" as const, presentationIdentity: "verified app|https://verified.example" };
+  apps = [
+    ended,
+    { ...ended, clientIds: ["sibling-client"], hrefId: "sibling-grant", grantIds: ["sibling-grant"] },
+  ];
   data = data.map((registration) => ({
     ...registration,
     full_access_tokens: [{ id: "bearer-revoke-handle", createdAt: registration.created_at }],
   }));
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
-  assert.match(html, /Can read everything/);
+  assert.equal([...html.matchAll(/Can read everything/g)].length, 1);
   assert.doesNotMatch(html, /No longer have access/);
+  assert.match(await renderAppDetail("sibling-grant"), /Can read everything/);
 });
 
 test("a full-access detail shows Try again when its bearer inventory is unavailable", async () => {

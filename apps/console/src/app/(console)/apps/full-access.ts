@@ -55,21 +55,18 @@ export async function loadFullAccess(demo?: string) {
 }
 
 export function groupFullAccess(full: readonly FullAccessApp[], approvals: readonly AppAccess[]) {
-  const idsWithFullAccess = new Set(full.map((app) => app.id));
-  const stoppedWithFullAccess = approvals.filter((app) =>
-    app.state === "stopped" && app.clientIds.some((id) => idsWithFullAccess.has(id)));
-  const reading = approvals.filter((app) => app.state === "reading");
-  const ended = approvals.filter((app) => app.state === "stopped");
-  const groups = presentAppRegistrations([...reading, ...ended]);
+  const registrations = approvals.filter((app) => app.state !== "waiting");
+  const byHrefId = new Map(registrations.map((app) => [app.hrefId, app]));
+  const groups = presentAppRegistrations(registrations);
   const groupByApp = new Map(groups.flatMap((group) =>
     [group.hrefId, ...group.earlier.map((app) => app.hrefId)].map((id) => [id, group] as const)));
   const fullRows = new Map<string, FullAccessApp>();
-  const promoted = new Set(stoppedWithFullAccess.map((app) => app.hrefId));
+  const promoted = new Set<string>();
   for (const access of full) {
-    const approved = reading.find((app) => app.clientIds.includes(access.id)) ??
-      ended.find((app) => app.clientIds.includes(access.id));
+    const approved = registrations.find((app) => app.state === "reading" && app.clientIds.includes(access.id)) ??
+      registrations.find((app) => app.clientIds.includes(access.id));
     const group = approved && groupByApp.get(approved.hrefId);
-    const primary = group && reading.find((app) => app.hrefId === group.hrefId);
+    const primary = group && byHrefId.get(group.hrefId);
     if (!group || !primary) {
       fullRows.set(`client:${access.id}`, access);
       continue;
@@ -80,7 +77,9 @@ export function groupFullAccess(full: readonly FullAccessApp[], approvals: reado
     if (existing) {
       existing.tokens.push(...access.tokens);
     } else {
-      fullRows.set(key, { ...access, name: primary.name, approvalId: id, tokens: [...access.tokens] });
+      fullRows.set(key, {
+        ...access, name: primary.name, approvalId: primary.state === "reading" ? id : undefined, tokens: [...access.tokens],
+      });
     }
     promoted.add(id);
     for (const earlier of group.earlier) promoted.add(earlier.hrefId);

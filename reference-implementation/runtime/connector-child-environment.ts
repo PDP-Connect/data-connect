@@ -17,6 +17,7 @@
  * the longer namespace of another installed connector, gets no binding.
  */
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { CONSOLE_BEARER_PROOF_ENV } from "../server/reference-local-defaults.ts";
 import { isServerOwnedEnvironmentKey } from "../server/server-owned-environment.ts";
 import { type ReconcileOptions, reconcileConnectorBrowsersPath } from "./browser-executable.ts";
 import { UNDECLARED_TUNING_ENVIRONMENT } from "./undeclared-tuning-environment.ts";
@@ -108,7 +109,7 @@ const RUN_KEYS = [
   "PDPP_RUN_TRIGGER_KIND",
   "PDPP_RUN_AUTOMATION_MODE",
 ] as const;
-const RESERVED = new Set([...PLATFORM_KEYS, ...RUN_KEYS].map((key) => key.toUpperCase()));
+const RESERVED = new Set([...PLATFORM_KEYS, ...RUN_KEYS, CONSOLE_BEARER_PROOF_ENV].map((key) => key.toUpperCase()));
 
 export interface ConnectorChildEnvironmentInput {
   /**
@@ -625,6 +626,7 @@ function declaredLocalPathValues(
 }
 
 function sourceValue(source: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
+  if (key.toUpperCase() === CONSOLE_BEARER_PROOF_ENV) return undefined;
   const resolvedKey = sourceKey(source, key, platform);
   return resolvedKey === undefined ? undefined : source[resolvedKey];
 }
@@ -705,6 +707,9 @@ export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmen
   );
   apply(env, connectionEnv, platform, true);
   apply(env, input.explicitRunEnv, platform, false);
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === CONSOLE_BEARER_PROOF_ENV) delete env[key];
+  }
   // Last, so it judges the path the connector would actually receive, whichever
   // layer supplied it. Replaces a path that lacks the bundled Chromium with the
   // image's own; leaves a path that has it alone.

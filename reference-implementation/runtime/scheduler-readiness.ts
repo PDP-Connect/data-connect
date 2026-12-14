@@ -7,6 +7,9 @@ import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { CONSOLE_BEARER_PROOF_ENV } from "../server/reference-local-defaults.ts";
+import { isServerOwnedEnvironmentKey } from "../server/server-owned-environment.ts";
+
 import type { ConnectorSchedule, SchedulerManifest, SchedulerReadinessResult } from "./scheduler-domain-types.ts";
 
 // ─── Automatic-run readiness checks ────────────────────────────────────────
@@ -75,7 +78,10 @@ async function canAccessPath(path: string): Promise<boolean> {
 
 function runExecutable(file: string, args: readonly string[], expectedExitCode: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn(file, args, { stdio: "ignore" });
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== CONSOLE_BEARER_PROOF_ENV)
+    );
+    const child = spawn(file, args, { env, stdio: "ignore" });
     const timeout = setTimeout(() => {
       child.kill();
       resolve(false);
@@ -91,10 +97,13 @@ function runExecutable(file: string, args: readonly string[], expectedExitCode: 
   });
 }
 
+function readManifestOverride(key: string | undefined): string | undefined {
+  return key && !isServerOwnedEnvironmentKey(key) ? process.env[key]?.trim() : undefined;
+}
+
 function runDetectCommand(tool: NonNullable<RuntimeRequirements["external_tools"]>[number]): Promise<boolean> {
   const expectedExitCode = Number.isInteger(tool.detect?.exit_code) ? Number(tool.detect?.exit_code) : 0;
-  const overrideVarName = tool.detect?.executable_env_override;
-  const overridePath = overrideVarName ? process.env[overrideVarName]?.trim() : undefined;
+  const overridePath = readManifestOverride(tool.detect?.executable_env_override);
   if (overridePath) {
     return runExecutable(overridePath, tool.detect?.args || [], expectedExitCode);
   }
@@ -186,14 +195,14 @@ function resolveRequiredLocalPaths(
   localPaths: NonNullable<RuntimeRequirements["local_paths"]>
 ): readonly { readonly label: string; readonly path: string }[] {
   const home =
-    (localPaths.home_env_override && process.env[localPaths.home_env_override]?.trim()) ||
+    readManifestOverride(localPaths.home_env_override) ||
     join(homedir(), localPaths.home_default_relative_to_user_home);
   return localPaths.paths
     .filter((entry) => entry.required_for_readiness)
     .map((entry) => ({
       label: entry.label,
       path:
-        (entry.env_override && process.env[entry.env_override]?.trim()) || join(home, entry.default_relative_to_home),
+        readManifestOverride(entry.env_override) || join(home, entry.default_relative_to_home),
     }));
 }
 
