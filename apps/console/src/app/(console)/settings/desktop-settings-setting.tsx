@@ -7,6 +7,7 @@ import { Caption } from "@pdpp/brand-react"
 import { useState } from "react"
 import { cn } from "@/lib/utils.ts"
 import { Button } from "../components/button.tsx"
+import { Row } from "../components/row.tsx"
 import { BoundedLoading } from "../components/bounded-loading.tsx"
 import { LiveReadAt, useLiveMutation, useLiveQuery } from "../components/live-provider.tsx"
 import type { AppConfig } from "../lib/app-config-client.ts"
@@ -280,4 +281,12 @@ export function DesktopSettingsSetting({
       ) : null}
     </div>
   )
+}
+
+/** The Settings row for This computer: its second line is the present keep-running state. */
+export function ThisComputerRow() {
+  const appConfig = useLiveQuery("desktop.app-config", loadAppConfigAction)
+  const second = appConfig.data === undefined ? undefined
+    : asCloseToTray(appConfig.data) ? "Keeps running when the window is closed" : "Quits when the window is closed"
+  return <Row href="/settings/this-computer" name="This computer" second={second} />
 }

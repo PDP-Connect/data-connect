@@ -99,15 +99,13 @@ test("a member’s Settings has no Updates group; the admin’s keeps it", async
   assert.doesNotMatch(member, /See the latest version/)
   const adminHtml = await settings(true)
   assert.match(adminHtml, /Updates/)
-  assert.match(adminHtml, /See the latest version/)
+  assert.doesNotMatch(adminHtml, /See the latest version/)
+  assert.match(adminHtml, /all up to date/)
 })
 
-test("desktop pairing is in Settings only for the admin", async () => {
-  const member = await settings(false)
-  assert.doesNotMatch(member, /data-widget="desktop-pairing"/)
-  assert.match(member, /My sign-in/)
-  const adminHtml = await settings(true)
-  assert.match(adminHtml, /data-widget="desktop-pairing"/)
+test("desktop pairing is not a Settings row for anyone", async () => {
+  assert.doesNotMatch(await settings(false), /data-widget="desktop-pairing"/)
+  assert.doesNotMatch(await settings(true), /data-widget="desktop-pairing"/)
 })
 
 test("Remote access and the server’s own check pages are not there for a member", async () => {
@@ -152,7 +150,7 @@ test("the For developers page gives a member their own tokens, webhooks and devi
   assert.doesNotMatch(member, /Troubleshooting/)
   assert.doesNotMatch(member, /Sign-in apps for data sources/)
   assert.match(member, /Webhooks/)
-  assert.match(member, /Collectors on your devices/)
+  assert.match(member, /Copy from your own devices/)
   const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
   assert.doesNotMatch(adminHtml, /Troubleshooting/)
   assert.match(adminHtml, /Sign-in apps for data sources/)

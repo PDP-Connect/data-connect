@@ -324,3 +324,21 @@ test("the paused state and resume instruction are separate sentences", async () 
   const html = renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain", practice: true }));
   assert.match(new JSDOM(html).window.document.body.textContent ?? "", /Paused\. Choose a sync frequency/);
 });
+
+test("a scheduled row that is turned off or waiting for a sign-in says so instead of its cadence", async () => {
+  const { buildSchedulePractice } = await import("./schedule-presentation.ts");
+  const { AUTOMATIC_SYNC_OFF } = await import("../lib/source-status-words.ts");
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const base = buildSchedulePractice("mixed")!.find((row) => row.schedule?.enabled && !row.schedule.ineligibility_reason)!;
+  assert.ok(base, "practice data has an enabled, eligible schedule");
+  const text = (summary: RefConnectorSummary) =>
+    new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain", practice: true }))).window.document.body.textContent ?? "";
+  const off = { ...base, owner_state: { ...base.owner_state, resolver: "owner_paused" } } as RefConnectorSummary;
+  assert.match(text(off), new RegExp(AUTOMATIC_SYNC_OFF));
+  const signIn = {
+    ...base,
+    owner_state: { evidence_as_of: "2026-11-24T10:00:00Z", owner_of_state: "owner", posture: "observed", resolver: "needs_owner" },
+    rendered_verdict: { annotations: [], channel: "calm", detail: {}, forward_statement: "Sign in again.", pill: { label: "Can’t collect", tone: "amber" }, progress: { gaps_drained_last_run: null, headline: "Sign in again.", last_refreshed_at: null, mode: "scheduled", records_committed_last_run: null, retained_records: null }, required_actions: [{ affects: [], audience: "owner", cta: "Sign in again", kind: "reauth", satisfied_when: { kind: "credential_present_and_unrejected" }, surface: { kind: "browser_session" }, terminal: false, urgency: "now" }], streams: [], trace: {} },
+  } as unknown as RefConnectorSummary;
+  assert.match(text(signIn), /Needs you to sign in again/);
+});

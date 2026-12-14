@@ -12,9 +12,9 @@ import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { ProviderLinkSetting } from "../provider-link-setting.tsx"
 import { ProviderPasswordSetting } from "../provider-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
-import { isManagedDesktopHost, settingsPracticeFor } from "../settings-host.ts"
-import { technicalPasswordNote } from "../technical/technical-words.ts"
+import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
+import { DesktopPairingSetting } from "../desktop-pairing-setting.tsx"
 import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
 import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
@@ -50,7 +50,6 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
-        <p>{technicalPasswordNote(isManagedDesktopHost(practice))}</p>
         {yourName !== undefined ? (
           // The textbox's own label says "Your name"; a heading over it would print it twice.
           <RowGroup id="your-name">
@@ -96,6 +95,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {ownerSessions.enabled ? (
           <RowGroup id="signed-in-devices" label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
+            {ownerSessions.isAdmin ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           </RowGroup>
         ) : ownerSessions.isAdmin ? (
           <p>Sign-in is off. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings to turn it on.</p>

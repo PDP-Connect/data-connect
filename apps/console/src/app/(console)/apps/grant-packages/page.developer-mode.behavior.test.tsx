@@ -32,7 +32,7 @@ test("with Developer mode off the Grant packages page says it is for developers 
   const { default: Page } = await import("./page.tsx");
   const html = renderToStaticMarkup(await Page());
   assert.match(html, /This page is for developers/);
-  assert.match(html, /href="\/settings#early-features"/);
+  assert.match(html, /href="\/settings#early-feature-development-sources"/);
   assert.doesNotMatch(html, /pkg_one/);
   assert.doesNotMatch(html, /Packages \(/);
 });
