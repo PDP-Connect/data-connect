@@ -508,6 +508,21 @@ test("an install the server will not run is worded on the technical page, and un
   }
 });
 
+test("unverified files lead the source page, with the last good sync below the fault", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  const lastSuccess = "2026-11-24T11:50:00.000Z";
+  const manual_start = { admitted: false, reason: "connector_install_invalid", until: null } as const;
+  const model = {
+    ...base,
+    source: { ...base.source, manual_start, connection_health: { ...base.source.connection_health, last_success_at: lastSuccess } },
+  };
+  const { document } = await renderModelPage(model);
+  const status = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
+  assert.match(status, /^DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./);
+  assert.match(status, /Last synced 10 minutes ago/);
+  assert.doesNotMatch(status, /\bSynced just now\./);
+});
+
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
