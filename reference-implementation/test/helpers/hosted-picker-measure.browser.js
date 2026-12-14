@@ -72,7 +72,12 @@
       const showsRow = Boolean(row && inView(row));
       const summary = bar.querySelector("[data-approval-summary]");
       const sentence = document.querySelector("[data-hosted-approval-duration]");
-      const phrase = sentence ? read(sentence).replace(/\.$/u, "").toLowerCase() : "";
+      // A picked day: the line under the lengths no longer repeats the date (the field holds it), so the bar must name that day.
+      const day = document.querySelector("input.hosted-ui-end-date")?.value ?? "";
+      const pickedDay = /^\d{4}-\d{2}-\d{2}$/u.test(day) && !/\d/u.test(sentence ? read(sentence) : "")
+        ? new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(new Date(`${day}T00:00:00Z`)).replace(/\s+/gu, " ").toLowerCase()
+        : "";
+      const phrase = pickedDay || (sentence ? read(sentence).replace(/\.$/u, "").toLowerCase() : "");
       const inBar = Boolean(summary && visible(summary) && phrase && read(summary).toLowerCase().includes(phrase));
       if (!(showsRow || inBar) && facts.noLength.length < 3) {
         facts.noLength.push(`scrolled ${top}px, "${words}": Allow is in reach and the length is not in view (bar says: "${summary ? read(summary) : ""}")`);

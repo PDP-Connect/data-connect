@@ -648,7 +648,7 @@ test("connector marks use resolved connector identity without changing consent s
   );
 });
 
-test("older consent models without connector provenance keep the genuine fallback", () => {
+test("older consent models without connector provenance get the letter tile, no stand-in glyph", () => {
   const legacy = structuredClone(model);
   for (const source of legacy.sources) {
     delete source.connectorId;
@@ -662,14 +662,15 @@ test("older consent models without connector provenance keep the genuine fallbac
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(
-    view.container.querySelector(".pdpp-connector-icon[data-approval-source-stand-in] svg"),
-    "an unknown source shows the shared stand-in mark"
+  assert.equal(
+    view.container.querySelector("[data-approval-source-stand-in]"),
+    null,
+    "no stand-in glyph anywhere on an approval page"
   );
   assert.equal(
-    view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"),
-    null,
-    "do not infer a brand or a letter from a source ID or account name"
+    view.container.querySelector(".pdpp-connector-icon .pdpp-monogram")?.textContent,
+    "S",
+    "a connector with no mark gets the letter tile, as on every other page"
   );
 });
 
@@ -1653,12 +1654,12 @@ test("every duration posts the displayed terms and custom dates enforce server b
    assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
+   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2}\s\d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
-  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
+  else if (expiry === "custom") { assert.ok(v.getByText("Access ends at the end of that day.")); assert.ok(v.getByRole("button",{name:"Pick a date"}), "the chip stays Pick a date"); }
+  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2}\s\d/u));
   await act(async()=>pressAllow(v));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
   assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
@@ -1853,7 +1854,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2} \d/);
+  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2}\s\d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -2076,7 +2077,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         assert.ok(view.getByText(sentence), timeZone + " " + button + ": prospective sentence " + sentence);
         const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
         const summarySentence = sentence.slice(0, -1).replace(/^./u, letter => letter.toLowerCase());
-        assert.ok(bar?.textContent?.includes(summarySentence), timeZone + " " + button + ": bar matches the selected duration");
+        assert.ok(bar?.textContent?.replaceAll("\u00a0", " ").includes(summarySentence), timeZone + " " + button + ": bar matches the selected duration");
         cleanup();
       }
       mock.timers.reset();
@@ -2157,9 +2158,9 @@ test("a picked day ends at the end of that day in the owner’s time zone, and t
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
     fireEvent.change(input, { target: { value: "2027-03-03" } });
     confirmShare(view);
-    assert.ok(view.getByText("Until the end of Mar 3, 2027."));
+    assert.ok(view.getByText("Access ends at the end of that day."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
+    assert.ok(bar?.textContent?.includes("until the end of Mar\u00a03,\u00a02027"), "the summary names the day and it does not break across lines");
     await act(async () => pressAllow(view));
     assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
     // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
@@ -2285,7 +2286,7 @@ test("an approval review uses the same date style for the data limit and the acc
     await act(async () => {});
     const screen = view.container.textContent;
     assert.match(screen, /From Mar\u00a04,\u00a02027 onward/);
-    assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
+    assert.match(screen, /Until Mar\s4,\s2027,\s12:00\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();

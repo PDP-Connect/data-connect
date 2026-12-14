@@ -29,6 +29,7 @@ export {
   approvalCheckDates,
   approvalBrowserZone,
   approvalChooseEndDate,
+  approvalCustomEndLine,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
   approvalEndDayBounds,

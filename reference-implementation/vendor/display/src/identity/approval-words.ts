@@ -507,6 +507,8 @@ export const approvalEndDateLabel = "End date";
 export const approvalEndDateLabelUtc = "End date (UTC)";
 /** Why Allow is greyed while "Pick a date" is chosen without a date the server accepts. */
 export const approvalChooseEndDate = "Choose an end date first.";
+/** The line under "Pick a date" once a day is picked: the field holds the date, so the line does not repeat it. */
+export const approvalCustomEndLine = "Access ends at the end of that day.";
 
 export const approvalDurationWords = {
   ongoing: "Until you remove it.",
@@ -569,7 +571,8 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
     ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
-  return `until ${shown}`;
+  // A date never breaks across lines (the summary above Allow, on a phone): its spaces do not break.
+  return `until ${shown.replace(/ /gu, "\u00a0")}`;
 }
 
 /**
@@ -586,7 +589,7 @@ export function approvalEndOfDay(day: string, inUtc: boolean): string {
   const shown = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   if (!Number.isFinite(shown.getTime()) || shown.toISOString().slice(0, 10) !== day) return "";
   const date = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
-  return `Until the end of ${date}${inUtc ? ", UTC time" : ""}.`;
+  return `Until the end of ${date.replace(/ /gu, "\u00a0")}${inUtc ? ", UTC time" : ""}.`;
 }
 
 /**
@@ -733,7 +736,6 @@ export function approvalHeldDataDisclosure(clientName: string, retentionSentence
 
 const RETENTION_DAYS = /^P(\d+)D$/;
 const RETENTION_HOURS = /^PT(\d+)H$/;
-const LINE_BREAK = /[\r\n]/u;
 
 export function approvalRetention(
   app: string,
@@ -749,11 +751,10 @@ export function approvalRetention(
   return `${app} ${promise}. DataConnect cannot enforce this promise.`;
 }
 
-export function approvalTypeLabel(name: string, label?: string | null, description?: string | null): string {
-  const shortDescription = description?.trim();
-  return label?.trim() || (shortDescription && shortDescription.length <= 60 && !LINE_BREAK.test(shortDescription)
-    ? shortDescription
-    : humanizeFieldLabel(name));
+export function approvalTypeLabel(name: string, label?: string | null): string {
+  // display.label names the type; the stream description is engineers'
+  // documentation and never names or describes a type to a person.
+  return label?.trim() || humanizeFieldLabel(name);
 }
 
 export function approvalBreadth(count: number): string {

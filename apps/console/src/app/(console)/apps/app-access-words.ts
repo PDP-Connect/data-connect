@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
@@ -31,10 +31,10 @@ export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[]
   return row.kindNames ?? row.kinds.map((kind) => sourceRecordLabel(kind));
 }
 
-/** A short description of the kinds a source allows, shared by Home and Apps. */
+/** The kinds a source allows, as a list of labels separated by " · " (not a sentence), shared by Home and Apps. */
 export function appAccessKindLine(row: AppAccess["sourceAccess"][number], language = "en-US"): string {
   const kinds = appAccessKinds(row);
-  return joinList(kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds, language);
+  return (kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds).join(" · ");
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */
