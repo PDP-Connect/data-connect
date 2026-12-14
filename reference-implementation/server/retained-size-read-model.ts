@@ -2552,9 +2552,52 @@ async function hasDirtyStream(scope: PersonScope, db: RefreshSql): Promise<boole
   return found.length > 0;
 }
 
+/**
+ * Heal a clean stream row that says it holds nothing while its seeded live count says otherwise: such a row is
+ * otherwise trusted forever (a bounds-only visit never remeasures it, and a delta never marks it dirty), so the
+ * connection's totals stay wrong. Marking it (and its connection, whose sums would otherwise stay stale) dirty
+ * queues one full remeasure; after that the count agrees, so the heal does not repeat. Bounded by the wrong-row
+ * predicate itself and by the owner's connections. The seeded count is the maintained count plus, on Postgres,
+ * the seed offset (see record-live-counts.ts); SQLite has no offsets table.
+ */
+async function healCleanZeroStreams(owner: string | null, db: RefreshSql): Promise<void> {
+  const offsetOf = (alias: string) =>
+    isPostgresStorageBackend()
+      ? `+ COALESCE((SELECT delta FROM record_live_count_offsets
+                      WHERE connector_instance_id = ${alias}.connector_instance_id AND stream = ${alias}.stream), 0)`
+      : "";
+  const seededLiveCount = (alias: string) =>
+    `(COALESCE((SELECT live_count FROM record_live_counts
+                  WHERE connector_instance_id = ${alias}.connector_instance_id AND stream = ${alias}.stream), 0)
+      ${offsetOf(alias)})`;
+  const wrong = `EXISTS (
+      SELECT 1 FROM retained_size_stream wrong
+       WHERE wrong.connector_instance_id = retained_size_connection.connector_instance_id
+         AND wrong.dirty = 0 AND wrong.record_count = 0
+         AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
+                      WHERE seed.connector_instance_id = wrong.connector_instance_id AND seed.seeded_at IS NOT NULL)
+         AND ${seededLiveCount("wrong")} > 0)`;
+  const ownerFilter = `(CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`;
+  // Connection first: the stream update below clears the predicate this one matches on.
+  await db.run(
+    `UPDATE retained_size_connection SET dirty = 1 WHERE dirty = 0 AND ${wrong} AND ${ownerFilter}`,
+    [owner, owner]
+  );
+  await db.run(
+    `UPDATE retained_size_stream SET dirty = 1
+      WHERE dirty = 0 AND record_count = 0 AND ${ownerFilter}
+        AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
+                     WHERE seed.connector_instance_id = retained_size_stream.connector_instance_id
+                       AND seed.seeded_at IS NOT NULL)
+        AND ${seededLiveCount("retained_size_stream")} > 0`,
+    [owner, owner]
+  );
+}
+
 async function reconcileStored(scope: StorageScope, options: ReconcileOptions, db: RefreshSql): Promise<ReconcileResult> {
   const { budget, limit } = options;
   const owner = ownerOf(scope);
+  await healCleanZeroStreams(owner, db);
   const streams = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id, connector_id, stream
        FROM retained_size_stream
@@ -2758,7 +2801,7 @@ async function refreshStoredStream(
   const epoch = await readEpoch(db);
   const key = [row.connector_instance_id, row.stream];
   const [current] = await db.all<RetainedSizeRow>(
-    `SELECT dirty, bounds_dirty, generation FROM retained_size_stream
+    `SELECT dirty, bounds_dirty, generation, record_count FROM retained_size_stream
       WHERE connector_instance_id = ? AND stream = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [...key, owner, owner]
@@ -2769,7 +2812,14 @@ async function refreshStoredStream(
   const generation = Number(current.generation);
   const sets: string[] = [];
   const values: SqlValue[] = [];
-  if (Number(current.dirty) !== 0) {
+  const bounds =
+    owner !== null && Number(current.bounds_dirty) !== 0
+      ? await readStreamBounds(scope, db, String(row.connector_instance_id), String(row.connector_id), String(row.stream))
+      : null;
+  // Invariant: live records (a non-null earliest bound) under a stored count of zero mean the measures are
+  // wrong, not merely the bounds, so remeasure in this same publish instead of trusting the clean row.
+  const boundsProveWrongZero = bounds !== null && bounds.earliest_ingested_at !== null && Number(current.record_count) === 0;
+  if (Number(current.dirty) !== 0 || boundsProveWrongZero) {
     const [measures] = await db.all<RetainedSizeRow>(streamMeasuresStatement(), [
       ...key,
       ...key,
@@ -2793,8 +2843,7 @@ async function refreshStoredStream(
     }
     sets.push("dirty = 0");
   }
-  if (owner !== null && Number(current.bounds_dirty) !== 0) {
-    const bounds = await readStreamBounds(scope, db, String(row.connector_instance_id), String(row.connector_id), String(row.stream));
+  if (bounds !== null) {
     for (const [column, value] of Object.entries(bounds)) {
       sets.push(`${column} = ?`);
       values.push(value);
@@ -2813,6 +2862,12 @@ async function refreshStoredStream(
         AND ${EPOCH_IS_SQL}`,
     [...values, nowIso(), ...key, generation, owner, owner, epoch]
   );
+  if (published > 0 && boundsProveWrongZero && Number(current.dirty) === 0) {
+    // The connection's sums were published from the wrong zero and nothing else queues them again.
+    await db.run(`UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?`, [
+      row.connector_instance_id,
+    ]);
+  }
   return published > 0 ? "published" : "lost";
 }
 
