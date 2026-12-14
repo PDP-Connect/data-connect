@@ -242,7 +242,7 @@ interface Scenario {
 const scenarios: Record<string, Scenario> = {
   "needs-code": {
     events: [started, progress, otpRequest],
-    expect: [/Waiting for your response\./, /Submit code/, /Cancel/],
+    expect: [/Waiting for your response\./, /Submit code/, /Cancel skips this code request\. The sync may continue without it\./],
     status: statusFor("active"),
     terminal: null,
   },
