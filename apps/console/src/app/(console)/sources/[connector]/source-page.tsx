@@ -1022,7 +1022,7 @@ export function ConnectorPageView({
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
-        intro={earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier)}
+        intro={archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier)}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={installedFilesInvalid ? (
           <>
@@ -1041,7 +1041,7 @@ export function ConnectorPageView({
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}
       >
-      {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
+      {!archived && originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       {!neverConnected ? otherAccounts : null}
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />

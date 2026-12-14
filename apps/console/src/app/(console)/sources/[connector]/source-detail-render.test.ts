@@ -235,6 +235,22 @@ test("an archived entry’s page names it, says where it came from, offers no sy
   assert.doesNotMatch(text, /No app can read this yet/, "no \"yet\" on an archived entry’s page");
 });
 
+test("an archived source shows what was saved without early or unchecked notices", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const { definitionOriginNote } = await import("../../lib/connector-definition.ts");
+  const base = buildRecoveryDemoModel(1, false);
+  const model = {
+    ...base,
+    manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
+    source: { ...base.source, source_visibility: "archived" as const },
+  };
+  const originNote = definitionOriginNote({ origin: "added_on_server", removal: "available" });
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo: null }));
+  const text = visibleOutsideDetails(new JSDOM(html));
+  assert.match(text, /Saved from a data source that was removed\./);
+  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it/);
+});
+
 test("unresolved device commands do not offer an empty steps panel", async () => {
   const dom = await renderDemo("device-no-steps");
   assert.doesNotMatch(visibleOutsideDetails(dom), /Command unavailable/);
