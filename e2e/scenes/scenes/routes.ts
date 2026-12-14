@@ -32,7 +32,7 @@ export const routeScenes = [
   defineScene({
     id: "routes-one-source-detail",
     pages: [
-      { expect: "Technical details for this activity", name: "audit-trace", path: "/activity/{trace:g}" },
+      { expect: "Scene Assistant: access request", name: "audit-trace", path: "/activity/{trace:g}" },
       { expect: "Scene Assistant, today", name: "audit-day", path: "/activity/day?app={grant:g}&day={date}" },
       { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/apps/{grant:g}/technical" },
       { expect: "Technical details for Steam", name: "source-technical", path: "/data-sources/{conn:a}/technical" },

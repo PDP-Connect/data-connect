@@ -59,8 +59,8 @@ export function ErrorPage({
             Server checks
           </a>
         ) : null}
+        <SupportCopy digest={error.digest} kind="load_failed" />
       </div>
-      <SupportCopy digest={error.digest} kind="load_failed" tone="quiet" />
     </CheckPage>
   );
 }

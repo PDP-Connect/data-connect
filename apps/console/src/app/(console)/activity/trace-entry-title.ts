@@ -11,7 +11,7 @@ import { traceKindLabel } from "./trace-kind-label.ts";
 export interface TraceEntryTitle {
   /** "An app" / "A device", or null when the events do not say who acted. */
   actor: string | null;
-  /** Plain label of the first event's kind ("Data read", "App connection", …). */
+  /** Plain label of the first event's kind ("Data read", "Access request", …). */
   kind: string;
   title: string;
 }
