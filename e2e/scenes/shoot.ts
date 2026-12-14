@@ -788,6 +788,9 @@ async function capture(
                 scene: scene.id,
               })
             }
+            // The parity check fills the find field, which focuses and scrolls it into view;
+            // the picture is of the page as it opens, at its top (sweep 12-14 row 15).
+            if (requireAllowEnabled) await showApprovalStart(page)
           }
           const facts = await checksOf(page, sizeName !== "desktop")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
