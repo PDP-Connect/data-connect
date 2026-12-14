@@ -503,7 +503,7 @@ test("a connection waiting on its browser sign-in is told apart from one that is
 
 test("a browser sign-in only shows a step while the person must act", async () => {
   const needSignIn = firstSyncOutcome(status({ setup_state: "awaiting_browser_login" }), "Amazon", noCounts);
-  assert.match(await markup(needSignIn), /Step 1 of 2: sign in/);
+  assert.match(await markup(needSignIn), /Step 1 of 2: Sign in/);
 
   const running = status({ running: true, setup_state: "first_sync_running" });
   const copying = firstSyncOutcome(running, "Amazon", { ...noCounts, signedIn: true });

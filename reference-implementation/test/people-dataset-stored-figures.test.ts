@@ -1126,3 +1126,113 @@ eachBackend("a read that hangs ends the run, clears the running job, and the nex
   assert.equal(done.metadata.state, "fresh");
   assert.equal(done.metadata.last_error, null);
 });
+
+/** Settle the stored figures, then leave the messages stream clean but wrong: zero records, a residue of bytes. */
+async function corruptMessagesToCleanZero(boundsDirty: number): Promise<void> {
+  await seedRecords();
+  await reads().refreshStoredFigures();
+  await exec(
+    "UPDATE retained_size_stream SET record_count = 0, current_record_json_bytes = 1, dirty = 0, bounds_dirty = ? WHERE stream = 'messages'",
+    [boundsDirty]
+  );
+  await exec(
+    "UPDATE retained_size_connection SET record_count = 2, dirty = 0, measured_generation = generation WHERE connector_instance_id = ?",
+    [CONNECTION]
+  );
+}
+
+async function assertMessagesHealed(): Promise<void> {
+  const [stream] = await rows<{
+    bounds_dirty: number | string;
+    current_record_json_bytes: number | string;
+    dirty: number | string;
+    record_count: number | string;
+  }>("SELECT record_count, current_record_json_bytes, dirty, bounds_dirty FROM retained_size_stream WHERE stream = 'messages'");
+  assert.equal(Number(stream?.record_count), 2, "the stream counts its live records again");
+  assert.ok(Number(stream?.current_record_json_bytes) > 1, "current bytes are remeasured, not the residue");
+  assert.equal(Number(stream?.dirty), 0);
+  assert.equal(Number(stream?.bounds_dirty), 0);
+  const [connection] = await rows<{ dirty: number | string; record_count: number | string }>(
+    "SELECT record_count, dirty FROM retained_size_connection"
+  );
+  assert.equal(Number(connection?.record_count), 4, "the connection sum includes the healed stream");
+  assert.equal(Number(connection?.dirty), 0);
+}
+
+eachBackend("a bounds refresh that finds live records under a stored zero remeasures the stream", async () => {
+  await corruptMessagesToCleanZero(1);
+  // No seeded live count, so only the bounds visit can notice the wrong zero.
+  await exec("DELETE FROM record_live_count_seeds WHERE connector_instance_id = ?", [CONNECTION]);
+  await exec("DELETE FROM record_live_counts WHERE connector_instance_id = ?", [CONNECTION]);
+  if (isPostgresStorageBackend()) {
+    await exec("DELETE FROM record_live_count_offsets WHERE connector_instance_id = ?", [CONNECTION]);
+  }
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  await assertMessagesHealed();
+});
+
+eachBackend("a clean zero stream whose seeded live count is positive is healed without a bounds visit", async () => {
+  await corruptMessagesToCleanZero(0);
+  await exec(
+    `INSERT INTO record_live_count_seeds(connector_instance_id, seeded_at) VALUES(?, '2026-01-01T00:00:00.000Z')
+     ON CONFLICT(connector_instance_id) DO UPDATE SET seeded_at = excluded.seeded_at`,
+    [CONNECTION]
+  );
+  await exec(
+    `INSERT INTO record_live_counts(connector_instance_id, stream, live_count) VALUES(?, 'messages', 2)
+     ON CONFLICT(connector_instance_id, stream) DO UPDATE SET live_count = excluded.live_count`,
+    [CONNECTION]
+  );
+  if (isPostgresStorageBackend()) {
+    await exec("DELETE FROM record_live_count_offsets WHERE connector_instance_id = ?", [CONNECTION]);
+  }
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  await assertMessagesHealed();
+  // Idempotent: a second pass finds nothing wrong and leaves the figures as they are.
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  await assertMessagesHealed();
+});
+
+eachBackend("a stale positive live count over a truly empty stream does not re-dirty it on every pass", async () => {
+  await corruptMessagesToCleanZero(0);
+  // The stream really is empty; only the maintained count still says two.
+  await exec(`UPDATE records SET deleted = ${isPostgresStorageBackend() ? "TRUE" : "1"} WHERE connector_instance_id = ? AND stream = 'messages'`, [CONNECTION]);
+  await exec(
+    `INSERT INTO record_live_count_seeds(connector_instance_id, seeded_at) VALUES(?, '2026-01-01T00:00:00.000Z')
+     ON CONFLICT(connector_instance_id) DO UPDATE SET seeded_at = excluded.seeded_at`,
+    [CONNECTION]
+  );
+  await exec(
+    `INSERT INTO record_live_counts(connector_instance_id, stream, live_count) VALUES(?, 'messages', 2)
+     ON CONFLICT(connector_instance_id, stream) DO UPDATE SET live_count = excluded.live_count`,
+    [CONNECTION]
+  );
+  if (isPostgresStorageBackend()) {
+    await exec("DELETE FROM record_live_count_offsets WHERE connector_instance_id = ?", [CONNECTION]);
+  }
+  const generation = async () =>
+    Number((await rows<{ generation: number | string }>("SELECT generation FROM retained_size_stream WHERE stream = 'messages'"))[0]?.generation);
+  const before = await generation();
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  const [stream] = await rows<{ dirty: number | string; record_count: number | string }>(
+    "SELECT record_count, dirty FROM retained_size_stream WHERE stream = 'messages'"
+  );
+  assert.equal(Number(stream?.record_count), 0);
+  assert.equal(Number(stream?.dirty), 0);
+  assert.equal(await generation(), before, "no pass marked the empty stream for a remeasure");
+});
+
+eachBackend("an ordinary update delta on a correct clean stream does not trigger a full recompute", async () => {
+  await seedRecords();
+  await reads().refreshStoredFigures();
+  // A figure only a full remeasure would reset; the delta path must leave it (plus its own delta) alone.
+  await exec("UPDATE retained_size_stream SET record_history_count = 999, dirty = 0, bounds_dirty = 0 WHERE stream = 'messages'");
+  await save("m1", "messages", "hello, edited again", "2026-01-06T00:00:00.000Z");
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  const [stream] = await rows<{ record_count: number | string; record_history_count: number | string }>(
+    "SELECT record_count, record_history_count FROM retained_size_stream WHERE stream = 'messages'"
+  );
+  assert.equal(Number(stream?.record_count), 2);
+  assert.ok(Number(stream?.record_history_count) > 900, "no full recompute reset the history count");
+});
