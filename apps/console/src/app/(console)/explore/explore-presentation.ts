@@ -467,10 +467,15 @@ export function exploreRecordSecond(
   const declared = entry.preview?.declaredAuthor;
   const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
   const source = entry.sourceName ?? (entry.connectionDisplayName ?? options.account)?.split(" · ", 1)[0] ?? "Data source";
-  // A record can name its sender with a short number or an email address. Apply the reader's
-  // hidden-value check to other legacy actor text before showing it as context.
-  const legacyName = declared === undefined && rawActor && !isMessageRoleWord(rawActor) &&
-    (EMAIL_RE.test(rawActor) || !undeclaredActorPresentation(rawActor).hide) ? rawActor : undefined;
+  // A record can name its sender with a short number or a whole email address.
+  // Other legacy values must pass the reader's sender-name check.
+  const legacyActor = declared === undefined && !isMessageRoleWord(rawActor) ? rawActor : undefined;
+  const legacyName = legacyActor && (
+    (EMAIL_RE.test(legacyActor) && !/[<>]/u.test(legacyActor)) ||
+    (legacyActor.length < HEX_MIN_CHARS && /^\p{Nd}+$/u.test(legacyActor))
+      ? legacyActor
+      : undeclaredActorPresentation(legacyActor).name
+  );
   const actor = declared ? readingAuthorLabel(declared, source) : legacyName;
   if (actor && actor !== title && !named?.fromActor) {
     const account = options.account === actor ? undefined

@@ -68,10 +68,12 @@ test("a declared sender can name an untitled record only when it reads as a name
 });
 
 test("an opaque legacy sender does not appear on a titled record row", () => {
-  const entry = {
-    ...plain,
-    stream: "messages",
-    preview: { kind: "message", title: "Workshop hours", author: "550e8400-e29b-41d4-a716" },
-  } as const;
-  assert.doesNotMatch(exploreRecordSecond(entry, { account: "Gmail" }) ?? "", /550e8400/u);
+  for (const author of ["550e8400-e29b-41d4-a716", "acct:12345678", "12345678", "<b>Alice</b>"]) {
+    const entry = {
+      ...plain,
+      stream: "messages",
+      preview: { kind: "message", title: "Workshop hours", author },
+    } as const;
+    assert.equal(exploreRecordSecond(entry, { account: "Gmail" }), "Messages · Gmail", author);
+  }
 });
