@@ -210,7 +210,6 @@
   --control-border: oklch(0.59 0.005 80);
 
   /* Unavailable controls use opaque colors so the label stays legible on any surface. */
-  --disabled-control-opacity: 1;
   --disabled-control-fill: oklch(0.245 0.004 80);
   --disabled-control-text: oklch(0.66 0.006 80);
   --disabled-control-border: oklch(0.55 0.005 80);

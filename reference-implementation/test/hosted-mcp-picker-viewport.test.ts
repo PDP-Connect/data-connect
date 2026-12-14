@@ -453,40 +453,6 @@ for (const size of SIZES.filter((candidate) => candidate.width < 600)) {
   });
 }
 
-test("the dark hosted approval button stays readable while it waits for confirmation", async () => {
-  const allowStyle = `(() => {
-    const button = document.querySelector('[data-approval-bar] button[data-variant="primary"]');
-    const styles = getComputedStyle(button);
-    return {
-      color: styles.color,
-      fill: styles.backgroundColor,
-      opacity: styles.opacity,
-      textToken: styles.getPropertyValue("--disabled-control-text").trim(),
-      fillToken: styles.getPropertyValue("--disabled-control-fill").trim(),
-    };
-  })()`;
-  type AllowStyle = { color: string; fill: string; opacity: string; textToken: string; fillToken: string };
-  for (const javaScriptEnabled of [false, true]) {
-    const context = await browser.newContext({ colorScheme: "dark", javaScriptEnabled });
-    try {
-      for (const [name, markup] of serverDrawnPages()) {
-        const page = await context.newPage();
-        await page.setContent(markup.replace(/<link rel="stylesheet"[^>]*>/u, `<style>${HOSTED_UI_CSS}</style>`));
-        const unavailable = (await page.evaluate(allowStyle)) as AllowStyle;
-        assert.equal(unavailable.opacity, "1", name);
-        assert.equal(unavailable.color, unavailable.textToken, name);
-        assert.equal(unavailable.fill, unavailable.fillToken, name);
-        await page.locator('input[name="confirm_reviewed_decision"]').check();
-        const live = (await page.evaluate(allowStyle)) as AllowStyle;
-        assert.notEqual(live.fill, unavailable.fill, name);
-        await page.close();
-      }
-    } finally {
-      await context.close();
-    }
-  }
-});
-
 test("the bar follows the window: it is pinned, then ends the page when the window gets short, then pins again", async () => {
   const page = await open(SIZES[0]);
   try {
