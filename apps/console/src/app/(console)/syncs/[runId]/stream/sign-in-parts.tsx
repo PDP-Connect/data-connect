@@ -10,7 +10,7 @@ import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-pa
 import type { ConnectorContext } from "./connector-context-resolution.ts";
 
 export function SignInFrame({ children, connector, title, step = true, opening = false }: { children?: ReactNode; opening?: boolean; connector: ConnectorContext | null; title: string; step?: boolean | string }) {
-  const task = <ConnectTask lastCrumb={connector?.connectorId ? { href: `/data-sources/${encodeURIComponent(connector.connectorId)}`, label: connector.displayName } : { href: "/data-sources", label: "Sign-in" }} connectorKey={connector?.connectorId ?? ""} icon={connector?.icon} name={connector?.displayName ?? "the data source"} title={title} step={typeof step === "string" ? step : step ? "Step 1 of 2: sign in" : undefined}><div className="rr-g-stack">{children}</div></ConnectTask>;
+  const task = <ConnectTask lastCrumb={connector?.connectorId ? { href: `/data-sources/${encodeURIComponent(connector.connectorId)}`, label: connector.displayName } : { href: "/data-sources", label: "Sign-in" }} connectorKey={connector?.connectorId ?? ""} icon={connector?.icon} name={connector?.displayName ?? "the data source"} title={title} step={typeof step === "string" ? step : step ? "Step 1 of 2: Sign in" : undefined}><div className="rr-g-stack">{children}</div></ConnectTask>;
   return <RecordroomShellWithPalette>{opening ? <BoundedLoading delayMs={BROWSER_OPENING_DELAY_MS}>{task}</BoundedLoading> : task}</RecordroomShellWithPalette>;
 }
 

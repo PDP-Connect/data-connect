@@ -160,7 +160,7 @@ export function BrowserSessionLaunchPanel({
 
 export function LaunchPresentation({ connectorId, displayName, icon, onRetry, state }: { connectorId: string; displayName: string; icon?: ConnectorIconLike | null; onRetry: () => void; state: LaunchState }) {
   const title = state.starting ? `Opening ${displayName}…` : state.networkLost ? PAGE_LOST_CONTACT : `${displayName}’s sign-in page couldn’t be opened.`;
-  const task = <ConnectTask connectorKey={connectorId} icon={icon} name={displayName} title={title} step="Step 1 of 2: sign in">
+  const task = <ConnectTask connectorKey={connectorId} icon={icon} name={displayName} title={title} step="Step 1 of 2: Sign in">
     <section className="grid max-w-xl gap-4">
       {state.starting ? <ConnectWorkingMark label={`Opening ${displayName}`} /> : null}
       {state.starting ? <p className="text-muted-foreground">This can take a minute. Keep this page open.</p> : null}
