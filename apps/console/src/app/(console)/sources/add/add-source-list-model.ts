@@ -344,24 +344,24 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       : [...serviceAccounts?.entries() ?? []];
     const firstAccount = ownAccounts[0];
     const accountCount = input.existingAccountsUnavailable ? 0 : ownAccounts.length;
-    const accountHref = accountCount > 0 ? existingAccountsHref(ownAccounts) : undefined;
+    const accountHref = firstAccount && (input.existingAccountsUnavailable
+      ? existingSourceHref(firstAccount[1], firstAccount[0])
+      : existingAccountsHref(ownAccounts));
     const method = setupMethod(entry);
     const group = setupGroup(entry);
     const way = describeWay(entry, group);
     const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
     // Use the existing method when the catalog does not claim one of the four named ways (e.g. saved sign-in details).
     const collisionTitle = (byVisibleName.get(visibleNameKey(displayName))?.size ?? 0) > 1 ? way?.title ?? method : null;
+    const viewAccounts = accountHref ? { href: accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null;
     const action = block
-      ? firstAccount && {
-         href: accountHref ?? existingSourceHref(firstAccount[1], firstAccount[0]),
-        label: ADD_SOURCE_COPY.viewAccounts,
-      }
+      ? viewAccounts
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
     const row: AddSourceRow = {
       accountCount,
       ...(accountHref ? { accountHref } : {}),
       hasKnownAccounts: ownAccounts.length > 0,
-      action: action ?? null,
+      action,
       block,
       catalogLabel: dataSourceServiceName({ display_name: entry.displayName }, entry.connectorKey),
       connectorKey: entry.connectorKey,
@@ -385,12 +385,13 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     if (groups.has(identity)) continue;
     const [firstId, connectorKey] = serviceAccounts.entries().next().value!;
     const accountCount = input.existingAccountsUnavailable ? 0 : serviceAccounts.size;
-    const accountHref = accountCount > 0 ? existingAccountsHref([...serviceAccounts]) : undefined;
+    const accountHref = (accountCount > 0 ? existingAccountsHref([...serviceAccounts]) : undefined)
+      ?? existingSourceHref(connectorKey, firstId);
     rows.push({
       accountCount,
-      ...(accountHref ? { accountHref } : {}),
+      accountHref,
       hasKnownAccounts: true,
-      action: { href: accountHref ?? existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      action: { href: accountHref, label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -418,7 +419,7 @@ export type AddSourceSearchResult =
   | { readonly kind: "rows"; readonly rows: readonly AddSourceRow[]; readonly blocked: readonly AddSourceRow[] }
   | { readonly kind: "no-match"; readonly query: string };
 
-export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
+export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false, deviceSources = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => {
     const names = [row.displayName, row.serviceName]
@@ -433,7 +434,10 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
+  // Device sources (set up on a person's own computer) are only offered while
+  // their Early features switch is on; existing accounts stay reachable below.
+  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode)
+    && (deviceSources || row.group !== "computer");
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a))
