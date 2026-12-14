@@ -353,7 +353,7 @@ export const pageScenes = [
   defineScene({
     id: "add-signin-form-submitted",
     journey: "add-source",
-    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: Sign in", "Use the page above."], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 8,
     steps: [
       { register: ["venmo"] },
