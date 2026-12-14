@@ -614,8 +614,12 @@ export const peopleScenes = [
     steps: memberWithApp,
     pages: [{
       path: "/apps", signedInAs: "maya", heading: "Apps", expect: "Practice Assistant",
-      also: [{ in: "Can read your data", text: "Practice Assistant" }],
-      absent: ["Full access", "Can read everything", "Practice Assistant on this computer"],
+      also: [
+        { in: "Can read your data", text: "Practice Assistant" },
+        { in: "Full access", text: "DataConnect console" },
+      ],
+      heardOnce: ["Practice Assistant", "Can read everything"],
+      absent: ["Practice Assistant on this computer"],
     }],
   }),
   defineScene({

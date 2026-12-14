@@ -108,6 +108,21 @@ test("a member's scoped approval appears once and opens its details", async () =
   assert.doesNotMatch(await renderAppDetail("member-grant"), /Can read everything/);
 });
 
+test("the Console bearer stays visible without changing a member’s scoped approval", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  memberWithApproval();
+  bearers.push({
+    id: "console-revoke-handle", clientId: "dataconnect-console", label: "DataConnect console",
+    createdAt: "2026-12-01T12:00:00Z", expiresAt: null,
+  });
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+  assert.match(html, /href="\/apps\/full-access-dataconnect-console"/);
+  assert.equal([...html.matchAll(/href="\/apps\/member-grant"/g)].length, 1);
+  assert.equal([...html.matchAll(/Can read everything/g)].length, 1);
+  assert.doesNotMatch(await renderAppDetail("member-grant"), /Can read everything/);
+});
+
 test("both kinds of access to a member’s data share one linked row", async () => {
   const { default: Page } = await import("./page.tsx");
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
