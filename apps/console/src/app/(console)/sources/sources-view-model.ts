@@ -35,7 +35,7 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import type { PersonZone } from "../history/day-cut.ts";
+import { type PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -50,7 +50,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { archivedEntryName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, sourceAccountLabels, sourceConnectionDisplayName, sourcePresentationLines } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -70,7 +70,6 @@ import {
   isSetupFailedSource,
   isSetupInProgressConnector,
   projectSourceActionability,
-  sourceInventoryLiveness,
   type SourceOwnerActionCue,
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
@@ -189,6 +188,8 @@ export interface SourceInstanceView {
   isLocalDevicePush: boolean;
   /** True when the latest run is active, so reprocessing should not start again. */
   isRunning: boolean;
+  /** When the running sync started, so its row can say how long; null when not running or unknown. */
+  runningStartedAt?: string | null;
   /** Connector type label (mono kind line in the list). */
   kind: string;
   /** Quiet connector type tag for the list row; omitted when it repeats the name. */
@@ -655,6 +656,8 @@ export function toSourceInstanceView(
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
     singleton?: boolean;
+    /** The one presentation line naming this source everywhere; absent only for a lone-row caller. */
+    presentationName?: string;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
@@ -720,7 +723,7 @@ export function toSourceInstanceView(
   // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
   const displayName = archived
     ? archivedEntryName(service, accountLabel)
-    : options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
+    : options.presentationName ?? (options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel));
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -840,9 +843,10 @@ export function toSourceInstanceView(
     neverCompletedRun,
     needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
+    runningStartedAt: isRunning ? summary.last_run?.started_at ?? null : null,
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
-    rowTitle: archived || options.singleton ? displayName : kind,
-    rowLabel: archived || options.singleton ? null : accountLabel || null,
+    rowTitle: displayName,
+    rowLabel: null,
     archiveLine: archived
       ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
       : null,
@@ -959,9 +963,9 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  const singletons = soleLiveConnectionIds(summaries, options.inventoryComplete === true, sourceInventoryLiveness);
+  const lines = sourcePresentationLines(summaries);
   return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id), singleton: singletons.has(summary.connection_id),
+    ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: lines.get(summary.connection_id),
   }));
 }
 
