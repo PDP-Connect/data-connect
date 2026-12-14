@@ -19,7 +19,7 @@ import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
-import { appHomeReadingLine } from "../../apps/app-access-words.ts";
+import { appHomeReadingLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { activePendingCodeRunId } from "../../lib/source-status-words.ts";
 import type { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
@@ -239,7 +239,7 @@ export function AppsBlock({ data }: { data: HomeData }) {
       {lead ? (
         // The sentence takes the place of AppsPending's line; the primary call goes under it.
         <div className="rr-g-stack">
-          <p className="rr-g-second">No app can read your data yet.</p>
+          <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
           <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect an app</Link>
         </div>
       ) : null}
@@ -262,7 +262,7 @@ export function AppsBlock({ data }: { data: HomeData }) {
       ) : null}
       {data.appsState === "empty" && !lead ? (
         <div className="rr-g-stack">
-          <p className="rr-g-second">No app can read your data yet.</p>
+          <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
           {/* Not the page's lead step (that is Add a data source), so outlined: one filled button per page. */}
           <Link className={buttonClass({ tone: "outlined" })} href={data.appsHref}>Connect an app</Link>
         </div>
