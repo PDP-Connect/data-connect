@@ -21,14 +21,13 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { connectionDisplayName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
-import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
+import { sourcePresentationLines } from "../../lib/connection-display-name.ts";
+import { personDate, personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
-import { sourceInventoryLiveness } from "../../lib/source-actionability.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
 import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
@@ -305,15 +304,13 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean, inventoryComplete = false): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
-  const labels = sourceAccountLabels(visible);
-  const singletons = soleLiveConnectionIds(sources, inventoryComplete, sourceInventoryLiveness);
+  void inventoryComplete;
+  const lines = sourcePresentationLines(visible, (at) => personDate(at, person.zone, person.language, now.getTime()));
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
     id: source.connection_id,
-    name: singletons.has(source.connection_id)
-      ? connectionDisplayName(null, source.connector_display_name, source.connector_id)
-      : sourceConnectionDisplayName(source, labels.get(source.connection_id)),
+    name: lines.get(source.connection_id) ?? "Data source",
     sortAt: sourceSortTime(source),
     source,
     status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),

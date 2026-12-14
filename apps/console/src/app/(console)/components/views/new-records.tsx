@@ -112,8 +112,9 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice:
   if (entry.sourceName) return twice ? joinedAccountName(entry) : entry.sourceName;
   const known = sources.find((source) => source.id === entry.connectionId);
   if (!known) return carriedSourceName(entry);
-  // readSourceName is the shared account label ("Gmail · account"); a sole account is named plainly.
-  return twice ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : known.serviceName ?? readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
+  // The one presentation line, sole account or not: the same name Home and Data sources show.
+  void twice;
+  return readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {

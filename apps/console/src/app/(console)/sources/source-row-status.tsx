@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatRelative } from "@pdpp/display";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { LiveRunStatus } from "../components/live-run-status.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
 import type { SourceInstanceView } from "./sources-view-model.ts";
@@ -25,32 +27,38 @@ function splitStatusWhen(words: string): { head: string; when: string | null } {
  * The status words with their last-synced time taken out, for a row that
  * already shows that time once beside the status (the list row's trailing
  * "Last synced …", from the one relative-time function). Only the separable
- * time clause goes: "Up to date · synced 3 minutes ago" and "Synced 3 minutes ago" leave
- * nothing (a healthy row is its age alone), and words that say nothing but the
- * time ("Last synced 3 minutes ago.") leave nothing. A different time in the
+ * time clause goes: "Up to date · synced 3 minutes ago" leaves "Up to date",
+ * "Synced 3 minutes ago" leaves "Synced", and words that say nothing but the
+ * time ("Last synced 3 minutes ago.") leave "Synced" — every row keeps a
+ * status line, and the age sits in its one place beside it. A different time in the
  * words (a next sync, a failure sentence) is not this fact and stays.
  */
 function withoutLastSync(words: string): string {
   const manual = words.match(/^Last synced .+?\. (DataConnect checks .+)$/);
   if (manual) return manual[1] ?? words;
-  if (/^Last synced .+$/.test(words)) return "";
-  // "Synced 3 minutes ago" and "Imported 3 minutes ago" are the age alone, with no " · " to split on.
-  if (/^(?:Synced|Imported) [^.·]+\.?$/u.test(words)) return "";
+  if (/^Last synced .+$/.test(words)) return "Synced";
+  // "Synced 3 minutes ago" and "Imported 3 minutes ago" carry the age with no " · " to split on.
+  const ageAlone = words.match(/^(Synced|Imported) [^.·]+\.?$/u);
+  if (ageAlone) return ageAlone[1] ?? words;
   const { head, when } = splitStatusWhen(words);
-  // A healthy row has no status line, only its age: "Synced", "Up to date" and
-  // "Imported" say nothing the age beside them does not.
-  if (/^(Synced|Up to date|Imported)$/.test(head)) return "";
   if (when && /^(last synced|synced) /i.test(when)) return head;
   return words;
 }
 
-export function SourceRowStatus({ instance, lastSyncShown = false }: {
+export function SourceRowStatus({ instance, lastSyncShown = false, inSyncingGroup = false }: {
   instance: SourceInstanceView;
   /** True where the row itself shows when it last synced, so the status must not say it again. */
   lastSyncShown?: boolean;
+  /** True in the "Syncing now" group: its rows do not repeat the group's name, only how long. */
+  inSyncingGroup?: boolean;
 }) {
+  const dates = usePersonDate();
   const { tone, words } = instance.statusWords;
-  const shown = lastSyncShown ? withoutLastSync(words) : words;
+  const startedAt = instance.runningStartedAt;
+  const groupWords = inSyncingGroup && words === "Syncing now"
+    ? startedAt && Number.isFinite(Date.parse(startedAt)) ? `Started ${formatRelative(startedAt, Date.now(), dates)}` : ""
+    : null;
+  const shown = groupWords ?? (lastSyncShown ? withoutLastSync(words) : words);
   const { head, when } = splitStatusWhen(shown);
   if (!head && !when) {
     return (

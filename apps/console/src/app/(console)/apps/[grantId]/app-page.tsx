@@ -177,9 +177,11 @@ export function AppPage({
   // The connections of a joined or on-this-computer app are its approvals: one line each, so the list of approvals is not drawn twice.
   const approvalsAreConnections = joined || (local && connections.length > 0);
   // "Allowed Dec 9 · 32 data sources · last used 29 minutes ago". The sources are counted, not listed again: "What it can read" lists them.
+  // One connection's line counts the rows "What it can read" lists for it, archived entries included:
+  // sourceKeys drops rows the inventory filter does not survive, so it can say fewer than the list shows.
   const approvalLine = (connection: (typeof connections)[number], allowed: string) => [
     allowed,
-    connection.sourceKeys.length > 0 ? countWords(connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
+    (connections.length === 1 ? visibleRows.length : connection.sourceKeys.length) > 0 ? countWords(connections.length === 1 ? visibleRows.length : connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
     connection.lastRead ? `${local ? "last used" : "last read"} ${relativeTime(connection.lastRead, relativeOptions)}` : null,
   ].filter(Boolean).join(" · ");
   const approvalLabel = (day: string, count: number) =>
