@@ -1110,10 +1110,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
   font-size: 0.8125rem;
 }
-/* The approval stack already spaces Technical details from the preceding block. */
-.hosted-ui-console-page :is(.hosted-ui-details, p)[data-approval-foot="technical"] {
-  margin-block-start: 0;
-}
 .hosted-ui-console-page .hosted-ui-details > summary {
   color: var(--primary);
   cursor: pointer;
@@ -1314,9 +1310,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-picker-scroll > * {
   flex-shrink: 0;
-}
-.hosted-ui-picker-scroll > .hosted-ui-picker-sources > .hosted-ui-option-group {
-  margin-block-end: 0;
 }
 .hosted-ui-picker-scroll + .hosted-ui-consent-pair {
   margin-block-start: 0;
