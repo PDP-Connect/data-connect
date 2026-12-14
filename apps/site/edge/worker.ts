@@ -3,9 +3,12 @@
 
 // The site's Worker, in front of the static export (wrangler.jsonc). It answers /catalog.json with the published
 // catalog, fresh within five minutes, and falls back to the copy built into the site. While SITE_GATE is
-// "password" every request needs the preview password, and nothing is indexed.
+// "password" every request needs the preview password, and nothing is indexed. A preview build (one built with the pinned catalog, which carries the
+// marker file scripts/mark-pinned-build.ts writes) is served only behind that gate: without it every address answers 503, and with it /catalog.json
+// answers the pinned copy and never the registry.
 
 import type { Catalog } from "../src/app/catalog.ts";
+import { isPreviewMarker, PREVIEW_MARKER_PATH, PREVIEW_REFUSAL } from "../src/app/catalog-source.ts";
 import { type FetchFn, fetchPublishedCatalog } from "./registry.ts";
 
 /** The parts of the Workers runtime this file uses, declared here so the site needs no runtime type package. */
@@ -54,8 +57,33 @@ function password(request: Request): string | null {
   return colon === -1 ? null : decoded.slice(colon + 1);
 }
 
+/**
+ * Whether the deployed assets are a preview build: they hold the marker file, with JSON whose kind is ours. Only the build writes that file into the
+ * assets, and the answer depends on nothing in the request, so a visitor cannot set it; an HTML page at that path (or anything but our JSON) is not it.
+ * Assets do not change within a deployment, so each is asked once. A failed read is not remembered, and counts as a preview build: closed, not open.
+ */
+const previewBuilds = new WeakMap<object, boolean>();
+async function isPreviewBuild(request: Request, env: Env): Promise<boolean> {
+  const known = previewBuilds.get(env.ASSETS);
+  if (known !== undefined) return known;
+  let preview: boolean;
+  try {
+    const response = await env.ASSETS.fetch(new Request(new URL(PREVIEW_MARKER_PATH, request.url).toString(), { method: "GET" }));
+    preview = response.status === 200 && isPreviewMarker(await response.text());
+  } catch {
+    return true;
+  }
+  previewBuilds.set(env.ASSETS, preview);
+  return preview;
+}
+
 /** Null when the request may pass; otherwise the answer to give instead. */
 async function gate(request: Request, env: Env): Promise<Response | null> {
+  const closedByPassword = env.SITE_GATE === "password" && Boolean(env.SITE_PASSWORD);
+  // A preview build without the password gate shows nothing at all: no page, no asset, no catalog.
+  if (!closedByPassword && (await isPreviewBuild(request, env))) {
+    return new Response(PREVIEW_REFUSAL, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Robots-Tag": "noindex" }, status: 503 });
+  }
   if (env.SITE_GATE === "open") return null;
   if (env.SITE_GATE !== "password" || !env.SITE_PASSWORD) return new Response("This site is not configured.", { status: 503 });
   const given = password(request);
@@ -70,6 +98,8 @@ function withHeader(response: Response, name: string, value: string): Response {
 }
 
 async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchFn: FetchFn, cache: SiteCache): Promise<Response> {
+  // A preview build was made from its pinned catalog (out/catalog.json), and answers that, never the registry's.
+  if (await isPreviewBuild(request, env)) return withHeader(await env.ASSETS.fetch(request), "x-catalog-source", "pinned");
   const key = new Request(new URL(CATALOG_PATH, request.url).toString(), { method: "GET" });
   const cached = await cache.match(key);
   if (cached) return cached;
