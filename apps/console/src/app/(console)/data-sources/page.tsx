@@ -139,18 +139,19 @@ export default async function RecordsIndexPage({
     return (
       <RecordroomShellWithPalette host={host}>
         <SourcesPage addAction={addSourceAction(visible)} notice={`Seeded demo · ${scenario} · fictional data`}>
-        {/* interactive=false: the demo never reaches a live server, so the
-            mutating Sync/Revoke controls are read-only here. */}
-        <SourcesView
-            instances={visible}
-          interactive={false}
-          reactivateAction={reactivateConnectionAction}
-          resumeAction={resumeConnectionAction}
-          resumeScheduleAction={resumeConnectorScheduleAction}
-          revokeAction={revokeConnectionAction}
-          runNowAction={runConnectorNowAction}
-          updatesReadyDemo={updatesReadyDemo}
-        />
+          {/* The demo never reaches a live server, so its Sync and Revoke controls are read-only. */}
+          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+            <SourcesView
+              instances={visible}
+              interactive={false}
+              reactivateAction={reactivateConnectionAction}
+              resumeAction={resumeConnectionAction}
+              resumeScheduleAction={resumeConnectorScheduleAction}
+              revokeAction={revokeConnectionAction}
+              runNowAction={runConnectorNowAction}
+              updatesReadyDemo={updatesReadyDemo}
+            />
+          </OpenNeedOnArrival>
         </SourcesPage>
       </RecordroomShellWithPalette>
     );

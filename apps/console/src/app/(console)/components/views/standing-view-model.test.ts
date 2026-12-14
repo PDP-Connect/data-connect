@@ -1675,6 +1675,21 @@ test("older reinstall needs link to the Data sources group and count recent memb
   assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
 });
 
+test("the reinstall heading counts only sources that belong to the destination group", () => {
+  const active = [needSince(ago(20), "Orders"), needSince(ago(95), "Photos")];
+  const unfinished = needSince(ago(25), "Library", { total_records: 0, total_records_state: "known_zero" });
+  const home = homeOf([...active, unfinished]);
+
+  assert.equal(home.needingSources.length, 3, "Home can see the unfinished source");
+  assert.deepEqual(home.olderNeeds, [
+    { href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." },
+    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
+  ]);
+  assert.deepEqual(homeOf([active[0]!, unfinished]).olderNeeds, [
+    { href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" },
+  ], "a single eligible source cannot open a group");
+});
+
 test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {
   assert.equal(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY).toISOString(), "Edge")]).olderNeeds, null);
   assert.ok(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);

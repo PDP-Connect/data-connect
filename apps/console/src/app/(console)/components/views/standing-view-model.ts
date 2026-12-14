@@ -2,6 +2,8 @@ import { compareNames, countWords, formatCount } from "@pdpp/display/plain-words
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
+import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sources-view-model.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -488,10 +490,17 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
-  const olderInstalls = olderSources.filter((row) => needKind(row) === "install").length;
-  const installs = needingSources.filter((row) => needKind(row) === "install").length;
-  // The destination groups one page of results. State its count only when Home has that same inventory.
-  const showInstallGroup = olderInstalls > 0 && installs > 1 && sourceReadComplete && input.sourcePage.sources.length <= CONNECTOR_SUMMARY_PAGE_SIZE;
+  // Use the destination's active rows so unfinished setup cannot change its count or leave it without a group.
+  const canLinkInstallGroup = sourceReadComplete && input.sourcePage.sources.length <= CONNECTOR_SUMMARY_PAGE_SIZE &&
+    olderSources.some((row) => needKind(row) === "install");
+  const installGroupIds = new Set(canLinkInstallGroup
+    ? input.sourcePage.sources.filter(isConnectorNotInstalled).filter((source) => {
+        const row = toSourceInstanceView(source, { now: input.now });
+        return isActiveSourceListRow(row) && row.statusWords.needsYou && row.needKind === "install";
+      }).map((source) => source.connection_id)
+    : []);
+  const olderInstalls = olderSources.filter(({ id }) => installGroupIds.has(id)).length;
+  const showInstallGroup = olderInstalls > 0 && installGroupIds.size > 1;
   const olderSourceCount = olderSources.length - (showInstallGroup ? olderInstalls : 0);
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
@@ -635,7 +644,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     viewerCanSeeServerChecks: input.viewerCanSeeServerChecks === true,
     olderNeeds: showInstallGroup || olderSourceCount + olderApprovalCount > 0
       ? [
-          ...(showInstallGroup ? [{ href: `${input.hrefs.sources}${INSTALL_NEED_LINK}`, line: needGroupLine("install", installs, false) }] : []),
+          ...(showInstallGroup ? [{ href: `${input.hrefs.sources}${INSTALL_NEED_LINK}`, line: needGroupLine("install", installGroupIds.size, false) }] : []),
           ...(olderSourceCount > 0 ? [{ href: `${input.hrefs.sources}#older-source-needs`, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
           ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount, language) }] : []),
         ]

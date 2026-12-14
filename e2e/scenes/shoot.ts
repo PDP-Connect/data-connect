@@ -459,6 +459,7 @@ async function captureHeldHome(
 ): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
   const hold = proxy.holdSummaryRead()
   const visible = { state: "visible", timeout: 15_000 } as const
+  const summaryError = page.getByText(/Couldn’t (?:update this|load the Home summary)\./).first()
   const warning = page.locator("p").filter({ hasText: /^Couldn’t update this\. Try again$/ }).first()
   let responseFinished = false
   const answered = hold.answered.then(status => { responseFinished = true; return status })
@@ -471,14 +472,15 @@ async function captureHeldHome(
     if (!response?.ok() || page.url() !== href) throw new Error("The held-summary navigation did not open Home")
     await waitForHeldHomeRows(page, "before response", responseFinished)
     if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
-    if (await warning.isVisible())
+    if (await summaryError.isVisible())
       throw new Error("Home displayed a summary error before the held response was answered")
     if (outcome === "release") hold.release()
     else hold.reject()
     const status = await boundedSummary(answered, "the controlled summary HTTP response")
     if (outcome === "release") {
       if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
-      if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
+      await page.waitForLoadState("load", { timeout: 15_000 })
+      if (await summaryError.isVisible()) throw new Error("Home displayed an error after a successful summary response")
     } else {
       if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
       await warning.waitFor(visible)
