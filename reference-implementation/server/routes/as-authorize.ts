@@ -483,8 +483,7 @@ async function accumulateSourceEntry(
       ) || null;
     }
   } catch {
-    oauthError(res, 500, "server_error", "Unable to verify active connection state", { retryable: true });
-    return "rejected";
+    throw new ActiveBindingLookupError();
   }
   const activeBindingCount = active.length;
   if (activeBindingCount === 0 && !archivedChoice) {
@@ -1008,7 +1007,7 @@ function rejectMissingHostedMcpSelection(
 // different failures with different existing contracts (a request missing
 // required picker fields already fails downstream, e.g.
 // `rejectMissingHostedMcpSelection`; a request whose active-binding lookup
-// itself fails already has its own typed 500 in `accumulateSourceEntry`).
+// itself fails already gets a typed 500 from the approval route).
 // Conflating "never carried a digest" with "carried a stale one" would
 // duplicate and reshape those existing, independently-tested error
 // contracts. This keeps the guard strictly additive: it can only make a
@@ -1031,7 +1030,8 @@ async function rejectIfHostedMcpReviewDigestStale(
   let freshDigest: string;
   try {
     freshDigest = await resolveHostedMcpPickerSnapshotDigest(ctx.consentPickerCaps, ownerSubjectId, clientDisplay);
-  } catch {
+  } catch (err) {
+    if (req.wantsJson && err instanceof ActiveBindingLookupError) throw err;
     await renderHostedMcpPickerValidationPage(
       req,
       res,
@@ -2033,6 +2033,9 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           }
         );
       } catch (err) {
+        if (err instanceof ActiveBindingLookupError) {
+          return ctx.oauthError(res, 500, "server_error", "Unable to verify active connection state");
+        }
         const { streams } = err as { streams?: readonly string[] };
         return ctx.oauthError(
           res,

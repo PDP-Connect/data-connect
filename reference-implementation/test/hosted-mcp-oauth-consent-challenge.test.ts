@@ -1745,8 +1745,9 @@ test("approval recovery follows the persisted challenge after database failures"
 
     const pool = getPostgresPool();
     const query = pool.query.bind(pool);
+    const activeLookup = /FROM connector_instances\s+WHERE owner_subject_id = \$1 AND connector_id = \$2 AND status = 'active'/u;
     const beforeClaim = [];
-    for (const statement of [/FROM connector_instances\s+WHERE owner_subject_id = \$1 AND connector_id = \$2 AND status = 'active'/u, /UPDATE consent_challenges SET status = \$3/u]) {
+    for (const statement of [activeLookup, /UPDATE consent_challenges SET status = \$3/u]) {
       let failed = false;
       const fault = t.mock.method(pool, "query", (sql: string, ...params: unknown[]) => {
         if (!failed && statement.test(sql)) {
@@ -1762,6 +1763,21 @@ test("approval recovery follows the persisted challenge after database failures"
         fault.mock.restore();
       }
     }
+
+    const declinedChallenge = await startConsentChallenge(asUrl, app, "decline-during-lookup");
+    let lookups = 0;
+    const lateFault = t.mock.method(pool, "query", (sql: string, ...params: unknown[]) => {
+      if (activeLookup.test(sql) && Array.isArray(params[0]) && params[0][1] === "spotify" && ++lookups === 3) {
+        return postConsentChallenge(asUrl, declinedChallenge, "reject", {}).then((declined) => {
+          assert.equal(declined.status, 200);
+          throw new Error("injected lookup failure after decline");
+        });
+      }
+      return Reflect.apply(query, undefined, [sql, ...params]);
+    });
+    const alreadyDeclined = await postConsentChallenge(asUrl, declinedChallenge, "accept", body)
+      .finally(() => lateFault.mock.restore());
+    assert.equal(lookups, 3, "the request reached the lookup after rebuilding and checking the picker");
 
     const connect = pool.connect.bind(pool);
     let lostAcknowledgment = false;
@@ -1788,8 +1804,8 @@ test("approval recovery follows the persisted challenge after database failures"
     const repeat = await approve();
     const packages = await postgresQuery("SELECT status FROM grant_packages WHERE client_id = $1", [app.client_id]);
     assert.deepEqual(
-      { beforeClaim, retryable: uncertain.body.retryable, repeated: repeat.status, packages: packages.rows },
-      { beforeClaim: [true, true], retryable: false, repeated: 404, packages: [{ status: "revoked" }] }
+      { beforeClaim, retryAfterDecline: alreadyDeclined.body.retryable, retryable: uncertain.body.retryable, repeated: repeat.status, packages: packages.rows },
+      { beforeClaim: [true, true], retryAfterDecline: false, retryable: false, repeated: 404, packages: [{ status: "revoked" }] }
     );
   } finally {
     t.mock.restoreAll();

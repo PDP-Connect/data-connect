@@ -114,7 +114,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
   );
 
   assert.deepEqual(oauthErrors, [
-    { code: "server_error", extras: { retryable: true }, message: "Unable to verify active connection state", status: 500 },
+    { code: "server_error", message: "Unable to verify active connection state", status: 500 },
   ]);
   assert.equal(packageCreateCalls, 0, "the outage must fail closed before package creation");
 });
