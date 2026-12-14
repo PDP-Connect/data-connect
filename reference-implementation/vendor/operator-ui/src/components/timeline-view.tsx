@@ -125,6 +125,8 @@ export function TimelineView({
 }
 
 function EventRow({ event, index }: { event: SpineEvent; index: number }) {
+  const stopped = event.event_type === "run.cancelled" ||
+    (event.status === "cancelled" && (event.event_type === "run.failed" || event.event_type === "run.completed"));
   return (
     <li
       className={`rounded-md border border-border/70 border-l-4 bg-muted/15 px-3 py-2 ${eventRowClass(event)}`}
@@ -135,8 +137,8 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(index + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={event.event_type}>
-            {humanizeFieldLabel(event.event_type)}
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={stopped ? undefined : event.event_type}>
+            {stopped ? "Run stopped" : humanizeFieldLabel(event.event_type)}
           </code>
           <span
             className={`pdpp-eyebrow rounded px-1.5 py-0.5 font-medium ${
@@ -145,7 +147,7 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
                 : "bg-muted text-muted-foreground"
             }`}
           >
-            {event.status}
+            {stopped ? "stopped" : event.status}
           </span>
         </div>
         <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">

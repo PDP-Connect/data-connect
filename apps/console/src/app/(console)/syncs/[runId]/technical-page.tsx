@@ -21,7 +21,7 @@ import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
 import { enumLabel } from "../../lib/enum-labels.ts";
 import { gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { resolveSyncCause, runFailureRetryability } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -217,7 +217,7 @@ export default async function RunDetailPage({
     }) ?? mapRunHandleStatusToDisplay(runStatus?.status ?? null);
   // A sync the person stopped: the technical page tells the same story as its own page.
   const personStopped = displayTerminalStatus === "cancelled";
-  const failureRows: [string, ReactNode][] = personStopped ? [["status", "stopped"]] : summarizeFailure(failure, runStatus, connectorName);
+  const failureRows: [string, ReactNode][] = personStopped ? [] : summarizeFailure(failure, runStatus, connectorName);
 
   const detailsContent = (
     <>
@@ -279,7 +279,7 @@ export default async function RunDetailPage({
         currentAssistance={currentAssistance}
         runId={runId}
       />
-      <CollectedKindsSection events={events} language={language} />
+      <CollectedKindsSection events={events} language={language} personStopped={personStopped} />
       <div className="mb-8 pt-4" data-testid="sync-details">
         <div className="pt-5">
           {detailsContent}
@@ -427,7 +427,7 @@ function interactionFormKind(assistance: CurrentRunAssistance): string {
   return "manual_action";
 }
 
-function CollectedKindsSection({ events, language }: { events: SpineEvent[]; language: string }) {
+function CollectedKindsSection({ events, language, personStopped }: { events: SpineEvent[]; language: string; personStopped: boolean }) {
   const terminalEvent = getCollectionTerminalEvent(events);
   const collectedKinds = getCollectedKinds(terminalEvent);
   if (!terminalEvent || collectedKinds === null) {
@@ -436,7 +436,7 @@ function CollectedKindsSection({ events, language }: { events: SpineEvent[]; lan
   const visibleKinds = collectedKinds.filter(({ count }) => count > 0);
   const stopped = terminalEvent.event_type !== "run.completed" || terminalEvent.status === "cancelled";
   // No empty block under "Collected before it stopped": with nothing collected, the section goes.
-  if (stopped && visibleKinds.length === 0) {
+  if (personStopped && visibleKinds.length === 0) {
     return null;
   }
 
@@ -553,9 +553,10 @@ function LatestProgressSection({
     return null;
   }
 
+  const status = active ? "started" : terminalStatus ?? "started";
   return (
     <Callout
-      action={<StatusBadge inline status={active ? "started" : (terminalStatus ?? "started")} />}
+      action={<StatusBadge inline status={status === "cancelled" ? "stopped" : status} />}
       className="mb-6"
       description="Most connectors only report phases; percent appears only when a connector emits both count and total."
       surface="protocol"
@@ -611,7 +612,7 @@ function StatsGrid({
       <Stat rows={checkpoints} title="Checkpoints in this page" />
       <Stat rows={progress} title="Progress in this page" />
       <Stat rows={interactions} title="Interactions in this page" />
-      <Stat emphasis={Boolean(failure)} rows={failureRows} title="Failure" />
+      {failureRows.length ? <Stat emphasis={Boolean(failure)} rows={failureRows} title="Failure" /> : null}
     </div>
   );
 }
@@ -1235,9 +1236,12 @@ function getTerminalRunStatus(events: SpineEvent[]): TerminalRunStatus {
     if (!event) {
       continue;
     }
+    if (event.event_type === "run.cancelled") {
+      return "cancelled";
+    }
     if (event.event_type === "run.failed") {
       const reason = String(event.data?.reason ?? event.data?.failure_reason ?? "").toLowerCase();
-      return reason === "cancelled" ? "cancelled" : "failed";
+      return event.status === "cancelled" || reason === "cancelled" || STOPPED_REASONS.includes(reason) ? "cancelled" : "failed";
     }
     if (event.event_type === "run.completed") {
       return event.status === "cancelled" ? "cancelled" : "succeeded";
