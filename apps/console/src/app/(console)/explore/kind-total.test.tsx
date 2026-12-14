@@ -75,10 +75,11 @@ test("while the total is on its way the sidebar shows no number that could contr
   const root = createRoot(container);
   try {
     await React.act(async () => {
-      root.render(<ConnectionFacets connections={[connection]} connectorIcons={{}} countFor={() => 0} excluded={[]} groups={groups} kindTotal={never} onToggle={() => {}} onToggleExclude={() => {}} onToggleExcludeStream={() => {}} onToggleStream={() => {}} selected={["c1"]} />);
+      root.render(<ConnectionFacets connections={[connection]} connectorIcons={{}} excluded={[]} groups={groups} kindTotal={never} sourceTotal={{ connectionId: "c1", total: never }} onToggle={() => {}} onToggleExclude={() => {}} onToggleExcludeStream={() => {}} onToggleStream={() => {}} selected={["c1"]} />);
     });
     const expand = container.querySelector('button[aria-label="Show types of data for Steam"]');
     assert.ok(expand);
+    assert.equal(container.querySelector(".rr-x-source-entry .rr-x-facet__n"), null);
     await React.act(async () => {
       expand.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
     });
@@ -87,6 +88,10 @@ test("while the total is on its way the sidebar shows no number that could contr
     assert.match(kindGroup.textContent ?? "", /Owned games/);
     assert.ok(kindGroup.querySelector('[aria-label="Counting records"]'));
     assert.doesNotMatch(kindGroup.textContent ?? "", /\b32\b/u);
+    await React.act(async () => {
+      root.render(<ConnectionFacets connections={[connection]} connectorIcons={{}} excluded={[]} groups={groups} kindTotal={arrived(1500)} sourceTotal={{ connectionId: "c1", total: arrived(1500) }} onToggle={() => {}} onToggleExclude={() => {}} onToggleExcludeStream={() => {}} onToggleStream={() => {}} selected={["c1"]} />);
+    });
+    assert.equal(container.querySelector(".rr-x-source-entry .rr-x-facet__n")?.textContent, "1,500");
   } finally {
     await React.act(async () => { root.unmount(); });
     for (const key of Object.keys(globals)) {

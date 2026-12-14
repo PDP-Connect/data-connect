@@ -163,14 +163,12 @@ function humanDate(iso: string, language: string): string {
   return personInstant(iso) === null ? TIME_NOT_AVAILABLE : personDateWithYear(iso, language, true);
 }
 
-function exactCutoffSentence(end: string | number, timeZone?: string): string {
-  const sentence = approvalEndSentence(end, { includeTime: true, timeZone: timeZone || "UTC" });
-  if (!sentence) return "";
-  const suffix = timeZone && timeZone !== "UTC" ? "" : " UTC";
-  return `${sentence.slice(0, -1)}${suffix}.`;
+function exactUtcCutoffSentence(end: string | number, language: string): string {
+  const sentence = approvalEndSentence(end, { includeTime: true, language, timeZone: "UTC" });
+  return sentence ? `${sentence.slice(0, -1)} UTC.` : "";
 }
 
-function prospectiveCutoffSentence(end: string | number, clock: { now: number; timeZone: string }): string {
+function prospectiveCutoffSentence(end: string | number, clock: { language: string; now: number; timeZone: string }): string {
   const sentence = approvalEndSentence(end, clock);
   if (!sentence) return "";
   return `If you allow now, access ends ${sentence.slice("Until ".length).replace(/\.$/u, "")}.`;
@@ -1158,10 +1156,10 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
   const durationSentence = review
     ? review.facts.expiresAt
-      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, { ...clock, includeTime: true }) : exactCutoffSentence(review.facts.expiresAt)
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, { ...clock, includeTime: true, language }) : exactUtcCutoffSentence(review.facts.expiresAt, language)
       : approvalDuration(review.facts.accessMode, null)
     : durationChoice === "custom" ? customEnd ? approvalEndOfDay(expiry, !endZone) : ""
-      : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
+      : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, { ...clock, language })
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.

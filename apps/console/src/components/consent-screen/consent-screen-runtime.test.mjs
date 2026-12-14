@@ -1373,7 +1373,7 @@ test("search distinguishes accounts with the same label in its live message", ()
 });
 
 
-test("typing a date-only account label with a plain space still finds the account", () => {
+test("typing a numbered account label finds the same account as the server", () => {
   const sample = structuredClone(buildConsentDemoModel("normal"));
   const first = sample.sources[0];
   const accounts = Array.from({ length: 9 }, (_, index) => ({
@@ -1382,9 +1382,8 @@ test("typing a date-only account label with a plain space still finds the accoun
     serviceName: first.name,
     addedAt: `2026-03-${String(index + 3).padStart(2, "0")}T12:00:00Z`,
   }));
-  // The label the server really projects for an account with no name: "added Mar 3", spaced with a no-break space.
   const projected = connectionAccountLabels(accounts);
-  assert.match(projected.get("account-0"), /^added Mar\u00a03$/u);
+  assert.equal(projected.get("account-0"), "Account 1");
   sample.sources = accounts.map((account, index) => ({
     ...first,
     id: account.id,
@@ -1398,10 +1397,10 @@ test("typing a date-only account label with a plain space still finds the accoun
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   const search = view.getByRole("searchbox");
-  for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
+  for (const typed of ["Account 1", "account 1", "account  1"]) {
     fireEvent.change(search, { target: { value: typed } });
-    assert.equal(view.queryAllByRole("checkbox", { name: /added Mar\s3/u }).length > 0, true, `typing "${typed}" finds the account added on March 3`);
-    assert.equal(view.queryAllByRole("checkbox", { name: /added Mar\s4/u }).length, 0, `typing "${typed}" hides the account added on March 4`);
+    assert.equal(view.queryAllByRole("checkbox", { name: /^Account 1$/u }).length > 0, true, `typing "${typed}" finds the first account`);
+    assert.equal(view.queryAllByRole("checkbox", { name: /^Account 2$/u }).length, 0, `typing "${typed}" hides the second account`);
   }
 });
 
@@ -2085,7 +2084,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
         confirmShare(view);
         const sentence = durationMs
           ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
-            day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
+            day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "numeric", minute: "2-digit" } : { year: "numeric" }), timeZone,
           }).format(new Date(Date.now() + durationMs)) + "."
           : fallback;
         assert.ok(view.getByText(sentence), timeZone + " " + button + ": prospective sentence " + sentence);
@@ -2096,6 +2095,37 @@ test("fixed duration previews show prospective local end dates in any time zone"
       }
       mock.timers.reset();
     }
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("British English approvals use a 24-hour clock in the picker and review", async () => {
+  const { PersonDateProvider } = await import("../../app/(console)/history/person-date-context.tsx");
+  const wrapper = ({ children }) => createElement(PersonDateProvider, { settings: { language: "en-GB", zone: "UTC" } }, children);
+  const savedZone = process.env.TZ;
+  process.env.TZ = "UTC";
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T14:05:00Z") });
+  try {
+    const model = buildConsentDemoModel("one");
+    const picker = render(createElement(ConsentScreen, {
+      model, acceptAction: async () => ({ ok: true, redirectUrl: "" }), rejectAction: async () => ({ ok: false }),
+    }), { wrapper });
+    await act(async () => {});
+    fireEvent.click(picker.getByRole("button", { name: "Select all" }));
+    fireEvent.click(picker.getByRole("button", { name: "24 hours" }));
+    assert.match(picker.container.textContent, /If you allow now, access ends 4\sDec,\s14:05\./u);
+    cleanup();
+    const review = render(createElement(ConsentScreen, {
+      model, review: {
+        facts: { ...buildConsentDemoReviewFacts(model), expiresAt: "2026-12-04T14:05:00Z" },
+        approveAction: async () => {}, denyAction: async () => {},
+      },
+    }), { wrapper });
+    await act(async () => {});
+    assert.match(review.container.textContent, /Until 4\sDec\s2026,\s14:05\./u);
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
@@ -2300,7 +2330,7 @@ test("an approval review uses the same date style for the data limit and the acc
     await act(async () => {});
     const screen = view.container.textContent;
     assert.match(screen, /From Mar\u00a04,\u00a02027 onward/);
-    assert.match(screen, /Until Mar\s4,\s2027,\s12:00\./, "the requested end keeps its time");
+    assert.match(screen, /Until Mar\s4,\s2027,\s12:00\sPM\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();
