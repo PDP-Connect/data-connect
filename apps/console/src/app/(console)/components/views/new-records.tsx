@@ -145,7 +145,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
           <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
         )}
         {run ? (
-          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
+          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} source={carriedSourceName(entry) ?? "Data source"}>
             {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (

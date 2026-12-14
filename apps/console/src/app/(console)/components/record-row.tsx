@@ -1,12 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { personTime, readStoredTime } from "@pdpp/display/date-words";
+import { readStoredTime } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { recordTimeValue } from "../explore/record-calendar-day.ts";
+import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
@@ -34,10 +34,8 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
   const displayTime = readStoredTime(displayAt);
-  // Under a day heading (Today, Yesterday, a date) the row shows the time alone,
-  // never the date again; a written day has no time to show.
   const time = underDayHeading
-    ? displayTime.kind === "calendar-day" || displayTime.kind === "unreadable" ? null : personTime(displayAt, zone, language) || null
+    ? recordClockLabel(displayAt, zone, language)
     : displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
       ? row.time
       : formatReadRelativeTime(displayTime, { language, now, zone });
@@ -72,7 +70,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, children }: {
+export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
@@ -84,10 +82,12 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
   /** The person's own zone: the day the run's time reads in. */
   zone: PersonZone;
   hideMark?: boolean;
+  underDayHeading?: boolean;
   /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
   open?: boolean;
   children: ReactNode;
 }) {
+  const time = underDayHeading ? recordClockLabel(at, zone, language) : exploreRecordTime(at, now, zone, language);
   return (
     <details className="rr-g-run" open={open}>
       <summary className="rr-g-run__summary">
@@ -96,7 +96,7 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
           second={<span className="rr-g-record-second">Show them</span>}
           oneLine
           mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={<span>{exploreRecordTime(at, now, zone, language)}</span>}
+          time={time ? <span>{time}</span> : undefined}
         />
       </summary>
       {children}
