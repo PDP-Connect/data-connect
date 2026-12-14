@@ -19,7 +19,7 @@
  * owner-facing copy for the page to show.
  */
 
-import { approvalNotCompleted, approvalSubmissionInterrupted } from "@pdpp/display";
+import { approvalNotCompleted, approvalSubmissionInterrupted, approvalSubmissionRetry } from "@pdpp/display";
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
@@ -28,6 +28,7 @@ import type { ConsentActionResult, ConsentDecision } from "@/components/consent-
 interface ChallengeError {
   readonly error?: string;
   readonly error_description?: string;
+  readonly retryable?: boolean;
 }
 
 const OAUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = {
@@ -102,6 +103,12 @@ async function postChallenge(
 
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as ChallengeError | null;
+    if (detail?.retryable === false) {
+      return { ok: false, message: approvalSubmissionInterrupted, terminal: true };
+    }
+    if (detail?.retryable === true) {
+      return { ok: false, message: approvalSubmissionRetry, retryable: true };
+    }
     const message = safeFailureMessage(detail);
     if (response.status === 404 || detail?.error === "expired_token" || detail?.error === "invalid_grant") {
       return { ok: false, message, terminal: true };

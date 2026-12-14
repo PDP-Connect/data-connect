@@ -29,7 +29,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
   // any package-creation effect can run.
   const postHandlers = new Map<string, CapturedRouteHandler>();
   let packageCreateCalls = 0;
-  const oauthErrors: Array<{ code: string; message: string; status: number }> = [];
+  const oauthErrors: Array<{ code: string; message: string; status: number; extras?: Readonly<Record<string, unknown>> }> = [];
   const app: TestApp = {
     get: () => app,
     post: (_path: string, ...handlers: Array<unknown>) => {
@@ -75,8 +75,8 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
     ignoreAmbientPublicUrls: true,
     issueOAuthAuthorizationCodeForPackageDeviceCode: async () => null,
     nativeManifest: null,
-    oauthError: (_res, status, code, message) => {
-      oauthErrors.push({ code, message, status });
+    oauthError: (_res, status, code, message, extras) => {
+      oauthErrors.push({ code, message, status, ...(extras ? { extras } : {}) });
     },
     providerName: "PDPP",
     requireCsrf: (() => undefined) as never,
@@ -119,9 +119,9 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
   assert.equal(packageCreateCalls, 0, "the outage must fail closed before package creation");
 });
 
-test("POST /oauth/authorize/mcp-package revokes a created package when code issuance fails", async () => {
+test("a failed mint can reopen the approval, but a code issuance failure leaves it spent", async () => {
   const postHandlers = new Map<string, CapturedRouteHandler>();
-  const oauthErrors: Array<{ code: string; message: string; status: number }> = [];
+  const oauthErrors: Array<{ code: string; message: string; status: number; extras?: Readonly<Record<string, unknown>> }> = [];
   const app: TestApp = {
     get: () => app,
     post: (_path: string, ...handlers: Array<unknown>) => {
@@ -133,6 +133,8 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
     },
   };
   let consumed = 0;
+  let failMint = true;
+  let released = 0;
   let packageCreateCalls = 0;
   let revokedPackage: string | null = null;
   const sourceKey = hostedMcpSourceKey({ connectionId: null, connectorId: "connector_under_test" });
@@ -179,7 +181,8 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
         };
       },
       release: async () => {
-        throw new Error("must not reopen a challenge after package state may have been written");
+        released += 1;
+        return true;
       },
     },
     consentPickerCaps: {
@@ -204,6 +207,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
     consentUi: {} as never,
     createHostedMcpGrantPackage: async () => {
       packageCreateCalls += 1;
+      if (failMint) throw new Error("injected mint failure");
       return { package_id: "pkg_cleanup", token: "tok_cleanup" };
     },
     ensureCsrfToken: () => "csrf_test",
@@ -212,8 +216,8 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
     ignoreAmbientPublicUrls: true,
     issueOAuthAuthorizationCodeForPackageDeviceCode: async () => null,
     nativeManifest: null,
-    oauthError: (_res, status, code, message) => {
-      oauthErrors.push({ code, message, status });
+    oauthError: (_res, status, code, message, extras) => {
+      oauthErrors.push({ code, message, status, ...(extras ? { extras } : {}) });
     },
     providerName: "PDPP",
     requireCsrf: (() => undefined) as never,
@@ -233,7 +237,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
 
   const postHandler = postHandlers.get("/oauth/authorize/mcp-package");
   assert.ok(postHandler, "mount must register the package POST handler");
-  await postHandler(
+  const approve = async () => await postHandler(
     {
       body: { confirm_reviewed_decision: true,
         consent_challenge: "cc_cleanup",
@@ -251,14 +255,23 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
         }),
       },
       consentScope: scopeFor("owner_test"),
+      wantsJson: true,
     },
     {}
   );
 
-  assert.equal(consumed, 1, "the owner-bound challenge is claimed before package creation");
-  assert.equal(packageCreateCalls, 1, "the route reached the package-creation side effect before issue failure");
+  await approve();
+  assert.equal(released, 1, "a failed mint releases the claim");
+  assert.equal(revokedPackage, null, "no package was created");
+  failMint = false;
+  await approve();
+
+  assert.equal(consumed, 2, "both attempts claimed the owner-bound challenge");
+  assert.equal(packageCreateCalls, 2);
+  assert.equal(released, 1, "the code issuance failure does not release the challenge");
   assert.equal(revokedPackage, "pkg_cleanup", "the created package is cleaned up after issue failure");
   assert.deepEqual(oauthErrors, [
-    { code: "server_error", message: "Failed to issue authorization code for package", status: 500 },
+    { code: "invalid_request", extras: { retryable: true }, message: "injected mint failure", status: 400 },
+    { code: "server_error", extras: { retryable: false }, message: "Failed to issue authorization code for package", status: 500 },
   ]);
 });

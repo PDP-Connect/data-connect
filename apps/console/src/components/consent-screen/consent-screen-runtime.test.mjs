@@ -535,6 +535,35 @@ test("field titles label controls without exposing raw names", async () => {
   assert.ok(within(panel).getByRole("checkbox", { name: "Snapshot Identifier" }));
 });
 
+for (const retryable of [true, false]) {
+  test(`a failed approval ${retryable ? "keeps Allow when the request is usable" : "offers only Apps when the request is spent"}`, async () => {
+    const view = render(createElement(ConsentScreen, {
+      model,
+      acceptAction: async () => retryable
+        ? { ok: false, message: "This request could not be completed. Try again." }
+        : { ok: false, message: "This request could not be completed.", terminal: true },
+      rejectAction: async () => assert.fail("Deny was not pressed"),
+    }));
+    try {
+      fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+      await act(async () => pressAllow(view));
+      if (retryable) {
+        assert.match(view.getByRole("alert").textContent, /Try again\./);
+        assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false);
+        assert.equal(view.queryByRole("link", { name: "Apps" }), null);
+        assert.ok(view.getByRole("checkbox", { name: "Spotify" }).checked);
+      } else {
+        assert.ok(view.getByRole("heading", { name: "This request could not be completed." }));
+        assert.equal(view.queryByRole("button", { name: "Allow" }), null);
+        assert.equal(view.queryByRole("checkbox"), null);
+        assert.deepEqual(view.getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]), [["Apps", "/apps"]]);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+}
+
 async function journey() {
   let decision;
   const props = {
