@@ -1534,9 +1534,10 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   gap: var(--scale-12) var(--scale-32);
 }
 
+/* On a phone the five links sit three above two, in columns, so none stands alone on a line; from 560 up they are one row. */
 .site-footer__links {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
   gap: var(--scale-4) var(--scale-24);
 }
 
@@ -1565,6 +1566,11 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 @media (min-width: 560px) {
   .site-bar {
     gap: var(--scale-16);
+  }
+
+  .site-footer__links {
+    display: flex;
+    flex-wrap: wrap;
   }
 
   .site-bar__github {
