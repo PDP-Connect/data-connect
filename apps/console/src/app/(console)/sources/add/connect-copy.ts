@@ -153,7 +153,16 @@ export function uploadFileLabel(manifest: {
   return manifest?.setup?.manual_or_upload?.label?.trim() || `${name} export`;
 }
 
+/** Enrollment may have saved the binding ID or appended the service to the default device name. */
+export function collectorDeviceName(name: string | null | undefined, serviceName?: string) {
+  const defaultName = programCopy.defaultDeviceName;
+  return name === "this-computer" || (serviceName && (name === `this-computer ${serviceName}` || name === `${defaultName} ${serviceName}`))
+    ? defaultName
+    : name;
+}
+
 export const programCopy = {
+  defaultDeviceName: "This computer",
   preparing: "Preparing setup…",
   terminal: "Run this command in a terminal on the computer that has the data.",
   localTerminal: "Run this command in a terminal on this computer.",

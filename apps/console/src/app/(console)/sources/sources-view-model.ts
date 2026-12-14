@@ -1,5 +1,5 @@
 import { compareNames, countForm, countWords, formatCount } from "@pdpp/display/plain-words";
-import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
+import { isFailedRunStatus, isUnsuccessfulSyncTimelineStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
 import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
@@ -74,7 +74,8 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -169,6 +170,8 @@ export interface SourceInstanceView {
   connectorNotInstalled: boolean;
   /** The server refused a manual start or could not say (`manual_start` refused or `null`); the one fact that hides the menu's "Sync now". */
   manualStartWithheld: boolean;
+  manualStartNote?: string | null;
+  unmeasuredCompleteness?: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -224,6 +227,7 @@ export interface SourceInstanceView {
   needKind: NeedKind;
   /** The last run ended in failure, so "stopped" is known and not guessed. */
   lastRunFailed: boolean;
+  lastRunStopped?: boolean;
   /** The service name, the row title. */
   rowTitle: string;
   /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
@@ -377,12 +381,16 @@ export function formatSourceRowRecords(totalRecords: number, state?: RefCountSta
 export { formatSourceRowSchedule };
 
 export type SourceRowMenuItem =
-  | { kind: "sync"; label: "Sync now" }
+  | { kind: "sync"; label: ReturnType<typeof sourceRowSyncLabel> }
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Reprocess all exports" }
   | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
+
+export function sourceRowSyncLabel(instance: SourceInstanceView): "Sync now" | typeof RETRY_AFTER_FAILURE_LABEL {
+  return instance.lastRunStopped || instance.lastRunFailed ? RETRY_AFTER_FAILURE_LABEL : "Sync now";
+}
 
 /** Only actions and destinations belong in the row menu; status words stay on the row. */
 export function sourceRowMenuItems(instance: SourceInstanceView, interactive = true): SourceRowMenuItem[] {
@@ -390,7 +398,11 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
   const rowStartsSync = action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
     (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
-  const serverActionBelongsElsewhere = instance.primaryVerdictAction !== null || instance.nextAction !== null;
+  // Disregard the measurement advisory while keeping any step the owner still needs to take.
+  const primaryAction = instance.primaryVerdictAction;
+  const measurementAdvisory = instance.unmeasuredCompleteness && primaryAction?.kind === "code_fix" && primaryAction.audience === "maintainer";
+  const serverActionBelongsElsewhere = instance.nextAction !== null || action?.label === ENTER_THE_CODE ||
+    (primaryAction !== null && !measurementAdvisory);
   // The server starts only active and draft connections (it never asks the controller about a paused one), so a
   // paused row offers Resume, not Sync now.
   const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
@@ -399,7 +411,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
   const items: SourceRowMenuItem[] = [];
 
   if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
-    items.push({ kind: "sync", label: "Sync now" });
+    items.push({ kind: "sync", label: sourceRowSyncLabel(instance) });
   }
   if (instance.manualUploadHref) {
     items.push({ kind: "add_export", href: instance.manualUploadHref, label: "Add another export" });
@@ -814,6 +826,8 @@ export function toSourceInstanceView(
     connectorInstanceId,
     connectorNotInstalled,
     manualStartWithheld: manualStartWithheld(summary),
+    manualStartNote: manualStartWithheldWords(summary, { now: listNow, language, zone: options.zone ?? options.offset }, service),
+    unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
@@ -843,6 +857,7 @@ export function toSourceInstanceView(
     neverCompletedRun,
     needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
+    lastRunStopped: isUnsuccessfulSyncTimelineStatus(summary.last_run?.status),
     runningStartedAt: isRunning ? summary.last_run?.started_at ?? null : null,
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
     rowTitle: displayName,
@@ -994,7 +1009,7 @@ export function groupSourcesForList(instances: readonly SourceInstanceView[], so
   groups.needs.sort(name);
   groups.running.sort(name);
   groups.manual.sort((a, b) => (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b));
-  // A late row is marked by its age, never moved: the group keeps the order the person chose.
+  // The group keeps the order the person chose, regardless of lateness.
   groups.scheduled.sort((a, b) => sort === "last-synced" ? newest(a, b) : name(a, b));
   groups.device.sort(name);
   return groups;

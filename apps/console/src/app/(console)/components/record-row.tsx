@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { SourceName } from "../../../components/source-name.tsx";
+import { hasSourceAddress, SourceName } from "../../../components/source-name.tsx";
 import { readStoredTime } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
@@ -8,7 +8,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
 import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
-import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecondParts, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
@@ -48,13 +48,17 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   // A source list keeps a declared sender and date when the page already names the kind and source.
   const subtitle = sourceList ? row.subtitle : undefined;
   const sourceName = hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
-  const second = subtitle ?? exploreRecordSecond(entry, { account: sourceName, hideKind });
+  const { context, preview } = exploreRecordSecondParts(entry, { account: sourceName, hideKind });
+  const second = subtitle ?? ([context, preview].filter(Boolean).join(" · ") || undefined);
   const lead = subtitle === undefined && !entry.preview?.author && !entry.preview?.declaredAuthor ? recordLead(entry) : undefined;
-  const wrapsSourceName = !lead && subtitle === undefined && sourceName?.includes(" · ");
+  const wrapsSourceName = !lead && subtitle === undefined && context !== undefined && (sourceName?.includes(" · ") || hasSourceAddress(context));
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : wrapsSourceName ? <span className="rr-g-record-second rr-g-record-second--source" title={second}><SourceName value={second} /></span> : <span className="rr-g-record-second" title={second}>{second}</span>}
+      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : wrapsSourceName ? <>
+        <span className="rr-g-record-second rr-g-record-second--source" title={context}><SourceName value={context} /></span>
+        {preview ? <span className="rr-g-record-second" title={preview}><span className="rr-g-record-preview-separator">{" · "}</span>{preview}</span> : null}
+      </> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
       oneLine={!wrapsSourceName}
       mark={hideMark || hideSource ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}

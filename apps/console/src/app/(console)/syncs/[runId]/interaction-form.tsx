@@ -126,6 +126,7 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
           <StateMark tone="attention">{state.error}</StateMark>
         </p>
       ) : null}
+      {kind === "otp" ? <p className="rr-g-second" id={`cancel-code-${interactionId}`}>Cancel skips this code request. The sync may continue without it.</p> : null}
       {confirmingCancel ? (
         <fieldset className="rr-g-stack">
           <legend>Cancel this request? DataConnect stops waiting for your answer.</legend>
@@ -143,7 +144,7 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
           <Button tone={submitTone} disabled={isPending} type="submit">
             {isPending ? "Submitting…" : effectiveSubmitLabel}
           </Button>
-          {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
+          {kind !== "credentials" ? <Button aria-describedby={kind === "otp" ? `cancel-code-${interactionId}` : undefined} tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
             Cancel
           </Button> : null}
         </div>

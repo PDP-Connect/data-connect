@@ -48,6 +48,11 @@ test("a long address fits on one line beside a record or sync on a phone", async
   const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
     React.createElement(RecordRow, { account: source, entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
     React.createElement(Row, { mark, name: React.createElement(SourceName, { value: source }), second: "Finished", time: "2 minutes ago" }),
+    React.createElement(RecordRow, { account: address, entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: address }), second: "Finished", time: "2 minutes ago" }),
+    React.createElement(RecordRow, { account: "Gmail · long-inbox@example.com", entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: `${"long-address-".repeat(8)}@example.com` }), second: "Finished", time: "2 minutes ago" }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: "H-E-B · shop@example.com" }), second: "Finished", time: "2 minutes ago" }),
   ));
   const browser = await launchBrowser();
   try {
@@ -58,7 +63,61 @@ test("a long address fits on one line beside a record or sync on a phone", async
         range.selectNodeContents(part);
         return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
       }));
-      assert.deepEqual(lines, [1, 1], "each row gives the address one full line");
+      assert.deepEqual(lines, [1, 1, 1, 1], "joined and standalone addresses each get one full line");
+      const medium = page.locator(".rr-source-name__part").filter({ hasText: "long-inbox@example.com" });
+      assert.equal(await medium.evaluate(part => {
+        const range = document.createRange();
+        range.selectNodeContents(part);
+        return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
+      }), 1, "a date leaves room for a medium-length address");
+      assert.equal(await page.locator(".rr-g-row").filter({ hasText: "long-address-long-address-" }).evaluate(row => row.scrollWidth > row.clientWidth), false, "an exceptionally long address wraps without overflowing");
+      const short = page.locator(".rr-g-row").filter({ hasText: "shop@example.com" });
+      const name = await short.locator(".rr-g-row__text").boundingBox();
+      const time = await short.locator(".rr-g-row__trail").boundingBox();
+      assert.ok(name && time && time.x >= name.x + name.width, "a short address keeps its time beside the name");
+    } finally { await page.close(); }
+  } finally { await closeBrowser(browser); }
+});
+
+test("a record preview stays clamped when its text mentions an address", async () => {
+  const at = "2026-12-14T13:18:00Z";
+  const preview = "Please check the details and let us know whether the date still works. ".repeat(5);
+  const entry = {
+    connectorId: "gmail", connectionId: "account-1", connectionDisplayName: "Gmail",
+    stream: "messages", recordId: "draft", displayAt: at, emittedAt: at, displayIsSemantic: false,
+  };
+  const row = (title: string, body: string, account: string, author?: string) => React.createElement(RecordRow, {
+    account, entry: { ...entry, preview: { kind: "titled", title, body, ...(author ? { author } : {}) } },
+    language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0,
+  });
+  const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
+    row("Plain preview", preview, "Gmail"),
+    row("Email in preview", `Write to pickup@example.com. ${preview}`, "Gmail"),
+    row("Named account", preview, "Gmail · account@example.com"),
+    row("Sender address", preview, "Gmail", "sender@example.com"),
+  ));
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, html, { width: 358, viewportWidth: 390 });
+    try {
+      const layout = await page.locator(".rr-g-row").evaluateAll(rows => rows.map(element => {
+        const snippet = element.querySelector(".rr-g-record-second:not(.rr-g-record-second--source)");
+        return {
+          previewHeight: snippet?.getBoundingClientRect().height,
+          timeLeft: element.querySelector(".rr-g-row__trail")?.getBoundingClientRect().left,
+          addresses: Array.from(element.querySelectorAll("[data-source-address]"), address => address.textContent?.trim().replace(/ ·$/u, "")),
+          clamp: snippet ? getComputedStyle(snippet).webkitLineClamp : undefined,
+        };
+      }));
+      assert.ok(layout[0]?.previewHeight);
+      assert.equal(layout[1]?.previewHeight, layout[0].previewHeight);
+      assert.equal(layout[1]?.timeLeft, layout[0].timeLeft);
+      assert.deepEqual(layout[1]?.addresses, []);
+      assert.equal(layout[1]?.clamp, "2");
+      assert.deepEqual(layout[2]?.addresses, ["account@example.com"]);
+      assert.equal(layout[2]?.clamp, "2");
+      assert.equal(layout[2]?.previewHeight, layout[0].previewHeight);
+      assert.deepEqual(layout[3]?.addresses, ["sender@example.com"]);
     } finally { await page.close(); }
   } finally { await closeBrowser(browser); }
 });
