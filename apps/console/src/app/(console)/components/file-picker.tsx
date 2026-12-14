@@ -23,6 +23,7 @@ export function FilePicker({
 	onChange,
 	replacementLabel,
 	required,
+	showNames = true,
 }: {
 	accept?: string | undefined;
 	buttonLabel?: string;
@@ -34,6 +35,7 @@ export function FilePicker({
 	onChange?: (fileCount: number) => void;
 	replacementLabel?: string | undefined;
 	required?: boolean;
+	showNames?: boolean;
 }) {
 	const [names, setNames] = useState<string[]>([]);
 	const tone = replacementLabel ? "filled" : "outlined";
@@ -67,13 +69,15 @@ export function FilePicker({
 			>
 				{replacementLabel ?? buttonLabel}
 			</label>
-			<p
-				aria-live="polite"
-				className="rr-g-second break-words"
-				data-testid="file-picker-names"
-			>
-				{names.length ? names.join(", ") : "No file chosen"}
-			</p>
+			{showNames ? (
+				<p
+					aria-live="polite"
+					className="rr-g-second break-words"
+					data-testid="file-picker-names"
+				>
+					{names.length ? names.join(", ") : "No file chosen"}
+				</p>
+			) : null}
 		</div>
 	);
 }

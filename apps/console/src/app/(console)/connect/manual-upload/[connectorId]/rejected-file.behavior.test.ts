@@ -136,6 +136,10 @@ test("server file errors explain the reason and a successful check shows plain f
     assert.ok(input && preview);
     Object.defineProperty(input, "files", { configurable: true, value: [new dom.window.File(["sample"], "activities.csv")] });
     await act(async () => {
+      input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(container.querySelector('[data-testid="file-picker-names"]')?.textContent, "activities.csv");
+    await act(async () => {
       preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
       await Promise.resolve();
     });
@@ -143,6 +147,7 @@ test("server file errors explain the reason and a successful check shows plain f
     // The label is the one the page passes from the data source's declaration, not a made-up "<name> export".
     assert.ok(alert?.textContent?.includes("This isn’t a Strava account export."));
     assert.ok(alert?.textContent?.includes("You chose: activities.csv"));
+    assert.equal((container.textContent ?? "").split("activities.csv").length - 1, 1);
     assert.ok(!alert?.textContent?.includes("doesn’t match the format"));
     assert.ok(!alert?.textContent?.includes("import_file_unsupported"));
     assert.ok(!alert?.textContent?.includes("/private/path"));
