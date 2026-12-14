@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, useTransition } from "react";
-import { OpenExternalLink } from "../components/open-external-link.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Switch } from "../components/switch.tsx";
 import { EARLY_FEATURE_KEYS, type EarlyFeature, type EarlyFeatureFlags } from "../lib/early-feature-flags.ts";
@@ -34,7 +33,7 @@ export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; sav
     note={canManage ? "Turning a feature off hides it. It does not delete anything." : "Only a server admin can change these settings. Turning a feature off does not delete anything."}>
     {EARLY_FEATURE_KEYS.map(feature => {
       const item = COPY[feature];
-      return <Row id={feature === "developmentSources" ? "early-feature-development-sources" : undefined} key={feature} name={item.title} second={<>{item.uses} {item.limits} <OpenExternalLink href="https://github.com/PDP-Connect/data-connect/discussions">Tell us how it went</OpenExternalLink></>} control={
+      return <Row id={feature === "developmentSources" ? "early-feature-development-sources" : undefined} key={feature} name={item.title} second={`${item.uses} ${item.limits}`} control={
         !flags ? "Could not check" : canManage
           ? <Switch checked={flags[feature]} disabled={pending} label={item.title} onChange={enabled => change(feature, enabled)} />
           : flags[feature] ? "On" : "Off"
