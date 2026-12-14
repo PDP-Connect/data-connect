@@ -39,6 +39,7 @@ export {
   approvalZoneChanged,
   approvalNeedsConfirmation,
   approvalNotCompleted,
+  approvalSubmissionInterrupted,
   approvalCopies,
   approvalHeldDataDisclosure,
   approvalHeldDataLabel,

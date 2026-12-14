@@ -97,6 +97,7 @@ export const importantViewScenes = [
       also: [
         { in: notCopiedHeading, text: steamFriends },
         { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+        { in: notCopiedHeading, text: "A later sync can try to copy these records again." },
       ],
     }],
   }),

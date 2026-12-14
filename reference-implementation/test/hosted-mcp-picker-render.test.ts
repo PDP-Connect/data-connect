@@ -1024,7 +1024,7 @@ test("the approval surface follows the console wording and order", async () => {
   // The decision buttons are pinned under the scrolling page, so the app's links end the page above them.
   assert.ok(sourceIndex < privacyIndex && privacyIndex < termsIndex, "policy links follow the source choices");
   const decisionText = html.slice(0, allowIndex).replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, " ").replace(/<[^>]+>/g, " ");
-  for (const fact of [approvalLabels.identity, approvalLabels.types, approvalLabels.duration, approvalCopies("ChatGPT")]) {
+  for (const fact of [approvalLabels.identity, approvalLabels.read, approvalLabels.duration, approvalCopies("ChatGPT")]) {
     assert.ok(decisionText.includes(fact), fact);
   }
 
@@ -1124,13 +1124,13 @@ test("picker asks how long as one list, with the same four words as the console"
   const durationIndex = html.indexOf('id="picker-duration-heading"');
   const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
-  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
+  const decisionBarIndex = html.indexOf("data-approval-bar=");
   assert.ok(durationIndex >= 0 && durationIndex < controlIndex, "the heading names the list");
   // The sentence under the lengths ("Until Mar 3, 2027.") is the person's own date, so the page's script writes
   // it; the markup holds an empty, hidden place for it, never a date of the server's.
   assert.match(html, /<p data-hosted-approval-duration hidden><\/p>/);
   assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");
-  assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
+  assert.ok(sourceSelectionIndex < decisionBarIndex, "the decision bar follows the source choices");
 });
 
 test("the bar is pinned while it takes at most a third of the window", () => {
@@ -1182,7 +1182,7 @@ test("no word on the picker says the grant is one use, single use or one time", 
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────
 
-test("picker states the resolved field/time-range scope once, on the approval artifact", async () => {
+test("picker keeps the field and date controls beside their type", async () => {
   const html = await renderPicker();
   // server-consent.md item 2: this technical explanation stays in Details.
   assert.match(
@@ -1190,7 +1190,7 @@ test("picker states the resolved field/time-range scope once, on the approval ar
     /<details class="hosted-ui-details" data-approval-foot="technical"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
     "picker states the resolved field/time-range scope in Details"
   );
-  assert.match(html, /data-hosted-mcp-review[\s\S]*Types of data/);
+  assert.match(html, /data-hosted-mcp-stream-checkbox[\s\S]*?data-hosted-mcp-stream-scope/);
   // The old wording asserted an absence the server no longer has.
   assert.equal(html.includes("with no date limit"), false, "the unbuilt-feature phrasing must not survive");
 });
@@ -1371,23 +1371,21 @@ test("the filter names what it searches, and is not a form field", async () => {
   assert.match(tag[0], new RegExp(`placeholder="${approvalSourceWords.find}"`), "the empty field says what it searches");
 });
 
-test("the picker renders one live decision summary, starting at nothing selected", async () => {
-  const html = await renderPicker();
-  // server-consent.md item 1: the page has one changing read summary above the buttons.
-  assert.match(
-    html,
-    /data-hosted-mcp-review-scope[^>]*><\/div>/,
-    "the review scope starts empty"
-  );
+test("the hosted picker uses a bundled glyph when a declared mark is unavailable as a file", async () => {
+  const caps = makeCaps({
+    getConnectorManifest: async id => {
+      const manifest = MANIFESTS[id];
+      return id === SPOTIFY_ID && manifest ? { ...manifest, brand: { icon: "missing.svg" } } : manifest ?? null;
+    },
+  });
+  const html = await renderPicker(caps);
+  assert.match(html, /hosted-ui-consent-source-glyph[^>]*><svg[\s\S]*?<\/svg><\/span><span class="hosted-ui-connector-type"><bdi>Spotify/);
 });
 
-test("the decision summary updates from the selected records", async () => {
+test("the picker lists data types with their checkboxes", async () => {
   const html = await renderPicker();
-  // The summary uses the current checked inputs, and stays tied to its live region.
-  assert.match(html, /data-hosted-mcp-review[^>]*aria-live="polite"/, "the summary is announced to assistive technology");
-  const script = /<script>([\s\S]*)<\/script>/.exec(html);
-  assert.ok(script, "picker behavior script must render");
-  assert.match(script[1] ?? "", /for \(const selected of decision\.sources\)[\s\S]*addRow\(reviewScope/, "the decision populates the review");
+  assert.match(html, /data-hosted-mcp-stream-checkbox/);
+  assert.doesNotMatch(html, /<h2[^>]*>Types of data<\/h2>/);
 });
 
 test("consent source names resolve from their single connection id and fall back safely", async () => {
@@ -1445,8 +1443,12 @@ test("consent source names resolve from their single connection id and fall back
 
   const rawLookup = createConsentSourceNameLookup(makeCaps());
   const lookup = (source: Parameters<typeof rawLookup>[0]) => rawLookup(source, "owner_local");
-  assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening" });
-  assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), "Spotify");
+  const known = await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" });
+  assert.equal(typeof known === "object" && known?.name, "Spotify · Personal listening");
+  assert.equal(typeof known === "object" && known?.accountLabel, "Personal listening");
+  assert.equal(typeof known === "object" && known?.icon?.kind, "inline_svg");
+  const unnamed = await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" });
+  assert.equal(typeof unnamed === "object" && unnamed?.name, "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);
 });
 
