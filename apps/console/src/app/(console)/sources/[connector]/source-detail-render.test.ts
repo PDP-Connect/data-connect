@@ -1526,6 +1526,7 @@ test("kept older kinds are disclosed only in the source’s technical details", 
   const technical = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() }));
   assert.match(technical, /2 older records of types this source no longer provides are kept and are not shown\./);
   assert.match(technical, /previous_messages/);
+  assert.doesNotMatch(technical, /<[^>]*class="[^"]*rr-g-row__name[^"]*"[^>]*>previous_messages<\//);
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
 });

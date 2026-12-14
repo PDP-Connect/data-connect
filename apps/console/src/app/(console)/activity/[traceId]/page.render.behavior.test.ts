@@ -131,8 +131,8 @@ test("a long trace whose failure is on a later page does not read as a complete 
   const html = unescape(await render());
   assert.match(html, /complete \(this page\)/);
   assert.doesNotMatch(html, />complete</);
-  assert.match(html, /grants on this page/);
-  assert.match(html, /runs on this page/);
+  assert.match(html, /grant on this page/);
+  assert.match(html, /run on this page/);
   assert.match(html, /App access \(this page\)/);
   assert.match(html, /run \(this page\)/);
   // The summary read gave a whole-trace status, so it is shown as the whole trace.
@@ -145,6 +145,11 @@ test("a short trace read in one page is not labelled as a page", async () => {
   envelope = whole({ events: [event("e1", { grant_id: "g1" })] });
   const html = await render();
   assert.doesNotMatch(html, /this page/);
+  assert.match(html, />grant</);
+  assert.doesNotMatch(html, />page<|>grants</);
+  assert.match(html, />1 event</);
+  assert.doesNotMatch(html, />1 events</);
+  assert.match(html, /PDPP_OWNER_SESSION_COOKIE<\/code>\.<\/p><p[^>]*>Server address: /);
   assert.match(html, />complete</);
 });
 
@@ -156,7 +161,7 @@ test("the last page reached by a cursor is still a page, not the whole trace", a
   assert.match(html, /complete \(this page\)/);
   assert.match(html, /this page · 2 of 40 events/);
   assert.match(html, /events in trace/);
-  assert.match(html, /grants on this page/);
+  assert.match(html, /grant on this page/);
   assert.doesNotMatch(html, />complete</);
   // With no whole-trace summary, the first event of this page is not promoted to the app or the intro.
   assert.doesNotMatch(html, /<span class="pdpp-kv__k">App<\/span>/);
