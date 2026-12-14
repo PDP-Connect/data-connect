@@ -845,13 +845,14 @@ button.rr-g-row {
 }
 .rr-g-check input[type="radio"]:checked {
   border-color: var(--primary);
-  background: radial-gradient(circle, var(--primary) 0 40%, transparent 45%);
+  background: radial-gradient(circle, var(--radio-selected-mark, var(--primary)) 0 40%, transparent 45%);
 }
 .rr-g-check:where([data-theme="dark"], [data-theme="dark"] *):has(> input[type="radio"]:disabled) {
   color: var(--disabled-control-text);
   opacity: 1;
 }
-.rr-g-check:where([data-theme="dark"], [data-theme="dark"] *) input[type="radio"]:disabled:not(:checked) {
+.rr-g-check:where([data-theme="dark"], [data-theme="dark"] *) input[type="radio"]:disabled {
+  --radio-selected-mark: var(--disabled-control-border);
   border-color: var(--disabled-control-border);
 }
 .rr-g-check input[type="radio"]:focus-visible {

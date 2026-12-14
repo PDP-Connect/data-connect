@@ -15,6 +15,8 @@ const CONTROLS = `
 	<input type="checkbox" aria-label="Check">
 	<label class="rr-g-field"><input type="text" aria-label="Field"></label>
 	<label class="rr-g-check opacity-60"><input type="radio" disabled>Unavailable choice</label>
+	<label class="rr-g-check"><input type="radio" id="unavailable-selected" checked disabled>Unavailable selection</label>
+	<label class="rr-g-check"><input type="radio" id="available-selected" checked>Available selection</label>
 	<button class="rr-g-switch" role="switch" aria-checked="false"></button>
 	<button class="rr-g-switch" role="switch" aria-checked="true"></button>
 	<button class="pdpp-btn" disabled>Allow</button>
@@ -83,6 +85,7 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 		const backdrop = document.querySelector(".pdpp-dialog-backdrop")?.getBoundingClientRect();
 		const checkbox = style('input[type="checkbox"]');
 		const radioLabel = style(".rr-g-check");
+		const unavailableSelected = style("#unavailable-selected");
 		const live = style(".pdpp-btn--ghost:enabled");
 		const onTrack = style('[aria-checked="true"]');
 		const onKnob = style('[aria-checked="true"]', "::after");
@@ -116,6 +119,9 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 			liveButtonEdge: contrast(luminance(surface, live.borderTopColor), dialogLight),
 			liveButtonLabel: luminance(surface, live.color),
 			radioEdge: contrast(luminance(surface, style('input[type="radio"]').borderTopColor, Number(radioLabel.opacity)), dialogLight),
+			unavailableSelectedEdge: contrast(edge("#unavailable-selected"), dialogLight),
+			availableSelectedEdge: contrast(edge("#available-selected"), dialogLight),
+			unavailableSelectedMark: unavailableSelected.backgroundImage.includes(unavailableSelected.borderTopColor),
 			radioLabel: contrast(luminance(surface, radioLabel.color, Number(radioLabel.opacity)), dialogLight),
 			knobLight: luminance(onKnob.backgroundColor),
 			trackLight: luminance(onTrack.backgroundColor),
@@ -136,6 +142,8 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 		colors.dialogLight > Math.max(colors.pageLight, colors.raisedLight) || "the dialog must be brighter than page surfaces",
 		colors.panelEdge >= minimum || `dialog edge ${colors.panelEdge.toFixed(2)}:1`,
 		colors.checkboxEmpty || "the unchecked box must have an unfilled interior",
+		colors.unavailableSelectedMark && colors.unavailableSelectedEdge < colors.availableSelectedEdge ||
+			"an unavailable selection must keep its mark and recede behind a live selection",
 		colors.knobLight > colors.trackLight || "the switch knob must be lighter than its track",
 		colors.laterStep < colors.currentStep && colors.stepLine < colors.currentStep || "later steps must recede behind the current one",
 		...Object.entries({
@@ -144,6 +152,7 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 			"off switch edge": colors.offSwitchEdge,
 			"live outlined button edge": colors.liveButtonEdge,
 			"unavailable radio edge": colors.radioEdge,
+			"unavailable selected radio edge": colors.unavailableSelectedEdge,
 			"unavailable radio label": colors.radioLabel,
 			"tile letters": colors.tileLabel,
 			"tile edge": colors.tileBorder,
