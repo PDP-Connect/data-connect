@@ -197,6 +197,26 @@
   white-space: nowrap;
 }
 
+/* On a phone the time sits at the right of every row: it never drops to a line of its own. */
+@media (max-width: 600px) {
+  .rr-s-row__status-parts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    margin-left: 0;
+  }
+  .rr-s-row__status-part {
+    padding-left: 0;
+  }
+  .rr-s-row__status-when {
+    justify-self: end;
+    text-align: end;
+  }
+  .rr-s-row__status-when::before {
+    content: none;
+  }
+}
+
 .rr-s-row__status-when::before {
   position: absolute;
   left: var(--scale-6);

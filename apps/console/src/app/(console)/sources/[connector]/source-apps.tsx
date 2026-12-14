@@ -4,14 +4,16 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { historyRange, personDate } from "../../history/day-cut.ts";
-import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
+import Link from "next/link";
+import { buttonClass } from "../../components/button.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appIdentityLine, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { appIdentityLine, NO_APP_CAN_READ } from "../../apps/app-access-words.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -108,10 +110,11 @@ export function SourceAppRows({ allowed, archived, connectionId, offset, languag
             <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
           ) : null}
         </>
-      ) : archived ? (
-        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ} />
       ) : (
-        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
+        <div className="rr-g-stack">
+          <p className="rr-g-second">{archived ? NO_APP_CAN_READ : "No app can read your data yet."}</p>
+          <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
+        </div>
       )}
     </RowGroup>
   );

@@ -30,3 +30,18 @@ test("typed owner-cancelled evidence uses canonical words only for a verified ow
   assert.match(await stoppedPage(undefined), /It was stopped before it finished\./, "unknown ownership uses neutral words");
   assert.doesNotMatch(await stoppedPage(false), /You stopped/);
 });
+
+test("row 44: a stopped sync's technical page says stopped, with no gaps box or empty collected block", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const tech = await readFile(new URL("./technical-page.tsx", import.meta.url), "utf8");
+  assert.match(tech, /personStopped \? "It was stopped before it finished\."/);
+  assert.match(tech, /\{personStopped \? null : <KnownGapsSection/);
+  assert.match(tech, /if \(stopped && visibleKinds\.length === 0\) \{\s*return null;/);
+});
+
+test("row 45: on a phone the time sits at the right of every row", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../../sources/sources-view.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 600px\) \{[\s\S]*\.rr-s-row__status-parts \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/);
+  assert.match(css, /\.rr-s-row__status-when \{[^}]*justify-self: end;/);
+});

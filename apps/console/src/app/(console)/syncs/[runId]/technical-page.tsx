@@ -215,7 +215,9 @@ export default async function RunDetailPage({
       envelopeTerminal,
       inPageTerminalStatus,
     }) ?? mapRunHandleStatusToDisplay(runStatus?.status ?? null);
-  const failureRows = summarizeFailure(failure, runStatus, connectorName);
+  // A sync the person stopped: the technical page tells the same story as its own page.
+  const personStopped = displayTerminalStatus === "cancelled";
+  const failureRows: [string, ReactNode][] = personStopped ? [["status", "stopped"]] : summarizeFailure(failure, runStatus, connectorName);
 
   const detailsContent = (
     <>
@@ -229,7 +231,7 @@ export default async function RunDetailPage({
         interactions={interactions}
         progress={progress}
       />
-      <KnownGapsSection
+      {personStopped ? null : <KnownGapsSection
         language={language}
         coverageGaps={gapClassification.coverageGaps}
         informationalGaps={gapClassification.informationalGaps}
@@ -237,7 +239,7 @@ export default async function RunDetailPage({
         skipped={summarizeSkippedStreams(events)}
         sourceName={connectorName}
         summary={terminalKnownGaps.summary ?? gapClassification.summary}
-      />
+      />}
       <RejectedRecordsSection
         language={language}
         moreReceiptsHref={
@@ -257,7 +259,7 @@ export default async function RunDetailPage({
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
   const readAt = new Date().getTime();
   const started = relativeTime(startedAt, { now: readAt, language, zone });
-  const stateSentence = describeRunState(active, currentAssistance, displayTerminalStatus);
+  const stateSentence = personStopped ? "It was stopped before it finished." : describeRunState(active, currentAssistance, displayTerminalStatus);
   const cliCommand = `pdpp ref run timeline ${runId}`;
   const noInstallCommand = `npx -y @pdpp/cli ${cliCommand.slice("pdpp ".length)}`;
   const exploreHref = exploreHrefFromEnvelope(dashboardRoutes, envelope);
@@ -431,6 +433,10 @@ function CollectedKindsSection({ events, language }: { events: SpineEvent[]; lan
   }
   const visibleKinds = collectedKinds.filter(({ count }) => count > 0);
   const stopped = terminalEvent.event_type !== "run.completed" || terminalEvent.status === "cancelled";
+  // No empty block under "Collected before it stopped": with nothing collected, the section goes.
+  if (stopped && visibleKinds.length === 0) {
+    return null;
+  }
 
   return (
     <Section title={stopped ? "Collected before it stopped" : "What it collected"}>

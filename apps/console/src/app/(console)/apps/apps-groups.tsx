@@ -17,7 +17,7 @@ import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
-import { Button } from "../components/button.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 
 /** The Apps page narrowed to one data source (the source page's "All N apps" link): only its apps, all shown. */
 export function AppsForSource({
@@ -205,9 +205,10 @@ export function AppsGroups({
         </>
       ) : (
         <RowGroup>
-          <p>
-            No app can read your data {stopped.length ? "now" : "yet"}. <Link href="/connect-an-app">Connect an app</Link> to let one read it.
-          </p>
+          <div className="rr-g-stack">
+            <p className="rr-g-second">No app can read your data {stopped.length ? "now" : "yet"}.</p>
+            <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
+          </div>
         </RowGroup>
       )}
       {stopped.length ? (

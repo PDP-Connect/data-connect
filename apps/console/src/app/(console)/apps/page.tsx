@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
-import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
+import { RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { unstable_rethrow } from "next/navigation";
@@ -75,7 +75,7 @@ export default async function AppsPage({
     <RecordroomShellWithPalette>
       <ListPage
         action={(
-          <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect-an-app">
+          <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">
             Connect an app
           </Link>
         )}
@@ -95,7 +95,10 @@ export default async function AppsPage({
         ) : null}
         {!forSource && empty ? (
           <RowGroup>
-            <EmptyRows note="No app can read your data yet." />
+            <div className="rr-g-stack">
+              <p className="rr-g-second">No app can read your data yet.</p>
+              <Link className={buttonClass({ tone: "filled" })} href="/connect-an-app">Connect an app</Link>
+            </div>
           </RowGroup>
         ) : null}
         {!forSource && !empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
