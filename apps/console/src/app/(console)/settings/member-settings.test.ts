@@ -101,7 +101,6 @@ test("a member’s Settings has no Updates group; the admin’s keeps it", async
   assert.match(adminHtml, /Updates/)
   assert.doesNotMatch(adminHtml, /See the latest version/)
   assert.match(adminHtml, /all up to date/)
-  assert.doesNotMatch(member, /Early features/)
 })
 
 test("desktop pairing is not a Settings row for anyone", async () => {

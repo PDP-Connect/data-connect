@@ -76,7 +76,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             {managedDesktopHost && inDesktopApp ? <>{practice ? <Row href="/settings/this-computer" name="This computer" second="Keeps running when the window is closed" /> : <ThisComputerRow />}<Row href="/settings/recovery-code" name="Recovery code" /></> : null}
           </RowGroup>
         ) : null}
-        {canManageServer ? <EarlyFeatureRows canManage={!practice} saved={flags} /> : null}
+        <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
         <RowGroup label="For developers">
           <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />

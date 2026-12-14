@@ -128,7 +128,7 @@ test("Settings places This computer and Recovery code under This server and scri
     assert.ok(developerRows.includes(`href="${href}"`), href);
   }
   assert.equal(page.includes("<DeveloperModeSetting"), false);
-  assert.match(page, /canManageServer \? <EarlyFeatureRows canManage=/);
+  assert.match(page, /<EarlyFeatureRows canManage=/);
 });
 
 test("For developers lists every page for someone who runs a server, with one line each", () => {
