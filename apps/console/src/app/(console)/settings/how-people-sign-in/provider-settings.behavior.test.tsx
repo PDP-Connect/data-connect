@@ -258,6 +258,7 @@ test("preserves the saved draft after a callback failure and clears the outcome 
     () => Response.json({ active: null, callback, csrfToken: "csrf", draft: active }),
     async (container, dom) => {
       assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", discoveryFailure);
+      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Test sign-in must pass before you can save.");
       assert.equal(container.querySelector<HTMLInputElement>("#provider-issuer")?.value, active.issuer);
       assert.equal(container.querySelector<HTMLInputElement>("#provider-client-id")?.value, active.clientId);
       assert.equal(container.querySelector<HTMLInputElement>("#provider-client-secret")?.value, "");
