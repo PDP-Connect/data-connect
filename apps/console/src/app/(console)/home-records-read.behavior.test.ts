@@ -177,7 +177,7 @@ test("the first Home response shows relative time until the browser reports its 
   offsetCookie = "-360";
   const local = await render();
   assert.match(local, /rr-g-record-day">Today</);
-  assert.match(local, /06:00/);
+  assert.match(local, /6:00\sAM/);
   assert.match(local, /Practice author/);
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
 });

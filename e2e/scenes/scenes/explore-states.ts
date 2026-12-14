@@ -46,6 +46,31 @@ export const exploreStateScenes = [defineScene({
     { path: "/data-sources/{conn:mail}/message_bodies/body-1", name: "long-record", expect: "autumn market stall" },
   ],
 }), defineScene({
+  id: "explore-declared-sender",
+  title: "Explore and Home: one message you sent and one you received",
+  timezoneId: "America/Chicago",
+  steps: [
+    { connect: "gmail", as: "mail", first: { messages: [
+      record("messages", "m-self", { id: "m-self", thread_id: "thread-self", received_at: new Date().toISOString(), subject: "Saturday setup", from_name: "account-owner" }),
+      record("messages", "m-other", { id: "m-other", thread_id: "thread-other", received_at: new Date().toISOString(), subject: "Workshop hours", from_name: "Cedar Workshop" }),
+      done(2),
+    ] } },
+    {
+      store: "declared message senders",
+      why: "These demo messages exercise the existing self and other declarations in a disposable scene. The shipped manifest fixture stays unchanged.",
+      sql: [`UPDATE connectors
+        SET manifest = json_set(manifest,
+          (SELECT '$.streams[' || key || '].schema.properties.from_name.x_pdpp_actor_values'
+           FROM json_each(connectors.manifest, '$.streams') WHERE json_extract(value, '$.name') = 'messages'),
+          json('{"self":["account-owner"],"other":["Cedar Workshop"]}'))
+        WHERE connector_id = 'gmail'`],
+    },
+  ],
+  pages: [
+    { path: "/explore", name: "message-senders", expect: "Workshop hours", also: ["You ·", "Cedar Workshop ·"], absent: ["account-owner"] },
+    { path: "/", name: "home-senders", expect: "Workshop hours", also: ["You ·", "Cedar Workshop ·"], absent: ["account-owner"] },
+  ],
+}), defineScene({
   id: "explore-kind-thousands",
   title: "Explore: one kind with thousands of records, chosen in Explore and listed on its own page",
   steps: [steam("a", { messages: [steamProfile, ...Array.from({ length: PER_BATCH }, (_, i) => game(i + 1)), done(PER_BATCH + 1)] }), ...moreGames],
