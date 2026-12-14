@@ -17,7 +17,7 @@ before(async () => {
 });
 after(() => closeBrowser(browser));
 
-function historyMarkup(sourceName?: string) {
+function historyMarkup(sourceName?: string, params?: Record<string, string>) {
   const model = syncPractice("mixed", 120);
   const daily = syncDayPractice("three", 120);
   assert.equal(model.history.mode, "days");
@@ -25,42 +25,36 @@ function historyMarkup(sourceName?: string) {
   const source = model.sources[0]!;
   const sources = sourceName ? [{ ...source, name: sourceName }] : model.sources;
   return renderToStaticMarkup(
-    <DailySyncsView language="en-US" rows={model.history.data} runs={daily.data} sources={sources} offset={120} />
+    <DailySyncsView language="en-US" rows={model.history.data} runs={daily.data} sources={sources} offset={120} params={params && { connection_id: source.id, ...params }} />
   );
 }
 
-test("the three Sync history filters stay visible at 390px, and Go to date wraps alone when space runs out", async () => {
-  const html = historyMarkup();
-  for (const constrained of [false, true]) {
-    // Widen the source chip enough that only the first two controls fit.
-    const page = await openShippedPage(browser, html, {
-      width: 390,
-      extraCss: constrained ? ".rr-g-filters .rr-g-chip { min-width: 230px; }" : "",
-    });
+test("Sync history keeps its filter controls on one line at 390px", async () => {
+  const name = "Household grocery receipts and deliveries from the shared account across several years";
+  const cases = [
+    { html: historyMarkup(), source: "All data sources", dateOpen: false },
+    { html: historyMarkup(name, {}), source: name, dateOpen: false },
+    { html: historyMarkup(name, { date: "2026-12-01" }), source: name, dateOpen: true },
+  ];
+  for (const { html, source, dateOpen } of cases) {
+    const page = await openShippedPage(browser, html, { width: 390, viewportWidth: 390 });
     try {
-      await page.setViewportSize({ width: 390, height: 844 });
-      const layout = await page.evaluate(`(() => {
-        const form = document.querySelector("form.rr-g-filters");
-        const controls = [...form.querySelectorAll("button, label")];
-        const rects = controls.map(control => control.getBoundingClientRect());
-        const center = rect => (rect.top + rect.bottom) / 2;
-        const [source, problems, date] = rects;
-        return {
-          labels: controls.map(control => control.textContent.trim()),
-          fits: rects.every(rect => rect.left >= 0 && rect.right <= innerWidth) &&
-            controls.every(control => control.scrollWidth <= control.clientWidth) &&
-            document.documentElement.scrollWidth <= innerWidth,
-          firstTwoTogether: Math.abs(center(source) - center(problems)) < 1,
-          dateOnNextLine: date.top >= Math.max(source.bottom, problems.bottom) &&
-            Math.abs(date.left - source.left) < 1,
-        };
-      })()`);
-      assert.deepEqual(layout, {
-        labels: ["All data sources⌄", "Only problems", "Go to date"],
-        fits: true,
-        firstTwoTogether: true,
-        dateOnNextLine: constrained,
+      const filter = page.getByRole("button", { name: `Data source: ${source}` });
+      const problems = page.getByText("Only problems", { exact: true });
+      const date = page.getByRole("button", { name: "Go to date" });
+      const boxes = await Promise.all([filter.boundingBox(), problems.boundingBox(), date.boundingBox()]);
+      const centers = boxes.map(box => {
+        assert.ok(box);
+        assert.ok(box.x >= 0 && box.x + box.width <= 390, "the control fits the phone");
+        return box.y + box.height / 2;
       });
+      assert.ok(Math.max(...centers) - Math.min(...centers) < 1, "all three filters share a line");
+      assert.equal(await date.getAttribute("data-tone"), "link");
+      assert.equal(await date.getAttribute("aria-expanded"), String(dateOpen));
+      if (dateOpen) {
+        const field = await page.getByLabel("Go to a date").boundingBox();
+        assert.ok(field && field.y > centers[2]!, "the open field fits below the filters");
+      }
     } finally {
       await page.close();
     }

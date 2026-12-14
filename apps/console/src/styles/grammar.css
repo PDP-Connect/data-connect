@@ -1004,8 +1004,28 @@ code.rr-g-copy__value {
   font-size: var(--text-button);
   color: var(--foreground);
 }
+.rr-g-filters > .rr-x-datechip__trigger {
+  min-height: var(--button-regular);
+  font-size: var(--text-button);
+  font-weight: var(--weight-label);
+  white-space: nowrap;
+}
 .rr-g-filters .rr-g-select {
   max-width: 100%;
+}
+
+@media (max-width: 600px) {
+  /* The selected source can truncate to leave room for the other two filters. */
+  .rr-g-filters:has(> .rr-x-datechip__trigger) {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) max-content max-content;
+  }
+  .rr-g-filters:has(> .rr-x-datechip__trigger) > .rr-g-chip {
+    min-width: 0;
+  }
+  .rr-g-filters > .rr-x-datechip__trigger + span {
+    grid-column: 1 / -1;
+  }
 }
 /* A select beside a filter's Apply: the regular button's height. */
 .rr-g-select {
