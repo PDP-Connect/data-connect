@@ -180,6 +180,24 @@ async function close(page: Page) {
   await page.context().close();
 }
 
+test("the phone picker leaves one block gap from the source list to Technical details", async () => {
+  const page = await open(SIZES[0]);
+  try {
+    const spacing = await page.evaluate(`(() => {
+      const scroll = document.querySelector(".hosted-ui-picker-scroll");
+      const list = scroll.querySelector(".hosted-ui-picker-sources > .hosted-ui-option-group");
+      const technical = scroll.querySelector('[data-approval-foot="technical"]');
+      return {
+        gap: technical.getBoundingClientRect().top - list.getBoundingClientRect().bottom,
+        blockGap: Number.parseFloat(getComputedStyle(scroll).rowGap),
+      };
+    })()`) as { gap: number; blockGap: number };
+    assert.equal(spacing.gap, spacing.blockGap);
+  } finally {
+    await close(page);
+  }
+});
+
 async function settleViewport(page: Page) {
   await page.waitForTimeout(32);
 }

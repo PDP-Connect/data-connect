@@ -571,7 +571,14 @@
 .page :global(.rr-g-page__body) { gap: var(--scale-24); }
 .page:has(:global(.rr-g-page__submit[data-sticky])) { height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
 .page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page) { flex: 1; gap: 0; }
-.page :global(.rr-g-page__scroll) { gap: var(--scale-8); }
+.page :global(.rr-g-page__scroll) {
+  --approval-scroll-gap: var(--scale-8);
+  gap: var(--approval-scroll-gap);
+}
+/* The footer and the scroll stack share one block gap above Technical details. */
+.page :global(.rr-g-page__scroll > .rr-g-page__foot) {
+  margin-block-start: calc(var(--group-gap) - var(--approval-scroll-gap));
+}
 /* The pinned bar is the page's column: its text starts where the page's text starts, on both request types. */
 .page :global(.rr-g-page__submit[data-bar]) { width: 100%; max-width: var(--page-width-task); padding: var(--scale-12) 0; }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
