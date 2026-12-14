@@ -51,7 +51,7 @@ export const pageScenes = [
     journey: "home",
     // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],

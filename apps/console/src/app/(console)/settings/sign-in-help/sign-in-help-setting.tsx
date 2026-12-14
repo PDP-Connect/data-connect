@@ -45,9 +45,7 @@ export function SignInHelpSetting({ on, hasRecoveryCode }: { on: boolean; hasRec
 
   return (
     <div className="rr-g-stack">
-      <p>
-        <strong>{SETTING_LABEL}</strong>
-      </p>
+      <p className="rr-g-group__label">{SETTING_LABEL}</p>
       <p>{on ? settingOn({ hasRecoveryCode }) : SETTING_OFF}</p>
       {on ? null : <p>{SETTING_OFF_DETAIL}</p>}
       {on ? (

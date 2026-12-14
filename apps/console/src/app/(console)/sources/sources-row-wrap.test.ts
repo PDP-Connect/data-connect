@@ -44,7 +44,7 @@ test("a wrapped Needs you row starts its mark and centers the phone menu beside 
   assert.match(phone, /\.rr-g-need-row > \.rr-s-menu-trigger\s*\{[^}]*top:\s*calc\(var\(--row-pad\) \+ var\(--row-mark\) \/ 2\)[^}]*translate:\s*0 -50%/);
 });
 
-test("phone source rows keep words whole and record titles use two lines", async () => {
+test("phone source rows keep words whole and record titles wrap without an ellipsis", async () => {
   const css = await readFile(fileURLToPath(new URL("./sources-view.css", import.meta.url)), "utf8");
   for (const selector of ["name", "kind"]) {
     const body = css.match(new RegExp(`^\\.rr-s-row__${selector}\\s*\\{([^}]*)\\}`, "m"))?.[1];
@@ -52,7 +52,7 @@ test("phone source rows keep words whole and record titles use two lines", async
   }
   const grammar = await readFile(fileURLToPath(new URL("../../../styles/grammar.css", import.meta.url)), "utf8");
   const phoneTitle = grammar.match(/@media \(max-width: 600px\)\s*\{\s*\.rr-g-record-name\s*\{([^}]*)\}/)?.[1];
-  assert.match(phoneTitle ?? "", /-webkit-line-clamp:\s*2/);
+  assert.doesNotMatch(phoneTitle ?? "", /line-clamp|text-overflow:\s*ellipsis/);
   assert.match(phoneTitle ?? "", /white-space:\s*normal/);
 });
 

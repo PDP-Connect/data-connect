@@ -1751,7 +1751,7 @@ test("the health band counts only the failure cards actually rendered, not advis
   );
 });
 
-// ─── Recent syncs: the drillable run list ─────────────────────────────────────
+// ─── Sync history: the drillable run list ─────────────────────────────────────
 
 test("recent syncs list every run newest-first and links each to its run detail route", () => {
   const model = buildSyncsViewModel({

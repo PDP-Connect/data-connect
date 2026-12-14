@@ -969,7 +969,7 @@ export function WebPushSettings({
       {unavailable === "permission_denied" ? <>
         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
-        <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
+        <Button className="w-fit" tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <BoundedLoading><p role="status">Checking this device…</p></BoundedLoading> : on ? <>
         <div>
           <p>On for this browser.</p>

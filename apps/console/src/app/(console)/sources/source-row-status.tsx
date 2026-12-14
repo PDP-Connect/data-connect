@@ -25,8 +25,8 @@ function splitStatusWhen(words: string): { head: string; when: string | null } {
  * The status words with their last-synced time taken out, for a row that
  * already shows that time once beside the status (the list row's trailing
  * "Last synced …", from the one relative-time function). Only the separable
- * time clause goes: "Up to date · synced 3 minutes ago" keeps "Up to date",
- * "Synced 3 minutes ago" keeps "Synced", and words that say nothing but the
+ * time clause goes: "Up to date · synced 3 minutes ago" and "Synced 3 minutes ago" leave
+ * nothing (a healthy row is its age alone), and words that say nothing but the
  * time ("Last synced 3 minutes ago.") leave nothing. A different time in the
  * words (a next sync, a failure sentence) is not this fact and stays.
  */
@@ -34,10 +34,13 @@ function withoutLastSync(words: string): string {
   const manual = words.match(/^Last synced .+?\. (DataConnect checks .+)$/);
   if (manual) return manual[1] ?? words;
   if (/^Last synced .+$/.test(words)) return "";
+  // "Synced 3 minutes ago" and "Imported 3 minutes ago" are the age alone, with no " · " to split on.
+  if (/^(?:Synced|Imported) [^.·]+\.?$/u.test(words)) return "";
   const { head, when } = splitStatusWhen(words);
+  // A healthy row has no status line, only its age: "Synced", "Up to date" and
+  // "Imported" say nothing the age beside them does not.
+  if (/^(Synced|Up to date|Imported)$/.test(head)) return "";
   if (when && /^(last synced|synced) /i.test(when)) return head;
-  const bare = words.match(/^(Synced|Imported) .+$/);
-  if (bare) return bare[1] ?? words;
   return words;
 }
 
