@@ -1731,7 +1731,9 @@ test("separate network requests with one token each check it", async () => {
 });
 
 
-test("approval recovery follows the persisted challenge after database failures", { skip: !configuredPostgresTestUrl }, async (t) => {
+test("approval recovery follows the persisted challenge after database failures", {
+  skip: configuredPostgresTestUrl ? false : "requires the private PostgreSQL test database",
+}, async (t) => {
   const server = await startOpenTestServer(configuredPostgresTestUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   try {
