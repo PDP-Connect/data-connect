@@ -69,15 +69,15 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   const knownSource = names.length ? limitedSourceList(names, 3, language) : null;
   if (OWN_SYNC_CLIENT_IDS.has(change.client_id) || app.clientIds.some((id) => OWN_SYNC_CLIENT_IDS.has(id))) {
     // An own-sync line that cannot name the source says nothing a person can use: "" means do not show it.
-    return knownSource ? `DataConnect’s own sync was set up for ${knownSource}.` : "";
+    return knownSource ? `DataConnect’s own sync was set up for ${knownSource}` : "";
   }
-  if (change.change === "not_allowed") { return approvalRefused(app.name); }
-  if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}’s access.`; }
+  if (change.change === "not_allowed") { return approvalRefused(app.name).replace(/\.$/, ""); }
+  if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}` : `You removed ${app.name}’s access`; }
   if(storedSources.length>1 && app.state === "reading") {
     const current=currentAccessNames(app,sources);
-    return `${approvalAllowed(app.name)} Now it can read ${limitedSourceList(current, 3, language)}.`;
+    return `${approvalAllowed(app.name)} Now it can read ${limitedSourceList(current, 3, language)}`;
   }
-  return approvalAllowed(app.name, knownSource ?? undefined);
+  return approvalAllowed(app.name, knownSource ?? undefined).replace(/\.$/, "");
 }
 export function accessChangeHref(app: AppAccess): string | null {
   return app.grantIds.length ? `/apps/${encodeURIComponent(app.hrefId)}` : null;
@@ -137,11 +137,11 @@ export function activityDayGroups({rows,changes,looks=[],apps,sources,removals,o
         return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWords(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
       }
       if ("removal" in item && item.removal) {
-        return { id: item.key, title: connectorRemovalSentence(item.removal), time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, title: connectorRemovalSentence(item.removal).replace(/\.$/, ""), time: personHistoryTime(item.at,zone,language,now) };
       }
       if ("look" in item && item.look) {
         const app = byClient.get(item.look.client_id) as AppAccess;
-        return { id: item.key, title: `${appTitle(app)} looked at the list of what it can read.`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, title: `${appTitle(app)} looked at the list of what it can read`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
       }
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
