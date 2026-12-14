@@ -24,7 +24,7 @@ import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
 import { preserveRemovalConfirmation } from "./preserve-removal-confirmation.ts";
-import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
+import { CONTINUE_SETUP_LABEL, LAST_SYNCED_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
@@ -113,11 +113,9 @@ export function SourcesView({
 
   const rowProps: RowProps = { interactive, reactivateAction, resumeAction, resumeScheduleAction, revokeAction, runNowAction };
   const groups = groupSourcesForList(filteredRows, sort);
-  const older = groups.needs.filter((instance) => instance.listSync?.olderNeed);
-  const recent = groups.needs.filter((instance) => !instance.listSync?.olderNeed);
-  const recentNeeds = sourceNeedsEntries(recent, !!query, rowProps);
-  const olderNeeds = sourceNeedsEntries(older, !!query, rowProps);
-  const hasRecentAction = recentNeeds.some((entry) => "row" in entry ? entry.hasAction : true);
+  // Everything that needs the person is in Needs you, however long it has
+  // waited; an old row is marked by its age in its group, not a box of its own.
+  const needsEntries = sourceNeedsEntries(groups.needs, !!query, rowProps);
 
   return (
     <>
@@ -142,21 +140,15 @@ export function SourcesView({
         ) : null}
 
 
-        {recent.length > 0 ? <NeedsYou entries={recentNeeds} label={sourcesNeedsLabel(pagingInPlay ? null : recent.length)} /> : null}
-        <div id="older-source-needs">
-          {older.length > 0 ? <NeedsYou
-            allowPrimary={!hasRecentAction}
-            entries={olderNeeds}
-            label={recent.length > 0 ? "Waiting more than a week" : sourcesNeedsLabel(pagingInPlay ? null : older.length)}
-          /> : null}
-        </div>
+        {filteredRows.some((instance) => instance.listSync?.at) ? <div aria-hidden="true" className="rr-s-last-sync-heading">{LAST_SYNCED_LABEL}</div> : null}
+        {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
         {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
           {groups.running.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
           {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
-        {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={
+        {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={groups.scheduled.length >= 2 ? (
           <span>Sort: <IcSelect
             aria-label="Sort scheduled sources"
             value={sort}
@@ -165,7 +157,7 @@ export function SourcesView({
             }}
             options={[{ value: "name", label: "Name" }, { value: "last-synced", label: "Last synced" }]}
           /></span>
-        }><ul className="rr-s-list">
+        ) : undefined}><ul className="rr-s-list">
           {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.device.length > 0 ? <RowGroup label="From your devices"><ul className="rr-s-list">
@@ -290,7 +282,7 @@ function SourceRow({
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   const last = instance.listSync?.at;
-  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}>Last synced {formatRelative(last, now, dates)}</time> : undefined;
+  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
@@ -300,7 +292,8 @@ function SourceRow({
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
           : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
         time={syncAge} />
-      {manual && sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ?
+      {manual && (sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ||
+        instance.statusWords.action?.kind === "sync_now" || instance.statusWords.action?.kind === "retry_first_sync") ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync()} tone="outlined" type="button">Sync now</Button> : null}
       {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || rowOffersWayBack(instance) || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}

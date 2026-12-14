@@ -29,7 +29,7 @@ test("no fixed or minimum width on the Settings column", () => {
 // The toggle is a Row now: its name sits in a shrinkable track and wraps.
 test("the pairing toggle can wrap its long label on a phone", () => {
 	const pairing = readFileSync(new URL("./desktop-pairing-setting.tsx", import.meta.url), "utf8");
-	assert.match(pairing, /<Row expanded=\{expanded\}[^>]*name="Connect a DataConnect app on another computer"/);
+	assert.match(pairing, /<Row expanded=\{expanded\}[^>]*name="Connect another device"/);
 	assert.match(rule(".rr-g-row"), /grid-template-columns: minmax\(0, 1fr\) auto;/);
 	assert.match(rule(".rr-g-row__text"), /min-width: 0;/);
 	assert.match(rule(".rr-g-row__name"), /overflow-wrap: anywhere/);

@@ -13,7 +13,7 @@ export interface ConnectorDefinition {
 
 export const connectorDefinitionWords = {
   addedByYou: "You added this data source yourself. DataConnect has not checked it.",
-  addedByAdmin: "An admin added this data source. DataConnect has not checked it.",
+  addedByAdmin: "An admin added this kind of data source to this server. It is not from DataConnect’s own list.",
   unknown: "DataConnect has not checked this data source.",
   changed: "This data source changed. Open this page again to see what it is now.",
   remove: "Remove from this list",

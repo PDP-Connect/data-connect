@@ -26,7 +26,7 @@
   { "number": 25, "view": "Search finds records", "path": "/explore?q=Autumn", "scene": "explore-mail-long-message" },
   { "number": 26, "view": "Browse a kind with many records", "path": "/explore?connection={conn:a}&stream=owned_games", "scene": "explore-kind-thousands" },
   { "number": 27, "view": "Read a long message", "path": "/data-sources/{conn:mail}/message_bodies/body-1", "scene": "explore-mail-long-message" },
-  { "number": 28, "view": "Recent syncs including failures", "path": "/sync-history", "scene": "history-mixed-week" },
+  { "number": 28, "view": "Sync history including failures", "path": "/sync-history", "scene": "history-mixed-week" },
   { "number": 29, "view": "A failed sync", "path": "/sync-history/{run:a}", "scene": "sync-detail-failed" },
   { "number": 30, "view": "The data source catalog could not load", "path": "/data-sources/add", "scene": "add-picker-catalog-down" },
   { "number": 31, "view": "A page could not load inside the normal frame", "path": "/search", "scene": "page-could-not-load" },
