@@ -467,9 +467,10 @@ export function exploreRecordSecond(
   const declared = entry.preview?.declaredAuthor;
   const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
   const source = entry.sourceName ?? (entry.connectionDisplayName ?? options.account)?.split(" · ", 1)[0] ?? "Data source";
-  const actor = declared
-    ? readingAuthorLabel(declared, source)
-    : isMessageRoleWord(rawActor) ? undefined : rawActor;
+  const legacyName = declared === undefined && rawActor && !isMessageRoleWord(rawActor)
+    ? EMAIL_RE.test(rawActor) ? rawActor : undeclaredActorPresentation(rawActor).name
+    : undefined;
+  const actor = declared ? readingAuthorLabel(declared, source) : legacyName;
   if (actor && actor !== title && !named?.fromActor) {
     const account = options.account === actor ? undefined
       : declared?.who === "service" && options.account?.startsWith(`${actor} · `)

@@ -2102,6 +2102,37 @@ test("fixed duration previews show prospective local end dates in any time zone"
   }
 });
 
+test("British English approvals use a 24-hour clock in the picker and review", async () => {
+  const { PersonDateProvider } = await import("../../app/(console)/history/person-date-context.tsx");
+  const wrapper = ({ children }) => createElement(PersonDateProvider, { settings: { language: "en-GB", zone: "UTC" } }, children);
+  const savedZone = process.env.TZ;
+  process.env.TZ = "UTC";
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T14:05:00Z") });
+  try {
+    const model = buildConsentDemoModel("one");
+    const picker = render(createElement(ConsentScreen, {
+      model, acceptAction: async () => ({ ok: true, redirectUrl: "" }), rejectAction: async () => ({ ok: false }),
+    }), { wrapper });
+    await act(async () => {});
+    fireEvent.click(picker.getByRole("button", { name: "Select all" }));
+    fireEvent.click(picker.getByRole("button", { name: "24 hours" }));
+    assert.match(picker.container.textContent, /If you allow now, access ends 4\sDec,\s14:05\./u);
+    cleanup();
+    const review = render(createElement(ConsentScreen, {
+      model, review: {
+        facts: { ...buildConsentDemoReviewFacts(model), expiresAt: "2026-12-04T14:05:00Z" },
+        approveAction: async () => {}, denyAction: async () => {},
+      },
+    }), { wrapper });
+    await act(async () => {});
+    assert.match(review.container.textContent, /Until 4\sDec\s2026,\s14:05\./u);
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
 test("fixed duration previews keep the stated length when the browser time zone is unavailable", async () => {
   const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
   const originalNow = Date.now;

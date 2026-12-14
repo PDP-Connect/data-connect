@@ -78,6 +78,8 @@ export interface RecordPreview {
   amountHasCurrency?: boolean;
   /** The author named by classes in the manifest. Null means a declaration names nobody. */
   declaredAuthor?: ReadingAuthor | null;
+  /** Original actor text for the role filter when a declared author replaces the visible label. */
+  actorFilterValue?: string | undefined;
   /** Sender / author for message rows. */
   author?: string | undefined;
   /** Names or count of files, only from manifest-declared attachment fields. */
@@ -466,6 +468,7 @@ export function buildRecordPreview(
     const by = typeof rawActor === "string"
       ? declaredReadingAuthor(declaredActorValues(actorSchema.x_pdpp_actor_values), rawActor)
       : null;
+    preview.actorFilterValue = preview.author;
     preview.declaredAuthor = by;
     preview.author = by && by.who !== "service" ? readingAuthorLabel(by, "") : undefined;
   }

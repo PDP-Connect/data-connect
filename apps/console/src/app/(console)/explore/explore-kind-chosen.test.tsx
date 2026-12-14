@@ -30,7 +30,8 @@ function untitledRecord(recordId: string, displayAt: string) {
     connectorId: "chatgpt",
     displayAt,
     displayIsSemantic: true,
-    kind: "generic",
+    emittedAt: displayAt,
+    kind: "generic" as const,
     preview: {
       fields: [{ label: "Score", name: "score", value: "892" }],
       kind: "generic",
@@ -45,14 +46,17 @@ const FEED = [
   untitledRecord("msg_b", "2026-07-01T09:00:00.000Z"),
 ];
 
-async function render(selectedStreams: string[]) {
+type DemoData = ReturnType<typeof import("./explore-demo-data.ts")["buildExploreDemoData"]>;
+
+async function render(selectedStreams: string[], overrides: Partial<DemoData> = {}, kindTotal?: Promise<number>) {
   const { ExploreCanvas } = await import("./explore-canvas.tsx");
   const { buildExploreDemoData } = await import("./explore-demo-data.ts");
   const base = buildExploreDemoData("results");
-  const data = { ...base, feed: FEED, selectedStreams, upcoming: [], upcomingTotal: 0 };
+  const data = { ...base, feed: FEED, selectedStreams, upcoming: [], upcomingTotal: 0, ...overrides };
   return renderToStaticMarkup(
     createElement(ExploreCanvas, {
       data: data as never,
+      kindTotal,
       explorePath: "/explore",
       order: "newest",
       peekRelationships: null,
@@ -103,4 +107,71 @@ test("one kind is chosen: FeedDays receives kindChosen and every record keeps it
   // Both records render as individual rows — the run row's own row plus two
   // singles would mean the fold came back; exactly two means none did.
   assert.equal(html.match(/rr-g-record-name/g)?.length, 2, "each record renders its own row");
+});
+test("the exact count for a dated source appears both in the heading and beside the source", async () => {
+  const html = await render(["messages"], {
+    query: "",
+    selectedConnectionIds: ["cin_demo_chatgpt_work"],
+    since: "2026-07-01",
+    until: "2026-07-02",
+    activitySummary: { source: "exact_window", text: "Records by day", total: 73 },
+  });
+  assert.match(html, /class="rr-x-facet__n">73</u);
+  assert.match(html, /73 records/u);
+});
+
+test("typing a local link filter hides the whole-kind total in both places", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/explore", pretendToBeVisual: true });
+  Object.defineProperty(dom.window, "matchMedia", { value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const globals = { window: dom.window, document: dom.window.document, self: dom.window, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const { fireEvent } = await import("@testing-library/react");
+  const { ExploreCanvas } = await import("./explore-canvas.tsx");
+  const { buildExploreDemoData } = await import("./explore-demo-data.ts");
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    const { activitySummary: _summary, ...base } = buildExploreDemoData("results");
+    const data = {
+      ...base, query: "", feed: FEED, upcoming: [], upcomingTotal: 0,
+      selectedConnectionIds: ["cin_demo_chatgpt_work"], selectedStreams: ["messages"],
+    };
+    const kindTotal = Object.assign(Promise.resolve(1500), { status: "fulfilled" as const, value: 1500 });
+    await React.act(async () => root.render(createElement(ExploreCanvas, {
+      data, kindTotal, explorePath: "/explore", order: "newest", peekRelationships: null, recordsBasePath: "/records",
+    })));
+    assert.equal(container.querySelector(".rr-x-source-entry .rr-x-facet__n")?.textContent, "1,500");
+    const search = container.querySelector('input[aria-label="Search or filter"]');
+    assert.ok(search);
+    await React.act(async () => { fireEvent.change(search, { target: { value: "has:link" } }); });
+    assert.doesNotMatch(container.textContent ?? "", /1,500/u);
+  } finally {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
+test("the role filter still matches a self actor's original value while the row says You", async () => {
+  const { buildRecordPreview } = await import("@pdpp/display");
+  const preview = buildRecordPreview("message", { actor: "account-owner", title: "Workshop hours" }, null,
+    { actor: "actor", title: "primary-title" }, [], "en-US",
+    { actor: { x_pdpp_actor_values: { self: ["account-owner"] } } });
+  assert.ok(preview);
+  const feed = [{
+    ...FEED[0]!,
+    kind: "generic" as const,
+    preview,
+  }];
+  const html = await render(["messages"], { feed, query: "role:account-owner" });
+  assert.match(html, /Workshop hours/u);
+  assert.match(html, />You/u);
 });

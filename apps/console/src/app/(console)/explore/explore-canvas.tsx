@@ -534,7 +534,7 @@ function passesClientFilter(
   serverFilterableFields: ReadonlySet<string>
 ): boolean {
   if (parsed.role) {
-    const author = entry.preview?.author?.toLowerCase() ?? "";
+    const author = (entry.preview?.actorFilterValue ?? entry.preview?.author)?.toLowerCase() ?? "";
     if (!author.includes(parsed.role)) {
       return false;
     }
@@ -3434,14 +3434,10 @@ export function ExploreCanvas({
     data.activitySummary?.source === "exact_window" && typeof data.activitySummary.total === "number"
       ? data.activitySummary.total
       : null;
-  // THE LOCAL-SLICE HONESTY GATE: "Showing N of M complete" may render only when
-  // there is a server-true total AND no Explore-only local filter (text / date /
-  // local operator) is narrowing the view. An Explore-only slice has no
-  // server-true total, so it can never claim completeness — the descriptor that
-  // backs `exactTotal` (filtered_exact / exact whole-window) is structurally
-  // unreachable for the local-slice case.
-  const scopeCount = !unsupportedFullStreamState ? exactTotal : null;
-  const scopeKindTotal = !data.query.trim() ? kindTotal : null;
+  // A server count covers the committed date window. Client-only predicates can narrow
+  // the rows as the person types, so neither exact source of counts covers that slice.
+  const scopeCount = clientSide ? null : exactTotal;
+  const scopeKindTotal = clientSide || data.query.trim() ? null : kindTotal;
   const committedSource = data.selectedConnectionIds.length === 1 ? data.selectedConnectionIds[0] : undefined;
   const sourceTotal = !isPending && committedSource && selectedConnectionIds.length === 1 &&
     selectedConnectionIds[0] === committedSource
