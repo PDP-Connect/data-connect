@@ -229,7 +229,7 @@ export function AppsGroups({
         </RowGroup>
       ) : null}
       {stopped.length ? (
-        <RowGroup label={fullAccessKnown ? "No longer have access" : "Ended approvals"}>
+        <RowGroup>
           <Row
             expanded={stoppedOpen || filtering}
             name={`${countWords(stopped.length, fullAccessKnown
