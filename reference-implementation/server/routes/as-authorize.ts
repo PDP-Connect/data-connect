@@ -26,6 +26,7 @@
 import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { personLanguage } from "@pdpp/display/date-words";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
@@ -1098,12 +1099,12 @@ interface NativeMcpDecision {
   sessionIdHash: string | null;
 }
 
-function nativeReviewDuration(accessMode: string, expiresAt: string | null, grantExpiry: string, zone: string | null): string {
+function nativeReviewDuration(accessMode: string, expiresAt: string | null, grantExpiry: string, zone: string | null, language: string): string {
   // A picked day says the day it ends, in the zone it was resolved in: UTC unless the page sent the person's zone.
   const endOfDay = expiresAt ? approvalEndOfDay(grantExpiry, !zone) : "";
   if (endOfDay) return endOfDay;
   if (expiresAt) {
-    const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
+    const sentence = approvalEndSentence(expiresAt, { includeTime: true, language, timeZone: "UTC" });
     if (sentence) return `${sentence.slice(0, -1)} UTC.`;
   }
   if (accessMode === "single_use" && !expiresAt) {
@@ -1122,7 +1123,9 @@ async function renderNativeMcpConfirmation(
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null, decision.grantExpiry, decision.grantExpiryZone);
+  const acceptLanguage = req.headers?.["accept-language"];
+  const language = personLanguage(Array.isArray(acceptLanguage) ? acceptLanguage.join(",") : acceptLanguage);
+  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null, decision.grantExpiry, decision.grantExpiryZone, language);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   const keep = approvalCopies(consentSentenceName(clientDisplay));
   const confirmation: NativeMcpDecision = {

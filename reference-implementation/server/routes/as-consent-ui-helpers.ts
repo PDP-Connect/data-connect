@@ -4502,7 +4502,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     }
     if (!timeZone || !(durationMs > 0)) return length.replace(/^./u, letter => letter.toUpperCase()) + ".";
     const now = Date.now();
-    const end = approvalEnd(now + durationMs, { now, timeZone });
+    const end = approvalEnd(now + durationMs, { language: navigator.language, now, timeZone });
     const cutoff = end.startsWith("until ") ? end.slice("until ".length) : "";
     return cutoff ? "If you allow now, access ends " + cutoff + "." : length.replace(/^./u, letter => letter.toUpperCase()) + ".";
   };

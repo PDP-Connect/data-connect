@@ -41,7 +41,7 @@ test("the large-account picker shows the whole title and visible duration border
   try {
     const exitCode = await runOwnedHarness(async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
       const stack = await startStack({ launch, root, signal })
-      const owner = await browser.newContext({ viewport: SIZES.phone, colorScheme: "dark", hasTouch: true })
+      const owner = await browser.newContext({ viewport: SIZES.phone, colorScheme: "dark", hasTouch: true, locale: "en-US" })
       try {
         await owner.addInitScript("globalThis.__name = globalThis.__name || ((f) => f)")
         await signIn(owner, stack)
