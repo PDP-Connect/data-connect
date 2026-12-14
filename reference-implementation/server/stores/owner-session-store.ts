@@ -75,6 +75,7 @@ function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
   const expiry = effectiveBearerExpiry(row);
   return {
     id: publicBearerId(row.token_id),
+    ...(row.client_id ? { clientId: row.client_id } : {}),
     label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",

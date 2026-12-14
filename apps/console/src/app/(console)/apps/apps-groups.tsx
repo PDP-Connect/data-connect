@@ -25,6 +25,7 @@ export function AppsForSource({
   clock,
   language,
   demo,
+  fullAccess,
   now,
   sourceName,
 }: {
@@ -32,31 +33,38 @@ export function AppsForSource({
   clock?: PersonClock | null;
   language: string;
   demo?: string;
+  fullAccess?: ListGroupData;
   now: number;
   sourceName: string;
 }) {
   const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
   const appRows = apps.filter((app) => presentation.has(app.hrefId));
   return (
-    <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
-      {apps.length ? (
-        <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
-      ) : (
-        <EmptyRows note={NO_APP_CAN_READ_YET} />
-      )}
-    </RowGroup>
+    <>
+      {fullAccess ? <RowGroups groups={[fullAccess]} /> : null}
+      <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
+        {apps.length ? (
+          <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
+        ) : fullAccess?.rows.length ? null : (
+          <EmptyRows note={NO_APP_CAN_READ_YET} />
+        )}
+      </RowGroup>
+    </>
   );
 }
 
 export function AppsGroups({
+  accessUnknown = false,
   apps,
   clock,
   language,
   demo,
   fullAccess,
   now,
+  showUnused = true,
   waiting,
 }: {
+  accessUnknown?: boolean;
   apps: AppAccess[];
   clock?: PersonClock | null;
   language: string;
@@ -64,6 +72,7 @@ export function AppsGroups({
   fullAccess?: ListGroupData;
   demo?: string;
   now: number;
+  showUnused?: boolean;
   waiting?: { name: string; place: string; node: React.ReactNode }[];
 }) {
   const router = useRouter();
@@ -77,7 +86,7 @@ export function AppsGroups({
   const [failed, setFailed] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
-  const unused = unusedApps(reading, now);
+  const unused = showUnused ? unusedApps(reading, now) : [];
   const view = presentAppRegistrations(reading);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
   const unusedIds = new Set(unused.map((app) => app.hrefId));
@@ -132,7 +141,7 @@ export function AppsGroups({
   }
   return (
     <>
-      {apps.length > 10 ? (
+      {apps.length + (fullAccess?.rows.length ?? 0) > 10 ? (
         <FilterBox id="apps-filter" label="Find an app" onChange={filterApps} placeholder="Find an app" value={query} />
       ) : null}
       {fullAccess ? <RowGroups groups={[{ ...fullAccess, rows: fullAccess.rows.filter(row => `${row.title} ${row.second ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())) }]} /> : null}
@@ -203,7 +212,7 @@ export function AppsGroups({
             </>
           ) : null}
         </>
-      ) : (
+      ) : accessUnknown || fullAccess?.rows.length ? null : (
         <RowGroup>
           <p>
             No app can read your data {stopped.length ? "now" : "yet"}. <Link href="/connect-an-app">Connect an app</Link> to let one read it.

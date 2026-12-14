@@ -1,8 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { listOwnerIssuedClients } from "../../lib/ref-client.ts";
-import { pendingApprovalAppName } from "../app-access.ts";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
 import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
@@ -10,24 +8,40 @@ import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
 import { projectAppConnections } from "../app-presentation.ts";
 import { AppPage } from "./app-page.tsx";
+import { FullAccessControls } from "../full-access-controls.tsx";
+import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "../full-access.ts";
+import { ThingPage } from "../../components/page-kinds.tsx";
+import { navTrail } from "../../components/navigation-trail.ts";
+import { CAN_READ_EVERYTHING } from "../app-access-words.ts";
 export const dynamic = "force-dynamic";
 export default async function AppDetailPage({ params, searchParams }: { params: Promise<{ grantId: string }>; searchParams: Promise<{ demo?: string }> }) {
   const { grantId } = await params;
   const query = await searchParams;
   const demo = process.env.NODE_ENV !== "production" ? query.demo : undefined;
-  const [loaded, keyPage, { language, zone }] = await Promise.all([
+  const [loaded, full, { language, zone }] = await Promise.all([
     loadApps(demo),
-    demo ? null : listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; }),
+    loadFullAccess(demo),
     readPersonDateSettings(),
   ]);
   const { apps } = loaded;
-  const app = apps.find((item) => item.grantIds.includes(decodeURIComponent(grantId)) || item.hrefId === decodeURIComponent(grantId));
+  const { rows } = groupFullAccess(full.apps, apps);
+  const fullOnly = full.apps.find((entry) => fullAccessDetailId(entry.id) === grantId);
+  if (fullOnly) {
+    return <RecordroomShellWithPalette>
+      <ThingPage state={CAN_READ_EVERYTHING} title={fullOnly.name} trail={navTrail("/apps", { label: fullOnly.name })}>
+        <FullAccessControls name={fullOnly.name} returnToList tokens={fullOnly.tokens} />
+      </ThingPage>
+    </RecordroomShellWithPalette>;
+  }
+  const id = decodeURIComponent(grantId);
+  const app = apps.find((item) => item.grantIds.includes(id) || item.hrefId === id);
   if (!app) notFound();
-  const hasSeparateAccess = keyPage?.data.some((key) => key.active_token_count > 0 && pendingApprovalAppName(key.client_name, "Unnamed app") === app.name);
+  const fullAccess = rows.find((row) => row.approvalId === app.hrefId) ??
+    full.apps.find((entry) => app.clientIds.includes(entry.id));
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} connectionRows={connectionRows} hasSeparateAccess={hasSeparateAccess} recent={recent} />
+    <AppPage app={app} demo={demo} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} recent={recent} />
   </RecordroomShellWithPalette>;
 }

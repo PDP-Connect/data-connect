@@ -11,15 +11,17 @@ mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
+let admin = true;
 let failed = true;
 let more = false;
+let apps: import("./app-access.ts").AppAccess[] = [];
 const tokens = [
   { client_id: "first", client_name: null, created_at: "2026-12-01T12:00:00Z", active_token_count: 1 },
   { client_id: "second", client_name: null, created_at: "2026-12-02T12:00:00Z", active_token_count: 1 },
 ];
-let data: typeof tokens = [];
-mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { personMayChangeInstall: async () => true } });
-mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps: [], approvals: [] }) } });
+let data: import("../lib/ref-client.ts").OwnerIssuedClient[] = [];
+mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ isAdmin: admin, bearers: [] }) } });
+mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps, approvals: [] }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
@@ -41,12 +43,56 @@ test("unnamed apps with full access show when each was made", async () => {
   const { default: Page } = await import("./page.tsx");
   failed = false;
   more = false;
-  data = tokens;
+  data = tokens.map((token) => ({
+    ...token,
+    full_access_tokens: [{ id: token.client_id, createdAt: token.created_at }],
+  }));
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
-  const rows = html.split('href="/server-checks/access-for-scripts-and-tools">').slice(1);
+  const rows = html.split(/href="\/apps\/full-access-(?:first|second)">/).slice(1);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
   assert.ok(rows[0]?.includes("Made Dec\u00a01"));
   assert.ok(rows[1]?.includes("Made Dec\u00a02"));
+});
+
+function memberWithApproval() {
+  const registration = {
+    client_id: "public-client", client_name: "Practice Assistant", created_at: "2026-12-01T12:00:00Z",
+    active_token_count: 1, full_access_tokens: [],
+  };
+  admin = false;
+  failed = false;
+  data = [registration];
+  apps = [{
+    clientIds: [registration.client_id], expiresAt: null, grantIds: ["member-grant"], hrefId: "member-grant",
+    lastRead: new Date().toISOString(), name: registration.client_name, place: "this computer", since: null,
+    sourceAccess: [], sources: ["Personal archive"], state: "reading", status: null, stoppedAt: null,
+    stoppedReason: null, verified: false, verifiedHost: null,
+  }];
+}
+
+test("a member's scoped approval appears once and opens its details", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  memberWithApproval();
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+  assert.doesNotMatch(html, /Full access|Can read everything|Practice Assistant on this computer/);
+  assert.match(html, /Can read your data/);
+  assert.equal([...html.matchAll(/href="\/apps\/member-grant"/g)].length, 1);
+});
+
+test("both kinds of access to a member’s data share one linked row", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  memberWithApproval();
+  data = data.map((registration) => ({
+    ...registration,
+    full_access_tokens: [{ id: "bearer-revoke-handle", createdAt: registration.created_at }],
+  }));
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+  assert.match(html, /Full access/);
+  assert.match(html, /Script or tool · Can read everything/);
+  assert.doesNotMatch(html, /Can read your data|No app can read your data/);
+  assert.equal([...html.matchAll(/href="\/apps\/member-grant"/g)].length, 1);
 });

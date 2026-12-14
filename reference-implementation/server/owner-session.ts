@@ -47,6 +47,7 @@ export interface OwnerSessionSummary {
 }
 
 export interface OwnerBearerSummary {
+  readonly clientId?: string;
   readonly id: string;
   readonly label: string;
   readonly createdAt: string;
@@ -569,7 +570,7 @@ export function createOwnerSessionController({
   }
 
   async function listOwnerBearers(subjectId: string): Promise<readonly OwnerBearerSummary[]> {
-    return await store.listOwnerBearers(subjectId, Math.floor(Date.now() / 1000), enabled);
+    return await store.listOwnerBearers(subjectId, Date.now() / 1000, enabled);
   }
 
   async function revokeOwnerBearer(subjectId: string, publicId: string): Promise<boolean> {

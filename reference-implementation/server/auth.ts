@@ -87,6 +87,7 @@ import {
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
+import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
@@ -6046,7 +6047,7 @@ export async function deleteCimdDocument(
 /**
  * Operator-scoped listing of dynamic clients the dashboard registered on
  * behalf of a particular owner-session subject. Backs `GET /_ref/clients?owner=true`.
- * Returns `[{ client_id, client_name, created_at, active_token_count }]`.
+ * The registration count includes scoped client tokens. Full access comes from live owner bearers.
  *
  * Spec: openspec/changes/dcr-per-owner-token-with-revoke/specs/
  *       reference-implementation-architecture/spec.md
@@ -6056,7 +6057,17 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
     return [];
   }
   const store = getRegisteredClientStore();
-  const rows = await store.listByIssuerSubject(subjectId);
+  const [rows, bearers] = await Promise.all([
+    store.listByIssuerSubject(subjectId),
+    getOwnerSessionStore().listOwnerBearers(subjectId, Date.now() / 1000),
+  ]);
+  const fullAccess = new Map<string, { id: string; createdAt: string }[]>();
+  for (const { clientId, id, createdAt } of bearers) {
+    if (!clientId) continue;
+    const tokens = fullAccess.get(clientId) ?? [];
+    tokens.push({ id, createdAt });
+    fullAccess.set(clientId, tokens);
+  }
   const projected = await Promise.all(
     rows.map(async (row) => {
       const mapped = mapRegisteredClientRow(row);
@@ -6069,6 +6080,7 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
         client_id: mapped.client_id,
         client_name: mapped.metadata.client_name || null,
         created_at: mapped.created_at,
+        full_access_tokens: fullAccess.get(mapped.client_id) ?? [],
       };
     })
   );

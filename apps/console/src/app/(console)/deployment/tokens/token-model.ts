@@ -28,7 +28,7 @@ function scriptName(value: string | null): string {
 }
 export function tokenGroups(
   clients: OwnerIssuedClient[],
-  details: Record<string, OwnerClientToken[]>,
+  details: Record<string, Pick<OwnerClientToken, "token_id_public" | "created_at">[]>,
   owners: OwnerBearerView[]
 ): TokenGroup[] {
   const covered = new Set<string>()
@@ -53,7 +53,7 @@ export function tokenGroups(
   })
   const byName = new Map<string, TokenGroup>()
   for (const token of owners) {
-    if (covered.has(token.id) || token.label === "DataConnect console" || token.label === "dataconnect-console") continue
+    if (covered.has(token.id) || token.clientId === "dataconnect-console" || token.label === "DataConnect console" || token.label === "dataconnect-console") continue
     const name = scriptName(token.label)
     let group = byName.get(name)
     if (!group) {
@@ -95,7 +95,7 @@ export function buildTokenPractice(state: string) {
             active_token_count: 1,
           },
         ]
-  const details: Record<string, OwnerClientToken[]> = Object.fromEntries(
+  const details: Record<string, Pick<OwnerClientToken, "token_id_public" | "created_at">[]> = Object.fromEntries(
     clients.map(client => [
       client.client_id,
       Array.from({ length: client.active_token_count }, (_, index) => ({
