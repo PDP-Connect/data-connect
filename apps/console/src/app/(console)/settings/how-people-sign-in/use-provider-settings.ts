@@ -336,8 +336,11 @@ function reduceFold(state: FoldState, event: FoldEvent): FoldState {
   }
 }
 
-function initialFeedback(testResult?: string): string | null {
-  return testProblems.get(testResult ?? "") ?? null;
+type Feedback = { value: string | ProviderProblemMessage; testFailed: boolean };
+
+function initialFeedback(testResult?: string): Feedback | null {
+  const value = testProblems.get(testResult ?? "");
+  return value ? { value, testFailed: true } : null;
 }
 
 function clearResultFromAddress() {
@@ -354,9 +357,9 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "" }));
   const [secretPresent, setSecretPresent] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
-  const [feedback, setFeedback] = useState<string | ProviderProblemMessage | null>(() => initialFeedback(testResult));
+  const [feedback, setFeedback] = useState(() => initialFeedback(testResult));
   // The address's test result is read once, on arrival; the first load needs to know whether it was a failure.
-  const [arrivedWithTestFailure] = useState(() => initialFeedback(testResult) !== null);
+  const [arrivedWithTestFailure] = useState(() => feedback?.testFailed === true);
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
@@ -434,7 +437,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   }
 
   function refuse(message: string | ProviderProblemMessage, currentConfig = config) {
-    setFeedback(message);
+    setFeedback({ value: message, testFailed: false });
     if (currentConfig?.active) dispatchFold({ type: "refused" });
   }
 
@@ -603,7 +606,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     clearSecret,
     enable,
     existingSecret,
-    feedback,
+    feedback: feedback?.value ?? null,
     fields,
     fold,
     load,
@@ -611,6 +614,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     proof,
     providerProofLabel,
     retry,
+    testFailed: feedback?.testFailed === true,
     tested,
     turnOff,
     toggleFold: (open: boolean) => dispatchFold({ type: "toggled", open, revision: fold.revision }),
