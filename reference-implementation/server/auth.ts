@@ -3219,8 +3219,9 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       } else if (!input.internalOwnerBearer) {
         // An approved device request can return the bearer outside the server.
         await client.query(
-          "UPDATE tokens SET internal_owner_bearer = FALSE WHERE token_id = $1 AND internal_owner_bearer",
-          [reusedTokenId]
+          `UPDATE tokens SET internal_owner_bearer = FALSE
+           WHERE token_id = $1 AND subject_id = $2 AND token_kind = 'owner' AND internal_owner_bearer`,
+          [reusedTokenId, input.subjectId]
         );
       }
       await postgresEmitSpineEventInTransaction(
@@ -3564,8 +3565,9 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         input.faultHook?.("after_token_insert");
       } else if (!input.internalOwnerBearer) {
         getDb().prepare(
-          "UPDATE tokens SET internal_owner_bearer = 0 WHERE token_id = ? AND internal_owner_bearer = 1"
-        ).run(reusedTokenId);
+          `UPDATE tokens SET internal_owner_bearer = 0
+           WHERE token_id = ? AND subject_id = ? AND token_kind = 'owner' AND internal_owner_bearer = 1`
+        ).run(reusedTokenId, input.subjectId);
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
       if (!reusedTokenId) {
