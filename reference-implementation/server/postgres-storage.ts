@@ -2808,6 +2808,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         package_id TEXT,
         refresh_family_id TEXT,
         owner_session_id_hash TEXT,
+        internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -2975,6 +2976,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- Preserve unbound Console bearers for local-open mode; authenticated
       -- introspection rejects this credential family without a session.
       ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
+      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
         ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes

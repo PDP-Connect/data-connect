@@ -13,6 +13,7 @@
 
 import { defineScene, missingBackgroundReachability, type SceneStep } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
+import { PRACTICE_RECOVERY_CODE } from "../practice-recovery-code.ts"
 
 /** Passwords for the made-up people: long and uncommon, as the join form asks. */
 const MAYA_PASSWORD = "lantern-orchard-maya-2026"
@@ -317,6 +318,7 @@ export const peopleScenes = [
     steps: [admin, invite("maya", "Maya Rivera")],
     pages: [{
       name: "recovery", path: inviteLink("maya"),
+      practiceRecoveryCode: true,
       signedOut: true,
       actions: [
         // No sign-in service is set up in this world, so Continue goes straight to the password step.
@@ -326,7 +328,7 @@ export const peopleScenes = [
       ],
       press: "Continue",
       // Continue is greyed until the code is saved, and says so above itself.
-      also: ["Tick “I saved it” first."],
+      also: [PRACTICE_RECOVERY_CODE, "Tick “I saved it” first."],
       expect: "Save your recovery code",
     }],
   }),
@@ -610,7 +612,15 @@ export const peopleScenes = [
     id: "apps-member",
     title: "Apps, for an invited person with one app",
     steps: memberWithApp,
-    pages: [{ path: "/apps", signedInAs: "maya", heading: "Apps", expect: "Practice Assistant" }],
+    pages: [{
+      path: "/apps", signedInAs: "maya", heading: "Apps", expect: "Practice Assistant",
+      also: [
+        { in: "Can read your data", text: "Practice Assistant" },
+        { in: "Full access", text: "DataConnect console" },
+      ],
+      heardOnce: ["Practice Assistant", "Can read everything"],
+      absent: ["Practice Assistant on this computer"],
+    }],
   }),
   defineScene({
     id: "activity-member",
