@@ -276,9 +276,11 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
  * ("Sign in again") is not a stop row, so it never comes through here.
  */
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
-  const words = finishedSyncWords(source, options);
-  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
-  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
+  const sentence = finishedSyncWords(source, options);
+  // The row's status line carries no full stop (the healthy path's "Synced {when}"); the source page's sentence keeps it.
+  const words = /^(?:Last synced|Synced)\b[^.]*\.$/u.test(sentence) ? sentence.slice(0, -1) : sentence;
+  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: sentence, slot: null } };
+  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: sentence, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
 }
 
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
@@ -606,8 +608,8 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   if (olderItems) {
     // A small backlog is in Details once; the line says only when it last synced.
     const synced = formatWhen(lastSuccessfulSync(source), options);
-    const words = synced ? `Last synced ${synced}.` : "Synced.";
-    return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+    const sentence = synced ? `Last synced ${synced}.` : "Synced.";
+    return { row: 12, words: sentence.slice(0, -1), tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: false };
   }
   const when = formatWhen(lastSuccessfulSync(source), options);
   const sentence = backoffSentence(source, options, name, cause);
@@ -944,7 +946,7 @@ function smallUnattendedBacklog(source: RefConnectorSummary, name: string): bool
 function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const synced = formatWhen(lastSuccessfulSync(source), options);
   const text = synced ? `Last synced ${synced}.` : "Synced.";
-  return { row: 20, words: text, tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
+  return { row: 20, words: text.slice(0, -1), tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
 }
 
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
@@ -1050,7 +1052,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if (options.pendingDetails || source.connection_health.detail_gap_backlog?.pending || source.collection_report?.some(entry=>entry.pending_detail_gaps>0)) {
       // Items still waiting are in the Details fold, once; the line says only when it last synced.
       const text=when ? `Last synced ${when}.` : "Synced.";
-      return {row:20,words:text,tone:"plain",action:null,sentence:{text,slot:null},problem:false};
+      return {row:20,words:text.slice(0,-1),tone:"plain",action:null,sentence:{text,slot:null},problem:false};
     }
     if (code === "import_complete") {
       return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };

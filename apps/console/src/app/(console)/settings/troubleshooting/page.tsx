@@ -79,8 +79,8 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
     return (
       <RecordroomShellWithPalette>
         <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
-          {installation}
           <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Try again</a>.</p>
+          {installation}
         </CheckPage>
       </RecordroomShellWithPalette>
     );
@@ -101,9 +101,9 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
           </p>
         ) : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
+        <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
         {installation}
         <SupportCopy kind="technical_details" />
-        <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
       </CheckPage>
     </RecordroomShellWithPalette>
   );
