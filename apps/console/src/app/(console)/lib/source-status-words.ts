@@ -298,7 +298,7 @@ export function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean
     actions.length === 1 &&
     item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
     item.satisfied_when.kind === "none" && item.surface?.kind === "maintainer" &&
-    (item.cta === "Some data from this source isn’t being measured yet" ||
+    (item.cta.replaceAll("’", "'") === "Some data from this source isn't being measured yet" ||
       item.cta === "Some data from this source ended before it could be measured, and this one-time import will not run again");
 }
 

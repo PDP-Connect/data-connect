@@ -475,6 +475,30 @@ test("a failed manual row has one start button and calls it Try again", () => {
   assert.deepEqual(manualStarts(manual).controls, ["Try again"]);
 });
 
+test("a finished manual source can sync despite the server’s measurement advisory", () => {
+  const [base] = buildSourcesDemoSummaries("healthy");
+  assert.ok(base?.last_run && base.rendered_verdict);
+  const manual = {
+    ...base,
+    schedule: null,
+    manual_start: { admitted: true as const },
+    owner_state: { ...base.owner_state!, resolver: "blocked_maintainer" as const },
+    rendered_verdict: { ...base.rendered_verdict, required_actions: [{
+      affects: [], audience: "maintainer", cta: "Some data from this source isn't being measured yet",
+      kind: "code_fix", satisfied_when: { kind: "none" }, surface: { kind: "maintainer" },
+      terminal: false, urgency: "soon",
+    }] } as RefConnectorSummary["rendered_verdict"],
+  };
+  const [instance] = toSourcesView([manual], { now: NOW });
+  assert.ok(instance);
+  assert.match(renderSourcesView([instance]), /You sync these yourself/);
+  assert.deepEqual(manualStarts(instance).controls, ["Sync now"]);
+  const [withheld] = toSourcesView([{ ...manual, manual_start: null }], { now: NOW });
+  assert.ok(withheld);
+  assert.deepEqual(manualStarts(withheld).controls, []);
+  assert.match(renderSourcesView([withheld]), /DataConnect can’t tell yet whether a sync can start/);
+});
+
 test("manual rows explain a withheld start and pushed copies stay with devices", () => {
   const [base] = buildSourcesDemoSummaries("healthy");
   assert.ok(base);
