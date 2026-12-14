@@ -284,7 +284,7 @@ export const peopleScenes = [
       signedOut: true,
       actions: [{ name: "What that means", role: "button" }],
       expect: "The sign-in service you use to get in could also get at what is stored here.",
-      also: ["It can unlock the saved sign-ins for everyone’s sources here."],
+      also: ["It can unlock the sign-ins saved for everyone’s data sources here."],
     }],
   }),
   defineScene({
