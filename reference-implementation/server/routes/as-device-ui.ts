@@ -22,7 +22,6 @@
 //   operations/as-device-decision/index.ts → approve/deny semantics,
 //     approval_id→user_code resolution, error mapping
 
-import { timingSafeEqual } from "node:crypto";
 import { approvalLabels } from "@pdpp/display";
 import { countWords } from "@pdpp/display/plain-words";
 import {
@@ -34,7 +33,6 @@ import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import type { ReadAuthority } from "../read-authority.ts";
 import type { RouteArg } from "./_route-contract.ts";
 import { getRegisteredClient } from "../auth.ts";
-import { CONSOLE_BEARER_PROOF_ENV, CONSOLE_BEARER_PROOF_HEADER } from "../reference-local-defaults.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
@@ -43,10 +41,7 @@ interface RouteRequest {
   readonly readAuthority?: ReadAuthority;
   readonly acceptsLanguages?: () => string[];
   readonly body?: Record<string, unknown> | null;
-  readonly headers?: {
-    readonly accept?: string;
-    readonly [CONSOLE_BEARER_PROOF_HEADER]?: string | readonly string[];
-  };
+  readonly headers?: { readonly accept?: string };
   readonly query?: Readonly<Record<string, unknown>>;
 }
 
@@ -248,8 +243,7 @@ export interface MountAsDeviceUiContext {
   issueFirstPartyBearer: (
     clientId: string,
     scope: PersonScope,
-    authorizationFence: { credentialRevision?: string | null; sessionIdHash?: string } | undefined,
-    internalConsole: boolean
+    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown> | unknown;
   /** Looks up a pending device-auth record by user_code; null if not found. */
   getByUserCode: (userCode: string, scope: PersonScope) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
@@ -569,17 +563,11 @@ ${ui.renderKeyValueList(detailRows)}
       ctx.oauthError(res, 400, "invalid_request", `Unsupported parameter: ${asked[0]}`);
       return;
     }
-    const configuredProof = process.env[CONSOLE_BEARER_PROOF_ENV];
-    const proof = req.headers?.[CONSOLE_BEARER_PROOF_HEADER];
-    const internalConsole = typeof configuredProof === "string" && /^[0-9a-f]{64}$/u.test(configuredProof) &&
-      typeof proof === "string" && /^[0-9a-f]{64}$/u.test(proof) &&
-      timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(configuredProof, "hex"));
     try {
       const bearer = await ctx.issueFirstPartyBearer(
         String(req.body?.client_id ?? ""),
         scope,
-        authorizationFence ?? undefined,
-        internalConsole
+        authorizationFence ?? undefined
       );
       res.setHeader("Content-Type", "application/json");
       res.status(200).send(JSON.stringify(bearer));

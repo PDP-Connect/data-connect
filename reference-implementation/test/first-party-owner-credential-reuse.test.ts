@@ -41,7 +41,7 @@ import { startServer } from "../server/index.ts";
 import { listPendingApprovals } from "../server/ref-control.ts";
 import { readAppHistory } from "../lib/app-history.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { CONSOLE_BEARER_PROOF_ENV, CONSOLE_BEARER_PROOF_HEADER, DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
+import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
@@ -50,7 +50,6 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_PASSWORD = "placeholder-test-password";
-const TEST_CONSOLE_BEARER_PROOF = "ac".repeat(32);
 const SUBJECT = "owner_local";
 const CONSOLE_CLIENT = "dataconnect-console";
 const RUNTIME_CLIENT = "dataconnect-connector-runtime";
@@ -138,10 +137,10 @@ function desktopSignIn(asUrl: string, label?: string): Promise<string> {
   });
 }
 
-async function post(url: string, cookie: string, body: Record<string, unknown>, proof?: string): Promise<Response> {
+async function post(url: string, cookie: string, body: Record<string, unknown>): Promise<Response> {
   const resp = await fetch(url, {
     body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json", Cookie: cookie, ...(proof ? { [CONSOLE_BEARER_PROOF_HEADER]: proof } : {}) },
+    headers: { "Content-Type": "application/json", Cookie: cookie },
     method: "POST",
   });
   assert.equal(resp.ok, true, `${url} -> ${resp.status}`);
@@ -150,7 +149,7 @@ async function post(url: string, cookie: string, body: Record<string, unknown>, 
 
 /** The one POST `mintOwnerToken` in the console's owner-token.ts sends. */
 async function mintLikeConsole(asUrl: string, cookie: string): Promise<string> {
-  const token = (await (await post(`${asUrl}/oauth/owner_bearer`, cookie, { client_id: CONSOLE_CLIENT }, process.env[CONSOLE_BEARER_PROOF_ENV])).json()) as {
+  const token = (await (await post(`${asUrl}/oauth/owner_bearer`, cookie, { client_id: CONSOLE_CLIENT })).json()) as {
     access_token?: unknown;
   };
   assert.equal(typeof token.access_token, "string");
@@ -597,7 +596,8 @@ test(
             `after ${i + 1} starts x (1 console mint + ${runsPerStart} runtime mints)`
           );
           const bearers = await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds());
-          assert.ok(bearers.every((bearer) => bearer.internal === true), "the server marks credentials it keeps internally");
+          assert.equal(bearers.find((bearer) => bearer.clientId === RUNTIME_CLIENT)?.internal, true);
+          assert.ok(bearers.some((bearer) => bearer.clientId === CONSOLE_CLIENT && bearer.internal === undefined));
           assert.deepEqual(
             getDb().prepare("SELECT DISTINCT client_id FROM tokens ORDER BY client_id").all(),
             [{ client_id: RUNTIME_CLIENT }, { client_id: CONSOLE_CLIENT }],
@@ -617,7 +617,7 @@ test(
       assert.equal(new Set(consoleTokens).size, consoleTokens.length, "each new desktop session gets its own bearer");
       assert.equal(new Set(runtimeTokens).size, 1, "every connector run gets the same bearer");
     },
-    { PDPP_MANAGED_DESKTOP_HOST: "1", [CONSOLE_BEARER_PROOF_ENV]: TEST_CONSOLE_BEARER_PROOF }
+    { PDPP_MANAGED_DESKTOP_HOST: "1" }
   )
 );
 

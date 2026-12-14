@@ -702,25 +702,6 @@ test("a local path override naming a server-owned variable never carries the ser
   assert.deepEqual(env, {});
 });
 
-test("the Console bearer proof stays in the server for every connector environment source", () => {
-  const key = "PDPP_CONSOLE_BEARER_PROOF";
-  const env = compose(
-    { runtime_requirements: { local_paths: { home_env_override: key } } },
-    { [key]: "fixture-proof" },
-    {
-      connectorId: "fixture",
-      approvedBindings: [{
-        connectorId: "fixture",
-        logicalKey: key,
-        source: { kind: "process_env", key },
-        targetKey: "FIXTURE_HOME",
-      }],
-      explicitRunEnv: { [key.toLowerCase()]: "fixture-proof", FIXTURE_LABEL: "fixture" },
-    }
-  );
-  assert.deepEqual(env, { FIXTURE_LABEL: "fixture" });
-});
-
 test("a connector receives a neighbor's namespaced key only from its own namespace", () => {
   const manifest = {
     runtime_requirements: {

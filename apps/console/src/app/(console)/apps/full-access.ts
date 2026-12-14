@@ -78,7 +78,7 @@ export function groupFullAccess(full: readonly FullAccessApp[], approvals: reado
       existing.tokens.push(...access.tokens);
     } else {
       fullRows.set(key, {
-        ...access, name: primary.name, approvalId: primary.state === "reading" ? id : undefined, tokens: [...access.tokens],
+        ...access, name: primary.name, approvalId: id, tokens: [...access.tokens],
       });
     }
     promoted.add(id);

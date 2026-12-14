@@ -167,7 +167,6 @@ async function startStackOn(
     AS_PORT: String(asPort),
     PDPP_AS_URL: `http://127.0.0.1:${asPort}`,
     PDPP_BIND_HOST: "127.0.0.1",
-    PDPP_CONSOLE_BEARER_PROOF: randomBytes(32).toString("hex"),
     PDPP_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
     PDPP_DATA_DIR: dataDir,
     PDPP_DB_PATH: join(dataDir, "scene.sqlite"),

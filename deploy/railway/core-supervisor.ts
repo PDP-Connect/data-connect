@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import process from "node:process";
@@ -235,10 +235,7 @@ async function main(): Promise<void> {
   clearReferenceReadyFile(readyFile);
   const startAttempt = recordReferenceStartAttempt(startFile);
   const display = await startManagedDisplay();
-  const childBaseEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-    PDPP_CONSOLE_BEARER_PROOF: randomBytes(32).toString("hex"),
-  };
+  const childBaseEnv = { ...process.env };
   if (display) {
     childBaseEnv.DISPLAY = display;
   } else {

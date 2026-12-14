@@ -1288,8 +1288,7 @@ interface OwnerDeviceAuthStore {
   issueFirstPartyBearer: (
     clientId: string,
     scope: PersonScope,
-    authorizationFence: { credentialRevision?: string | null; sessionIdHash?: string } | undefined,
-    internalConsole: boolean
+    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
   ) => Promise<unknown>;
 }
 
@@ -5767,9 +5766,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     issueFirstPartyBearer: (
       clientId: string,
       scope: PersonScope,
-      authorizationFence: { credentialRevision?: string | null; sessionIdHash?: string } | undefined,
-      internalConsole: boolean
-    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence, internalConsole),
+      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence),
     oauthError,
     ownerAuthEnabled: ownerAuth.enabled,
     readOwnerAuthorizationFence: (req: unknown) =>

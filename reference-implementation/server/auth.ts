@@ -13633,8 +13633,6 @@ interface OwnerDeviceApprovalOptions {
   faultHook?: OwnerDeviceApprovalFaultHook;
   /** Set by the server-owned sync runtime, whose bearer stays in the parent process. */
   internalRuntime?: boolean;
-  /** The authorization server verified the console server’s dedicated proof. */
-  internalConsole?: boolean;
 }
 
 /**
@@ -13738,8 +13736,7 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
-      internalOwnerBearer: (insertPending && opts.internalConsole === true) ||
-        (opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID),
+      internalOwnerBearer: opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
       ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,

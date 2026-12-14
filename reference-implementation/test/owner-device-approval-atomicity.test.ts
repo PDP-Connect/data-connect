@@ -17,7 +17,6 @@ import {
   exchangeOwnerDeviceCode,
   initiateOwnerDeviceAuthorization,
   introspect,
-  issueFirstPartyOwnerBearer,
   type OwnerDeviceApprovalFaultHook,
   recordOwnerDeviceWrongCode,
   registerDynamicClient,
@@ -27,7 +26,6 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
-import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -70,28 +68,6 @@ async function startOwnerDeviceAuth(): Promise<StartedOwnerDeviceAuth> {
     user_code: String(started.user_code),
   };
 }
-
-test("server-issued credentials carry internal provenance and old credentials keep unknown provenance", async () => {
-  await setupSqliteAuth();
-  await seedPreRegisteredClients([{
-    client_id: CONSOLE_OWNER_CLIENT_ID,
-    metadata: { client_name: "Console fixture", token_endpoint_auth_method: "none" },
-  }]);
-  const subject = "owner-bearer-provenance";
-  const issued = await issueFirstPartyOwnerBearer(CONSOLE_OWNER_CLIENT_ID, scopeFor(subject), { internalConsole: true });
-  assert.equal(typeof issued.access_token, "string");
-  const stored = getDb().prepare("SELECT internal_owner_bearer FROM tokens WHERE token_id = ?")
-    .get<{ internal_owner_bearer: number }>(issued.access_token);
-  assert.equal(stored?.internal_owner_bearer, 1);
-  getDb().prepare("INSERT INTO tokens(token_id, subject_id, client_id, token_kind) VALUES(?, ?, ?, 'owner')")
-    .run("fixture-existing-owner-bearer", subject, CONSOLE_OWNER_CLIENT_ID);
-  const inventory = () => getOwnerSessionStore().listOwnerBearers(subject, Date.now() / 1000);
-  assert.deepEqual((await inventory()).map((bearer) => bearer.internal === true).sort(), [false, true]);
-
-  const shared = await issueFirstPartyOwnerBearer(CONSOLE_OWNER_CLIENT_ID, scopeFor(subject));
-  assert.equal(shared.access_token, issued.access_token);
-  assert.ok((await inventory()).every((bearer) => bearer.internal === undefined));
-});
 
 function countRows(table: string, where = "1 = 1"): number {
   const row = getDb().prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`).get() as { count: number };
