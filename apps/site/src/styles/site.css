@@ -1902,8 +1902,9 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
     animation: site-ink 14s ease-in-out infinite alternate;
   }
 
+  /* The gap is longer than the thread: before it draws, no dash starts at its far end, where the round cap would leave a dot on the card's edge. */
   .site-stage__thread {
-    stroke-dasharray: 1;
+    stroke-dasharray: 1 2;
     animation: site-draw 0.9s cubic-bezier(0.6, 0, 0.2, 1) 0.15s both;
   }
 
