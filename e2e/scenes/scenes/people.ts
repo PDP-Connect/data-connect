@@ -262,7 +262,7 @@ export const peopleScenes = [
     pages: [{
       name: "before-invite-password",
       path: "/settings/people/before-invite",
-      expect: "Choose a password before inviting someone.",
+      expect: "You need a password before you invite someone.",
       expectedConsole: [missingBackgroundReachability],
     }],
   }),
@@ -284,7 +284,7 @@ export const peopleScenes = [
       signedOut: true,
       actions: [{ name: "What that means", role: "button" }],
       expect: "The sign-in service you use to get in could also get at what is stored here.",
-      also: ["It can unlock the saved sign-ins for everyone’s sources here."],
+      also: ["It can unlock the sign-ins saved for everyone’s data sources here."],
     }],
   }),
   defineScene({
@@ -416,7 +416,7 @@ export const peopleScenes = [
       path: "/settings/how-people-sign-in",
       heading: "How people sign in",
       expect: "Provider address",
-      also: ["Set one in Remote access first.", "as “Continue with the name you type”."],
+      also: ["Set one in Remote access.", "as “Continue with the name you type”."],
       absent: ["Set one first.", "<name>"],
     }],
   }),

@@ -25,16 +25,16 @@ export function HouseholdPrivacy({ admin, children }: { admin?: string; children
       {admin ? (
         <>
           <p>
-            {admin} can’t see your data, your apps or your activity in DataConnect. {admin} runs this server, so they may
-            be able to get at what it stores.
+            DataConnect doesn’t show {admin} your data, your apps or your activity. {admin} runs this server, so {admin}{" "}
+            could still get at what is stored on it, outside DataConnect.
           </p>
           <p>{admin} can see your name, how you sign in and how much space you use, and can pause or remove you.</p>
         </>
       ) : (
         <>
           <p>
-            No one can see your data through their DataConnect account. The person who runs this server may be able to get at
-            what it stores.
+            DataConnect doesn’t show the person who runs this server your data, your apps or your activity. The person who
+            runs this server could still get at what is stored on it, outside DataConnect.
           </p>
           <p>
             {adminName(null, true)} can see your name, how you sign in and how much space you use. They can see your role and
@@ -58,14 +58,13 @@ export function HouseholdDetail({ admin, kit = "saved-sign-ins" }: { admin?: str
       </p>
       {admin ? (
         <>
-          <p>DataConnect gives {admin} no page for reading your data.</p>
           {kit === "none" ? (
             <p>This server has no backup key that unlocks saved sign-ins.</p>
           ) : kit === "unreadable" ? (
             <p>No backup key is available from this server right now.</p>
           ) : (
             <p>
-              {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
+              {admin} keeps the server’s backup key. It can unlock the sign-ins saved for everyone’s data sources here.
               {kit === "saved-sign-ins-and-data" ? " It can also open a copy of everything stored here." : null}
             </p>
           )}

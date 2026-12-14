@@ -25,7 +25,7 @@ const days = (looks: AppLook[], params: Record<string, string | undefined> = {})
 test("Activity says an app looked at the list of what it can read, once per approval", () => {
   const groups = days([look(), look({ id: "look-g2", grant_id: "g2", at: "2026-11-25T13:00:00.000Z" })]);
   const titles = groups.flatMap((group) => group.rows.map((row) => row.title));
-  assert.deepEqual(titles, [`${app.name} looked at the list of what it can read.`, `${app.name} looked at the list of what it can read.`]);
+  assert.deepEqual(titles, [`${app.name} looked at the list of what it can read`, `${app.name} looked at the list of what it can read`]);
   assert.equal(groups.length, 1);
 });
 
@@ -40,7 +40,7 @@ test("a day with only a look is not an empty Activity page", () => {
   const html = renderToStaticMarkup(
     React.createElement(ActivityView, { rows: [], changes: [], looks: [look()], apps: [app], sources: [], offset: 0, language: "en-US", now: Date.parse("2026-11-26T00:00:00Z"), days: 7 }),
   );
-  assert.match(html, /looked at the list of what it can read\./);
+  assert.match(html, /looked at the list of what it can read/);
   assert.doesNotMatch(html, /No app has read your data yet/);
 });
 
@@ -56,7 +56,7 @@ test("a newer day with only a look does not take the one-day page from an older 
     onePage([look({ day: "2026-11-24", at: "2026-11-24T10:00:00.000Z" })], params).map((group) => [group.id, group.rows.map((row) => row.title)]);
   const withLook = titles();
   assert.deepEqual(withLook.map(([day]) => day), ["2026-11-24", "2026-11-23"]);
-  assert.equal(withLook[0]?.[1]?.[0], `${app.name} looked at the list of what it can read.`);
+  assert.equal(withLook[0]?.[1]?.[0], `${app.name} looked at the list of what it can read`);
   assert.match(String(withLook[1]?.[1]?.[0]), /You allowed/);
   // "Only changes to access" keeps the change and drops the look, instead of saying nothing matches.
   assert.deepEqual(titles({ only_access: "true" }).map(([day]) => day), ["2026-11-23"]);
@@ -72,7 +72,7 @@ test("a newer day with only a look does not take the one-day page from an older 
 test("every look the server sent for the page is shown: a one-day page keeps an older look and the day limit trims only the other items", () => {
   const groups = onePage([look({ day: "2026-11-21", at: "2026-11-21T10:00:00.000Z" })]);
   assert.deepEqual(groups.map((group) => group.id), ["2026-11-23", "2026-11-21"]);
-  assert.equal(groups[1]?.rows[0]?.title, `${app.name} looked at the list of what it can read.`);
+  assert.equal(groups[1]?.rows[0]?.title, `${app.name} looked at the list of what it can read`);
   // Two ordinary days on a one-day view: the older one is trimmed, the look is not.
   const trimmed = activityDayGroups({
     rows: [], changes: [change("2026-11-23", "2026-11-23T10:00:00.000Z"), change("2026-11-22", "2026-11-22T10:00:00.000Z")],
