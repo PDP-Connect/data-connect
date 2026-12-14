@@ -1002,7 +1002,7 @@ code.rr-g-copy__value {
   font-size: var(--text-button);
   color: var(--foreground);
 }
-.rr-g-filters > .rr-x-datechip__trigger {
+.rr-g-filters > .rr-g-history-date-trigger {
   min-height: var(--button-regular);
   font-size: var(--text-button);
   font-weight: var(--weight-label);
@@ -1015,16 +1015,16 @@ code.rr-g-copy__value {
 
 @media (max-width: 600px) {
   /* The selected source can truncate to leave room for the other two filters. */
-  .rr-g-filters:has(> .rr-x-datechip__trigger) {
+  .rr-g-filters:has(> .rr-g-history-date-trigger) {
     display: grid;
     grid-template-columns: minmax(0, max-content) max-content max-content;
     column-gap: var(--gap-tight);
   }
-  .rr-g-filters:has(> .rr-x-datechip__trigger) > .rr-g-chip {
+  .rr-g-filters:has(> .rr-g-history-date-trigger) > .rr-g-chip {
     min-width: 0;
     padding-inline: var(--gap-tight);
   }
-  .rr-g-filters > .rr-x-datechip__trigger + span {
+  .rr-g-filters > .rr-g-history-date-trigger + span {
     grid-column: 1 / -1;
   }
 }

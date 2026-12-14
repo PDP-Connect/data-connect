@@ -37,7 +37,7 @@ test("Sync history keeps its filter controls on one line at 390px", async () => 
     { html: historyMarkup(name, { date: "2026-12-01" }), source: name, dateOpen: true },
   ];
   for (const { html, source, dateOpen } of cases) {
-    const page = await openShippedPage(browser, html, { width: 390, viewportWidth: 390 });
+    const page = await openShippedPage(browser, html, { width: 348, viewportWidth: 390 });
     try {
       const filter = page.getByRole("button", { name: `Data source: ${source}` });
       const problems = page.getByText("Only problems", { exact: true });
