@@ -30,5 +30,24 @@ test("the row does not repeat its snippet when the snippet supplies its title", 
     stream: "messages",
     preview: { kind: "message", author: "ada@example.test", body: "Hello there", titleFallback: { bodyFirstLine: "Hello there", titleRoleDeclared: true } },
   } as const;
-  assert.equal(exploreRecordSecond(entry, { hideKind: true }), undefined);
+  // The snippet is the title, so it is not repeated; who it is from still leads the second line.
+  assert.equal(exploreRecordSecond(entry, { hideKind: true }), "ada@example.test");
+});
+
+test("who a record is from comes first, then kind, then source, on every surface", () => {
+  const entry = {
+    connectionDisplayName: "Gmail",
+    preview: { kind: "message", author: "Cedar Workshop", body: "See you Saturday", title: "Workshop hours" },
+    recordLabel: "Messages",
+    stream: "messages",
+  } as const;
+  assert.equal(exploreRecordSecond(entry, { account: "Gmail" }), "Cedar Workshop · Messages · Gmail");
+  // A type's page already says the kind and the source.
+  assert.equal(exploreRecordSecond(entry, { hideKind: true }), "Cedar Workshop");
+  // A title that already names the sender does not repeat them.
+  const fromTitle = {
+    ...entry,
+    preview: { kind: "message", author: "Cedar Workshop", titleFallback: { bodyFirstLine: "", titleRoleDeclared: true, actor: "Cedar Workshop" } },
+  } as const;
+  assert.equal(exploreRecordSecond(fromTitle, { account: "Gmail" }), "Messages · Gmail");
 });

@@ -4,9 +4,6 @@
 import { dayOfReadTime, formatReadDateTime, formatReadTime, readStoredTime } from "@pdpp/display/date-words";
 import { personDay, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
 
-// Keep the established 24-hour clock on rows that have no language setting of their own.
-const RECORD_CLOCK_LOCALE = "en-GB";
-
 export type ViewerTimeZone = PersonZone;
 
 export function recordTimeValue(entry: { eventAt?: string | undefined; displayAt: string }): string {
@@ -26,11 +23,11 @@ export function recordCalendarDay(value: string, zone: ViewerTimeZone): string {
   return personDay(value, zone);
 }
 
-/** A written clock stays as written. A date alone has no clock. */
-export function recordClockLabel(value: string, clock: PersonClock): string | null {
+/** A written clock stays as written. A date alone has no clock. One clock style everywhere: the person's own language through the shared dates code (Intl decides 12h/24h, never hard-coded). */
+export function recordClockLabel(value: string, clock: PersonClock, language: string): string | null {
   const read = readStoredTime(value);
   if (read.kind === "calendar-day" || read.kind === "unreadable") return null;
-  return formatReadTime(read, zoneOfClock(clock), RECORD_CLOCK_LOCALE, "2-digit");
+  return formatReadTime(read, zoneOfClock(clock), language);
 }
 
 /**

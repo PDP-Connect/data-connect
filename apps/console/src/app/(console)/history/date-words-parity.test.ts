@@ -58,7 +58,7 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
     for (const [raw, words] of cases) {
       const at = raw as string; // Check absent runtime inputs for the string-only writers too.
       const actual = {
-        clockLabel: history.clockLabel(at, zone),
+        clockLabel: history.clockLabel(at, zone, language),
         personHistoryTime: history.personHistoryTime(at, zone, language, now),
         dayLabel: history.dayLabel(at, zone, language, now),
         sentenceDayLabel: history.sentenceDayLabel(at, zone, language, now),

@@ -51,7 +51,7 @@ import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newRecordsBadge } from "../components/views/home-copy.ts";
-import { Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import {
   IcDialog,
   IcDialogBackdrop,
@@ -1807,7 +1807,7 @@ export function ConnectionFacets({
                     title={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
                     type="button"
                   >
-                    <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                    {expanded ? <ChevronDown aria-hidden="true" className="rr-x-source-disclosure__chevron" /> : <ChevronRight aria-hidden="true" className="rr-x-source-disclosure__chevron" />}
                   </button>
                 ) : undefined}
                 excluded={excluded.includes(connection.connectionId)}
@@ -1890,9 +1890,9 @@ function FeedRow({
   const { kindChosen, multiAccountConnectors, singleSource, zone } = useContext(ExploreRowContext);
   const { language } = usePersonDate();
   const account = multiAccountConnectors.has(entry.connectorId)
-    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
-    : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} zone={zone} />;
+    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || undefined)
+    : undefined;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -2408,9 +2408,7 @@ function UpcomingSection({
         onClick={() => setExpanded((v) => !v)}
         type="button"
       >
-        <span aria-hidden className="rr-x-upcoming__chevron">
-          {expanded ? "▾" : "▸"}
-        </span>
+        {expanded ? <ChevronDown aria-hidden="true" className="rr-x-upcoming__chevron" /> : <ChevronRight aria-hidden="true" className="rr-x-upcoming__chevron" />}
         <span className="rr-x-upcoming__count">{label}</span>
       </button>
       {expanded ? (

@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { readStoredTime } from "@pdpp/display/date-words";
+import { personTime, readStoredTime } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -11,7 +11,7 @@ import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecord
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false, sourceList = false, hideSource = false }: {
+export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, account, hideKind, hideMark = false, sourceList = false, hideSource = false }: {
   entry: ExplorerFeedEntry;
   /** The person's language: the date a record is from is written in it. */
   language: string;
@@ -20,7 +20,6 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   zone: PersonZone;
   underDayHeading?: boolean;
   timeLabel?: string | null;
-  detail?: string | undefined;
   /** Whose it is: the source's plain name and, only when the person has two accounts of that source, the account beside it. null when the list already says it. Left out, the source's plain name. */
   account?: string | null | undefined;
   /** A list of one source's records says whose they are once; its rows carry no icon. Mixed lists keep it. */
@@ -35,8 +34,10 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
   const displayTime = readStoredTime(displayAt);
+  // Under a day heading (Today, Yesterday, a date) the row shows the time alone,
+  // never the date again; a written day has no time to show.
   const time = underDayHeading
-    ? null
+    ? displayTime.kind === "calendar-day" || displayTime.kind === "unreadable" ? null : personTime(displayAt, zone, language) || null
     : displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
       ? row.time
       : formatReadRelativeTime(displayTime, { language, now, zone });
@@ -45,9 +46,10 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
     fallbackLabel: timeLabel === undefined ? time : timeLabel,
     language, now, zone, showInstant: !underDayHeading && timeLabel === undefined,
   });
-  const subtitle = sourceList ? row.subtitle : undefined;
-  const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
-  const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
+  // One second line everywhere: exploreRecordSecond names the sender first. A source's own
+  // list keeps its declared-date subtitle only when that line has nothing to say.
+  const second = exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind }) ?? (sourceList ? row.subtitle : undefined);
+  const lead = entry.preview?.author ? undefined : recordLead(entry);
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}

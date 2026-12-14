@@ -436,9 +436,11 @@ export function exploreAccountLabel(savedName: string | null | undefined, connec
 }
 
 /**
- * A row's one second line. It names the account only when the person has more than one account for
- * the source (`account`), the kind only when the page does not already say it (`hideKind`), and
- * otherwise the record's own second fact; nothing when there is none.
+ * A row's one second line, the same on every surface (Home, Explore, a type's page, search,
+ * approval and answer rows). Who a record is from — the declared `actor`, carried as
+ * `preview.author` — comes first, then the kind (unless the page or the title already says it),
+ * then the source/account the caller passes. With no declared actor, the record's own second
+ * fact stands where it did; nothing when there is none.
  */
 export function exploreRecordSecond(
   entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined},
@@ -450,8 +452,14 @@ export function exploreRecordSecond(
   const named = namedRecordTitle(entry.preview);
   const fromKind = named === undefined;
   const title = named?.title ?? "";
-  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
+  const own = secondary && secondary !== title ? secondary : undefined;
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
+  // Who it is from first ("Cedar Workshop · Messages · Gmail"), unless the title already
+  // names them ("From Cedar Workshop"). The body snippet does not displace the sender.
+  const actor = entry.preview?.author?.replace(/\s+/g, " ").trim();
+  if (actor && actor !== title && !named?.fromActor) {
+    return joined([actor, options.hideKind || fromKind ? undefined : kind, options.account]);
+  }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
   if (options.hideKind || fromKind || own) return joined([options.account, own]);
   return joined([kind, options.account]);
