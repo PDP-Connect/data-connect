@@ -1,14 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatReadRelativeTime } from "@pdpp/display/relative-time";
-import { formatReadDate, formatReadDateTime, readStoredTime, storedTimeSortKey } from "@pdpp/display/date-words";
+import { storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
-import { recordClockLabel, recordTimeValue } from "../../explore/record-calendar-day.ts";
+import { recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
@@ -108,17 +107,6 @@ function homeRecordSourceName(sources: HistorySource[], entry: ExplorerFeedEntry
   return carriedSourceName(entry);
 }
 
-function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
-  if (offset !== null) return recordClockLabel(value, { offset, timeZone });
-  const time = readStoredTime(value);
-  switch (time.kind) {
-    case "calendar-day": return formatReadDate(time, "UTC", language, now);
-    case "wall-time": return formatReadDateTime(time, "UTC", language, now);
-    case "instant": return formatReadRelativeTime(time, { now, language, zone: "UTC" });
-    case "unreadable": return null;
-  }
-}
-
 export function NewRecords({ entries, failed, hiddenKinds = [], language, now, sources = [], timezoneOffset, timeZone }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
@@ -149,11 +137,11 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
             <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
           )}
           {run ? (
-            <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={accountFor(entry) ?? "Data source"}>
-              {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
+            <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} source={accountFor(entry) ?? "Data source"}>
+              {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} account={accountFor(member)} />)}
             </RecordRunRow>
           ) : (
-            <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now, language)} detail={entry.preview?.author} account={accountFor(entry)} />
+            <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} account={accountFor(entry)} />
           )}
           {more ? (
             <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>

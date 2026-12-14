@@ -154,3 +154,19 @@ test("the first paint of the read-record rows is on the day the server used, not
   assert.doesNotMatch(rows(LOS_ANGELES), /Dec\u00a05/);
   assert.match(rows("UTC"), />Thread from Dec\u00a05</);
 });
+
+test("under a day heading a row shows the time alone, in the person's clock style", () => {
+  const at = "2026-11-20T18:42:00Z";
+  const us = renderToStaticMarkup(
+    React.createElement(RecordRow, { language: "en-US", entry: entry(at), now: NOW, underDayHeading: true, zone: 0 })
+  );
+  assert.match(us, /6:42\sPM/);
+  // The title itself names the day ("Thread from Nov 20"); the time cell must not repeat it.
+  assert.equal(us.match(/Nov\s20|20\sNov/g)?.length, 1);
+  const gb = renderToStaticMarkup(
+    React.createElement(RecordRow, { language: "en-GB", entry: entry(at), now: NOW, underDayHeading: true, zone: 0 })
+  );
+  assert.match(gb, /18:42/);
+  assert.equal(gb.match(/Nov\s20|20\sNov/g)?.length, 1);
+  assert.doesNotMatch(gb, /PM/);
+});

@@ -164,8 +164,9 @@ test("the phone picker remains usable before the enhancement script runs", async
 /** The moment the page believes it is, and the person's time zone, so a date in the bar can be checked. */
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 
-async function open(size: (typeof SIZES)[number], options: { now?: number; timeZone?: string; unreadableZone?: boolean } = {}): Promise<Page> {
+async function open(size: (typeof SIZES)[number], options: { locale?: string; now?: number; timeZone?: string; unreadableZone?: boolean } = {}): Promise<Page> {
   const context = await browser.newContext({
+    locale: options.locale ?? "en-US",
     timezoneId: options.timeZone ?? "UTC",
     viewport: { height: size.height, width: size.width },
   });
@@ -502,6 +503,7 @@ test("an approval error is said in the page, above the bar, and brought into vie
 
 const CLOCKS = [
   { name: "UTC", now: NOW, timeZone: "UTC" },
+  { name: "a person using a British English clock", locale: "en-GB", now: NOW, timeZone: "Europe/London" },
   { name: "a person ahead of UTC, late in the UTC day", now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" },
   { name: "a person behind UTC, early in the UTC day", now: Date.parse("2026-12-03T01:00:00Z"), timeZone: "America/Chicago" },
 ];
@@ -521,7 +523,7 @@ for (const clock of CLOCKS) {
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
         await chooseLength(page, choice);
         const end = ttl === null ? null : clock.now + ttl;
-        const person = { now: clock.now, timeZone: clock.timeZone };
+        const person = { language: clock.locale ?? "en-US", now: clock.now, timeZone: clock.timeZone };
         const savedSentence = approvalEndSentence(end, person);
         const expectedSentence = ttl === null
           ? savedSentence
@@ -561,7 +563,7 @@ test("each case says what it should: a fixed end, no end, under two days, and th
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
-    assert.equal(await say("24h"), "if you allow now, access ends Dec\u00a05,\u00a012:30");
+    assert.equal(await say("24h"), "if you allow now, access ends Dec\u00a05,\u00a012:30\u00a0PM");
     assert.equal(await say("90d"), "if you allow now, access ends Mar\u00a04,\u00a02027");
     assert.equal(await say("never"), "until you remove it");
   } finally {

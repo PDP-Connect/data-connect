@@ -195,6 +195,20 @@ test("the page title is the declared title field verbatim: a mail record's subje
   }
 });
 
+test("an authored heading reaches the three-line clamp without a character cut", async () => {
+  withBody = true;
+  const original = data.subject;
+  const subject = "Autumn market plans and notes from the volunteers ".repeat(12).trim();
+  data.subject = subject;
+  try {
+    const html = await render();
+    assert.match(html, /<header class="rr-g-page__head" data-record-title=""/);
+    assert.ok(html.includes(`<h1 class="rr-g-page__title">${subject}</h1>`));
+  } finally {
+    data.subject = original;
+  }
+});
+
 for (const [declared, expected] of [[undefined, "Your Garmin HRV status"], ["Overnight reading", "Overnight reading"]] as const) {
   test(`the record page and Explore agree on the nameless status title ${declared ? "with an authored singular" : "from the shipped kind"}`, async (t) => {
     const now = Date.parse("2026-12-07T12:00:00Z");
@@ -458,8 +472,8 @@ test("a repository value stays in the readable fields of a GitHub activity recor
   assert.match(html, /Repository full name<.*>octocat\/Hello-World</);
 });
 
-for (const [value, byline] of [["user", "You"], ["tool", null], ["robot", null]] as const) {
-  test(`a blank subject keeps the classified ${value} heading and byline`, async () => {
+for (const [value, title] of [["user", "From You"], ["tool", "Hello there"], ["robot", "Hello there"]] as const) {
+  test(`a blank subject uses a readable heading for the classified ${value} value`, async () => {
     const original = { ...data };
     const originalActorNames = actorNames;
     actorNames = ["author_kind"];
@@ -467,8 +481,9 @@ for (const [value, byline] of [["user", "You"], ["tool", null], ["robot", null]]
     Object.assign(data, { author_kind: value, snippet: "Hello there", subject: "" });
     try {
       const html = await withOnlyActor("author_kind", render);
-      assert.match(html, new RegExp(`<h1[^>]*>From ${value}</h1>`));
-      if (byline) assert.match(html, new RegExp(`From ${byline}`));
+      assert.match(html, new RegExp(`<h1[^>]*>${title}</h1>`));
+      assert.doesNotMatch(html, new RegExp(`>From ${value}<`));
+      if (value === "user") assert.equal(html.match(/>From You</g)?.length, 1);
       else assert.match(html, new RegExp(`Author kind</span><p[^>]*>${value}</p>`));
       assert.match(html, /Hello there/);
     } finally {

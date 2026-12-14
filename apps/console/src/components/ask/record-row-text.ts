@@ -3,14 +3,14 @@
 
 import { humanizeFieldLabel } from "@pdpp/display";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { exploreRecordRow } from "../../app/(console)/explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond } from "../../app/(console)/explore/explore-presentation.ts";
 import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
 
 /**
  * The words on a record's row and over its sheet, from Explore's own row text
  * so a record reads the same in Chat as in Explore: its title, then "Source ·
  * Kind of data" ("Reddit · Comments"), which tells apart rows with one title.
- * A row carries no date (a search hit has none); the sheet passes the one the
+ * Who a record is from comes first, as on every record row. A row carries no date (a search hit has none); the sheet passes the one the
  * fetched record has, as a relative or calendar date, never a raw time.
  */
 export function recordRowText(
@@ -37,8 +37,10 @@ export function recordRowText(
 	);
 	return {
 		line: [
-			row.source,
-			row.kind,
+			exploreRecordSecond(
+				{ connectionDisplayName: row.source, preview: record.preview ?? undefined, stream: record.stream },
+				{ account: row.source },
+			) ?? [row.kind, row.source].join(" · "),
 			row.time,
 			options.dateKnown === false ? TIME_NOT_AVAILABLE : "",
 		]

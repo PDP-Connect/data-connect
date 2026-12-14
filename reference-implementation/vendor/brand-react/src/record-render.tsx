@@ -12,6 +12,7 @@
  * server-declared files and relationships because they own those links.
  */
 import "./components.css";
+import { personDateTime, personDateWithYear, readStoredTime } from "@pdpp/display/date-words";
 import {
   type DeclaredFieldTypes,
   labelFor,
@@ -40,24 +41,19 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const WEB_LINK_RE = /^https?:\/\//i;
 
-function recordValueText(value: unknown, fallback: string): string {
-  if (typeof value === "string" && (DATE_ONLY_RE.test(value) || ISO_DATETIME_RE.test(value))) {
-    const date = new Date(value);
-    const calendarDate = new Date(`${value.slice(0, 10)}T00:00:00Z`);
-    if (!Number.isNaN(date.getTime()) && !Number.isNaN(calendarDate.getTime()) && calendarDate.toISOString().slice(0, 10) === value.slice(0, 10)) {
-      const options: Intl.DateTimeFormatOptions = DATE_ONLY_RE.test(value)
-        ? { dateStyle: "medium", timeZone: "UTC" }
-        : { dateStyle: "medium", timeStyle: "short" };
-      return new Intl.DateTimeFormat(undefined, options).format(date);
-    }
-  }
-  return fallback;
+function recordValueText(value: unknown, fallback: string, language: string): string {
+  if (typeof value !== "string" || !(DATE_ONLY_RE.test(value) || ISO_DATETIME_RE.test(value))) return fallback;
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return fallback;
+  if (read.kind === "calendar-day") return personDateWithYear(value, language, true);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return personDateTime(value, zone, language, Date.now());
 }
 
 /** One plain field row with a human label and a readable value. */
 export function RecordField({ fieldKey, label, value, declaredType, recordData, language = "en-US" }: RecordFieldProps) {
   const resolved = resolveFieldValue(value, declaredType, recordData, language);
-  const text = recordValueText(value, resolved.text);
+  const text = recordValueText(value, resolved.text, language);
   const valClass = ["rr-fld__val", resolved.money ? "is-num" : undefined, resolved.empty ? "is-empty" : undefined]
     .filter(Boolean)
     .join(" ");
