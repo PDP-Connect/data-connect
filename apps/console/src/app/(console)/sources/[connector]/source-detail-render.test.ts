@@ -1694,6 +1694,10 @@ test("a data source DataConnect has not checked says so on its own page, once, a
   const notes = render(yours).querySelectorAll('[data-testid="definition-origin"]');
   assert.equal(notes.length, 1);
   assert.equal(notes[0]?.textContent, yours);
-  assert.equal(render(definitionOriginNote({ origin: "added_on_server" })).querySelector('[data-testid="definition-origin"]')?.textContent, "An admin added this kind of data source to this server. It is not from DataConnect’s own list.");
+  const admin = render(definitionOriginNote({ origin: "added_on_server" }));
+  const adminNote = admin.querySelector('[data-testid="definition-origin"]');
+  assert.equal(adminNote?.textContent, "An admin added this kind of data source to this server. It is not from DataConnect’s own list.");
+  assert.equal(adminNote?.closest("section")?.querySelector("h2")?.textContent, "About");
+  assert.ok(!adminNote?.closest("header"));
   assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
 });

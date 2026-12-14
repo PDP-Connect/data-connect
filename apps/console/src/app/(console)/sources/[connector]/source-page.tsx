@@ -1041,7 +1041,6 @@ export function ConnectorPageView({
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}
       >
-      {!archived && originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       {!neverConnected ? otherAccounts : null}
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
@@ -1126,6 +1125,10 @@ export function ConnectorPageView({
             inactive={revoked || archived || oneTime}
             neverConnected={neverConnected}
           />}
+
+      {!archived && originNote ? <RowGroup label="About">
+        <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p>
+      </RowGroup> : null}
 
       </ThingPage>
   );
