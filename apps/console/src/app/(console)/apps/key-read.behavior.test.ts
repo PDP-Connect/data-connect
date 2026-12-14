@@ -45,6 +45,7 @@ test("unnamed apps with full access show when each was made", async () => {
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
   const rows = html.split('href="/server-checks/access-for-scripts-and-tools">').slice(1);
+  assert.doesNotMatch(html, /No app can read your data yet/);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
   assert.ok(rows[0]?.includes("Made Dec\u00a01"));

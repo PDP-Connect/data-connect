@@ -69,11 +69,11 @@ const HOME_OVERVIEW = fileURLToPath(new URL("../components/views/standing-overvi
 // Row 25: the empty Apps box has one next step everywhere: the sentence, then the button.
 test("the empty Apps box shows the sentence then a Connect an app button", async () => {
   const src = await readFile(APPS_PAGE, "utf8");
-  assert.match(src, /No app can read your data yet\.<\/p>\s*<Link className=\{buttonClass\(\{ tone: "filled" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
+  assert.match(src, /\{NO_APP_CAN_READ_YET\}<\/p>\s*<Link className=\{buttonClass\(\{ tone: "filled" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
   const groups = await readFile(fileURLToPath(new URL("./apps-groups.tsx", import.meta.url)), "utf8");
   assert.match(groups, /buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
   const sourceApps = await readFile(fileURLToPath(new URL("../sources/[connector]/source-apps.tsx", import.meta.url)), "utf8");
-  assert.match(sourceApps, /No app can read your data yet\./);
+  assert.match(sourceApps, /NO_APP_CAN_READ_YET/);
   assert.match(sourceApps, /buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
   assert.doesNotMatch(sourceApps, /EmptyRows add=/);
 });
@@ -81,7 +81,7 @@ test("the empty Apps box shows the sentence then a Connect an app button", async
 test("the source-filtered Apps page offers a button when the source has no apps", async () => {
   const groups = await readFile(new URL("./apps-groups.tsx", import.meta.url), "utf8");
   assert.match(groups, /apps\.length \?[\s\S]*?: \(\s*<ConnectAppEmptyState \/>/);
-  assert.match(groups, /No app can read your data yet\.<\/p>\s*<Link[^>]+href="\/connect-an-app">Connect an app<\/Link>/);
+  assert.match(groups, /\{NO_APP_CAN_READ_YET\}<\/p>\s*<Link[^>]+href="\/connect-an-app">Connect an app<\/Link>/);
 });
 
 // First-answer fix brief: Today puts records first; Apps keeps its primary add action.

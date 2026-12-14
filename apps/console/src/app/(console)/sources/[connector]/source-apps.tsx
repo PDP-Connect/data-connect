@@ -13,7 +13,7 @@ import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appIdentityLine, NO_APP_CAN_READ } from "../../apps/app-access-words.ts";
+import { appIdentityLine, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -86,7 +86,7 @@ export function SourceAppsList({ apps, archived = false, connectionId, lastReads
 
 /**
  * `archived`: the page of an archived entry. Apps approved for it before its data source was removed still read it and
- * are listed. With none, it says "No app can read this." and offers to connect an app: the approval chooser offers an
+ * are listed. With none, the empty state offers to connect an app: the approval chooser offers an
  * archived entry that holds records.
  */
 export function SourceAppRows({ allowed, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; archived: boolean; connectionId: string; offset: number; language: string }) {
@@ -112,7 +112,7 @@ export function SourceAppRows({ allowed, archived, connectionId, offset, languag
         </>
       ) : (
         <div className="rr-g-stack">
-          <p className="rr-g-second">{archived ? NO_APP_CAN_READ : "No app can read your data yet."}</p>
+          <p className="rr-g-second">{archived ? NO_APP_CAN_READ : NO_APP_CAN_READ_YET}</p>
           <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
         </div>
       )}

@@ -11,6 +11,7 @@ import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-
 import { readPersonLanguage, readPersonZone } from "../history/server-day.ts";
 import { madeDate } from "../deployment/tokens/token-model.ts";
 import { appsReadingConnection, pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { AppsForSource, AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
@@ -96,7 +97,7 @@ export default async function AppsPage({
         {!forSource && empty ? (
           <RowGroup>
             <div className="rr-g-stack">
-              <p className="rr-g-second">No app can read your data yet.</p>
+              <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
               <Link className={buttonClass({ tone: "filled" })} href="/connect-an-app">Connect an app</Link>
             </div>
           </RowGroup>
@@ -107,6 +108,7 @@ export default async function AppsPage({
             clock={clock}
             language={language}
             fullAccess={fullAccess}
+            fullAccessKnown={!keysIncomplete}
             demo={demo}
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {

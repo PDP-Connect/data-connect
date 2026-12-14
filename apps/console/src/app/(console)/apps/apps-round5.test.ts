@@ -8,7 +8,7 @@ const read = (rel: string) => readFile(new URL(rel, import.meta.url), "utf8");
 
 test("the empty Apps group shows the sentence then an outlined Connect an app button", async () => {
   const groups = await read("./apps-groups.tsx");
-  assert.match(groups, /No app can read your data yet\./);
+  assert.match(groups, /NO_APP_CAN_READ_YET/);
   assert.match(groups, /buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
 });
 

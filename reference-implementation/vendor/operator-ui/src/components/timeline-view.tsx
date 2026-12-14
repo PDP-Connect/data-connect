@@ -3,6 +3,7 @@
 
 import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import { humanizeFieldLabel } from "@pdpp/display";
+import { isCancelledRunStatus } from "@pdpp/display/run-status";
 import Link from "next/link";
 // biome-ignore lint/correctness/noUnresolvedImports: React 19 exports Fragment; tsc validates the import and Biome 2.5.5 misreads the package export map.
 import { Fragment } from "react";
@@ -126,7 +127,7 @@ export function TimelineView({
 
 function EventRow({ event, index }: { event: SpineEvent; index: number }) {
   const stopped = event.event_type === "run.cancelled" ||
-    (event.status === "cancelled" && (event.event_type === "run.failed" || event.event_type === "run.completed"));
+    (isCancelledRunStatus(event.status) && (event.event_type === "run.failed" || event.event_type === "run.completed"));
   return (
     <li
       className={`rounded-md border border-border/70 border-l-4 bg-muted/15 px-3 py-2 ${eventRowClass(event)}`}
