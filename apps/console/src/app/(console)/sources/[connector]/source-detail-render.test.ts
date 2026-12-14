@@ -136,7 +136,10 @@ mock.module("../../components/server-unreachable.tsx", {
   namedExports: { ServerUnreachable: () => null },
 });
 mock.module(new URL("../../syncs/[runId]/pending-run-code.tsx", import.meta.url).href, {
-  namedExports: { PendingRunCode: ({ runId }: { runId: string }) => createElement("button", { "data-run": runId }, "Submit code") },
+  namedExports: {
+    PendingRunCode: ({ runId, fallback }: { runId: string; fallback: React.ReactNode }) =>
+      runId === "run-active-with-code" ? createElement("button", { "data-run": runId }, "Submit code") : fallback,
+  },
 });
 mock.module(new URL("../actions.ts", import.meta.url).href, {
   namedExports: { runConnectorNowAction: async () => ({ ok: true }) },
@@ -569,12 +572,14 @@ test("device sources name the computer separately and say whether this is a firs
 
 test("file verification keeps the pending code and Stop for a sync already running", async () => {
   const base = buildRecoveryDemoModel(11, false);
-  const runId = base.source.last_run?.run_id;
-  assert.ok(runId);
+  const lastRun = base.source.last_run;
+  assert.ok(lastRun);
+  const runId = "run-active-with-code";
   const model = {
     ...base,
     source: {
       ...base.source,
+      last_run: { ...lastRun, run_id: runId },
       manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const,
       owner_state: { ...base.source.owner_state!, resolver: "needs_owner" as const },
       rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [{
@@ -582,7 +587,11 @@ test("file verification keeps the pending code and Stop for a sync already runni
         satisfied_when: { kind: "attention_resolved" }, surface: { kind: "provider_interaction" },
         target: { kind: "sync", run_id: runId }, terminal: false, urgency: "now",
       }] } as RefConnectorSummary["rendered_verdict"],
-      connection_health: { ...base.source.connection_health, conditions: [{ type: "AttentionClear", reason: "otp_required", status: "false" }] as RefConnectorSummary["connection_health"]["conditions"] },
+      connection_health: { ...base.source.connection_health, conditions: [{
+        expires_at: null, id: "AttentionClear:otp_required", message: "Enter the code", observed_at: null,
+        origin: "runtime", reason: "otp_required", remediation: null, sensitivity: "owner" as const,
+        severity: "blocked" as const, status: "false" as const, type: "AttentionClear",
+      }] },
     },
   };
   const { document } = await renderModelPage(model);
