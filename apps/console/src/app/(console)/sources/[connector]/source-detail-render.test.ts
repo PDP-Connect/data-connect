@@ -242,13 +242,17 @@ test("an archived source shows what was saved without early or unchecked notices
   const model = {
     ...base,
     manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
-    source: { ...base.source, source_visibility: "archived" as const },
+    source: {
+      ...base.source,
+      manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const,
+      source_visibility: "archived" as const,
+    },
   };
   const originNote = definitionOriginNote({ origin: "added_on_server", removal: "available" });
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo: null }));
   const text = visibleOutsideDetails(new JSDOM(html));
   assert.match(text, /Saved from a data source that was removed\./);
-  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it/);
+  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it|Install it again/);
 });
 
 test("unresolved device commands do not offer an empty steps panel", async () => {
@@ -537,6 +541,18 @@ test("unverified files lead the source page, with the last good sync below the f
   assert.match(status, /^DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./);
   assert.match(status, /Last synced 10 minutes ago/);
   assert.doesNotMatch(status, /\bSynced just now\./);
+});
+
+test("file verification does not hide Stop for a sync already running", async () => {
+  const base = buildRecoveryDemoModel(11, false);
+  const model = {
+    ...base,
+    source: { ...base.source, manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const },
+  };
+  const { document } = await renderModelPage(model);
+  const status = document.querySelector("header .rr-g-page__state");
+  assert.match(status?.textContent ?? "", /^DataConnect couldn’t check/);
+  assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
 });
 
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {

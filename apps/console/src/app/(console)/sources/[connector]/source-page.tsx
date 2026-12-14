@@ -890,7 +890,7 @@ export function ConnectorPageView({
   const installPromptShown = connectorNotInstalled && !revoked && !setupFailed;
   // Installed files DataConnect could not check: the source's own page says so in its main body and offers the
   // same reinstall action the Data sources list offers, not only a line under Technical details.
-  const installedFilesInvalid = source.manual_start?.admitted === false && source.manual_start.reason === CONNECTOR_INSTALL_INVALID_CODE && !revoked && !setupFailed;
+  const installedFilesInvalid = source.manual_start?.admitted === false && source.manual_start.reason === CONNECTOR_INSTALL_INVALID_CODE && !archived && !revoked && !setupFailed;
   // Pause is offered only on a connection that is actually collecting. A
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
@@ -1010,7 +1010,7 @@ export function ConnectorPageView({
             statusAction: pageStatusAction,
           })
   );
-  const headerAction = codeRunId ? <Suspense fallback={ordinaryHeaderAction}>
+  const headerAction = installedFilesInvalid ? null : codeRunId ? <Suspense fallback={ordinaryHeaderAction}>
     <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={ordinaryHeaderAction} runId={codeRunId} />
   </Suspense> : ordinaryHeaderAction;
 
@@ -1024,17 +1024,17 @@ export function ConnectorPageView({
         sourceHeading={{ under: header.account }}
         intro={archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier)}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
-        state={installedFilesInvalid ? (
+        state={
           <>
-            <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" />
-            {lastSynced && lastSynced !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {lastSynced}.</p> : null}
-          </>
-        ) : (
-          <>
-            <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+            {installedFilesInvalid ? (
+              <>
+                <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" />
+                {lastSynced && lastSynced !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {lastSynced}.</p> : null}
+              </>
+            ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
             {headerAction || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
-        )}
+        }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
         technicalFoldLabel="What went wrong"
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
