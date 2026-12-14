@@ -48,7 +48,6 @@ function entry(overrides: Partial<ConnectorCatalogEntry>): ConnectorCatalogEntry
     nextStepKind: "capture_static_secret",
     proofGate: null,
     publicTier: "supported",
-    refreshPolicyRationale: null,
     runbookPath: null,
     setupDescription: null,
     setupHelpText: null,

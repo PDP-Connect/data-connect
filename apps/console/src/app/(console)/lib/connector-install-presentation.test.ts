@@ -44,7 +44,6 @@ function entry(
     ownerActionUrl: null,
     proofGate: null,
     publicTier,
-    refreshPolicyRationale: null,
     runbookPath: null,
     setupDescription: null,
     setupHelpText: null,
