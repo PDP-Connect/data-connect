@@ -42,8 +42,20 @@ export function ReadDayLines({
   demo?: string;
   sourceLabel?: (source: NamedAppDay["sources"][number]) => string;
 }) {
-  const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${countWordsNoSplit(source.reads, TIMES, language)}${source.records === null ? "" : ` · ${countWordsNoSplit(source.records, RECORDS, language)}`}` }));
-  if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${countWordsNoSplit(row.across_sources, TIMES, language)}` }); }
+  const oneLine = row.sources.length + Number(row.across_sources > 0) === 1;
+  const readCount = (reads: number) => oneLine && reads === row.reads ? "" : ` · ${countWordsNoSplit(reads, TIMES, language)}`;
+  const ranked = row.sources.map(source => ({
+    reads: source.reads,
+    href: appDayHref(row, demo, source.connection_id ?? source.source_id),
+    text: `${sourceLabel(source)}${readCount(source.reads)}${source.records === null ? "" : ` · ${countWordsNoSplit(source.records, RECORDS, language)}`}`,
+  }));
+  if (row.across_sources) {
+    ranked.push({
+      reads: row.across_sources,
+      href: appDayHref(row, demo),
+      text: `Searched across your data sources${readCount(row.across_sources)}`,
+    });
+  }
   const lines = ranked.sort((a,b)=>b.reads-a.reads).map(line=>line);
   return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {formatCount(lines.length - 4, language)} more</p> : null}</div>;
 }
