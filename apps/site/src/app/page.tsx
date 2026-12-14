@@ -7,12 +7,10 @@
 // copy button are the only script.
 
 import { buttonVariants, type ConnectorIconLike } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, approvalPickerNote } from "@pdpp/display";
-import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { ConnectorMark } from "../../../console/src/app/(console)/components/connector-mark.tsx";
 import { assistantInstructions } from "../../../console/src/app/(console)/connect/assistant-instructions.ts";
-import { Row, RowGroup } from "../../../console/src/app/(console)/components/row.tsx";
+import { approvalExampleHeadline, approvalExampleModel } from "./approval-example.ts";
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
@@ -22,7 +20,7 @@ import { IN_DEVELOPMENT } from "./catalog.ts";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
 import { KindsSentence } from "./kinds-sentence.tsx";
 import { LiveCatalog } from "./live-catalog.tsx";
-import { sliceView, stageMoments } from "./moments.ts";
+import { stageMoments } from "./moments.ts";
 import { kindsOffered, listOf } from "./sentences.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
 import { PreviewLine } from "./preview-line.tsx";
@@ -70,16 +68,6 @@ const DOCKER_LINES = [
   "  -v pdpp_data:/var/lib/pdpp \\",
   "  ghcr.io/pdp-connect/data-connect/core:latest",
 ];
-
-/**
- * The approval screen's name for a stream with no label in its manifest: humanizeStreamLabel in
- * reference-implementation/server/routes/as-consent-ui-helpers.ts.
- */
-const streamLabel = (name: string): string => {
-  const words = name.split(/[\s_-]+/).filter(Boolean);
-  const [first = "", ...rest] = words.map((word) => word.toLowerCase());
-  return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
-};
 
 function Mark() {
   return (
@@ -174,7 +162,7 @@ export default async function Page() {
   // The cards are drawn from the practice person's records (moments.ts). A card shows only when every service it draws on is offered in
   // the catalog the page is built with: the same services that have marks on the stage.
   const moments = momentsOffered(await stageMoments(), STAGE_SERVICES);
-  const slice = sliceView();
+  const approvalModel = await approvalExampleModel();
 
   return (
     <div className="site-page">
@@ -518,32 +506,9 @@ export default async function Page() {
               </ul>
             </div>
             <figure className="site-trust__picture site-paint" data-paint="clay">
-              <div className="site-frame site-approval">
-                <h3 className="site-approval__title">{approvalHeadline(slice.app, slice.sources.map((source) => source.name))}</h3>
-                <RowGroup label={approvalLabels.read} note={approvalPickerNote}>
-                  {/* The approval page's own words, drawn from the app's rows. Ticks are drawings, not fields. */}
-                  {[
-                    { name: streamLabel("orders"), on: true, second: `from ${slice.since}` },
-                    { name: streamLabel("order_items"), on: false, second: undefined },
-                    { name: streamLabel("profile"), on: false, second: undefined },
-                  ].map((stream) => (
-                    <Row
-                      key={stream.name}
-                      mark={<ConnectorMark connectorId={slice.sources[0]?.connectorId ?? ""} name={slice.sources[0]?.name ?? ""} />}
-                      name={
-                        <span className="site-tick" data-on={stream.on}>
-                          <span aria-hidden="true" className="site-tick__box">
-                            {stream.on ? <Check className="site-tick__check" /> : null}
-                          </span>
-                          {stream.name}
-                          <span className="sr-only">{stream.on ? ", ticked" : ", not ticked"}</span>
-                        </span>
-                      }
-                      second={stream.second}
-                    />
-                  ))}
-                </RowGroup>
-                <p className="site-approval__limit">Limit fields or dates</p>
+              <div className="site-approval">
+                <iframe className="site-approval__frame" inert loading="lazy" scrolling="no" src="/approval-example/" tabIndex={-1} title="An example of the page DataConnect shows when an app asks to read your data" />
+                <p className="sr-only">{approvalExampleHeadline(approvalModel)}</p>
               </div>
             </figure>
           </div>

@@ -126,6 +126,11 @@
   --site-shot-width: 215%;
   /* The app's phone picture is taken at this width (public/shots/MAKING.md) and is shown no wider: the words in it stay the size they are in the app. */
   --site-shot-phone: 390px;
+  /* The window the approval example's frame gives the app's page: a phone's width and height, in CSS pixels, as plain numbers (site.css, .site-approval). */
+  --site-approval-width: 390;
+  --site-approval-height: 760;
+  --site-approval-box-width: calc(var(--site-approval-width) * 1px);
+  --site-approval-box-height: calc(var(--site-approval-height) * 1px);
   /* The wall of services: a service still in development is drawn quieter; the wall fills in once on arrival. */
   --site-chip-dev-line: var(--border-strong);
   --site-chip-dev-mark: 0.55;

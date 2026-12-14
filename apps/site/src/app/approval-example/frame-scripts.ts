@@ -1,0 +1,23 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The three small scripts of the example route (page.tsx). The page is complete without them: with scripts off the example
+// is the app's page as built, from its top. Each only moves where the page is looked at.
+
+/** Opened on its own, not in the main page's frame: go to the section it is the example for. The page is no request, so it is not left open as one. */
+export const LEAVE_UNFRAMED = `(function(){try{if(window.top===window.self)location.replace("/#trust")}catch(e){}})()`;
+
+/**
+ * Start at the group named `label`, so the frame opens on its tick boxes with the Allow bar below: the app's page scrolls inside its own
+ * body (the bar stays at the foot), puts the group after three others and has no address for it, so the group is found by its heading and
+ * the nearest ancestor that scrolls is moved (the browser stops at the end, which leaves the bar at the foot). The page only gets that
+ * scrolling body once it has started in the browser, so it is tried again until it takes, and once the fonts and the page have settled.
+ */
+export const startAt = (label: string): string =>
+  `(function(){var label=${JSON.stringify(label)},n=0;function go(){var h=document.querySelectorAll("h2");for(var i=0;i<h.length;i++){if(h[i].textContent.trim()===label){var s=h[i].closest("section")||h[i],p=s.parentElement;while(p&&!(p.scrollHeight>p.clientHeight&&/auto|scroll/.test(getComputedStyle(p).overflowY)))p=p.parentElement;if(!p)return false;p.scrollTop+=s.getBoundingClientRect().top-p.getBoundingClientRect().top;return true}}return false}function again(){if(!go()&&n++<40)setTimeout(again,100)}again();addEventListener("load",go);if(document.fonts)document.fonts.ready.then(go)})()`;
+
+/**
+ * Keep the frame in the theme of the page around it: the main page's switch (and the system, when the visitor has made no choice) changes that
+ * page's \`data-theme\`, and the frame takes it from there. The frame is the page's own origin, so the page around it can be read.
+ */
+export const FOLLOW_THEME = `(function(){var root=document.documentElement,o;try{o=window.parent.document.documentElement}catch(e){return}function set(){var t=o.dataset.theme;if(t&&root.dataset.theme!==t)root.dataset.theme=t}set();new MutationObserver(set).observe(o,{attributes:true,attributeFilter:["data-theme"]})})()`;

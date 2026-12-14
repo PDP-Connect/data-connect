@@ -30,7 +30,7 @@ export interface SamRow {
 }
 
 type Data = Record<string, unknown>;
-type Manifest = { connector_id: string; connector_key?: string; streams?: { name: string; schema?: { properties?: Record<string, unknown> } }[] };
+export type Manifest = { connector_id: string; connector_key?: string; streams?: { name: string; schema?: { properties?: Record<string, unknown> } }[] };
 
 export const dollars = (cents: number): string =>
   `$${(Math.abs(cents) / 100).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
@@ -69,6 +69,13 @@ export function connectorIdOf(sourceName: string): string {
 export function displayNameOf(connectorId: string): string {
   for (const source of SAM_SOURCES) if (source.connector === connectorId) return source.displayName;
   throw new Error(`No source with connector ${connectorId}`);
+}
+
+/** The shipped manifest of a practice source, as the app reads it (the same file the rows are drawn from). */
+export function shippedManifest(connector: string): Manifest {
+  const manifest = MANIFESTS[SAM_SOURCES.findIndex((source) => source.connector === connector)];
+  if (!manifest) throw new Error(`No source with connector ${connector}`);
+  return manifest;
 }
 
 /** The fields a source's manifest declares for a stream. */

@@ -1496,51 +1496,29 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   padding: var(--scale-24) var(--scale-16);
 }
 
+/* The app's own approval page, drawn by its own component in a page of its own (src/app/approval-example), seen through a frame at a phone's
+   size: the page takes the narrow layout and the Allow bar at its foot that it takes on a phone. Where the panel is narrower than the phone the
+   frame is scaled down to fit (the app's phone pictures do the same); the page inside is never restyled. */
 .site-approval {
-  width: var(--site-full);
-  max-width: var(--site-stage-card);
-  padding: var(--scale-20) var(--scale-12) var(--scale-16);
+  position: relative;
+  container-type: inline-size;
+  width: min(var(--site-full), var(--site-approval-box-width));
+  aspect-ratio: calc(var(--site-approval-width) / var(--site-approval-height));
+  overflow: hidden;
+  border: var(--site-frame-border);
+  border-radius: var(--site-frame-radius);
+  background: var(--background);
 }
 
-.site-approval__title {
-  font-size: var(--text-heading);
-  line-height: var(--text-heading--line-height);
-  font-weight: var(--site-h2--weight);
-  text-wrap: balance;
-}
-
-.site-tick {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--scale-10);
-}
-
-.site-tick__box {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: var(--scale-18);
-  height: var(--scale-18);
-  border: var(--site-hair) solid var(--muted-foreground);
-  border-radius: var(--scale-4);
-}
-
-.site-tick[data-on="true"] .site-tick__box {
-  border-color: var(--foreground);
-  background: var(--foreground);
-  color: var(--background);
-}
-
-.site-tick__check {
-  width: var(--scale-14);
-  height: var(--scale-14);
-}
-
-.site-approval__limit {
-  margin-top: var(--scale-8);
-  color: var(--foreground);
-  font-size: var(--site-small);
-  text-decoration: underline;
+.site-approval__frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--site-approval-box-width);
+  height: var(--site-approval-box-height);
+  border: 0;
+  transform: scale(tan(atan2(100cqw, var(--site-approval-box-width))));
+  transform-origin: 0 0;
 }
 
 /* ---------------------------------------------------------------- Closing and footer */
@@ -1662,10 +1640,6 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 
   .site-close__inner {
     padding: var(--scale-96) var(--scale-40);
-  }
-
-  .site-approval {
-    padding: var(--scale-24) var(--scale-20) var(--scale-20);
   }
 }
 
