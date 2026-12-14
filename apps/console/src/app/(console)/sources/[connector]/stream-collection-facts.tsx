@@ -24,9 +24,12 @@ import { type StreamCollectionFacts, streamOwnerActionCueNeeded } from "../../li
 export function StreamCollectionFactsLine({
   facts,
   gapReason = null,
+  label = null,
   ownerActionAvailable = true,
 }: {
   facts: StreamCollectionFacts | null;
+  /** The person's name for this kind of record, so each block says what it is about. */
+  label?: string | null;
   /** Server copy for why this kind is missing data; shown as its own sentence after the pending-gap count. */
   gapReason?: string | null;
   ownerActionAvailable?: boolean;
@@ -38,6 +41,7 @@ export function StreamCollectionFactsLine({
     facts;
   return (
     <div className="mt-2 flex flex-col gap-1 border-t border-border pt-2" data-stream={facts.stream} data-testid="stream-collection-facts">
+      {label ? <Caption as="p" className="text-foreground" data-testid="stream-collection-facts-label">{label}</Caption> : null}
       <Caption as="p" className="text-muted-foreground" data-testid="stream-coverage-fact" title={coverage.title}>
         {coverage.dimension.toLowerCase() === "coverage" ? "Records" : coverage.dimension}: {coverage.value}
       </Caption>

@@ -91,10 +91,10 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 	"app/(console)/activity/[traceId]/page.tsx": [
 		'178:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
 		'227:ol|"mt-2"|listStyle,padding',
-		'398:div|"mb-6"|display,flexWrap,gap',
-		'404:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'422:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'468:div|"pdpp-caption mt-4"|display,justifyContent',
+		'396:div|"mb-6"|display,flexWrap,gap',
+		'402:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'420:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'466:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
 	"app/(console)/activity/technical-page.tsx": [
 		'296:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',

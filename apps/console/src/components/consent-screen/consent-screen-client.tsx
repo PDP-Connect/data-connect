@@ -23,7 +23,7 @@
  *
  * Connector marks use the resolved connector identity and optional icon from
  * the server. Source IDs and opaque grant-selection values remain separate.
- * Older servers without display identity retain their explicit-icon fallback.
+ * Older servers without display identity get ConnectorMark's letter tile, as on every other page.
  *
  * Per owner feedback rounds 1-4 (2026-09-02): arbitrary grant expiry with
  * quick-fill chips, three trust tiers, keyboard-navigable search, inline field
@@ -55,6 +55,7 @@ import {
   approvalBarPinned,
   approvalDurationChoiceLength,
   approvalChooseEndDate,
+  approvalCustomEndLine,
   approvalDurationChoiceLabels,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
@@ -78,7 +79,7 @@ import {
 } from "@pdpp/display";
 import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { approvalTypePreview, dataSourceIcon } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
-import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
+import { BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
@@ -335,7 +336,7 @@ function StreamRow({
       <input
         id={tickId}
         aria-labelledby={labelId}
-        aria-describedby={descriptionId}
+        aria-describedby={stream.sentence ? descriptionId : undefined}
         checked={selected}
         form={formId}
         name={formId ? PICK_FIELD.stream : undefined}
@@ -348,7 +349,7 @@ function StreamRow({
         <div className={styles.kindSummary} ref={kindSummaryRef}>
           <label className={styles.kindLabel} htmlFor={tickId}>
             <span id={labelId}><bdi>{stream.label}</bdi></span>
-            <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi>
+            {stream.sentence ? <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi> : null}
             {stream.nothingCopied ? <span className={styles.kindDescription} data-nothing-copied>{approvalNothingCopied}</span> : null}
           </label>
           {descriptionClamped || descriptionExpanded ? <Button tone="link"
@@ -544,7 +545,7 @@ function SourceRow({
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
@@ -574,7 +575,7 @@ function SourceRow({
               />
             )}
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
+            {(!grouped || source.archived) && shownAccount ? <span className={source.archived ? styles.sourcePreview : styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {showAllTypes ? null : <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
             {!expanded && !showAllTypes ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
           </label>
@@ -642,12 +643,12 @@ function ReviewSourceRow({
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={dataSourceIcon({ icon: source.icon })} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} icon={dataSourceIcon({ icon: source.icon })} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
+            {(!grouped || source.archived) && shownAccount ? <span className={source.archived ? styles.sourcePreview : styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
             {collapsible && !expanded ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
           </span>
@@ -670,11 +671,6 @@ function ReviewSourceRow({
   );
 }
 
-function ApprovalSourceStandIn() {
-  return <span className="pdpp-connector-icon" aria-hidden="true" data-approval-source-stand-in="">
-    <svg viewBox={APPROVAL_SOURCE_STAND_IN.viewBox}><path d={APPROVAL_SOURCE_STAND_IN.path} fill="currentColor" /></svg>
-  </span>;
-}
 
 function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
   return (
@@ -1274,7 +1270,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
       {review || scriptsPending ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
-      <p>{durationSentence}</p>
+      <p>{!review && durationChoice === "custom" && customEnd ? approvalCustomEndLine : durationSentence}</p>
     </section>
   );
   const afterYouAllow = model.sources.length ? (
@@ -1325,10 +1321,11 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     </>
   ) : null;
   // One service with several data sources already says its count beside its name; a second line would repeat it.
+  // One data source needs no count at all (as on the server's page).
   const singleService = services.length === 1 && services[0]![1].length > 1;
-  const dataSourceCount = singleService ? null : approvalSourceCount(model.sources.length, language);
+  const dataSourceCount = singleService || model.sources.length < 2 ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} fallback={<ApprovalSourceStandIn />} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
@@ -1521,7 +1518,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bo
     {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:approvalDurationChoiceLabels.custom,days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
         onClick={() => setChoice(option.id)}>
-        {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry, language) : option.label}
+        {option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>
       <span>{zone ? approvalEndDateLabel : approvalEndDateLabelUtc}</span>
