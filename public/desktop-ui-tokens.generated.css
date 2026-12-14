@@ -226,6 +226,7 @@ html[data-theme="dark"] {
   --border-strong: oklch(0.33 0.005 80);
   --input: oklch(0.33 0.005 80);
   --control-border: oklch(0.59 0.005 80);
+  --disabled-control-opacity: 1;
   --disabled-control-fill: oklch(0.245 0.004 80);
   --disabled-control-text: oklch(0.66 0.006 80);
   --disabled-control-border: oklch(0.55 0.005 80);
@@ -233,7 +234,7 @@ html[data-theme="dark"] {
   --dialog-backdrop: oklch(0.08 0 0 / 0.72);
   --dialog-border: var(--control-border);
   --empty-checkbox-appearance: none;
-  --checkbox-min-size: 1rem;
+  --checkbox-size: 13px;
   --empty-checkbox-radius: 3px;
   --empty-checkbox-border: 1px solid var(--control-border);
   --empty-checkbox-background: transparent;
@@ -294,6 +295,7 @@ html[data-theme="dark"] {
     --border-strong: oklch(0.33 0.005 80);
     --input: oklch(0.33 0.005 80);
     --control-border: oklch(0.59 0.005 80);
+    --disabled-control-opacity: 1;
     --disabled-control-fill: oklch(0.245 0.004 80);
     --disabled-control-text: oklch(0.66 0.006 80);
     --disabled-control-border: oklch(0.55 0.005 80);
@@ -301,7 +303,7 @@ html[data-theme="dark"] {
     --dialog-backdrop: oklch(0.08 0 0 / 0.72);
     --dialog-border: var(--control-border);
     --empty-checkbox-appearance: none;
-    --checkbox-min-size: 1rem;
+    --checkbox-size: 13px;
     --empty-checkbox-radius: 3px;
     --empty-checkbox-border: 1px solid var(--control-border);
     --empty-checkbox-background: transparent;

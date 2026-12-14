@@ -173,17 +173,24 @@ test("the light switch keeps a light knob on the colored track", async (t) => {
 	assert.ok(knobRgb.r > trackRgb.r && knobRgb.g > trackRgb.g && knobRgb.b > trackRgb.b);
 });
 
-test("a dark checkbox stays in place when it is checked", async (t) => {
+test("dark checkboxes keep their size when checked, including an explicitly sized box", async (t) => {
 	const browser = await launchBrowser();
 	t.after(() => browser.close());
 	const page = await openShippedPage(
 		browser,
-		'<label><input type="checkbox"> Include this source</label>',
+		'<label><input type="checkbox"> Include this source</label>' +
+			'<label><input type="checkbox" class="h-3.5 w-3.5"> Show column</label>',
 		{ theme: "dark" },
 	);
-	const checkbox = page.getByRole("checkbox", { name: "Include this source" });
-	const empty = await checkbox.boundingBox();
-	assert.ok(empty);
-	await checkbox.check();
-	assert.deepEqual(await checkbox.boundingBox(), empty);
+	for (const name of ["Include this source", "Show column"]) {
+		const checkbox = page.getByRole("checkbox", { name });
+		const empty = await checkbox.boundingBox();
+		assert.ok(empty);
+		if (name === "Show column") {
+			assert.equal(empty.width, 14);
+			assert.equal(empty.height, 14);
+		}
+		await checkbox.check();
+		assert.deepEqual(await checkbox.boundingBox(), empty);
+	}
 });

@@ -1648,6 +1648,12 @@ const REVIEWED_ALLOW_FORM_ID = "hosted-ui-final-review";
 /** The same, on the page drawn before the review (a request, one or several data sources). */
 const REQUEST_ALLOW_FORM_ID = "hosted-ui-request-allow";
 
+const UNAVAILABLE_ALLOW_COLORS = `
+  color: var(--disabled-control-text, var(--background));
+  background: var(--disabled-control-fill, var(--foreground));
+  border-color: var(--disabled-control-fill, var(--foreground));
+`;
+
 /**
  * The tick that confirms a decision. Every server-drawn page with an Allow carries it, the request page and the
  * reviewed page alike. The script greys Allow on the same fact the form's `required` already enforces; without scripts
@@ -1658,7 +1664,7 @@ function renderApprovalTick(formId: string): string {
   // Grey tracks the tick without scripts via :has on the bar (the common ancestor of tick and Allow);
   // the :disabled rule covers the script-set state, including a batch Allow outside the form element
   // (form= at renderBatchConsentHtml), which form-scoped disabled styling misses. No static disabled.
-  return `<style>[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) button[form="${formId}"][data-variant="primary"],[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) #${formId} button[data-variant="primary"],[data-approval-bar] button[data-variant="primary"]:disabled{opacity:0.55}</style>` +
+  return `<style>[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) button[form="${formId}"][data-variant="primary"],[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) #${formId} button[data-variant="primary"],[data-approval-bar] button[data-variant="primary"]:disabled{opacity:var(--disabled-control-opacity,0.55);${UNAVAILABLE_ALLOW_COLORS}}</style>` +
   `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
 <script>
 (() => {
@@ -4185,8 +4191,13 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 [data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)) {
   display: none;
 }
+[data-hosted-mcp-picker-form] [value="allow"]:disabled {
+  opacity: var(--disabled-control-opacity, 1);
+  ${UNAVAILABLE_ALLOW_COLORS}
+}
 [data-hosted-mcp-picker-form]:not(:has([data-hosted-mcp-stream-checkbox]:checked)) [value="allow"] {
-  opacity: 0.55;
+  opacity: var(--disabled-control-opacity, 0.55);
+  ${UNAVAILABLE_ALLOW_COLORS}
 }
 .hosted-ui-picker-filter {
   margin: 0 0 0.75rem;

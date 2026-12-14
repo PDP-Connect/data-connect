@@ -35,30 +35,22 @@ label:has(input:focus-visible) {
 
 .animate-spin { animation: spin var(--duration-spinner) var(--ease-spin) infinite; }
 
-/* In dark palettes, draw the unchecked box as a transparent outline.
-   Checked and mixed boxes keep their native marks and accent color. */
+/* Dark empty boxes have an outline. Checked and mixed boxes keep their
+   native marks. Page controls can set their own dimensions above this layer. */
 @media (forced-colors: none) {
-  :where(input[type="checkbox"]) {
-    /* Keep the box in place when the browser takes over the checked mark. */
-    min-width: var(--checkbox-min-size, revert-layer);
-    min-height: var(--checkbox-min-size, revert-layer);
+  @layer base {
+    :where(input[type="checkbox"]) {
+      width: var(--checkbox-size, revert-layer);
+      height: var(--checkbox-size, revert-layer);
+    }
+    :where(input[type="checkbox"]:not(:checked, :indeterminate)) {
+      appearance: var(--empty-checkbox-appearance, revert-layer);
+      background: var(--empty-checkbox-background, revert-layer);
+      border: var(--empty-checkbox-border, revert-layer);
+      border-radius: var(--empty-checkbox-radius, revert-layer);
+    }
+    :where(input[type="checkbox"]:disabled:not(:checked, :indeterminate)) {
+      border-color: var(--disabled-control-border, revert-layer);
+    }
   }
-  :where(input[type="checkbox"]:not(:checked, :indeterminate)) {
-    appearance: var(--empty-checkbox-appearance, revert-layer);
-    background: var(--empty-checkbox-background, revert-layer);
-    border: var(--empty-checkbox-border, revert-layer);
-    border-radius: var(--empty-checkbox-radius, revert-layer);
-  }
-}
-
-/* Server-rendered approvals use the same palette without the React button or tile. */
-.hosted-ui-console-page .hosted-ui-button[data-variant="primary"]:disabled {
-  color: var(--disabled-control-text, var(--background));
-  background: var(--disabled-control-fill, var(--foreground));
-  border-color: var(--disabled-control-fill, var(--foreground));
-}
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head .hosted-ui-client-monogram {
-  color: oklch(var(--monogram-text-lightness, 0.55) 0.12 var(--pdpp-monogram-hue));
-  box-shadow: inset 0 0 0 1px
-    oklch(var(--monogram-edge-lightness, 0.55) 0.12 var(--pdpp-monogram-hue) / var(--monogram-edge-opacity, 42%));
 }
