@@ -9,7 +9,7 @@
 	},
 	"connector_key": "strava",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/strava",
-	"version": "1.0.39",
+	"version": "1.0.42",
 	"display_name": "Strava",
 	"brand": {
 		"icon": "icon.svg",
@@ -35,7 +35,7 @@
 					"label": "Request your account export from Strava",
 					"platform": "web",
 					"posture": "primary",
-					"detail": "On strava.com go to Settings, My Account, 'Download or Delete Your Account', and choose Request Your Archive under Download Request. Strava emails a download link when the archive is ready — usually within a day, sometimes longer for a large history. Upload the ZIP here, or upload just activities.csv from inside it. Don't unzip it first unless the file is too large to upload.",
+					"detail": "On strava.com go to Settings, My Account, “Download or Delete Your Account”, and choose Request Your Archive under Download Request. Strava emails a download link when the archive is ready — usually within a day, sometimes longer for a large history. Upload the ZIP here, or upload just activities.csv from inside it. Don't unzip it first unless the file is too large to upload.",
 					"help_url": "https://support.strava.com/hc/en-us/articles/216918437-Exporting-your-Data-and-Bulk-Export"
 				}
 			],
@@ -192,7 +192,7 @@
 	],
 	"reason_display_messages": {
 		"collection_interrupted": "Your export file ended earlier than expected, so some activities are missing. Ask Strava for a fresh copy of your account and upload the new download.",
-		"records_unreadable": "Some entries in your export couldn't be read and were skipped — everything else imported normally. Importing the same file again won't recover them.",
+		"records_unreadable": "Some activities in your export couldn’t be read. Import a corrected export to recover them; importing the same file won’t help.",
 		"sign_in_required": "Strava needs you to sign in again before this can continue.",
 		"source_limit_reached": "We read up to the limit this import allows, so older activities haven't been collected yet.",
 		"source_unreadable": "That file isn't a Strava export we can read. It should be the .zip Strava emails you — not one you've unzipped, and not a single activity file.",

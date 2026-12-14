@@ -37,6 +37,9 @@ test("the confirmation posts the named ids with the confirmation field, and Canc
   // RAISE-RULES 5: the step names what will happen in one sentence.
   assert.match(html, /role="alertdialog"/);
   assert.match(html, /Chat helper will no longer read Gmail\. It keeps what it already read\./);
+  // Sweep 12-14 row 17: the question is in heading weight, asked once.
+  assert.match(html, /<p class="[^"]*font-semibold[^"]*" id="remove-1">/);
+  assert.equal(html.match(/Remove this access/g)?.length, 1);
   const form = FORM_RE.exec(html)?.[1] ?? "";
   assert.ok(form, html);
   assert.match(form, /name="grant_id"[^>]*value="access-1"/);

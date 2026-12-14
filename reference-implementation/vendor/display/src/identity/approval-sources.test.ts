@@ -46,12 +46,12 @@ test("counts say ticked of offered, with the singular for one offered type", () 
   assert.equal(approvalSourceMatches(3, 34), "3 of 34 data sources match");
 });
 
-test("a closed chooser row names up to four types, then and N more", () => {
+test("a closed chooser row names up to four types as labels, then N more", () => {
   assert.equal(approvalTypePreview([]), "");
   assert.equal(approvalTypePreview(["Orders"]), "Orders");
-  assert.equal(approvalTypePreview(["A", "B", "C", "D"]), "A, B, C, and D");
-  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E"]), "A, B, C, D, and 1 more");
-  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E", "F", "G"]), "A, B, C, D, and 3 more");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D"]), "A · B · C · D");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E"]), "A · B · C · D · 1 more");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E", "F", "G"]), "A · B · C · D · 3 more");
 });
 
 test("the shared data-source icon is the source's own glyph, from either shape", () => {
