@@ -32,7 +32,7 @@ for (const [cookies, expected] of [
     assert.equal(refreshes,expected); assert.match(document.cookie,/dc-day-offset=120/);
     assert.ok(document.cookie.split("; ").includes(`dc-time-zone=${zone}`));
     const offset = personOffset(document.cookie.split("; ").find(cookie => cookie.startsWith("dc-day-offset="))?.slice("dc-day-offset=".length), 0);
-    assert.equal(clockLabel("2026-11-30T18:15:00.000Z", offset), "20:15");
+    assert.equal(clockLabel("2026-11-30T18:15:00.000Z", offset, "en-GB"), "20:15");
   } finally {
     await act(async()=>root.unmount()); Date.prototype.getTimezoneOffset=originalOffset;
     Object.assign(globalThis,{document:oldDocument,window:oldWindow});dom.window.close();

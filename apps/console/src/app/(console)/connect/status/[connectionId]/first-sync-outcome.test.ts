@@ -170,7 +170,9 @@ test("the unverified result heading shows the whole sentence without clipping", 
   assert.equal(heading.textContent, "DataConnect couldn’t confirm that any Amazon records were saved");
   const style = window.getComputedStyle(heading);
   assert.equal(style.display, "block");
-  assert.equal(style.overflow, "visible");
+  assert.equal(style.overflowWrap, "anywhere");
+  assert.notEqual(style.overflow, "hidden");
+  assert.equal(style.getPropertyValue("-webkit-line-clamp"), "");
 });
 
 test("zero counts, legacy zero yield and missing counts stay unverified without evidence of gaps", () => {

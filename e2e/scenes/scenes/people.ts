@@ -191,11 +191,11 @@ export const peopleScenes = [
       },
       {
         // The check gave the removed data source back on its own: last, in the archived group, never offered a sync.
-        // It is named by its service alone, never by a date or a number, and gives no live Steam account a number. A live
-        // account may still show its own date, so only numbers are forbidden page-wide. Its line under the name says
-        // where it came from, then what it saved.
-        absent: ["Sync now", "Account 1", "Account 2"],
+        // Both current unnamed accounts need distinct labels. The removed source has its own group and service name.
+        absent: ["Sync now"],
         also: [
+          "Steam · Account 1",
+          "Steam · Account 2",
           "These data sources no longer sync.",
           { in: "Removed · 1", text: "Steam" },
           { in: "Removed · 1", text: "Saved from a data source that was removed." },
@@ -207,7 +207,7 @@ export const peopleScenes = [
       },
       {
         // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
-        absent: ["Sync now", "No app can read your data yet."],
+        absent: ["Sync now", "No app can read your data yet.", "Account 1", "Account 2"],
         also: ["No app can read this.", "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
@@ -215,9 +215,9 @@ export const peopleScenes = [
       },
       {
         // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
-        // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
-        absent: ["Removed ·", "Saved from a data source that was removed.", "Account 1", "Account 2"],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan\u00a01", "Steam (removed)"],
+        // and the feed names them "Steam (removed)" alongside the named current accounts.
+        absent: ["Removed ·", "Saved from a data source that was removed."],
+        also: ["6 new records today from 2 data sources.", "Steam · Account 1", "Steam · Account 2", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",

@@ -51,7 +51,7 @@ export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,d
       label="sync"
       name={`${label}${syncEntryResult(row, language)}`}
       second={cause ? <StateMark tone={stop && !stop.failure ? "none" : "attention"}>{cause}</StateMark> : undefined}
-      time={clockLabel(row.at,zone)}
+      time={clockLabel(row.at,zone,language)}
     >
       {more.length || source?.currentAnswer?.action ? <div className="rr-g-stack">
         {more.map(line=><p className="rr-g-second" key={line}>{line}</p>)}

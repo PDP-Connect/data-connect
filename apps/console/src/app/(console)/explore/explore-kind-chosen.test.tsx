@@ -5,6 +5,7 @@
 // record keeps its own row (7a8258edef: "show every record of one kind as its
 // own row"). The page derives kindChosen from data.selectedStreams and passes it
 // through ExploreRowContext; these renders pin that wiring end to end.
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
@@ -23,13 +24,14 @@ mock.module("next/navigation", {
 
 // Two records with no human title text: both would read "Message from <date>",
 // so a mixed feed folds them into one run row (groupDateFallbackRuns).
-function untitledRecord(recordId: string, displayAt: string) {
+function untitledRecord(recordId: string, displayAt: string): ExplorerFeedEntry {
   return {
     connectionDisplayName: "ChatGPT work profile",
     connectionId: "cin_demo_chatgpt_work",
     connectorId: "chatgpt",
     displayAt,
     displayIsSemantic: true,
+    emittedAt: displayAt,
     kind: "generic",
     preview: {
       fields: [{ label: "Score", name: "score", value: "892" }],
@@ -45,14 +47,17 @@ const FEED = [
   untitledRecord("msg_b", "2026-07-01T09:00:00.000Z"),
 ];
 
-async function render(selectedStreams: string[]) {
+type DemoData = ReturnType<typeof import("./explore-demo-data.ts")["buildExploreDemoData"]>;
+
+async function render(selectedStreams: string[], overrides: Partial<DemoData> = {}, kindTotal?: Promise<number>) {
   const { ExploreCanvas } = await import("./explore-canvas.tsx");
   const { buildExploreDemoData } = await import("./explore-demo-data.ts");
   const base = buildExploreDemoData("results");
-  const data = { ...base, feed: FEED, selectedStreams, upcoming: [], upcomingTotal: 0 };
+  const data = { ...base, feed: FEED, selectedStreams, upcoming: [], upcomingTotal: 0, ...overrides };
   return renderToStaticMarkup(
     createElement(ExploreCanvas, {
-      data: data as never,
+      data,
+      kindTotal: kindTotal ?? null,
       explorePath: "/explore",
       order: "newest",
       peekRelationships: null,
@@ -70,7 +75,7 @@ test("no kind filter is active: the repeated date-fallback records fold into one
 test("source facets start closed even for included sources, with a separate account and named exclusion", async () => {
   const { ConnectionFacets } = await import("./explore-canvas.tsx");
   const id = "amazon-account";
-  const label = "Amazon - family@example.test";
+  const label = "Amazon · family@example.test";
   const html = renderToStaticMarkup(createElement(ConnectionFacets, {
     connectorIcons: {},
     connections: [{ connectionId: id, connectorId: "amazon", displayName: label, streams: ["orders"] }],
@@ -83,15 +88,15 @@ test("source facets start closed even for included sources, with a separate acco
     }],
     selected: [id],
     excluded: [],
-    countFor: () => 3,
+    sourceTotal: { connectionId: id, total: 3 },
     onToggle: () => undefined,
     onToggleExclude: () => undefined,
     onToggleStream: () => undefined,
     onToggleExcludeStream: () => undefined,
   }));
   assert.match(html, /rr-x-facet__account">family@example\.test</u);
-  assert.match(html, /title="Amazon - family@example\.test"/u);
-  assert.match(html, /title="Exclude Amazon - family@example\.test"/u);
+  assert.match(html, /title="Amazon · family@example\.test"/u);
+  assert.match(html, /title="Exclude Amazon · family@example\.test"/u);
   assert.match(html, /aria-expanded="false" aria-label="Show types of data for Amazon/u);
   assert.doesNotMatch(html, /rr-x-source-group/u);
 });
@@ -103,4 +108,71 @@ test("one kind is chosen: FeedDays receives kindChosen and every record keeps it
   // Both records render as individual rows — the run row's own row plus two
   // singles would mean the fold came back; exactly two means none did.
   assert.equal(html.match(/rr-g-record-name/g)?.length, 2, "each record renders its own row");
+});
+test("the exact count for a dated source appears both in the heading and beside the source", async () => {
+  const html = await render(["messages"], {
+    query: "",
+    selectedConnectionIds: ["cin_demo_chatgpt_work"],
+    since: "2026-07-01",
+    until: "2026-07-02",
+    activitySummary: { source: "exact_window", text: "Records by day", total: 73 },
+  });
+  assert.match(html, /class="rr-x-facet__n">73</u);
+  assert.match(html, /73 records/u);
+});
+
+test("typing a local link filter hides the whole-kind total in both places", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/explore", pretendToBeVisual: true });
+  Object.defineProperty(dom.window, "matchMedia", { value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const globals = { window: dom.window, document: dom.window.document, self: dom.window, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const { fireEvent } = await import("@testing-library/react");
+  const { ExploreCanvas } = await import("./explore-canvas.tsx");
+  const { buildExploreDemoData } = await import("./explore-demo-data.ts");
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    const base = buildExploreDemoData("results");
+    const data = {
+      ...base, query: "", feed: FEED, upcoming: [], upcomingTotal: 0, activitySummary: null,
+      selectedConnectionIds: ["cin_demo_chatgpt_work"], selectedStreams: ["messages"],
+    };
+    const kindTotal = Object.assign(Promise.resolve(1500), { status: "fulfilled" as const, value: 1500 });
+    await React.act(async () => root.render(createElement(ExploreCanvas, {
+      data, kindTotal, explorePath: "/explore", order: "newest", peekRelationships: null, recordsBasePath: "/records",
+    })));
+    assert.equal(container.querySelector(".rr-x-source-entry .rr-x-facet__n")?.textContent, "1,500");
+    const search = container.querySelector('input[aria-label="Search or filter"]');
+    assert.ok(search);
+    await React.act(async () => { fireEvent.change(search, { target: { value: "has:link" } }); });
+    assert.doesNotMatch(container.textContent ?? "", /1,500/u);
+  } finally {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
+test("the role filter still matches a self actor's original value while the row says You", async () => {
+  const { buildRecordPreview } = await import("@pdpp/display");
+  const preview = buildRecordPreview("message", { actor: "account-owner", title: "Workshop hours" }, null,
+    { actor: "actor", title: "primary-title" }, [], "en-US",
+    { actor: { x_pdpp_actor_values: { self: ["account-owner"] } } });
+  assert.ok(preview);
+  const feed = [{
+    ...FEED[0]!,
+    kind: "generic" as const,
+    preview,
+  }];
+  const html = await render(["messages"], { feed, query: "role:account-owner" });
+  assert.match(html, /Workshop hours/u);
+  assert.match(html, />You/u);
 });

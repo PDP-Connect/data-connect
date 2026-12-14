@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue } from "@pdpp/display";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
+import { declaredActorValues, declaredReadingAuthor, type ActorClass, type ReadingAuthor } from "@pdpp/display";
 import { undeclaredActorPresentation } from "../../explore/explore-presentation.ts";
 import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
+
+export { declaredActorValues, readingAuthorLabel } from "@pdpp/display";
 
 /**
  * The reading view: a record whose children are text somebody wrote, read in order.
@@ -32,32 +35,6 @@ export interface ReadingStream {
   schema?: {
     properties?: Record<string, { type?: unknown; items?: unknown; contentMediaType?: unknown; format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
   };
-}
-
-export type ActorClass = "self" | "service" | "other" | "step";
-const ACTOR_CLASSES: readonly ActorClass[] = ["self", "service", "other", "step"];
-
-/**
- * The declared lists turned into a value-to-class map. A list that is not an array is ignored, as is a
- * value that is not a non-empty string, and a value listed under two classes, so a malformed
- * declaration names nobody rather than the wrong person.
- */
-export function declaredActorValues(declared: unknown): Record<string, ActorClass> | undefined {
-  if (!declared || typeof declared !== "object" || Array.isArray(declared)) {
-    return undefined;
-  }
-  const classes = new Map<string, ActorClass | null>();
-  for (const actorClass of ACTOR_CLASSES) {
-    const list = (declared as Record<string, unknown>)[actorClass];
-    for (const value of Array.isArray(list) ? list : []) {
-      if (typeof value === "string" && value) {
-        const existing = classes.get(value);
-        classes.set(value, existing === undefined || existing === actorClass ? actorClass : null);
-      }
-    }
-  }
-  const known = [...classes].filter((entry): entry is [string, ActorClass] => entry[1] !== null);
-  return known.length ? Object.fromEntries(known) : undefined;
 }
 
 export interface ReadingEdge {
@@ -193,24 +170,13 @@ export function decodeDeclaredText(text: string, encoding: string | undefined): 
   });
 }
 
-/** The owner, the data source, or another actor whose declared value is shown as written. */
-export type ReadingAuthor = { who: "self" } | { who: "service" } | { who: "other"; name: string };
-
 /** One decision for the sender label and the visibility of an undeclared actor field. */
 export function readingActorDecision(actorValues: Record<string, ActorClass> | undefined, actor: string, actorValuesDeclared = false): { by: ReadingAuthor | null; hide: boolean; undeclared: boolean } {
   if (!actorValues && !actorValuesDeclared) {
     const { name, hide } = undeclaredActorPresentation(actor);
     return { by: name ? { who: "other", name } : null, hide, undeclared: true };
   }
-  const actorClass = actorValues?.[actor];
-  const by: ReadingAuthor | null = actorClass === "other" ? { name: actor, who: "other" }
-    : actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
-  return { by, hide: false, undeclared: false };
-}
-
-/** How an author is named to the reader: the owner "You", the service by the source's name, another as written. */
-export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): string {
-  return by.who === "self" ? "You" : by.who === "service" ? sourceName : by.name;
+  return { by: declaredReadingAuthor(actorValues, actor), hide: false, undeclared: false };
 }
 
 /** A message to read, or a run of steps between messages that is not read unless opened. */

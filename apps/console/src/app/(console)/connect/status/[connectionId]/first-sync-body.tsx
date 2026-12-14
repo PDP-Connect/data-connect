@@ -82,7 +82,7 @@ export function FirstSyncBody({
       }
     : { href: resultHref(connectionId), label: "Sync result" };
   return (
-    <div className="rr-first-sync-result" data-testid={`first-sync-${outcome.kind}`}>
+    <div data-testid={`first-sync-${outcome.kind}`}>
       <ConnectTask
         connectorKey={connectorId ?? ""}
         icon={icon}
