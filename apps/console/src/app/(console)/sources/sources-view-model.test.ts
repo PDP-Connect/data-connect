@@ -1080,8 +1080,8 @@ test("Data sources uses the same account labels as the approval picker", () => {
 
   const expected = ["SteamUser", "User", "Home"];
   assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
-  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
-  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowTitle), expected.map(label => `Steam · ${label}`));
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), [null, null, null]);
 });
 
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {
@@ -1120,7 +1120,7 @@ test("toSourcesView prefers a recorded sign-in over a saved name or date", () =>
     summary({ ...shared, connection_id: "cin_first", connection_added_at: "2026-03-03T12:00:00Z" }),
     summary({ ...shared, connection_id: "cin_second", connection_added_at: "2026-03-03T12:00:00Z", connection_account_identity: "practice@example.test" }),
   ]);
-  assert.deepEqual(views.map(view => view.displayName), ["Work", "Notebook · practice@example.test"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Notebook · Work", "Notebook · practice@example.test"]);
 });
 
 test("toSourcesView keeps the account label assigned before a page was filtered", () => {
