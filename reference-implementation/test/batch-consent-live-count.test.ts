@@ -123,8 +123,7 @@ test("batch review: the data-source count follows the sources still selected, do
     change(page, boxes[0]!, false);
     change(page, boxes[1]!, false);
     assert.equal(shown(), 1);
-    assert.equal(caption()?.hidden, false);
-    assert.equal(caption()?.textContent, "1 data source", "two of three offers unticked says one data source");
+    assert.equal(caption()?.hidden, true, "one data source needs no count above the list");
 
     change(page, boxes[2]!, false);
     assert.equal(shown(), 0);
@@ -132,8 +131,10 @@ test("batch review: the data-source count follows the sources still selected, do
     assert.equal(document.querySelector("[data-hosted-consent-summary]")?.hidden, false);
 
     change(page, boxes[1]!, true);
+    assert.equal(caption()?.hidden, true, "one again: still no count");
+    change(page, boxes[0]!, true);
     assert.equal(caption()?.hidden, false);
-    assert.equal(caption()?.textContent, "1 data source");
+    assert.equal(caption()?.textContent, "2 data sources");
   });
 });
 

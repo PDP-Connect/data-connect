@@ -9,7 +9,7 @@
 	},
 	"connector_key": "steam",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/steam",
-	"version": "0.1.34",
+	"version": "0.1.32",
 	"display_name": "Steam",
 	"brand": {
 		"icon": "icon.svg",
@@ -27,28 +27,28 @@
 		"credential_capture": {
 			"kind": "api_key",
 			"label": "Steam API key",
-			"description": "Steam needs two things from you, and both are required: your Steam profile number or custom name, and a free Steam Web API key.",
+			"description": "Use a free Steam Web API key for your Steam account.",
 			"submit_label": "Create Steam connection and start first sync",
 			"fields": [
 				{
 					"name": "steamid",
-					"label": "Steam profile number or custom name",
+					"label": "Steam identity",
 					"type": "text",
 					"required": true,
 					"secret": false,
 					"help_url": "https://steamcommunity.com/my/profile",
-					"help_text": "Open your Steam profile from the link while you are signed in to Steam. The end of that page's address, without the final slash, is either a 17-digit number such as 76561197960435530 or the custom name you chose for your profile; enter it here. Your sign-in name and your display name will not work.",
+					"help_text": "Enter your 17-digit SteamID64, or the custom profile name from your Steam profile URL. Use https://steamcommunity.com/my/profile while logged in: copy the number after '/profiles/', or the name after '/id/'. Do not enter your Steam login username or display name.",
 					"env": ["STEAM_USER_ID"]
 				},
 				{
 					"name": "secret",
-					"label": "Steam Web API key",
+					"label": "Steam API Key",
 					"type": "password",
 					"required": true,
 					"secret": true,
 					"autocomplete": "off",
 					"help_url": "https://steamcommunity.com/dev/apikey",
-					"help_text": "Open the link while you are signed in to Steam, fill in the domain name that Steam asks for, then copy the key that Steam shows and paste it here. Steam gives keys only to accounts that are not limited: an account stops being limited once it has spent or added at least US$5 on Steam.",
+					"help_text": "Generate a free Web API key, then paste it here.",
 					"env": ["STEAM_API_KEY"]
 				}
 			]
@@ -222,10 +222,10 @@
 		},
 		{
 			"name": "recently_played_games",
-			"description": "Games Steam lists as played in the last two weeks.",
+			"description": "Recently played games returned by Steam for the provider-defined recent-play window.",
 			"display": {
 				"label": "Your recently played games",
-				"detail": "Games you played on Steam in the last two weeks: the name, playtime in those two weeks and in total, playtime on each platform, and when you last played. Games your Steam privacy settings hide do not appear."
+				"detail": "Steam-returned recent games: name, 2-week and provider-reported total playtime, platform playtimes, and last-played timestamp. Visibility limits are preserved as provider response semantics."
 			},
 			"semantics": "mutable_state",
 			"primary_key": ["id"],
