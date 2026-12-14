@@ -6,6 +6,9 @@ import test from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NewRecords } from "./components/views/new-records.tsx";
+import { RecordRow } from "./components/record-row.tsx";
+import { Row } from "./components/row.tsx";
+import { SourceName } from "../../components/source-name.tsx";
 import { closeBrowser, launchBrowser, openShippedPage } from "./explore/compiled-console-css.harness.ts";
 Object.assign(globalThis, { React });
 
@@ -29,5 +32,33 @@ test("resolved empty, failed and one-record timelines have their natural height"
     try {
       assert.ok(await pending.locator('[aria-busy="true"]').evaluate(element => element.getBoundingClientRect().height) >= 448, "pending records still reserve eight rows");
     } finally { await pending.close(); }
+  } finally { await closeBrowser(browser); }
+});
+
+test("a long address fits on one line beside a record or sync on a phone", async () => {
+  const address = "weekly-shopping-archive@example.com";
+  const source = `H-E-B · ${address}`;
+  const at = "2026-12-14T13:18:00Z";
+  const entry = {
+    connectorId: "heb", connectionId: "account-1", connectionDisplayName: source,
+    stream: "orders", recordId: "one", displayAt: at, emittedAt: at, displayIsSemantic: false,
+    preview: { kind: "titled" as const, title: "Cedar Market pickup" },
+  };
+  const mark = React.createElement("span", null, "H");
+  const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
+    React.createElement(RecordRow, { account: source, entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: source }), second: "Finished", time: "2 minutes ago" }),
+  ));
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, html, { width: 358, viewportWidth: 390 });
+    try {
+      const lines = await page.locator(".rr-source-name__part").filter({ hasText: address }).evaluateAll(parts => parts.map(part => {
+        const range = document.createRange();
+        range.selectNodeContents(part);
+        return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
+      }));
+      assert.deepEqual(lines, [1, 1], "each row gives the address one full line");
+    } finally { await page.close(); }
   } finally { await closeBrowser(browser); }
 });

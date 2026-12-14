@@ -177,7 +177,9 @@ test("before the owner's check under People, only invitations are open, and the 
       // The reason sits directly under the group, with the way to People.
       const reason = root.querySelector("#who-can-join-not-ready");
       assert.ok(reason);
-      assert.equal(root.querySelector("fieldset")?.nextElementSibling, reason);
+      const group = root.querySelector("fieldset");
+      assert.ok(group?.lastElementChild === reason, "the reason comes after the choices inside the group");
+      assert.equal(group.getAttribute("aria-describedby"), reason.id);
       assert.match(reason.textContent ?? "", /You can choose these after you invite your first person\./u);
       const link = reason.querySelector('a[href="/settings/people"]');
       assert.equal(link?.textContent, "Go to People");

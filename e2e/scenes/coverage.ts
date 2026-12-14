@@ -56,6 +56,7 @@ export const coverage = {
     "one source healthy": ["home-one-healthy"],
     "one source and no app yet": ["home-one-source-no-apps"],
     "one needs attention": ["home-one-needs-attention", "home-source-failed"],
+    "notifications offer while a source waits": ["home-notifications-offer"],
     "many sources": ["home-many-sources"],
     "source check failed with a pending request": ["home-source-check-failed"],
     "sources grouped by required action": ["sources-reinstall-group"],
@@ -307,8 +308,6 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   },
   "/webhooks/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
   "/apps/grant-packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
-  "/settings/this-computer": { none: "Desktop app only: the page needs the desktop window proof on a managed desktop host, and no world runs the desktop app" },
-  "/settings/recovery-code": { none: "Desktop app only: the page needs the desktop window proof on a managed desktop host, and no world runs the desktop app" },
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
   "/sign-in-help": notYet("a person turns on admin help with her password and an admin makes her a link; no world has a second person with her own password, and the scene format has no step for either"),
 }

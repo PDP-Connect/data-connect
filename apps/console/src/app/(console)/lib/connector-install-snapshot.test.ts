@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { WithConfirmedOwnerAccount } from "../components/confirmed-owner-account.tsx";
 import { buildAddSourceList } from "../sources/add/add-source-list-model.ts";
 import { AddSourceList } from "../sources/add/add-source-list.tsx";
+import { EarlyFeaturesProvider } from "./early-features-context.tsx";
 import { appleHealth, claudeCode } from "../sources/add/add-flow-fixtures.ts";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
@@ -336,8 +337,12 @@ test("a busy catalog without saved results keeps known services and shows a fail
       lifecycleFor: () => ({ catalog: null, installed: null }),
     });
     assert.equal(model.rows.length, 2, "services already known to the server survive a busy catalog read");
+    // Device sources are an early feature; this test is about a busy catalog, so they are on.
     const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
-      createElement(AddSourceList, { model, query: "" }),
+      createElement(EarlyFeaturesProvider, {
+        children: createElement(AddSourceList, { model, query: "" }),
+        flags: { chat: false, developmentSources: false, deviceSources: true },
+      }),
     ));
     assert.match(html, /data-testid="add-source-row-claude-code"/);
     assert.match(html, /data-testid="add-source-row-apple-health"/);

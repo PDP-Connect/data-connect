@@ -3,6 +3,7 @@
 
 import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import { humanizeFieldLabel } from "@pdpp/display";
+import { isCancelledRunStatus } from "@pdpp/display/run-status";
 import Link from "next/link";
 // biome-ignore lint/correctness/noUnresolvedImports: React 19 exports Fragment; tsc validates the import and Biome 2.5.5 misreads the package export map.
 import { Fragment } from "react";
@@ -91,8 +92,10 @@ function groupTimeline(events: SpineEvent[]): TimelineNode[] {
 export function TimelineView({
   events,
   loadMoreHref,
+  stopWording = false,
 }: {
   events: SpineEvent[];
+  stopWording?: boolean;
   // Forwarded verbatim from TimelineDetailView's own same-shaped optional
   // prop and read only via `loadMoreHref ? ... : null` below, so "absent"
   // and "present but undefined" are already the same "no more pages" one
@@ -105,9 +108,9 @@ export function TimelineView({
       <ol className="relative space-y-1.5">
         {nodes.map((node) => {
           if (node.kind === "progress-group") {
-            return <ProgressGroupRow events={node.events} key={`pg-${node.start}`} startIndex={node.start} />;
+            return <ProgressGroupRow events={node.events} key={`pg-${node.start}`} startIndex={node.start} stopWording={stopWording} />;
           }
-          return <EventRow event={node.event} index={node.index} key={node.event.event_id} />;
+          return <EventRow event={node.event} index={node.index} key={node.event.event_id} stopWording={stopWording} />;
         })}
       </ol>
       {loadMoreHref ? (
@@ -124,19 +127,25 @@ export function TimelineView({
   );
 }
 
-function EventRow({ event, index }: { event: SpineEvent; index: number }) {
+function EventRow({ event, index, stopWording }: { event: SpineEvent; index: number; stopWording: boolean }) {
+  const stopped = stopWording && isCancelledRunStatus(event.status);
+  const runStopped = stopWording && (
+    event.event_type === "run.cancelled" || event.event_type === "run.failed" || (stopped && event.event_type === "run.completed")
+  );
+  const assistanceStopped = stopWording && event.event_type === "run.assistance_cancelled";
+  const label = runStopped ? "Run stopped" : assistanceStopped ? "Run assistance stopped" : humanizeFieldLabel(event.event_type);
   return (
     <li
       className={`rounded-md border border-border/70 border-l-4 bg-muted/15 px-3 py-2 ${eventRowClass(event)}`}
       id={event.event_id}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 max-sm:group-data-[sync-timeline]/sync-timeline:grid max-sm:group-data-[sync-timeline]/sync-timeline:grid-cols-[minmax(0,1fr)_fit-content(45%)]">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(index + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans" title={event.event_type}>
-            {humanizeFieldLabel(event.event_type)}
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={runStopped || assistanceStopped ? undefined : event.event_type}>
+            {label}
           </code>
           <span
             className={`pdpp-eyebrow rounded px-1.5 py-0.5 font-medium ${
@@ -145,10 +154,10 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
                 : "bg-muted text-muted-foreground"
             }`}
           >
-            {event.status}
+            {stopped || runStopped || assistanceStopped ? "stopped" : event.status}
           </span>
         </div>
-        <span className="pdpp-caption text-muted-foreground">
+        <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">
           <Timestamp value={event.occurred_at} />
         </span>
       </div>
@@ -217,7 +226,7 @@ function summarizeStreams(events: SpineEvent[]): StreamBreakdown[] {
   return Array.from(byStream.values()).sort((a, b) => b.count - a.count);
 }
 
-function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startIndex: number }) {
+function ProgressGroupRow({ events, startIndex, stopWording }: { events: SpineEvent[]; startIndex: number; stopWording: boolean }) {
   const [first] = events;
   const last = events.at(-1);
   if (!(first && last)) {
@@ -228,19 +237,19 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
 
   return (
     <li className="rounded-md border border-border/70 border-l-4 border-l-blue-500/70 bg-muted/15 px-3 py-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 max-sm:group-data-[sync-timeline]/sync-timeline:grid max-sm:group-data-[sync-timeline]/sync-timeline:grid-cols-[minmax(0,1fr)_fit-content(45%)]">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(startIndex + 1).padStart(2, "0")}–{String(endIndex + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans" title="run.progress_reported">
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title="run.progress_reported">
             {humanizeFieldLabel("run.progress_reported")}
           </code>
           <span className="pdpp-eyebrow rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
             {formatCount(events.length, COUNT_LANGUAGE)} reports
           </span>
         </div>
-        <span className="pdpp-caption text-muted-foreground">
+        <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">
           <Timestamp value={first.occurred_at} />
           {" → "}
           <Timestamp value={last.occurred_at} />
@@ -277,7 +286,7 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
         </summary>
         <ol className="mt-2 space-y-1">
           {events.map((ev, offset) => (
-            <EventRow event={ev} index={startIndex + offset} key={ev.event_id} />
+            <EventRow event={ev} index={startIndex + offset} key={ev.event_id} stopWording={stopWording} />
           ))}
         </ol>
       </details>

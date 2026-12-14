@@ -4,6 +4,7 @@ import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import { formatReadDate, formatReadDateTime, readStoredTime, storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
+import { SourceName } from "../../../../components/source-name.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
@@ -140,25 +141,28 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
     // Records that exist but cannot lead Home are not "coming"; Explore still reaches them.
     content = <EmptyRows note={entries.length > 0 ? "Nothing new to show today." : "Your newest records will appear here."} />;
   } else {
-    content = rows.map(({ day, entry, more, partial, run }, index) => (
-      <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
-        {offset === null || day === null || day === rows[index - 1]?.day ? null : (
-          <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
-        )}
-        {run ? (
-          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={accountFor(entry) ?? "Data source"}>
-            {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
-          </RecordRunRow>
-        ) : (
-          <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now, language)} detail={entry.preview?.author} account={accountFor(entry)} />
-        )}
-        {more ? (
-          <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
-            <span className="rr-g-second">{homeMoreRecords(more, accountFor(entry), partial, language)}</span>
-          </a>
-        ) : null}
-      </Fragment>
-    ));
+    content = rows.map(({ day, entry, more, partial, run }, index) => {
+      const moreWords = homeMoreRecords(more, accountFor(entry), partial, language);
+      return (
+        <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
+          {offset === null || day === null || day === rows[index - 1]?.day ? null : (
+            <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
+          )}
+          {run ? (
+            <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={accountFor(entry) ?? "Data source"}>
+              {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
+            </RecordRunRow>
+          ) : (
+            <RecordRow entry={entry} language={language} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now, language)} detail={entry.preview?.author} account={accountFor(entry)} />
+          )}
+          {more ? (
+            <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
+              <span className="rr-g-second">{moreWords.includes(" · ") ? <SourceName value={moreWords} /> : moreWords}</span>
+            </a>
+          ) : null}
+        </Fragment>
+      );
+    });
   }
   return (
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>

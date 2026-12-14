@@ -126,7 +126,7 @@ for (const allowed of [true, false]) {
       assert.match(text, /ChatGPT/);
       assert.match(text, /since/);
     } else {
-      assert.match(text, /No app can read this yet/);
+      assert.match(text, /No app can read your data yet/);
     }
   });
 }

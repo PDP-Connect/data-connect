@@ -279,7 +279,7 @@ const YOUR_NAME_REQUIRED_MESSAGE = "Add your name in Settings, then My sign-in, 
 
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
 const RECOVER_ADMIN_HELP_WAY = `<h2 class="pdpp-heading">Ask ${adminName()}</h2>
-<p class="pdpp-body">If you turned on help, ask them for a link to choose a new password.</p>`;
+<p class="pdpp-body">If you turned on sign-in help, ask your admin for a link to choose a new password.</p>`;
 
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
@@ -381,7 +381,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const words = FORGOT_PASSWORD_WORDS;
 		const codeWay = ways.code
 			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
-<p>${words.recoverWithCode}</p>
+<p class="pdpp-body">${words.recoverWithCode}</p>
 <form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
