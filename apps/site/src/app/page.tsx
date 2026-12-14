@@ -507,7 +507,7 @@ export default async function Page() {
             </div>
             <figure className="site-trust__picture site-paint" data-paint="clay">
               <div className="site-approval">
-                <iframe className="site-approval__frame" inert loading="lazy" scrolling="no" src="/approval-example/" tabIndex={-1} title="An example of the page DataConnect shows when an app asks to read your data" />
+                <iframe className="site-approval__frame" inert loading="lazy" scrolling="no" src="/approval-example" tabIndex={-1} title="An example of the page DataConnect shows when an app asks to read your data" />
                 <p className="sr-only">{approvalExampleHeadline(approvalModel)}</p>
               </div>
             </figure>
