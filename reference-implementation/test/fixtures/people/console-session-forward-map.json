@@ -3155,13 +3155,11 @@
 		"console page /apps/grant-packages": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /apps/grant-packages/:packageId": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /apps/request": [
@@ -3169,8 +3167,7 @@
 			"app/(console)/lib/operator-grant-request.ts#fetchAs@1",
 			"app/(console)/lib/owner-account-scope.ts#readOwnerAccountPayload@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /apps/technical": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
