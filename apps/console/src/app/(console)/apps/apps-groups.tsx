@@ -227,7 +227,7 @@ export function AppsGroups({
         </RowGroup>
       ) : null}
       {stopped.length ? (
-        <RowGroup label="No longer have access">
+        <RowGroup>
           <Row
             expanded={stoppedOpen || filtering}
             name={`${countWords(stopped.length, { one: "app no longer has access", other: "apps no longer have access" }, language)}${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${formatCount(MAX_STOPPED_SHOWN, language)} shown` : ""}`}
