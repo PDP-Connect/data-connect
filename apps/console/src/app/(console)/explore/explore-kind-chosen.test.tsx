@@ -83,7 +83,7 @@ test("source facets start closed even for included sources, with a separate acco
     }],
     selected: [id],
     excluded: [],
-    countFor: () => 3,
+    sourceTotal: { connectionId: id, total: 3 },
     onToggle: () => undefined,
     onToggleExclude: () => undefined,
     onToggleStream: () => undefined,

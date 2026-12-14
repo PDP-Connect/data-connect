@@ -144,10 +144,10 @@ const SORT_OLDEST_ARIA_RE = /aria-pressed=\{order === "oldest"\}/;
 const DATE_PRESET_ARIA_CHECKED_RE = /aria-checked=\{selected\}/;
 const RAW_JSON_DISCLOSURE_RE =
   /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>\{anyHidden \? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL\}<\/summary>[\s\S]*<pre>\{rawJson\}<\/pre>/;
-const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\) : null\}/;
+const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{scopeCount !== null \? exploreCountLine\(\{ exactTotal: scopeCount, pageCount: visibleFeed\.length, language \}\) : null\}/;
 const CANVAS_NO_OLD_VIEWS_COUNT_RE = /<div className="rr-x-views"|<span className="rr-x-views__name">/;
 const CANVAS_COUNT_HELPER_CALL_RE =
-  /exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\)/;
+  /scopeCount !== null \? exploreCountLine\(\{ exactTotal: scopeCount, pageCount: visibleFeed\.length, language \}\)/;
 
 // ─── Slice 4: manifest-authored presentation — honest generic fallback ───────
 // The generic kind must render the HONEST key/value card, not `() => null` (the

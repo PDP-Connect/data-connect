@@ -23,7 +23,7 @@
  * `data.descriptor` (the typed set-descriptor). The presentation layer reads the
  * descriptor; it never invents a completeness claim the descriptor does not
  * permit. The count line uses the exact total only for the current scope
- * (`exactCountIsCurrent`); the search header label comes straight
+ * (`scopeCount`); the search header label comes straight
  * from `feedHeaderLabel(descriptor)`; the exhaustive "Browse all matching
  * records" door appears only for descriptors that can page to the end.
  *
@@ -1624,9 +1624,9 @@ function StreamSeeAllLink({
  * The number beside the chosen kind: the heading's own exact total once it has arrived (one read,
  * so the two can never differ), a dot-dot-dot while it is on its way, and "N so far" when it is not known.
  */
-export function KindFacetCount({ loaded, total }: { loaded: number; total: Promise<number | null> }) {
+export function KindFacetCount({ loaded = 0, total }: { loaded?: number; total: number | Promise<number | null> }) {
   const { language } = usePersonDate();
-  const text = exploreKindFacetCount({ loaded, total: use(total), language });
+  const text = exploreKindFacetCount({ loaded, total: typeof total === "number" ? total : use(total), language });
   return text === null ? null : <span className="rr-x-facet__n">{text}</span>;
 }
 
@@ -1746,7 +1746,7 @@ export function ConnectionFacets({
   groups,
   selected,
   excluded,
-  countFor,
+  sourceTotal,
   onToggle,
   onToggleExclude,
   onToggleStream,
@@ -1760,7 +1760,7 @@ export function ConnectionFacets({
   groups: readonly SourceStreamGroup[];
   selected: readonly string[];
   excluded: readonly string[];
-  countFor: (connectionId: string) => number;
+  sourceTotal?: { connectionId: string; total: number | Promise<number | null> } | undefined;
   onToggle: (connectionId: string) => void;
   onToggleExclude: (connectionId: string) => void;
   onToggleStream: (stream: string) => void;
@@ -1797,7 +1797,10 @@ export function ConnectionFacets({
           return (
             <div className="rr-x-source-entry" key={connection.connectionId}>
               <FacetRow
-                count={countFor(connection.connectionId)}
+                count={null}
+                countNode={sourceTotal?.connectionId === connection.connectionId ? (
+                  <Suspense fallback={null}><KindFacetCount total={sourceTotal.total} /></Suspense>
+                ) : undefined}
                 disclosure={kinds.length > 0 ? (
                   <button
                     aria-expanded={expanded}
@@ -1903,7 +1906,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} underDayHeading open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -3020,24 +3023,6 @@ export function ExploreCanvas({
 
   const showTimeSort = canShowTimeSort(data);
 
-  // Facet counts: reactive over the CURRENTLY VISIBLE feed, ignoring the
-  // facet's own axis. These are row counts for the currently loaded window.
-  const countForConnection = useCallback(
-    (connectionId: string) => {
-      const streamSel = new Set(selectedStreams);
-      return data.feed.filter((e) => {
-        if (!passesClientFilter(e, parsed, serverFilterableFields)) {
-          return false;
-        }
-        if (streamSel.size > 0 && !streamSel.has(e.stream)) {
-          return false;
-        }
-        return e.connectionId === connectionId;
-      }).length;
-    },
-    [data.feed, selectedStreams, parsed, serverFilterableFields]
-  );
-
   // Stream facet: instance-true when exactly one connection is selected. Still
   // used by the record-id jump (open directly when scoped to one connection).
   const scopedConnection = useMemo(() => {
@@ -3081,17 +3066,6 @@ export function ExploreCanvas({
       }
     }
     return [...seen];
-  }, [streamGroups]);
-
-  // Per-connection and per-stream record counts derived from the loaded window —
-  // threaded into typeahead suggestions as honest count badges. Only present when
-  // the server provided the data (derived from streamGroups); never fabricated.
-  const connectionCounts = useMemo<ReadonlyMap<string, number>>(() => {
-    const m = new Map<string, number>();
-    for (const g of streamGroups) {
-      m.set(g.connectionId, g.loadedTotal);
-    }
-    return m;
   }, [streamGroups]);
 
   const streamCountsMap = useMemo<ReadonlyMap<string, number>>(() => {
@@ -3465,7 +3439,15 @@ export function ExploreCanvas({
   // server-true total, so it can never claim completeness — the descriptor that
   // backs `exactTotal` (filtered_exact / exact whole-window) is structurally
   // unreachable for the local-slice case.
-  const exactCountIsCurrent = exactTotal !== null && !unsupportedFullStreamState;
+  const scopeCount = !unsupportedFullStreamState ? exactTotal : null;
+  const scopeKindTotal = !data.query.trim() ? kindTotal : null;
+  const committedSource = data.selectedConnectionIds.length === 1 ? data.selectedConnectionIds[0] : undefined;
+  const sourceTotal = !isPending && committedSource && selectedConnectionIds.length === 1 &&
+    selectedConnectionIds[0] === committedSource
+    ? scopeCount ?? scopeKindTotal : null;
+  const connectionCounts = useMemo<ReadonlyMap<string, number>>(() =>
+    committedSource && typeof sourceTotal === "number" ? new Map([[committedSource, sourceTotal]]) : new Map(),
+  [committedSource, sourceTotal]);
   const serverExactFilters = useMemo(
     () => committedParsed.fields.filter((field) => serverFilterableFields.has(field.key.toLowerCase())),
     [committedParsed.fields, serverFilterableFields]
@@ -3554,8 +3536,8 @@ export function ExploreCanvas({
             connectorIcons={connectorIcons}
             connections={data.connections}
             groups={streamGroups}
-            kindTotal={data.query.trim() === "" ? kindTotal : null}
-            countFor={countForConnection}
+            kindTotal={scopeKindTotal}
+            sourceTotal={committedSource && sourceTotal !== null ? { connectionId: committedSource, total: sourceTotal } : undefined}
             excluded={excludeConnectionIds}
             onToggle={toggleConnection}
             onToggleExclude={toggleExcludeConnection}
@@ -3641,8 +3623,8 @@ export function ExploreCanvas({
             title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
           <ExploreScopeLine
-            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : null}
-            kindTotal={data.query.trim() === "" ? kindTotal : null}
+            countLine={scopeCount !== null ? exploreCountLine({ exactTotal: scopeCount, pageCount: visibleFeed.length, language }) : null}
+            kindTotal={scopeKindTotal}
             onClear={clearScope}
             scopeWords={exploreScopeWords({
               connections: data.connections,
