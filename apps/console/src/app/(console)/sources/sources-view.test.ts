@@ -462,6 +462,35 @@ test("every row you sync yourself has Sync now, including one whose status actio
   assert.match(html, /rr-s-row__last-sync/);
 });
 
+test("a failed manual row has one start button and calls it Try again", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const manual = {
+    ...base,
+    lastRunFailed: true,
+    listSync: { at: null, scheduled: false, overdue: false, olderNeed: false },
+    statusWords: { row: 16 as const, words: "The sync stopped.", tone: "plain" as const, needsYou: false,
+      action: { kind: "sync_now" as const, label: "Try again", filled: false } },
+  };
+  assert.deepEqual(manualStarts(manual).controls, ["Try again"]);
+});
+
+test("manual rows explain a withheld start and pushed copies stay with devices", () => {
+  const [base] = buildSourcesDemoSummaries("healthy");
+  assert.ok(base);
+  const options = { now: NOW };
+  const manual = { ...base, schedule: null, manual_start: null };
+  const [unknown] = toSourcesView([manual], options);
+  assert.ok(unknown);
+  assert.match(renderSourcesView([unknown]), /DataConnect can’t tell yet whether a sync can start\./);
+  assert.deepEqual(manualStarts(unknown).controls, []);
+  const [device] = toSourcesView([{ ...manual, source_kind: "local_device" }], options);
+  assert.ok(device);
+  const html = renderSourcesView([device]);
+  assert.match(html, /From your devices/);
+  assert.doesNotMatch(html, /You sync these yourself/);
+});
+
 test("a source waiting for a security code leads to the sync where the code is entered", () => {
   const [base] = buildSourcesDemoSummaries("healthy");
   assert.ok(base);
@@ -551,7 +580,7 @@ test("Data sources leaves out retired setup attempts and still opens live source
 test("an unknown scheduled failure shows its quiet Try again action", () => {
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
-  const instance = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const instance = { ...base, lastRunFailed: true, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
   const html = renderSourcesView([instance]);
   assert.match(html, /Try again/);
   assert.doesNotMatch(html, /Needs you · 1/);
@@ -566,8 +595,8 @@ function tryAgainButton(html: string): string {
 test("the quiet first-failure retry is outlined and the required third-failure retry is filled; both are clickable in the product", () => {
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
-  const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
-  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const quiet = { ...base, lastRunFailed: true, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const required = { ...base, lastRunFailed: true, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
   const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
   assert.match(quietButton, /data-tone="outlined"/);
   assert.doesNotMatch(quietButton, /disabled/);
@@ -619,8 +648,8 @@ test("a stop with no hint still lets the list start a sync, so the checks below 
   assert.ok(starts.controls.length + starts.menu.length > 0, "the baseline stop offers a manual start");
 });
 
-const SYNC_NOW_MENU = [{ kind: "sync", label: "Sync now" }];
-const SYNC_NOW_LABELS = ["Sync now"];
+const TRY_AGAIN_MENU = [{ kind: "sync", label: "Try again" }];
+const TRY_AGAIN_LABELS = ["Try again"];
 
 test("stops do not add a row button outside manual sync; all starts still follow the server", () => {
   const runtime = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "retry_by_runtime" } };
@@ -630,13 +659,13 @@ test("stops do not add a row button outside manual sync; all starts still follow
     const retry = manualStarts(stoppedInstance(runtime, { armed, manual_start }));
     assert.match(retry.html, /asked DataConnect to try again later\./, label);
     assert.equal(/try again on its own/.test(retry.html), armed, label);
-    const expectedRow = armed ? [] : SYNC_NOW_LABELS;
+    const expectedRow = armed ? [] : TRY_AGAIN_LABELS;
     assert.deepEqual(retry.controls, expectedRow, `runtime retry follows the group rule, ${label}`);
-    assert.deepEqual(retry.menu, SYNC_NOW_LABELS, `the menu keeps Sync now where nothing refuses it, ${label}`);
+    assert.deepEqual(retry.menu, TRY_AGAIN_LABELS, `the menu keeps Try again where nothing refuses it, ${label}`);
     const never = manualStarts(stoppedInstance(terminal, { armed, manual_start }));
     assert.match(never.html, /said this sync can’t succeed by trying again\./, label);
     assert.doesNotMatch(never.html, /try again on its own|next check/, label);
-    assert.deepEqual([never.controls, never.menu], [expectedRow, SYNC_NOW_LABELS], `not_retriable, ${label}`);
+    assert.deepEqual([never.controls, never.menu], [expectedRow, TRY_AGAIN_LABELS], `not_retriable, ${label}`);
   }
   // The server refused: nothing offers a start, whatever the stop suggests.
   for (const armed of [true, false]) for (const error of [runtime, terminal]) {
@@ -651,14 +680,14 @@ test("a stop that needs an update shows one Update that opens the source, and no
     const starts = manualStarts(instance);
     assert.equal(instance.statusWords.action?.kind, "update_connector", hint);
     assert.equal([...starts.html.matchAll(/<a\b[^>]*>Update<\/a>/g)].length, 1, `${hint}: one Update`);
-    // The Update link is the stop's preferred step. The menu's Sync now is the server's to give: nothing refuses it here.
-    assert.deepEqual([starts.controls, starts.menu], [[], SYNC_NOW_LABELS], `${hint}, schedule ${armed ? "armed" : "off"}: Update in the row, Sync now only in the menu`);
+    // The Update link is the stop's preferred step. The menu's Try again is the server's to give: nothing refuses it here.
+    assert.deepEqual([starts.controls, starts.menu], [[], TRY_AGAIN_LABELS], `${hint}, schedule ${armed ? "armed" : "off"}: Update in the row, Try again only in the menu`);
     const refused = manualStarts(stoppedInstance({ code: "some_new_source_code", retryable: false, recovery_hint: { action: hint } }, { armed, updateReady: true, manual_start: { admitted: false, reason: "connector_not_installed", until: null } }));
-    assert.deepEqual(refused.menu, [], `${hint}: the server refused, so the menu has no Sync now`);
+    assert.deepEqual(refused.menu, [], `${hint}: the server refused, so the menu has no Try again`);
   }
 });
 
-test("the list keeps Sync now through a failure back-off and under a paused schedule, and drops it only on the server's refusal", () => {
+test("the list keeps Try again through a failure back-off and under a paused schedule, and drops it only on the server's refusal", () => {
   const base = buildSourcesDemoSummaries("healthy")[0]!;
   const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
   const backoff = { ...(base.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
@@ -668,7 +697,7 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   const cooling = toSourcesView([{ ...base, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
   assert.match(cooling.statusWords.words, /on its own/);
   assert.equal(cooling.manualStartWithheld, false);
-  assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), SYNC_NOW_MENU);
+  assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), TRY_AGAIN_MENU);
   // The same back-off with the server's refusal: no control anywhere. A cooling-off health with no refusal refuses nothing.
   const health = { ...base.connection_health, state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next };
   const unrefused = toSourcesView([{ ...base, connection_health: health, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
@@ -677,7 +706,7 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   assert.equal(refused.manualStartWithheld, true);
   assert.deepEqual(manualStarts(refused).controls, []);
   assert.deepEqual(sourceRowMenuItems(refused).filter((item) => item.kind === "sync"), []);
-  // No answer from the server (null: left for later, or the read failed) is not an admission: no Sync now in the row or the menu.
+  // No answer from the server (null: left for later, or the read failed) is not an admission: no Try again in the row or the menu.
   const unknown = toSourcesView([{ ...base, manual_start: null, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
   assert.equal(unknown.manualStartWithheld, true);
   assert.deepEqual(manualStarts(unknown).controls, []);
@@ -687,11 +716,11 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   const pausedView = toSourcesView([paused as never], { now: NOW })[0]!;
   assert.equal(pausedView.statusWords.row, 10);
   assert.equal(pausedView.manualStartWithheld, false);
-  assert.deepEqual(sourceRowMenuItems(pausedView).filter((item) => item.kind === "sync"), SYNC_NOW_MENU);
+  assert.deepEqual(sourceRowMenuItems(pausedView).filter((item) => item.kind === "sync"), TRY_AGAIN_MENU);
   const pausedRefused = toSourcesView([{ ...paused, manual_start: { admitted: false, reason: "run_already_active", until: null } } as never], { now: NOW })[0]!;
   assert.equal(pausedRefused.manualStartWithheld, true);
   assert.deepEqual(sourceRowMenuItems(pausedRefused).filter((item) => item.kind === "sync"), []);
-  // The same paused schedule after an ordinary stop keeps the menu's Sync now.
+  // The same paused schedule after an ordinary stop keeps the menu's Try again.
   const ordinary = toSourcesView([{ ...paused, last_run: failedRun({ code: "some_new_source_code", retryable: false }) } as never], { now: NOW })[0]!;
   assert.equal(ordinary.manualStartWithheld, false);
 });

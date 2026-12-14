@@ -290,7 +290,7 @@ export function sourceNeverConnected(source: RefConnectorSummary): boolean {
 // These are the two exact CTAs authored only by the unmeasured-completeness
 // branch in runtime/rendered-verdict.ts. Unknown or changed server copy stays
 // on the maintainer path; never infer this exception from code_fix alone.
-function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
+export function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
   const actions = source.rendered_verdict?.required_actions ?? [];
   const item = actions[0];
   return Boolean(lastSuccessfulSync(source)) &&
