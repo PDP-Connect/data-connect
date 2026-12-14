@@ -233,7 +233,7 @@ html[data-theme="dark"] {
   --dialog-backdrop: oklch(0.08 0 0 / 0.72);
   --dialog-border: var(--control-border);
   --empty-checkbox-appearance: none;
-  --empty-checkbox-size: 1rem;
+  --checkbox-min-size: 1rem;
   --empty-checkbox-radius: 3px;
   --empty-checkbox-border: 1px solid var(--control-border);
   --empty-checkbox-background: transparent;
@@ -301,7 +301,7 @@ html[data-theme="dark"] {
     --dialog-backdrop: oklch(0.08 0 0 / 0.72);
     --dialog-border: var(--control-border);
     --empty-checkbox-appearance: none;
-    --empty-checkbox-size: 1rem;
+    --checkbox-min-size: 1rem;
     --empty-checkbox-radius: 3px;
     --empty-checkbox-border: 1px solid var(--control-border);
     --empty-checkbox-background: transparent;

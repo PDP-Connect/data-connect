@@ -38,10 +38,13 @@ label:has(input:focus-visible) {
 /* In dark palettes, draw the unchecked box as a transparent outline.
    Checked and mixed boxes keep their native marks and accent color. */
 @media (forced-colors: none) {
+  :where(input[type="checkbox"]) {
+    /* Keep the box in place when the browser takes over the checked mark. */
+    min-width: var(--checkbox-min-size, revert-layer);
+    min-height: var(--checkbox-min-size, revert-layer);
+  }
   :where(input[type="checkbox"]:not(:checked, :indeterminate)) {
     appearance: var(--empty-checkbox-appearance, revert-layer);
-    min-width: var(--empty-checkbox-size, revert-layer);
-    min-height: var(--empty-checkbox-size, revert-layer);
     background: var(--empty-checkbox-background, revert-layer);
     border: var(--empty-checkbox-border, revert-layer);
     border-radius: var(--empty-checkbox-radius, revert-layer);

@@ -170,3 +170,18 @@ test("the light switch keeps a light knob on the colored track", async (t) => {
 	const [knobRgb, trackRgb] = await Promise.all([resolveColor(page, knob), resolveColor(page, track)]);
 	assert.ok(knobRgb.r > trackRgb.r && knobRgb.g > trackRgb.g && knobRgb.b > trackRgb.b);
 });
+
+test("a dark checkbox stays in place when it is checked", async (t) => {
+	const browser = await launchBrowser();
+	t.after(() => browser.close());
+	const page = await openShippedPage(
+		browser,
+		'<label><input type="checkbox"> Include this source</label>',
+		{ theme: "dark" },
+	);
+	const checkbox = page.getByRole("checkbox", { name: "Include this source" });
+	const empty = await checkbox.boundingBox();
+	assert.ok(empty);
+	await checkbox.check();
+	assert.deepEqual(await checkbox.boundingBox(), empty);
+});
