@@ -1287,6 +1287,26 @@ test("server picker keeps the checked choices when their accounts are closed and
       assert.equal(element.closest("[hidden], details:not([open])"), null);
       return element.textContent ?? "";
     };
+    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 more ticked, not shown/);
+    await p.awaitDecisionDigest();
+    assert.equal(p.submit(), false, "Allow submits the reviewed choices");
+    const window = p.dom.window as unknown as MinimalWindow;
+    const sent = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    assert.deepEqual(sent.getAll("stream"), choices.map(choice => choice.value), "only the two disclosed choices are sent");
+
+    search.value = "";
+    p.fire(search, "input");
+    assert.doesNotMatch(before("[data-hosted-mcp-picker-summary]"), /more ticked, not shown/);
+    search.value = "GitHub";
+    p.fire(search, "input");
+    p.click("[data-hosted-mcp-clear-sources]");
+    assert.doesNotMatch(p.form.textContent ?? "", /more ticked, not shown/);
+    for (const choice of choices) {
+      choice.checked = true;
+      p.fire(choice, "change");
+    }
+    tickConfirmation(p);
+
     const identity = before(".hosted-ui-consent-identity");
     const app = "Hosted MCP picker runtime client";
     assert.ok(identity.includes(app));

@@ -141,20 +141,37 @@ for (const [label, description] of [
   });
 }
 
+const decision = {
+  accessMode: "continuous",
+  confirmed: false,
+  grantExpiry: "90d",
+  reviewDigest: "review-digest",
+  sources: [{ sourceId: "spotify:account-1", streamIds: ["spotify:account-1:top_artists"], streamNames: ["top_artists"] }],
+  streamFields: {},
+  streamRanges: {},
+};
+
+for (const retryable of [true, false]) {
+  test(`a failed approval with retryable=${retryable} returns the corresponding safe recovery`, async () => {
+    const { acceptConsentChallenge } = await loadActions();
+    const fetchMock = mock.method(globalThis, "fetch", async () =>
+      apiResponse({ error: "server_error", error_description: "Internal issuance diagnostic.", retryable }, 500)
+    );
+    try {
+      assert.deepEqual(await acceptConsentChallenge("challenge", "client", { ...decision, confirmed: true }), retryable
+        ? { ok: false, message: "This request could not be completed. Try again." }
+        : { ok: false, message: "This request could not be completed.", terminal: true });
+    } finally {
+      fetchMock.mock.restore();
+    }
+  });
+}
+
 // The AS refuses an accept the person did not confirm. The console says so on the wire too: only a tick makes the field
 // true, so a decision with no tick, or a false one, sends `false` and the server's answer reaches the screen.
 test("an accept without the person's tick sends a false confirmation and shows the server's refusal", async () => {
   const { acceptConsentChallenge } = await loadActions();
   const { approvalNeedsConfirmation } = await import("@pdpp/display");
-  const decision = {
-    accessMode: "continuous",
-    confirmed: false,
-    grantExpiry: "90d",
-    reviewDigest: "review-digest",
-    sources: [{ sourceId: "spotify:account-1", streamIds: ["spotify:account-1:top_artists"], streamNames: ["top_artists"] }],
-    streamFields: {},
-    streamRanges: {},
-  };
   for (const unticked of [decision, { ...decision, confirmed: undefined as unknown as boolean }]) {
     const sent: Array<Record<string, unknown>> = [];
     const fetchMock = mock.method(globalThis, "fetch", async (_input: string | URL | Request, init?: RequestInit) => {

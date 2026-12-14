@@ -4353,10 +4353,8 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Filtering hides rows; it never changes what is selected. A source the
-  // owner already checked stays checked and stays in the grant even while it
-  // is filtered out of view — hiding a row must not silently narrow the
-  // decision, and un-selecting on filter would do exactly that.
+  // Filtering keeps the decision intact. The summary next to Allow tells the
+  // owner how many checked sources the current search hides.
   const filterInput = form.querySelector("[data-hosted-mcp-filter]");
   const filterEmpty = form.querySelector("[data-hosted-mcp-filter-empty]");
   const filterCount = form.querySelector("[data-hosted-mcp-filter-count]");
@@ -4387,6 +4385,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       filterCount.textContent = needle ? approvalSourceMatches(shown, sources.length) : "";
     }
     if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
+    refreshDurationPreview();
   });
   // ── The approval artifact: live summary + decision digest ──────────────
   //
@@ -4498,9 +4497,12 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     // The summary line counts what is chosen; the reason is said only while Allow is greyed, in plain words directly
     // above the two buttons. Both follow the same selection that greys Allow.
     if (summary) {
-      summary.textContent = currentSelection.showSummary
+      const hiddenTickedCount = sources.filter(source => source.hidden && streamsFor(source).some(stream => stream.checked)).length;
+      const durationSummary = currentSelection.showSummary
         ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
+      const hiddenSummary = hiddenTickedCount > 0 ? hiddenTickedCount + " more ticked, not shown." : "";
+      summary.textContent = [durationSummary, hiddenSummary].filter(Boolean).join(summaryCopy.separator);
       summary.hidden = !summary.textContent;
     }
     if (reasonLine) {

@@ -481,7 +481,7 @@ async function accumulateSourceEntry(
       ) || null;
     }
   } catch {
-    oauthError(res, 500, "server_error", "Unable to verify active connection state");
+    oauthError(res, 500, "server_error", "Unable to verify active connection state", { retryable: true });
     return "rejected";
   }
   const activeBindingCount = active.length;
@@ -1079,7 +1079,7 @@ type HostedMcpIssuingContext = Pick<MountAsAuthorizeContext,
 >;
 interface HostedMcpApprovalLifecycle {
   consumeChallenge: () => Promise<boolean>;
-  releaseChallenge: () => Promise<void>;
+  releaseChallenge: () => Promise<boolean>;
   saveNativeReview?: (review: NativeConsentReview) => Promise<boolean>;
   /**
    * The verdict recorded when the request was parked (`ConsentChallengeRecord.localMcpResource`). The decision runs on
@@ -1307,8 +1307,15 @@ async function issueHostedMcpDecision(
   try {
     packageResult = await ctx.createHostedMcpGrantPackage(grant);
   } catch (err) {
-    await approval.releaseChallenge();
-    throw err;
+    const retryable = await approval.releaseChallenge();
+    if (!req.wantsJson) throw err;
+    return ctx.oauthError(
+      res,
+      400,
+      (err as { code?: string }).code || "invalid_request",
+      (err as Error).message || "Consent challenge approval rejected",
+      { retryable }
+    );
   }
   try {
     return await issuePackageAuthCodeRedirect(req, res, packageResult, pkce, ctx);
@@ -1325,7 +1332,8 @@ async function issueHostedMcpDecision(
       res,
       500,
       (err as { code?: string }).code || "server_error",
-      (err as Error).message || "Failed to issue authorization code for package"
+      (err as Error).message || "Failed to issue authorization code for package",
+      { retryable: false }
     );
   }
 }
@@ -1754,17 +1762,18 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
 
   // Undoes `consumeApprovalChallenge` after a failed mint, so the owner's
   // approval stays retryable. Best-effort by construction: the caller is
-  // already returning a typed failure for the underlying error, and a release
-  // that cannot land must not replace that error with a different one.
-  async function releaseApprovalChallenge(req: RouteRequest, id: string): Promise<void> {
+  // already reporting the underlying failure. Only a confirmed release
+  // makes the request usable again.
+  async function releaseApprovalChallenge(req: RouteRequest, id: string): Promise<boolean> {
     try {
-      await consentChallengeStore.release(
+      return await consentChallengeStore.release(
         consentScopeFromRequest(req),
         id,
         typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null
       );
     } catch {
       // Leaves the challenge consumed; the owner starts a new one.
+      return false;
     }
   }
   // GET /oauth/authorize
@@ -2005,9 +2014,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
               }
               return await consumeApprovalChallenge(boundRequest, res, id);
             },
-            releaseChallenge: async () => {
-              if (id) await releaseApprovalChallenge(boundRequest, id);
-            },
+            releaseChallenge: async () => Boolean(id) && await releaseApprovalChallenge(boundRequest, id),
             ...(challenge ? {
               localMcpResource: challenge.localMcpResource,
               saveNativeReview: review => consentChallengeStore.saveNativeReview(consentScopeFromRequest(req), id, review),
