@@ -541,12 +541,16 @@ test("unverified files lead the source page, with the last good sync below the f
   const manual_start = { admitted: false, reason: "connector_install_invalid", until: null } as const;
   const model = {
     ...base,
+    manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
     source: { ...base.source, manual_start, connection_health: { ...base.source.connection_health, last_success_at: lastSuccess } },
   };
   const { document } = await renderModelPage(model);
   const status = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
   assert.match(status, /^DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./);
   assert.match(status, /Last synced 10 minutes ago/);
+  assert.doesNotMatch(document.querySelector("header")?.textContent ?? "", /is an early data source/);
+  assert.match(document.body.textContent ?? "", /About.*is an early data source/);
+  assert.ok(![...document.querySelectorAll("button .rr-g-row__name")].some(node => node.textContent === "Copy everything again"));
   assert.doesNotMatch(status, /\bSynced just now\./);
 });
 

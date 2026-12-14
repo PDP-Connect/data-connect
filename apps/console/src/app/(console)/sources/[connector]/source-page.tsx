@@ -885,6 +885,7 @@ export function ConnectorPageView({
   const deviceSource = source.source_kind === "local_device";
   const savedName = deviceSource ? collectorDeviceName(source.display_name) : source.display_name;
   const displayName = connectionDisplayName(savedName, serviceName, source.connector_id);
+  const earlyNotice = archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
   const paused = !revoked && overview.connectionStatus === "paused";
@@ -1026,7 +1027,7 @@ export function ConnectorPageView({
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
-        intro={archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier)}
+        intro={installedFilesInvalid ? undefined : earlyNotice}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={
           <>
@@ -1099,7 +1100,7 @@ export function ConnectorPageView({
             {!restoring ? <ConnectionDangerZone
               section="manage"
               appNames={removalAppNames}
-              connectorNotInstalled={connectorNotInstalled}
+              connectorNotInstalled={connectorNotInstalled || installedFilesInvalid}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
@@ -1133,8 +1134,9 @@ export function ConnectorPageView({
             neverConnected={neverConnected}
           />}
 
-      {!archived && originNote ? <RowGroup label="About">
-        <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p>
+      {!archived && (originNote || (installedFilesInvalid && earlyNotice)) ? <RowGroup label="About">
+        {installedFilesInvalid && earlyNotice ? <p className="rr-g-second">{earlyNotice}</p> : null}
+        {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       </RowGroup> : null}
 
       </ThingPage>
