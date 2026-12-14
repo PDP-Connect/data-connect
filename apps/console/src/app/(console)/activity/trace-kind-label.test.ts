@@ -15,7 +15,7 @@ import { traceKindLabel } from "./trace-kind-label.ts";
 
 test("known kinds map to a short human label", () => {
   assert.equal(traceKindLabel(["disclosure.served"]), "Data read");
-  assert.equal(traceKindLabel(["request.submitted"]), "App connection");
+  assert.equal(traceKindLabel(["request.submitted"]), "Access request");
   assert.equal(traceKindLabel(["pdpp.subscription.verify"]), "Device login");
   assert.equal(traceKindLabel(["grant.issued"]), "Access granted");
   assert.equal(traceKindLabel(["token.issued"]), "Credential issued");
