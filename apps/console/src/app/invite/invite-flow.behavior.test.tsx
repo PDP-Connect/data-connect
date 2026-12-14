@@ -659,7 +659,7 @@ test("a server that cannot export any recovery kit does not claim an admin's bac
     (container) => {
       const text = whatThatMeans(container).fold?.textContent ?? "";
       assert.match(text, /This server has no backup key that unlocks saved sign-ins\./);
-      assert.doesNotMatch(container.textContent ?? "", /keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no kit, no claim that a key opens anything");
+      assert.doesNotMatch(container.textContent ?? "", /keeps the server’s backup key|unlock the sign-ins saved|open a copy/, "no kit, no claim that a key opens anything");
     }
   );
 });
@@ -670,7 +670,7 @@ test("a backup key that cannot be read right now is not described as missing", a
     (container) => {
       const text = whatThatMeans(container).fold?.textContent ?? "";
       assert.match(text, /No backup key is available from this server right now\./);
-      assert.doesNotMatch(container.textContent ?? "", /has no backup key|keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no claim either way about a key it could not read");
+      assert.doesNotMatch(container.textContent ?? "", /has no backup key|keeps the server’s backup key|unlock the sign-ins saved|open a copy/, "no claim either way about a key it could not read");
     }
   );
 });
