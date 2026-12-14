@@ -49,7 +49,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const ownerPasswordSource = ownerPasswordState?.source
 
   const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
-  const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
+  const signInWords = ownerPasswordSource ? technicalPasswordState(ownerPasswordSet) : undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
 
