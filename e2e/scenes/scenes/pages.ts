@@ -28,9 +28,9 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { expect: "1 data source", path: "/" },
+      { absent: ["1 data source"], also: homeReadyRows, expect: "Steam", heading: "Today", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
     step: 2,
     steps: [
@@ -98,7 +98,7 @@ export const pageScenes = [
   defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect", "1 data source"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",

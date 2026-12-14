@@ -1232,16 +1232,15 @@ test("the first-run logo row shows only services this install’s catalog offers
   assert.deepEqual(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })), language: "en-US" }).offeredSources, []);
 });
 
-test("Home does not claim the totals could not be checked when they came from a complete source read", () => {
+test("Home tracks a rejected summary separately from the source record count", () => {
   const complete = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true })), language: "en-US" });
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
-  assert.equal(complete.summaryShown, true, "a complete source read leaves a summary on screen");
   const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
-  assert.equal(paged.warning, true);
-  assert.equal(paged.summaryShown, false, "with no total there is no summary to call stale");
+  assert.equal(paged.warning, false);
+  assert.equal(paged.summaryError, true);
 });
 
 // Round 11 (F1): an empty Data sources list never contradicts the count or the Needs you rows.
@@ -1358,7 +1357,7 @@ test("Home groups record totals using the request language", () => {
     language: "de-DE",
   });
   assert.equal(data.recordCount, "12.345");
-  assert.equal(data.subtitle, "1 data source · 12.345 records");
+  assert.equal(data.subtitle, "Library · 12.345 records");
 });
 
 test("pending Home records use available sizing counts without changing displayed facts", () => {
@@ -1665,10 +1664,10 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
   assert.equal(home.olderNeeds, null);
 });
 
-test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
+test("older reinstall needs link to the Data sources group and count recent members too", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
   assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" }]);
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "3 data sources need installing again." }]);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
@@ -1749,7 +1748,7 @@ test("with no app read today the subtitle omits source counts when the page was 
   const line = (records: { partial: boolean; records: number; sources: number } | null) =>
     homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null, person: PERSON });
   assert.equal(line({ partial: false, records: 12, sources: 6 }), "12 new records today from 6 data sources.");
-  assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today from 1 data source.");
+  assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today.");
   assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today.");
   assert.equal(line({ partial: true, records: 33, sources: 1 }), "At least 33 new records today.");
   assert.equal(line({ partial: true, records: 1, sources: 1 }), "At least 1 new record today.");
@@ -1819,7 +1818,7 @@ test("a read dated in the future is not the newest activity, in either clock mod
 test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
   const home = homeOf([needSince(ago(2), "Library"), needSince(ago(40), "Orders"), statusSource(20, "Spotify")]);
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
-  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "1 data source has been waiting more than a week", "Data sources"].map((text) => html.indexOf(text));
+  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "2 data sources need installing again.", "Data sources"].map((text) => html.indexOf(text));
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");

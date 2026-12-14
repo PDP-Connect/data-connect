@@ -25,7 +25,7 @@ import { activePendingCodeRunId } from "../../lib/source-status-words.ts";
 import type { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { FailureNotice } from "../failure-notice.tsx";
 import { TryAgainLink } from "../try-again.tsx";
-import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
+import { HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { connectorInstanceIdForConnection } from "../../sources/connection-id.ts";
 import { HomeNeedSync } from "./home-need-sync.tsx";
@@ -65,12 +65,11 @@ async function HomePendingRunCode(props: ComponentProps<typeof PendingRunCode>) 
   return <CodeStep {...props} inNeedsRow />;
 }
 
-export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
-  return <>
-    {/* A failed summary read says so once, in its own notice; the totals warning is only for a summary that did load. */}
-    {data.warning && !data.summaryError ? <PageWarning href={data.deploymentHref} /> : null}
-    {data.summaryError && data.summaryShown ? <p className="rr-g-second">{HOME_SUMMARY_NOT_UPDATED} <Link className="text-primary underline-offset-4 hover:underline" href={data.reloadHref}>Try again</Link></p> : data.summaryError ? <ReadFailure href={data.reloadHref} message={HOME_SUMMARY_NOT_LOADED} /> : null}
-  </>;
+export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
+  if (data.summaryError) {
+    return <p className="rr-g-second">{HOME_SUMMARY_NOT_UPDATED} <Link className="text-primary underline" href={data.reloadHref}>Try again</Link></p>;
+  }
+  return data.warning ? <PageWarning href={data.deploymentHref} /> : null;
 }
 
 function HomeNeedItemRow({ need, notificationOffer }: { need: HomeNeedItem; notificationOffer?: ReactNode }) {
