@@ -248,6 +248,28 @@ async function barSettled(page: Page) {
   })()`, undefined, { polling: "raf" });
 }
 
+test("the desktop confirmation checkbox uses the same style as the source and type checkboxes", async () => {
+  const page = await open(SIZES[2]);
+  try {
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate(`document.documentElement.dataset.theme = "${theme}"`);
+      const shapes = await page.evaluate(`[
+        "[data-hosted-mcp-source-checkbox]",
+        "[data-hosted-mcp-stream-checkbox]",
+        'input[name="confirm_reviewed_decision"]',
+      ].map(selector => {
+        const style = getComputedStyle(document.querySelector(selector));
+        return [style.width, style.height, style.appearance, style.accentColor];
+      })`) as string[][];
+      assert.equal(shapes[0]?.[0], "18px", theme);
+      assert.deepEqual(shapes[1], shapes[0], theme);
+      assert.deepEqual(shapes[2], shapes[0], theme);
+    }
+  } finally {
+    await close(page);
+  }
+});
+
 for (const size of SIZES) {
   test(`the hosted picker at ${size.width}x${size.height} (${size.name}): nothing pinned covers a terms sentence`, async () => {
     const page = await open(size);
