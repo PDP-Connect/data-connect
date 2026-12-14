@@ -54,7 +54,7 @@ test("practice draws the real full-screen dialog, controls and panel without a b
       if (state === "browser-trouble") { assert.equal(panel, null); assert.match(dialog.textContent ?? "", /Try again/); continue; }
       if (state === "stop-question") assert.ok(dialog.querySelector('[role="alertdialog"]'));
       else {
-        assert.match(panel?.querySelector("h1")?.textContent ?? "", /Sign in to Northwind/);
+        assert.match(panel?.querySelector("h1")?.textContent ?? "", /Step [12] of 2: /);
         assert.equal(dialog.querySelectorAll("h1").length, 1);
         if (state === "browser-code") assert.ok(panel?.querySelector('input[autocomplete="one-time-code"]'));
         if (state === "browser-step") assert.match(panel?.textContent ?? "", /I.ve signed in/);
@@ -66,9 +66,9 @@ test("practice draws the real full-screen dialog, controls and panel without a b
 
 test("the button that ends a step follows the step’s kind, not the service", async () => {
   const cases = [
-    { kind: "manual_action", message: "Finish signing in to Northwind in the page above.", step: /Step 1 of 2: sign in/, button: "I’ve signed in" },
-    { kind: "manual_action", message: "Enter the 6-digit code Northwind sent to your phone, in the page above.", step: /Step 2 of 2: enter the security code/, button: "I’ve entered the code" },
-    { kind: "otp", message: "Enter the 6-digit code Northwind sent to your phone.", step: /Step 2 of 2: enter the security code/, button: "Continue" },
+    { kind: "manual_action", message: "Finish signing in to Northwind in the page above.", step: /Step 1 of 2: Sign in/, button: "I’ve signed in" },
+    { kind: "manual_action", message: "Enter the 6-digit code Northwind sent to your phone, in the page above.", step: /Step 2 of 2: Enter the security code/, button: "I’ve entered the code" },
+    { kind: "otp", message: "Enter the 6-digit code Northwind sent to your phone.", step: /Step 2 of 2: Enter the security code/, button: "Continue" },
   ];
   for (const { kind, message, step, button } of cases) {
     await render(React.createElement(StreamSurface, { connector: flowPreview.connector, interactionId: "sample-step", interactionKind: kind, interactionMessage: message, interactionRequiresResponse: true, pollForResolution: false, previewState: kind === "otp" ? "browser-code" : "browser-step", runId: "practice-run" }));
@@ -127,12 +127,12 @@ test("all page practice states use honest copy and the plain card has its fallba
   }
   await render(React.createElement(SignInPreview, { key: "step", state: "browser-step" }));
   let dialog = dom.window.document.querySelector('[role="dialog"]');
-  const hide = dialog?.querySelector('button[aria-label="Hide instructions"]');
+  const hide = dialog?.querySelector('button[aria-label="Hide steps"]');
   assert.ok(hide);
   await React.act(async () => { hide.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   dialog = dom.window.document.querySelector('[role="dialog"]');
   assert.equal(dialog?.querySelector("h1"), null);
-  const show = dialog?.querySelector('button[aria-label="Show instructions"]');
+  const show = dialog?.querySelector('button[aria-label="Show steps"]');
   assert.ok(show);
   await React.act(async () => { show.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   assert.ok(dialog?.querySelector("h1"));
@@ -205,7 +205,7 @@ test("the sign-in helper moves from More, and folds to one row that keeps Done",
   await click(byLabel("More"), "More");
   await click(byLabel("Move the sign-in card to the top"), "move to top");
   assert.equal(zone()?.getAttribute("data-position"), "top");
-  await click(byLabel("Hide instructions"), "Hide instructions");
+  await click(byLabel("Hide steps"), "Hide steps");
   assert.equal(zone()?.getAttribute("data-collapsed"), "true");
   assert.equal(zone()?.getAttribute("data-position"), "top", "position is kept while folded");
   const buttons = Array.from(zone()?.querySelectorAll("button") ?? []);

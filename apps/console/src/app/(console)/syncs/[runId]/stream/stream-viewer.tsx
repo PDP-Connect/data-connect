@@ -6242,7 +6242,7 @@ function StreamInteractionDock({
   const foldButton = canCollapse ? (
     <button
       aria-expanded={!folded}
-      aria-label={folded ? "Show instructions" : "Hide instructions"}
+      aria-label={folded ? "Show steps" : "Hide steps"}
       className="pdpp-stream-control-button shrink-0"
       onClick={() => setCollapsed(!folded)}
       type="button"
@@ -6266,15 +6266,15 @@ function StreamInteractionDock({
         onSubmit={handleSubmit}
       >
         {folded ? null : (
-          <div className="flex items-start justify-between gap-3">
-            <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}Sign in to {connectorName}</h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}{stepLabel}</h1>
             {foldButton}
           </div>
         )}
-        {browserLost && !folded ? null : (
+        {folded ? (
           <p className={`pdpp-caption${folded ? " min-w-0 flex-1 truncate" : ""}`}>{stepLabel}</p>
-        )}
-        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{message}</p>}
+        ) : null}
+        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{interactionKind === "manual_action" ? "Use the page above." : message}</p>}
         {interactionKind === "otp" && !browserLost ? (
           <label className="grid gap-1" htmlFor={`code-${interactionId}`}><span className="pdpp-caption">Code from {connectorName}</span><IcInput
             id={`code-${interactionId}`}

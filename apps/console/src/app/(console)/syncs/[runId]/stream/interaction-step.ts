@@ -9,7 +9,7 @@ const CODE_PROMPT = /\bcode\b/i;
  * (`manual_action`), not an `otp` field, so its message is the only place that says it is a code.
  */
 export function interactionStepLabel(kind: string | undefined | null, message?: string | null): string {
-  return isCodeStep(kind, message) ? "Step 2 of 2: enter the security code" : "Step 1 of 2: sign in";
+  return isCodeStep(kind, message) ? "Step 2 of 2: Enter the security code" : "Step 1 of 2: Sign in";
 }
 
 function isCodeStep(kind: string | undefined | null, message?: string | null): boolean {
