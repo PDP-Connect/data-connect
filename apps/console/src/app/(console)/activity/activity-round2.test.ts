@@ -17,7 +17,7 @@ test("an event-only identity never links to a missing app page",()=>{
 test("access changes resolve service aliases through the shared source name",()=>{
  const app=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
  const sentence=changeSentence({id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:"whatsapp_web",source_kind:"connector",connection_id:null},app,[{id:"wa",connector:"whatsapp-web",name:"WhatsApp (web)",serviceName:"WhatsApp (web)"}]);
- assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web).`);
+ assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web)`);
 });
 
 test("activity names a source by its display name for reads and access changes", () => {
@@ -25,7 +25,7 @@ test("activity names a source by its display name for reads and access changes",
  const sources=[{id:"connection",connector:"strava",name:"strava",serviceName:"Strava"}];
  const change={id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:"strava",source_kind:"connector",connection_id:"connection"} as const;
  const row={app,client_id:"client",day:change.day,reads:1,across_sources:0,last_at:change.at,permission_refusals:0,sources:[{source_id:"strava",connection_id:"connection",source_kind:"connector",reads:1,records:1,last_at:null}]} as never;
- assert.equal(changeSentence(change,app,sources),`You allowed ${app.name} to read Strava.`);
+ assert.equal(changeSentence(change,app,sources),`You allowed ${app.name} to read Strava`);
  assert.equal(readSourcesPhrase(row,sources),"Strava");
 });
 
@@ -46,7 +46,7 @@ test("a multi-source permission event separates the past grant from the app's co
  const app={...base,sourceAccess};
  const sources=sourceAccess.map(row=>({id:row.source.connection_id,connector:"mail",name:row.name}));
  const sentence=changeSentence({id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:null,source_kind:null,connection_id:null,sources:[{source_id:"mail",source_kind:"connector",connection_id:null},{source_id:"old-service",source_kind:"connector",connection_id:null}]},app,sources);
- assert.ok(sentence.endsWith("Now it can read Mail 1, Mail 2, Mail 3, and 2 more."));
+ assert.ok(sentence.endsWith("Now it can read Mail 1, Mail 2, Mail 3, and 2 more"));
 });
 
 test("DataConnect's own sync is named as itself, never as 'connector runtime'", () => {

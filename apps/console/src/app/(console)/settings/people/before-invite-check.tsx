@@ -225,8 +225,8 @@ export function BeforeInviteCheck({
         </form>
       ) : (
         <div className="rr-g-stack">
-          <h2 className={styles.heading}>{CHOOSE_PASSWORD}</h2>
-          <p>Choose a password before inviting someone.</p>
+          <h2 className={styles.heading}>Choose a password first</h2>
+          <p>You need a password before you invite someone.</p>
           <div className="rr-g-form__submit">
             <Button onClick={setPassword}>{CHOOSE_PASSWORD}</Button>
           </div>
@@ -236,7 +236,7 @@ export function BeforeInviteCheck({
       <IcDialog onOpenChange={open => (pending ? undefined : setPanelOpen(open))} open={panelOpen}>
         <IcDialogPortal>
           <IcDialogBackdrop forceRender />
-          <IcDialogPopup className={styles.panel}>
+          <IcDialogPopup className={styles.panel} presentation="sheet">
             <IcDialogTitle>Already on this server</IcDialogTitle>
             <IcDialogDescription>{left?.sentence}</IcDialogDescription>
             <div className="rr-g-form__submit">

@@ -136,7 +136,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.match(container.textContent ?? "", /This invite expires on Jan\u00a02[01],\u00a02000\./);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
-      assert.match(container.querySelector("section.rr-g-prose > p")?.textContent ?? "", /runs this server, so they may be able to get at what it stores/);
+      assert.match(container.querySelector("section.rr-g-prose > p")?.textContent ?? "", /runs this server, so Sam could still get at what is stored on it, outside DataConnect\./);
       assert.equal(container.querySelector("details"), null, "no native fold on the invite page");
 
       await act(async () => button(container, "Continue").click());
@@ -408,9 +408,9 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out", 
       assert.match(container.textContent ?? "", /Sign out to accept this invite\./);
       assert.doesNotMatch(container.textContent ?? "", /This invite is for someone else/);
       assert.equal(container.querySelector("h1")?.textContent, "You’re signed in as Sam");
-      // Back to DataConnect first, Sign out second.
+      // Sign out (the way on) first, Back to DataConnect second.
       const actions = Array.from(container.querySelectorAll("a[href='/'], button")).map((item) => item.textContent);
-      assert.deepEqual(actions, ["Back to DataConnect", "Sign out"]);
+      assert.deepEqual(actions, ["Sign out", "Back to DataConnect"]);
       assert.equal(container.querySelector("form"), null);
       assert.deepEqual(calls, [previewPath]);
       await act(async () => button(container, "Sign out").click());
@@ -626,7 +626,7 @@ test("the intro puts the promise and its exception in the open text and the deta
       assert.equal(details.hasAttribute("hidden"), true, "closed until asked for");
       const exception = Array.from(container.querySelectorAll("p")).find((item) =>
         item.textContent?.includes(
-          "Sam can’t see your data, your apps or your activity in DataConnect. Sam runs this server, so they may be able to get at what it stores."
+          "DataConnect doesn’t show Sam your data, your apps or your activity. Sam runs this server, so Sam could still get at what is stored on it, outside DataConnect."
         )
       );
       assert.ok(exception, "the promise and its exception are one visible sentence pair");
@@ -635,8 +635,8 @@ test("the intro puts the promise and its exception in the open text and the deta
         container.textContent ?? "",
         /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./
       );
-      assert.match(details.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
-      assert.match(details.textContent ?? "", /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\./);
+      assert.match(details.textContent ?? "", /The sign-in service you use to get in could also get at what is stored here\./);
+      assert.match(details.textContent ?? "", /Sam keeps the server’s backup key\. It can unlock the sign-ins saved for everyone’s data sources here\./);
       assert.doesNotMatch(container.textContent ?? "", /SQLite|database key|open a copy/, "a kit that cannot open the data says nothing about it");
     }
   );
@@ -647,7 +647,7 @@ test("the intro says the backup key can open a copy of the data only when this s
     () => Response.json({ ...preview, recoveryKit: "saved-sign-ins-and-data" }),
     (container) => {
       const text = whatThatMeans(container).fold?.textContent ?? "";
-      assert.match(text, /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. It can also open a copy of everything stored here\./);
+      assert.match(text, /Sam keeps the server’s backup key\. It can unlock the sign-ins saved for everyone’s data sources here\. It can also open a copy of everything stored here\./);
       assert.doesNotMatch(container.textContent ?? "", /SQLite|database key/, "the invitee never sees the owner wording");
     }
   );

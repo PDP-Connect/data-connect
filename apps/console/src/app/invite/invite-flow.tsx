@@ -470,7 +470,7 @@ export function InviteFlow() {
         <TaskPage
           intro={screen.inviteEnded === true ? "This invite can’t be used any more." : "Sign out to accept this invite."}
           submit={
-            <div className="rr-g-buttons">
+            <>
               {screen.inviteEnded === true ? (
                 <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
                   Back to DataConnect
@@ -485,7 +485,7 @@ export function InviteFlow() {
                   </Link>
                 </>
               )}
-            </div>
+            </>
           }
           title={screen.name ? `You’re signed in as ${screen.name}` : "You’re already signed in"}
         >

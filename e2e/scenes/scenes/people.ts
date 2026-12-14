@@ -262,7 +262,7 @@ export const peopleScenes = [
     pages: [{
       name: "before-invite-password",
       path: "/settings/people/before-invite",
-      expect: "Choose a password before inviting someone.",
+      expect: "You need a password before you invite someone.",
       expectedConsole: [missingBackgroundReachability],
     }],
   }),
