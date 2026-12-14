@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { SourceName } from "../../../components/source-name.tsx";
+import { hasSourceAddress, SourceName } from "../../../components/source-name.tsx";
 import { readStoredTime } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
@@ -50,7 +50,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const sourceName = hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
   const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: sourceName, hideKind });
   const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
-  const wrapsSourceName = !lead && detail === undefined && subtitle === undefined && sourceName?.includes(" · ");
+  const wrapsSourceName = !lead && detail === undefined && subtitle === undefined && (sourceName?.includes(" · ") || hasSourceAddress(second));
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}

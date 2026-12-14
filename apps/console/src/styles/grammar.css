@@ -1149,18 +1149,18 @@ button.rr-g-chip:focus-visible {
     white-space: normal;
     text-align: end;
   }
-  /* Leave the full text column for a joined source address, even beside a long time. */
-  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
+  /* Give long source addresses the full text column. Short ones keep the time beside them. */
+  .rr-g-row:has(> .rr-g-row__text [data-source-address="long"]):has(> .rr-g-row__trail .rr-g-row__time) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
+  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address="long"]):has(> .rr-g-row__trail .rr-g-row__time) {
     grid-template-columns: var(--row-mark) minmax(0, 1fr);
   }
-  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail:has(.rr-g-row__time) {
+  .rr-g-row:has(> .rr-g-row__text [data-source-address="long"]) > .rr-g-row__trail:has(.rr-g-row__time) {
     grid-column: -2;
     justify-content: flex-start;
   }
-  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail .rr-g-row__time {
+  .rr-g-row:has(> .rr-g-row__text [data-source-address="long"]) > .rr-g-row__trail .rr-g-row__time {
     text-align: start;
   }
 }

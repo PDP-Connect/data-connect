@@ -48,6 +48,9 @@ test("a long address fits on one line beside a record or sync on a phone", async
   const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
     React.createElement(RecordRow, { account: source, entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
     React.createElement(Row, { mark, name: React.createElement(SourceName, { value: source }), second: "Finished", time: "2 minutes ago" }),
+    React.createElement(RecordRow, { account: address, entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: address }), second: "Finished", time: "2 minutes ago" }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: "H-E-B · shop@example.com" }), second: "Finished", time: "2 minutes ago" }),
   ));
   const browser = await launchBrowser();
   try {
@@ -58,7 +61,11 @@ test("a long address fits on one line beside a record or sync on a phone", async
         range.selectNodeContents(part);
         return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
       }));
-      assert.deepEqual(lines, [1, 1], "each row gives the address one full line");
+      assert.deepEqual(lines, [1, 1, 1, 1], "joined and standalone addresses each get one full line");
+      const short = page.locator(".rr-g-row").filter({ hasText: "shop@example.com" });
+      const name = await short.locator(".rr-g-row__text").boundingBox();
+      const time = await short.locator(".rr-g-row__trail").boundingBox();
+      assert.ok(name && time && time.x >= name.x + name.width, "a short address keeps its time beside the name");
     } finally { await page.close(); }
   } finally { await closeBrowser(browser); }
 });
