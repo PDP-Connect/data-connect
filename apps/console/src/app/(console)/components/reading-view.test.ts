@@ -246,7 +246,7 @@ test("untitled rows use the declared sender or body text without showing actor v
   const roles = { author: "actor", subject: "primary-title", text: "secondary" } as const;
   for (const [sender, title, second] of [
     ["account-owner", "From You", "Workshop Mail · Shared account · See you Saturday"],
-    ["service-id", "See you Saturday", "Workshop Mail · Shared account · Messages"],
+    ["service-id", "See you Saturday", "Workshop Mail · Messages · Shared account"],
     ["tool-id", "See you Saturday", "Messages · Workshop Mail · Shared account"],
     ["unlisted-id", "See you Saturday", "Messages · Workshop Mail · Shared account"],
     ["ASSISTANT", "See you Saturday", "Messages · Workshop Mail · Shared account"],

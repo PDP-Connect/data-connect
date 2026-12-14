@@ -165,14 +165,8 @@
 .rr-g-page__title {
   margin: 0;
   min-width: 0;
-  /* A title is at most two lines; a record titled by its first sentence ends in an ellipsis. */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   overflow-wrap: anywhere;
-  /* The box clips what overhangs it: a title set with negative tracking lost the last stroke of its last letter on a
-     phone. The padding gives that stroke room and the margin takes the room back, so nothing else moves. */
+  /* Keep the last stroke of a tightly tracked title inside the clipping edge. */
   padding-inline-end: var(--title-overhang);
   margin-inline-end: calc(-1 * var(--title-overhang));
   font-size: var(--text-title);
@@ -184,11 +178,11 @@
 .rr-g-page__source-name {
   min-width: 0;
 }
-.rr-g-page__source-name .rr-g-page__title {
-  display: block;
-  -webkit-line-clamp: initial;
-  overflow: visible;
-  overflow-wrap: anywhere;
+.rr-g-page__head[data-record-title] .rr-g-page__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 .rr-g-page__source-account {
   margin: 0;

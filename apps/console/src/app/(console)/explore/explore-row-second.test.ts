@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { exploreAccountLabel, exploreRecordSecond } from "./explore-presentation.ts";
+import { exploreAccountLabel, exploreRecordSecond, exploreRecordTitle } from "./explore-presentation.ts";
 
 const plain = { connectionDisplayName: null, preview: undefined, recordLabel: undefined, stream: "owned_games" } as const;
 
@@ -50,4 +50,19 @@ test("who a record is from comes first, then kind, then source, on every surface
     preview: { kind: "message", author: "Cedar Workshop", titleFallback: { bodyFirstLine: "", titleRoleDeclared: true, actor: "Cedar Workshop" } },
   } as const;
   assert.equal(exploreRecordSecond(fromTitle, { account: "Gmail" }), "Messages · Gmail");
+});
+
+test("a declared sender can name an untitled record only when it reads as a name", () => {
+  const entry = {
+    ...plain,
+    stream: "messages",
+    language: "en-US",
+    preview: {
+      kind: "message",
+      declaredAuthor: { who: "other", name: "550e8400 e29b 41d4 a716" },
+      titleFallback: { actor: "raw-id", bodyFirstLine: "See you Saturday", titleRoleDeclared: true },
+    },
+  } as const;
+  assert.equal(exploreRecordTitle(entry), "See you Saturday");
+  assert.equal(exploreRecordTitle({ ...entry, preview: { ...entry.preview, declaredAuthor: { who: "other", name: "Cedar Workshop" } } }), "From Cedar Workshop");
 });

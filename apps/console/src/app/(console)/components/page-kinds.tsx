@@ -29,6 +29,7 @@ export type PageKind = "list" | "thing" | "task" | "check" | "technical" | "docu
 type FrameProps = {
   kind: PageKind;
   title: ReactNode;
+  recordTitle?: boolean | undefined;
   /** Source headings are not record excerpts: both lines wrap without truncation. */
   sourceHeading?: { under: string | null };
   /** The breadcrumb line: only when the page is not in the menu. */
@@ -121,11 +122,11 @@ function SourceNameBreaks({ value }: { value: string }) {
     <span key={`${index}:${part}`}>{part}{/[@.]$/u.test(part) ? <wbr /> : null}</span>);
 }
 
-function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {
+function PageFrame({ kind, title, sourceHeading, recordTitle, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
     <>
-      <header className="rr-g-page__head">
+      <header className="rr-g-page__head" data-record-title={recordTitle ? "" : undefined}>
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">
           <div className="rr-g-page__name">

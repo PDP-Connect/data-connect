@@ -195,6 +195,20 @@ test("the page title is the declared title field verbatim: a mail record's subje
   }
 });
 
+test("an authored heading reaches the three-line clamp without a character cut", async () => {
+  withBody = true;
+  const original = data.subject;
+  const subject = "Autumn market plans and notes from the volunteers ".repeat(12).trim();
+  data.subject = subject;
+  try {
+    const html = await render();
+    assert.match(html, /<header class="rr-g-page__head" data-record-title=""/);
+    assert.ok(html.includes(`<h1 class="rr-g-page__title">${subject}</h1>`));
+  } finally {
+    data.subject = original;
+  }
+});
+
 for (const [declared, expected] of [[undefined, "Your Garmin HRV status"], ["Overnight reading", "Overnight reading"]] as const) {
   test(`the record page and Explore agree on the nameless status title ${declared ? "with an authored singular" : "from the shipped kind"}`, async (t) => {
     const now = Date.parse("2026-12-07T12:00:00Z");

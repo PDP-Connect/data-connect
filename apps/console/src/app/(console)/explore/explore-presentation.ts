@@ -108,21 +108,21 @@ export function undeclaredActorPresentation(value: string): { name?: string; hid
  * words: no code, no address or link anywhere in it (it is refused whole, never trimmed to a
  * fragment), and a lone token has to be one plain word.
  */
-function humanTitleText(value: string | undefined, strict = false): string | undefined {
+function humanTitleText(value: string | undefined, strict = false, limit = TITLE_MAX_CHARS): string | undefined {
   const text = humanRecordTitle(value);
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
   if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
   if (!/\s/.test(text)) {
     if (text.length >= UNBROKEN_TOKEN_MIN_CHARS || looksOpaque(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
   }
-  return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
+  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 }
 
 /** The first human title, subject, name or description field the record carries. */
-function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefined {
+function firstHumanField(preview: ExplorerFeedEntry["preview"], limit: number): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const text = humanTitleText(field?.value, true);
+    const text = humanTitleText(field?.value, true, limit);
     if (text) return text;
   }
   return undefined;
@@ -136,16 +136,18 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
-function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: string; fromActor?: true } | undefined {
-  const named = humanTitleText(preview?.title);
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_MAX_CHARS): { title: string; fromActor?: true } | undefined {
+  const named = humanTitleText(preview?.title, false, limit);
   const fallback = preview?.titleFallback;
   const declared = preview?.declaredAuthor;
   const legacyActor = declared === undefined && !isMessageRoleWord(fallback?.actor) ? fallback?.actor : undefined;
   const fallbackActor = declared && declared.who !== "service" ? readingAuthorLabel(declared, "") : legacyActor;
-  const actor = fallbackActor && !fallbackActor.includes("@") ? humanTitleText(fallbackActor, true) : undefined;
+  const actor = fallbackActor && !/[@<>]/u.test(fallbackActor) &&
+    !HIDDEN_ACTOR_MARK.test(fallbackActor) && !SPACED_HEX_ID.test(fallbackActor)
+    ? humanTitleText(fallbackActor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
-  const fieldText = firstHumanField(preview);
-  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
+  const fieldText = firstHumanField(preview, limit);
+  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true, limit);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
   // Explicit title/body keeps the existing ordering. Files replace only the
@@ -159,8 +161,8 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: strin
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number | undefined };
 
-export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
-  const named = namedRecordTitle(preview);
+export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates, limit = TITLE_MAX_CHARS): { fromKind: boolean; title: string; fromActor?: true } {
+  const named = namedRecordTitle(preview, limit);
   if (named) return { fromKind: false, ...named };
   const parentTitle = humanTitleText(parentFacts?.title);
   if (parentTitle) return { fromKind: false, title: parentTitle };
@@ -449,7 +451,7 @@ export function exploreAccountLabel(savedName: string | null | undefined, connec
  * fact stands where it did; nothing when there is none.
  */
 export function exploreRecordSecond(
-  entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined},
+  entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & {snippet?: string | undefined},
   options: { account?: string | undefined; hideKind?: boolean } = {}
 ): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
@@ -464,11 +466,15 @@ export function exploreRecordSecond(
   // names them ("From Cedar Workshop"). The body snippet does not displace the sender.
   const declared = entry.preview?.declaredAuthor;
   const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
+  const source = entry.sourceName ?? (entry.connectionDisplayName ?? options.account)?.split(" · ", 1)[0] ?? "Data source";
   const actor = declared
-    ? readingAuthorLabel(declared, options.account ?? entry.connectionDisplayName ?? "Data source")
+    ? readingAuthorLabel(declared, source)
     : isMessageRoleWord(rawActor) ? undefined : rawActor;
   if (actor && actor !== title && !named?.fromActor) {
-    return joined([actor, options.hideKind || fromKind ? undefined : kind, options.account === actor ? undefined : options.account]);
+    const account = options.account === actor ? undefined
+      : declared?.who === "service" && options.account?.startsWith(`${actor} · `)
+        ? options.account.slice(actor.length + 3) : options.account;
+    return joined([actor, options.hideKind || fromKind ? undefined : kind, account]);
   }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
   if (options.hideKind || fromKind || own) return joined([options.account, own]);
