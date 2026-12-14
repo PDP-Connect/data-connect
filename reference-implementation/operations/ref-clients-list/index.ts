@@ -44,6 +44,7 @@ export interface RefClientsListClient {
   readonly client_id: string;
   readonly client_name: string | null;
   readonly created_at: string;
+  readonly full_access_tokens?: readonly { id: string; createdAt: string }[];
 }
 
 export interface RefClientsListInput {

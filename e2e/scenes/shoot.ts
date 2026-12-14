@@ -27,6 +27,7 @@ import { type PublicOriginForwarding, publicOriginHeaders, simulatePublicPostOri
 import { observeRows } from "./observe.ts"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
+import { PRACTICE_RECOVERY_CODE } from "./practice-recovery-code.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
 import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
@@ -587,6 +588,15 @@ async function capture(
               if (route.request().method() !== "GET") return route.fallback()
               await route.fulfill({ json: { ok: true, data: { passwordSet: true } } })
               observedHealthyReachability = true
+            })
+          }
+          if (scenePage.practiceRecoveryCode) {
+            await page.route(url => url.origin === stack.baseUrl && url.pathname === "/owner/invite/accept", async route => {
+              if (route.request().method() !== "POST") return route.fallback()
+              const response = await route.fetch({ maxRedirects: 0 })
+              if (response.status() !== 201) return route.fulfill({ response })
+              const body = await response.json()
+              await route.fulfill({ response, json: { ...body, recoveryCode: PRACTICE_RECOVERY_CODE } })
             })
           }
           // Sample forbidden text during rendering as well as checking the settled page.

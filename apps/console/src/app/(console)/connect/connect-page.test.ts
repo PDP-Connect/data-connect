@@ -556,7 +556,8 @@ test("a local app is named as such without an identity warning", () => {
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   const row = html.match(new RegExp(`<a[^>]+href="/apps/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
   assert.ok(row);
-  assert.ok(row.includes("ChatGPT on this computer"));
+  assert.ok(row.includes(">ChatGPT<"));
+  assert.ok(row.includes("Returns to this computer"));
   assert.ok(!row.includes("Identity not verified"));
   assert.ok(!row.includes("not verified"));
 });

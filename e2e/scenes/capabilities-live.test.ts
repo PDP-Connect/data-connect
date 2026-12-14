@@ -5,7 +5,7 @@
  * Risk: a scene's pictures and files carry a key a person was handed (an invitation's token, a recovery code),
  * and readers learn to pass such keys around. Oracle: photograph the three People scenes that show one, then read
  * every file name and every written file under the run's folder for a token or a code in the shapes the server
- * makes. The masks must be there too, so the scan cannot pass on pages that never showed a key. Pictures are
+ * makes. Check for the invitation mask and the non-redeemable recovery example on their intended pages. Pictures are
  * masked through the same page the text and accessibility files are read from (shoot.ts maskCapabilitiesInPage).
  */
 
@@ -14,6 +14,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
 import { test } from "node:test"
+import { PRACTICE_RECOVERY_CODE } from "./practice-recovery-code.ts"
 import { scenes } from "./scenes/index.ts"
 import { findChromium, shoot } from "./shoot.ts"
 import { consoleBuildId, repoRoot } from "./stack.ts"
@@ -63,7 +64,9 @@ test("no invitation token or recovery code reaches a scene's files", {
     }
     const all = words.map(({ text }) => text).join("\n")
     assert.ok(all.includes("token=•••"), "the invitation pages showed a masked token")
-    assert.ok(all.includes("••••-••••-••••-••••-••••"), "the recovery page showed a masked code")
+    const recoveryText = words.find(({ path }) => /accept-recovery.*\.txt$/.test(path))
+    assert.ok(recoveryText?.text.includes(PRACTICE_RECOVERY_CODE), "the recovery page showed the fixed practice code")
+    assert.ok(words.filter(({ path }) => !path.includes("accept-recovery")).every(({ text }) => !text.includes(PRACTICE_RECOVERY_CODE)))
   } finally {
     rmSync(out, { force: true, recursive: true })
   }

@@ -72,6 +72,7 @@ export function AppsGroups({
   fullAccess,
   fullAccessKnown = true,
   now,
+  showUnused = true,
   waiting,
 }: {
   apps: AppAccess[];
@@ -82,6 +83,7 @@ export function AppsGroups({
   fullAccessKnown?: boolean;
   demo?: string;
   now: number;
+  showUnused?: boolean;
   waiting?: { name: string; place: string; node: React.ReactNode }[];
 }) {
   const router = useRouter();
@@ -95,7 +97,7 @@ export function AppsGroups({
   const [failed, setFailed] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
-  const unused = unusedApps(reading, now);
+  const unused = showUnused ? unusedApps(reading, now) : [];
   const view = presentAppRegistrations(reading);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
   const unusedIds = new Set(unused.map((app) => app.hrefId));
@@ -150,7 +152,7 @@ export function AppsGroups({
   }
   return (
     <>
-      {apps.length > 10 ? (
+      {apps.length + (fullAccess?.rows.length ?? 0) > 10 ? (
         <FilterBox id="apps-filter" label="Find an app" onChange={filterApps} placeholder="Find an app" value={query} />
       ) : null}
       {fullAccess ? <RowGroups groups={[{ ...fullAccess, rows: fullAccess.rows.filter(row => `${row.title} ${row.second ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())) }]} /> : null}
@@ -230,7 +232,9 @@ export function AppsGroups({
         <RowGroup>
           <Row
             expanded={stoppedOpen || filtering}
-            name={`${countWords(stopped.length, { one: "app no longer has access", other: "apps no longer have access" }, language)}${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${formatCount(MAX_STOPPED_SHOWN, language)} shown` : ""}`}
+            name={`${countWords(stopped.length, fullAccessKnown
+              ? { one: "app no longer has access", other: "apps no longer have access" }
+              : { one: "ended approval", other: "ended approvals" }, language)}${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${formatCount(MAX_STOPPED_SHOWN, language)} shown` : ""}`}
             onClick={() => setStoppedOpen(!stoppedOpen)}
           />
           {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} language={language} now={now} query={query} stopped /> : null}
