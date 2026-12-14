@@ -29,7 +29,7 @@ export const peopleInviteScenes = [
     pages: [
       {
         absent: ["Maya"],
-        also: ["Who can see your data", "Sam runs this server, so they may be able to get at what it stores.", "This invite expires on"],
+        also: ["Who can see your data", "DataConnect doesn’t show Sam your data, your apps or your activity. Sam runs this server, so Sam could still get at what is stored on it, outside DataConnect.", "This invite expires on"],
         expect: "Sam invited you to DataConnect",
         expectedConsole: refusedOnPurpose,
         name: "accept-intro",
@@ -39,7 +39,7 @@ export const peopleInviteScenes = [
       {
         // This world's recovery kit cannot open the stored data, so the page says nothing more about it.
         absent: ["SQLite", "database key", "open a copy"],
-        expect: "It can unlock the saved sign-ins for everyone’s sources here.",
+        expect: "Sam keeps the server’s backup key. It can unlock the sign-ins saved for everyone’s data sources here.",
         expectedConsole: refusedOnPurpose,
         name: "accept-intro-open",
         actions: [{ name: "What that means", role: "button" }],

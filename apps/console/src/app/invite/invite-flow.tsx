@@ -450,13 +450,15 @@ export function InviteFlow() {
     }
     case "unavailable":
       return (
-        <TaskPage intro="Ask the person who invited you for a new one." title="This invite can’t be used any more">
-          <div className="rr-g-buttons">
+        <TaskPage
+          intro="Ask the person who invited you for a new one."
+          submit={
             <Link className={buttonClass({ tone: "outlined" })} href="/owner/login" prefetch={false}>
               Sign in
             </Link>
-          </div>
-        </TaskPage>
+          }
+          title="This invite can’t be used any more"
+        />
       );
     case "preview-failed":
       return (
@@ -468,16 +470,22 @@ export function InviteFlow() {
         <TaskPage
           intro={screen.inviteEnded === true ? "This invite can’t be used any more." : "Sign out to accept this invite."}
           submit={
-            <div className="rr-g-buttons">
-              <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
-                Back to DataConnect
-              </Link>
-              {screen.inviteEnded === true ? null : (
-                <Button disabled={busy} onClick={signOut} tone="outlined">
-                  {busy ? "Signing out…" : "Sign out"}
-                </Button>
+            <>
+              {screen.inviteEnded === true ? (
+                <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
+                  Back to DataConnect
+                </Link>
+              ) : (
+                <>
+                  <Button disabled={busy} onClick={signOut} tone="filled">
+                    {busy ? "Signing out…" : "Sign out"}
+                  </Button>
+                  <Link className={buttonClass({ tone: "outlined" })} href="/" prefetch={false}>
+                    Back to DataConnect
+                  </Link>
+                </>
               )}
-            </div>
+            </>
           }
           title={screen.name ? `You’re signed in as ${screen.name}` : "You’re already signed in"}
         >
@@ -698,12 +706,21 @@ function SaveRecoveryCode({
           <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> {SAVED_LABEL}
         </label>
         {offerHelp ? (
-          <label>
-            <input checked={help} onChange={(event) => setHelp(event.currentTarget.checked)} type="checkbox" />{" "}
-            {joinHelpLabel(helper ?? "")}
+          <>
+            <label className="rr-g-check">
+              <input
+                aria-describedby="invite-sign-in-help-detail"
+                checked={help}
+                onChange={(event) => setHelp(event.currentTarget.checked)}
+                type="checkbox"
+              />{" "}
+              {joinHelpLabel(helper ?? "")}
+            </label>
             {/* This page shows the person's new recovery code, so it exists. */}
-            <span className="rr-g-second"> {helpOnSentences({ hasRecoveryCode: true })}</span>
-          </label>
+            <p className="rr-g-second" id="invite-sign-in-help-detail">
+              {helpOnSentences({ hasRecoveryCode: true })}
+            </p>
+          </>
         ) : null}
         {problem ? <p role="alert">{problem}</p> : null}
       </div>

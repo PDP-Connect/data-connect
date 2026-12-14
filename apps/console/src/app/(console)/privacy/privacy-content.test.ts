@@ -89,7 +89,7 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   assert.equal(details?.open, false);
   // The promise and its exception are both in the open text; the fold holds only detail.
   const exception = [...section.querySelectorAll("p")].find((item) =>
-    item.textContent?.includes("No one can see your data through their DataConnect account. The person who runs this server may be able to get at what it stores.")
+    item.textContent?.replace(/\s+/gu, " ").includes("DataConnect doesn’t show the person who runs this server your data, your apps or your activity. The person who runs this server could still get at what is stored on it, outside DataConnect.")
   );
   assert.ok(exception, "the exception sits beside the promise");
   assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
