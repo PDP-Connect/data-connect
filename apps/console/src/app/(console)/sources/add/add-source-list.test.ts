@@ -18,9 +18,9 @@ before(async () => {
   ({ AddSourceList } = await import("./add-source-list.tsx"));
 });
 
-function withEarly(element: React.ReactElement, developmentSources: boolean): React.ReactElement {
+function withEarly(element: React.ReactElement, developmentSources: boolean, deviceSources = true): React.ReactElement {
   return React.createElement(EarlyFeaturesProvider, {
-    flags: { chat: false, developmentSources, deviceSources: false }, children: element,
+    flags: { chat: false, developmentSources, deviceSources }, children: element,
   });
 }
 function renderWithEarly(element: React.ReactElement): string {
@@ -333,6 +333,22 @@ test("browsing hides a blocked-only service until it is searched for", () => {
   assert.match(search, SIGN_IN_SETTINGS_LINK);
 });
 
+test("Add hides device setup and keeps other ways to add a source while device sources are off", () => {
+  const model = buildAddSourceList({
+    catalog: [chase, claudeCode],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const list = React.createElement(AddSourceList, { model, query: "" });
+  const off = renderToStaticMarkup(withEarly(list, false, false));
+  assert.match(off, /data-testid="add-source-row-chase"/);
+  assert.doesNotMatch(off, /data-testid="add-source-row-claude-code"/);
+  const on = renderToStaticMarkup(withEarly(list, false, true));
+  assert.match(on, /data-testid="add-source-row-claude-code"/);
+});
+
 test("a server with only computer services still draws the list, with no heading over nothing", () => {
   const onlyComputerSetup = buildAddSourceList({
     catalog: [claudeCode],
@@ -341,7 +357,7 @@ test("a server with only computer services still draws the list, with no heading
     existingConnectionIds: {},
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: onlyComputerSetup, query: "" }));
+  const html = renderWithEarly(React.createElement(AddSourceList, { model: onlyComputerSetup, query: "" }));
   assert.match(html, /data-testid="add-source-list"/);
   assert.match(html, /Claude Code/);
   assert.match(html, /run a short command on the computer that has the data/);

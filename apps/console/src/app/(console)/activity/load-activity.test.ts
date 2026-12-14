@@ -98,7 +98,7 @@ test("the last page keeps an older look through the load and the render, with an
   try {
     const plain = await shown({});
     assert.deepEqual(plain.days, ["2026-11-25", "2026-11-20"]);
-    assert.ok(plain.titles.some((title) => /looked at the list of what it can read\.$/.test(String(title))));
+    assert.ok(plain.titles.some((title) => /looked at the list of what it can read$/.test(String(title))));
     assert.equal(plain.model.history.before_day, null);
     // A removal on the same day as the ordinary day leaves nothing earlier to page to: the look stays.
     removalRows = [{ id: "same-day", actor: "Sam", source: "Example", at: "2026-11-25T08:00:00.000Z" }];
