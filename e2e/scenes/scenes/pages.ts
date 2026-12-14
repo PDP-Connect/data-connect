@@ -19,7 +19,7 @@ export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }, { expect: "Claude Code", path: "/data-sources/add" }],
+    pages: [{ expect: "Set up DataConnect", path: "/" }, { absent: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
     step: 1,
     steps: [],
     title: "Home: nothing connected",
@@ -78,6 +78,22 @@ export const pageScenes = [
       venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
     ],
     title: "Home: one healthy source, one waiting for a security code",
+  }),
+  defineScene({
+    id: "home-notifications-offer",
+    // Preview the offer below the seeded source's security check.
+    pages: [{
+      also: ["Needs you", "Turn on notifications"],
+      expect: "Want a message on this device the next time a data source needs you?",
+      heading: "Today",
+      path: "/?demo=offer",
+    }],
+    steps: [
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
+    title: "Home: a source waiting, with the offer to turn on notifications",
   }),
   defineScene({
     id: "home-source-failed",
