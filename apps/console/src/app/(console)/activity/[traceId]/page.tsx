@@ -45,7 +45,7 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { countForm, formatCount } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { readActivityClock, type ActivityClock } from "../activity-clock.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isManagedDesktopHost } from "../../settings/settings-host.ts";
@@ -438,7 +438,9 @@ export default async function TraceDetailPage({
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
-            {partial ? `this page · ${formatCount(events.length, clock.language)} of ${formatCount(envelope.event_count, clock.language)} events` : `${formatCount(events.length, clock.language)} events`}
+            {partial
+              ? `this page · ${formatCount(events.length, clock.language)} of ${countWords(envelope.event_count, { one: "event", other: "events" }, clock.language)}`
+              : countWords(events.length, { one: "event", other: "events" }, clock.language)}
           </Caption>
         </header>
 

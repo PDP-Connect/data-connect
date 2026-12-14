@@ -147,6 +147,8 @@ test("a short trace read in one page is not labelled as a page", async () => {
   assert.doesNotMatch(html, /this page/);
   assert.match(html, />grant</);
   assert.doesNotMatch(html, />page<|>grants</);
+  assert.match(html, />1 event</);
+  assert.doesNotMatch(html, />1 events</);
   assert.match(html, /PDPP_OWNER_SESSION_COOKIE<\/code>\.<\/p><p[^>]*>Server address: /);
   assert.match(html, />complete</);
 });
