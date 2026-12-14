@@ -526,8 +526,9 @@ export default async function ConnectorPage({
     }
   }
   // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
+  const archived = isArchivedSource(model.source);
   const viewerCanUpdateConnectors = practiceModel ? true : await personMayChangeInstall();
-  const updates = practiceModel || !viewerCanUpdateConnectors
+  const updates = practiceModel || archived || !viewerCanUpdateConnectors
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
@@ -539,16 +540,15 @@ export default async function ConnectorPage({
   // A person who may not update is still told when one is ready, by the same rule Home and the list read, so they can ask an admin.
   const updateReady = updates
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
-    : practiceModel ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
+    : practiceModel || archived ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
   const [offset, zone, language] = await Promise.all([
     practiceModel ? 0 : readPersonOffset(),
     practiceModel ? 0 : readPersonZone(),
     readPersonLanguage(),
   ]);
   // Said on this page, where the choice to keep the data source is made, and not on every row of a list.
-  const originNote = definitionOriginNote(practiceModel ? undefined : await readSourceDefinition(model.connectorId));
+  const originNote = definitionOriginNote(practiceModel || archived ? undefined : await readSourceDefinition(model.connectorId));
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
-  const archived = isArchivedSource(model.source);
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
   const sourceApps = practiceApps !== null
     ? Promise.resolve(practiceApps)
@@ -1013,9 +1013,10 @@ export function ConnectorPageView({
             statusAction: pageStatusAction,
           })
   );
-  const headerAction = installedFilesInvalid ? null : codeRunId ? <Suspense fallback={ordinaryHeaderAction}>
-    <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={ordinaryHeaderAction} runId={codeRunId} />
-  </Suspense> : ordinaryHeaderAction;
+  const fallbackHeaderAction = installedFilesInvalid && !running && !hasDeviceLocalRemediation ? null : ordinaryHeaderAction;
+  const headerAction = codeRunId ? <Suspense fallback={fallbackHeaderAction}>
+    <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={fallbackHeaderAction} runId={codeRunId} />
+  </Suspense> : fallbackHeaderAction;
 
   // A device membership list does not prove how many accounts exist. Keep the saved account under the service title.
   const header = archived
@@ -1033,6 +1034,7 @@ export function ConnectorPageView({
               <>
                 <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" />
                 {lastSynced && lastSynced !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {lastSynced}.</p> : null}
+                {sourceStatus.row === 8 && running ? <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} /> : null}
               </>
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
             {headerAction || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
@@ -1048,11 +1050,11 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      <Suspense fallback={null}>
+      {!archived ? <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
-      </Suspense>
+      </Suspense> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
-        {manualUploadHref ? <div className="rr-g-buttons">
+        {manualUploadHref && !installedFilesInvalid ? <div className="rr-g-buttons">
           {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}

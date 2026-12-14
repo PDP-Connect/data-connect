@@ -135,6 +135,9 @@ mock.module(new URL("../../components/source-status-text.tsx", import.meta.url).
 mock.module("../../components/server-unreachable.tsx", {
   namedExports: { ServerUnreachable: () => null },
 });
+mock.module(new URL("../../syncs/[runId]/pending-run-code.tsx", import.meta.url).href, {
+  namedExports: { PendingRunCode: ({ runId }: { runId: string }) => createElement("button", { "data-run": runId }, "Submit code") },
+});
 mock.module(new URL("../actions.ts", import.meta.url).href, {
   namedExports: { runConnectorNowAction: async () => ({ ok: true }) },
 });
@@ -249,10 +252,11 @@ test("an archived source shows what was saved without early or unchecked notices
     },
   };
   const originNote = definitionOriginNote({ origin: "added_on_server", removal: "available" });
-  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo: null }));
+  const updateDemo = { confirmed: true, connectorKey: model.connectorId, currentVersion: "1.0.0", otherSources: [], targetDigest: "next", targetVersion: "2.0.0" };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo }));
   const text = visibleOutsideDetails(new JSDOM(html));
   assert.match(text, /Saved from a data source that was removed\./);
-  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it|Install it again/);
+  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it|Install it again|Update available|2\.0\.0/);
 });
 
 test("unresolved device commands do not offer an empty steps panel", async () => {
@@ -563,16 +567,41 @@ test("device sources name the computer separately and say whether this is a firs
   }
 });
 
-test("file verification does not hide Stop for a sync already running", async () => {
+test("file verification keeps the pending code and Stop for a sync already running", async () => {
   const base = buildRecoveryDemoModel(11, false);
+  const runId = base.source.last_run?.run_id;
+  assert.ok(runId);
   const model = {
     ...base,
-    source: { ...base.source, manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const },
+    source: {
+      ...base.source,
+      manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const,
+      owner_state: { ...base.source.owner_state!, resolver: "needs_owner" as const },
+      rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [{
+        affects: [], audience: "owner", cta: "Enter the code", kind: "add_info",
+        satisfied_when: { kind: "attention_resolved" }, surface: { kind: "provider_interaction" },
+        target: { kind: "sync", run_id: runId }, terminal: false, urgency: "now",
+      }] } as RefConnectorSummary["rendered_verdict"],
+      connection_health: { ...base.source.connection_health, conditions: [{ type: "AttentionClear", reason: "otp_required", status: "false" }] as RefConnectorSummary["connection_health"]["conditions"] },
+    },
   };
   const { document } = await renderModelPage(model);
   const status = document.querySelector("header .rr-g-page__state");
   assert.match(status?.textContent ?? "", /^DataConnect couldn’t check/);
+  assert.equal(status?.querySelector("button[data-run]")?.getAttribute("data-run"), runId);
   assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
+});
+
+test("unverified files withhold the controls that would start an import", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  const model = {
+    ...base,
+    manualUploadHref: "/connect/manual-upload/example",
+    source: { ...base.source, source_kind: "manual" as const, manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const },
+  };
+  const { document, text } = await renderModelPage(model);
+  assert.equal(document.querySelector('a[href="/connect/manual-upload/example"]'), null);
+  assert.doesNotMatch(text, /Read the files again/);
 });
 
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
