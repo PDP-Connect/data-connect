@@ -218,7 +218,7 @@ export async function runSwitcher(options: { port: number; scenes: readonly Scen
 
   const worldPage = (world: WorldState, proxy: Proxy | undefined) => {
     const dials = (Object.keys(DIAL_VALUES) as DialName[])
-      .filter(name => DIAL_APPLIES[name] !== "fixed" && name !== "password")
+      .filter(name => DIAL_APPLIES[name] !== "fixed" && name !== "password" && name !== "desktopService")
       .map(
         name =>
           `<p><strong>${name}</strong> ${(DIAL_VALUES[name] as readonly string[])

@@ -848,9 +848,7 @@ test("never shows a loopback address as the return address", async () => {
       const text = container.textContent ?? "";
       assert.doesNotMatch(text, /127\.0\.0\.1/);
       assert.match(text, /no address people can reach it at/);
-      // "Set one first" named no place: it now says where, and links there (sweep row 13).
-      assert.match(text, /Set one in Remote access first\./);
-      assert.equal(container.querySelector('a[href="/settings/remote-access"]')?.textContent, "Remote access");
+      assert.equal(container.querySelector('a[href="/settings/remote-access"]')?.textContent, "Set one in Remote access.");
       assert.equal(container.querySelector('[aria-label="Return address"], input[readonly]'), null);
     }
   );

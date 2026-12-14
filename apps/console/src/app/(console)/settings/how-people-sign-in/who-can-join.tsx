@@ -77,8 +77,10 @@ export function WhoCanJoin() {
         <fieldset aria-describedby={ready ? undefined : "who-can-join-not-ready"} className="rr-g-stack">
           <legend className="sr-only">{WHO_CAN_JOIN.heading}</legend>
           {option("invite", WHO_CAN_JOIN.inviteOnly)}
-          {option("groups", WHO_CAN_JOIN.inGroup(service), !ready || (!groupsUsable && join.choice !== "groups"))}
-          {groupsUsable || !ready ? null : <p className="rr-g-prose">{groupsWords}</p>}
+          <div className="rr-g-stack">
+            {option("groups", WHO_CAN_JOIN.inGroup(service), !ready || (!groupsUsable && join.choice !== "groups"))}
+            {groupsUsable || !ready ? null : <p className="rr-g-prose">{groupsWords}</p>}
+          </div>
           {join.choice === "groups" ? (
             <Field help={WHO_CAN_JOIN.groupNamesHelp} id="who-can-join-groups" label={WHO_CAN_JOIN.groupNames}>
               <Input
@@ -112,12 +114,12 @@ export function WhoCanJoin() {
             : null}
           {option("anyone", WHO_CAN_JOIN.anyone(service), !ready)}
           {join.choice === "anyone" ? <p role="note">{WHO_CAN_JOIN.anyoneWarning(service)}</p> : null}
+          {ready ? null : (
+            <p className="rr-g-prose" id="who-can-join-not-ready">
+              You can choose these after you invite your first person. <Link href="/settings/people">Go to People</Link>
+            </p>
+          )}
         </fieldset>
-        {ready ? null : (
-          <p className="rr-g-prose" id="who-can-join-not-ready">
-            You can choose these after you invite your first person. <Link href="/settings/people">Go to People</Link>
-          </p>
-        )}
         {lines.length ? (
           <div aria-live="polite" className="rr-g-prose">
             {lines.map((line) => (
