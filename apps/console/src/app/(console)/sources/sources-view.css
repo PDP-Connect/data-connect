@@ -23,20 +23,6 @@
   display: none;
 }
 
-@media (width > 600px) {
-  .rr-s-last-sync-heading {
-    display: block;
-    margin-bottom: calc(0px - var(--scale-12));
-    color: var(--foreground-faint);
-    font-size: var(--text-small);
-    text-align: end;
-  }
-
-  .rr-s-row__last-sync-label {
-    display: none;
-  }
-}
-
 @media (min-width: 900px) {
   .rr-s-count-row .rr-g-row__trail {
     flex: 0 0 11rem;
@@ -551,8 +537,26 @@
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
 
-/* Keep the desktop count in the usual right-hand Row slot without a second copy. */
 @media (width > 600px) {
+  .rr-s-last-sync-heading {
+    display: block;
+    margin-bottom: calc(0px - var(--scale-12));
+    color: var(--foreground-faint);
+    font-size: var(--text-small);
+    text-align: end;
+  }
+
+  /* Hidden from sight only: the heading above is aria-hidden, so a screen reader still hears "Last synced" on each row. */
+  .rr-s-row__last-sync-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Keep the desktop count in the usual right-hand Row slot without a second copy. */
   .rr-s-count-row[data-time-flow] {
     grid-template-rows: auto auto;
     align-content: center;

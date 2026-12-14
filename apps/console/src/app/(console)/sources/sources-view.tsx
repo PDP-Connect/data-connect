@@ -148,7 +148,7 @@ export function SourcesView({
         {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
           {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
-        {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={
+        {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={groups.scheduled.length >= 2 ? (
           <span>Sort: <IcSelect
             aria-label="Sort scheduled sources"
             value={sort}
@@ -157,7 +157,7 @@ export function SourcesView({
             }}
             options={[{ value: "name", label: "Name" }, { value: "last-synced", label: "Last synced" }]}
           /></span>
-        }><ul className="rr-s-list">
+        ) : undefined}><ul className="rr-s-list">
           {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.device.length > 0 ? <RowGroup label="From your devices"><ul className="rr-s-list">

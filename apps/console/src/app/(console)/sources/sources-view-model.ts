@@ -390,10 +390,11 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
   const serverActionBelongsElsewhere = instance.primaryVerdictAction !== null || instance.nextAction !== null;
-  // A paused source can still be synced once by hand; Resume is beside it, not instead of it.
+  // The server starts only active and draft connections (it never asks the controller about a paused one), so a
+  // paused row offers Resume, not Sync now.
   const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
     !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
-    instance.sourceScope !== "draft" && !instance.isRunning;
+    instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
   if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {

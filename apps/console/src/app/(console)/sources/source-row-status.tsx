@@ -34,6 +34,8 @@ function withoutLastSync(words: string): string {
   const manual = words.match(/^Last synced .+?\. (DataConnect checks .+)$/);
   if (manual) return manual[1] ?? words;
   if (/^Last synced .+$/.test(words)) return "";
+  // "Synced 3 minutes ago" and "Imported 3 minutes ago" are the age alone, with no " · " to split on.
+  if (/^(?:Synced|Imported) [^.·]+\.?$/u.test(words)) return "";
   const { head, when } = splitStatusWhen(words);
   // A healthy row has no status line, only its age: "Synced", "Up to date" and
   // "Imported" say nothing the age beside them does not.
