@@ -49,11 +49,16 @@ test("Sync history keeps its filter controls on one line at 390px", async () => 
         return box.y + box.height / 2;
       });
       assert.ok(Math.max(...centers) - Math.min(...centers) < 1, "all three filters share a line");
+      assert.ok(await page.locator("html").evaluate(root => root.scrollWidth <= root.clientWidth), "the page fits the phone");
+      for (const control of [filter, problems, date]) {
+        assert.ok(await control.evaluate(node => node.scrollWidth <= node.clientWidth), "the control fits its contents");
+      }
       assert.equal(await date.getAttribute("data-tone"), "link");
       assert.equal(await date.getAttribute("aria-expanded"), String(dateOpen));
       if (dateOpen) {
         const field = await page.getByLabel("Go to a date").boundingBox();
-        assert.ok(field && field.y > centers[2]!, "the open field fits below the filters");
+        assert.ok(field && field.y > centers[2]!, "the open field sits below the filters");
+        assert.ok(field.x >= 0 && field.x + field.width <= 390, "the open field fits the phone");
       }
     } finally {
       await page.close();

@@ -458,8 +458,8 @@ test("a repository value stays in the readable fields of a GitHub activity recor
   assert.match(html, /Repository full name<.*>octocat\/Hello-World</);
 });
 
-for (const [value, byline] of [["user", "You"], ["tool", null], ["robot", null]] as const) {
-  test(`a blank subject keeps the classified ${value} heading and byline`, async () => {
+for (const [value, title] of [["user", "From You"], ["tool", "Hello there"], ["robot", "Hello there"]] as const) {
+  test(`a blank subject uses a readable heading for the classified ${value} value`, async () => {
     const original = { ...data };
     const originalActorNames = actorNames;
     actorNames = ["author_kind"];
@@ -467,8 +467,9 @@ for (const [value, byline] of [["user", "You"], ["tool", null], ["robot", null]]
     Object.assign(data, { author_kind: value, snippet: "Hello there", subject: "" });
     try {
       const html = await withOnlyActor("author_kind", render);
-      assert.match(html, new RegExp(`<h1[^>]*>From ${value}</h1>`));
-      if (byline) assert.match(html, new RegExp(`From ${byline}`));
+      assert.match(html, new RegExp(`<h1[^>]*>${title}</h1>`));
+      assert.doesNotMatch(html, new RegExp(`>From ${value}<`));
+      if (value === "user") assert.equal(html.match(/>From You</g)?.length, 1);
       else assert.match(html, new RegExp(`Author kind</span><p[^>]*>${value}</p>`));
       assert.match(html, /Hello there/);
     } finally {

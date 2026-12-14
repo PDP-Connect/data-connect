@@ -241,6 +241,30 @@ test("the reading view and record rows both name a declared self sender You", ()
   assert.doesNotMatch(row, /account-owner/);
 });
 
+test("untitled rows use the declared sender or body text without showing actor values", () => {
+  const properties = { author: { x_pdpp_actor_values: { self: ["account-owner"], service: ["service-id"], step: ["tool-id"] } } };
+  const roles = { author: "actor", subject: "primary-title", text: "secondary" } as const;
+  for (const [sender, title, second] of [
+    ["account-owner", "From You", "Workshop Mail · Shared account · See you Saturday"],
+    ["service-id", "See you Saturday", "Workshop Mail · Shared account · Messages"],
+    ["tool-id", "See you Saturday", "Messages · Workshop Mail · Shared account"],
+    ["unlisted-id", "See you Saturday", "Messages · Workshop Mail · Shared account"],
+    ["ASSISTANT", "See you Saturday", "Messages · Workshop Mail · Shared account"],
+  ] as const) {
+    const preview = buildRecordPreview("message", { author: sender, text: "See you Saturday" }, undefined, roles, [], "en-US", sender === "ASSISTANT" ? undefined : properties) ?? undefined;
+    const row = renderToStaticMarkup(React.createElement(RecordRow, {
+      account: "Workshop Mail · Shared account",
+      entry: { connectionId: "workshop", connectorId: "mail", connectionDisplayName: "Workshop Mail", displayAt: "", displayIsSemantic: false, emittedAt: "", preview, recordId: "m1", stream: "messages" },
+      language: "en-US",
+      now: Date.parse("2026-12-07T12:00:00Z"),
+      zone: 0,
+    }));
+    assert.ok(row.includes(`>${title}</span>`), `heading for ${sender}`);
+    assert.ok(row.includes(`>${second}</span>`), `second line for ${sender}`);
+    assert.ok(!row.includes(sender), `raw actor ${sender} is hidden`);
+  }
+});
+
 // Sweep question: a record page writes one moment one way. The year is left out of the current year by the same rule everywhere.
 test("a message’s time drops the year in the current year, as the record’s own date does, and keeps it in another", async () => {
   const { exploreRecordMoment } = await import("../explore/explore-presentation.ts");

@@ -82,7 +82,7 @@ function looksOpaque(text: string): boolean {
 const HIDDEN_ACTOR_MARK = /[\p{Cc}\p{Cf}]/u;
 /** A message's raw role word ("assistant") is not a sender's name and never names a row. */
 const MESSAGE_ROLE_WORDS = new Set(["assistant", "system", "tool", "user"]);
-const isMessageRoleWord = (value: string | undefined) => value !== undefined && MESSAGE_ROLE_WORDS.has(value.trim());
+const isMessageRoleWord = (value: string | undefined) => value !== undefined && MESSAGE_ROLE_WORDS.has(value.trim().toLowerCase());
 const SPACED_HEX_ID = /^(?=[\da-f ]*\d)(?=(?: *[\da-f]){12})[\da-f]+(?: +[\da-f]+)+$/iu;
 
 /** An undeclared actor may be readable as a field even when it cannot name a sender. */
@@ -139,9 +139,10 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: string; fromActor?: true } | undefined {
   const named = humanTitleText(preview?.title);
   const fallback = preview?.titleFallback;
-  const actor = fallback?.actor && !fallback.actor.includes("@") &&
-    (preview?.declaredAuthor !== undefined || !isMessageRoleWord(fallback.actor))
-    ? humanTitleText(fallback.actor, true) : undefined;
+  const declared = preview?.declaredAuthor;
+  const legacyActor = declared === undefined && !isMessageRoleWord(fallback?.actor) ? fallback?.actor : undefined;
+  const fallbackActor = declared && declared.who !== "service" ? readingAuthorLabel(declared, "") : legacyActor;
+  const actor = fallbackActor && !fallbackActor.includes("@") ? humanTitleText(fallbackActor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview);
   const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
@@ -464,10 +465,9 @@ export function exploreRecordSecond(
   const declared = entry.preview?.declaredAuthor;
   const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
   const actor = declared
-    ? readingAuthorLabel(declared, entry.connectionDisplayName ?? options.account ?? "Data source")
+    ? readingAuthorLabel(declared, options.account ?? entry.connectionDisplayName ?? "Data source")
     : isMessageRoleWord(rawActor) ? undefined : rawActor;
-  const titleNamesActor = named?.fromActor && (!declared || title === `From ${actor}`);
-  if (actor && actor !== title && !titleNamesActor) {
+  if (actor && actor !== title && !named?.fromActor) {
     return joined([actor, options.hideKind || fromKind ? undefined : kind, options.account === actor ? undefined : options.account]);
   }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
