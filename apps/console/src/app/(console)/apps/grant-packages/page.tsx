@@ -19,7 +19,6 @@ import { EmptyState } from "@pdpp/operator-ui/components/empty-state";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
-import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -36,7 +35,6 @@ export const metadata: Metadata = {
 };
 
 export default async function GrantPackagesIndex() {
-  const isAdmin = !(await readIsInvitedPerson("/apps/grant-packages"));
   let result: ListResponse<GrantPackageSummary>;
   try {
     result = await listGrantPackages();
@@ -44,7 +42,7 @@ export default async function GrantPackagesIndex() {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <DeveloperModeGate isAdmin={isAdmin} title="Grant packages">
+          <DeveloperModeGate title="Grant packages">
             <ListPage title="Grant packages">
               <ServerUnreachable />
             </ListPage>
@@ -59,7 +57,7 @@ export default async function GrantPackagesIndex() {
   const language = await readPersonLanguage();
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate isAdmin={isAdmin} title="Grant packages">
+      <DeveloperModeGate title="Grant packages">
         <ListPage title="Grant packages">
           <Section title={`Packages (${formatCount(items.length, language)})`}>
             {items.length === 0 ? (

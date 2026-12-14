@@ -12,16 +12,15 @@ import { useDevelopmentSources } from "../lib/early-features-context.tsx";
 export const DEVELOPER_SWITCH_LABEL = "Data sources still in development";
 export const DEVELOPER_SWITCH_HREF = "/settings#early-feature-development-sources";
 
-export function DeveloperModeGate({ children, isAdmin = false, title }: { children: ReactNode; isAdmin?: boolean; title?: string }) {
+export function DeveloperModeGate({ children, title }: { children: ReactNode; title?: string }) {
   const enabled = useDevelopmentSources();
   if (enabled) return children;
   return (
     <ListPage title={title ?? "For developers"}>
       <p>This page is for developers. Turn on Early features to open it.</p>
       <p>The switch is “{DEVELOPER_SWITCH_LABEL}”.</p>
-      {isAdmin
-        ? <p><Link className="text-primary underline-offset-2 hover:underline" href={DEVELOPER_SWITCH_HREF}>Open Early features</Link></p>
-        : <p>Ask an admin.</p>}
+      {/* One link for everyone: a member's Early features is read-only and says only an admin can change it. */}
+      <p><Link className="text-primary underline-offset-2 hover:underline" href={DEVELOPER_SWITCH_HREF}>Open Early features</Link></p>
     </ListPage>
   );
 }
