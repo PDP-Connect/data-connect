@@ -75,7 +75,7 @@ export function tokenGroups(
 }
 export function madeDate(value: string, zone: PersonZone, language: string, now = Date.now()) {
   const shown = personDate(value, zone, language, now)
-  return shown === TIME_NOT_AVAILABLE ? shown : `Made ${shown}`
+  return shown === TIME_NOT_AVAILABLE ? shown : `Made\u00a0${shown}`
 }
 export function buildTokenPractice(state: string) {
   if (!["none", "scripts", "created", "many"].includes(state)) return null

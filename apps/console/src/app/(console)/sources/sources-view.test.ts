@@ -108,7 +108,7 @@ test("source filters match the current page by name or account without changing 
   const rows = orderSourcesForList(instances);
   assert.deepEqual(
     filterSourcesForList(rows, "gmail").map((instance) => instance.displayName),
-    ["Gmail (personal)"]
+    ["Gmail · Gmail (personal)"]
   );
   assert.deepEqual(
     filterSourcesForList(rows, "youtube").map((instance) => instance.displayName),
@@ -297,14 +297,15 @@ test("rows show no kind count or kind line under the name", () => {
 });
 
 // Lead decision (list-pictures 2, item 2): a renamed data source still says what it is; an unrenamed one adds nothing.
-test("a renamed row shows the connector's name under it; an unrenamed row shows nothing", () => {
+// Sweep 12-14: one name for a data source everywhere. A renamed row is "<service> · <its name>",
+// so the service is in the name itself and no separate kind line repeats it.
+test("a renamed row carries the connector's name in its one name, with no kind line", () => {
   const { instances } = seededViews("mixed");
-  const renamed = instances.find((instance) => instance.displayName === "workstation");
+  const renamed = instances.find((instance) => instance.displayName === "Signal · workstation");
   assert.ok(renamed, "the mixed sample must hold a renamed row");
-  assert.equal(renamed.listKind, "Signal");
-  const html = renderSourcesView([renamed]);
-  assert.match(html, /Signal/);
-  const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
+  assert.equal(renamed.listKind, null);
+  assert.doesNotMatch(renderSourcesView([renamed]), /rr-s-row__kind/);
+  const same = instances.find((instance) => instance.displayName === "Gmail · Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
 });
@@ -713,6 +714,26 @@ test("a data source row shows its status and never the unchecked-definition line
   assert.doesNotMatch(renderedCopy(markup), /checked|added this data source|Added on this server/i);
 });
 
+
+// Sweep 12-14 row 31: a row in the "Syncing now" group does not repeat the
+// group's name as its status line; it shows how long the sync has run.
+test("a syncing row shows how long, not the group name again", () => {
+  const { instances } = seededViews("healthy");
+  const [base] = instances;
+  assert.ok(base);
+  const running = {
+    ...base,
+    isRunning: true,
+    runningStartedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+    statusWords: { row: 11 as const, words: "Syncing now", tone: "plain" as const, needsYou: false, action: null },
+  };
+  const copy = renderedCopy(renderSourcesView([running])).replace(/\s+/g, " ");
+  assert.equal((copy.match(/Syncing now/g) ?? []).length, 1, "the group heading only");
+  assert.match(copy, /Started 3 minutes ago/);
+  const unknown = renderedCopy(renderSourcesView([{ ...running, runningStartedAt: null }])).replace(/\s+/g, " ");
+  assert.equal((unknown.match(/Syncing now/g) ?? []).length, 1, "no start known: nothing beyond the heading");
+});
+
 // Phone walk at 390x844: an up-to-date Jellyfin row drew "Last synced 3 minutes ago"
 // over "synced 3 minutes ago" under "Up to date". The row shows when it last synced
 // once, from the trailing relative time; the status keeps only its own words.
@@ -732,10 +753,11 @@ test("a source row shows when it last synced exactly once", () => {
     const html = renderSourcesView([upToDateRow(words)]);
     const copy = renderedCopy(html).replace(/\s+/g, " ");
     assert.equal((copy.match(/3 minutes ago/g) ?? []).length, 1, words);
-    // A healthy row has no status line, only its age. Wide, "Last synced" is the
-    // one column heading and the row's label span is hidden by the stylesheet;
-    // on a phone the label stays, so the row reads "Last synced 3 minutes ago".
-    assert.doesNotMatch(copy, /Up to date|Synced 3 minutes|Imported 3 minutes/, words);
+    // Every row has a status line (sweep 12-14 row 32): the healthy words stay
+    // without their age. Wide, "Last synced" is the one column heading and the
+    // row's label span is hidden by the stylesheet; on a phone the label
+    // stays, so the age reads "Last synced 3 minutes ago" under the status.
+    assert.doesNotMatch(copy, /Synced 3 minutes|Imported 3 minutes/, words);
     assert.equal((copy.match(/Last synced/g) ?? []).length, 2, "the heading and the phone label");
     assert.match(html, /rr-s-last-sync-heading[^>]*>Last synced</);
     assert.match(html, /rr-s-row__last-sync-label[^>]*>Last synced <\/span>3 minutes ago/);
@@ -744,7 +766,7 @@ test("a source row shows when it last synced exactly once", () => {
     assert.match(html, /rr-s-count-row[^>]*data-time-flow/);
     const { document } = new JSDOM(html).window;
     assert.ok(document.querySelector(".rr-g-row__details .rr-s-row__last-sync"), "last synced sits in the row details flow");
-    assert.equal(document.querySelector(".rr-s-row__status")?.textContent ?? "", "", "no status line on a healthy row");
+    assert.match(document.querySelector(".rr-s-row__status")?.textContent ?? "", /^(Synced|Up to date|Imported)$/, "every row has a status line");
   }
 });
 
@@ -755,6 +777,48 @@ test("wide, the Last synced heading replaces the label on every row for sight on
   const wide = css.match(/@media \(width > 600px\) \{[\s\S]*?\.rr-s-last-sync-heading \{[\s\S]*?display: block;[\s\S]*?\.rr-s-row__last-sync-label \{([^}]*)\}/)?.[1] ?? "";
   assert.match(wide, /clip-path:\s*inset\(50%\)/);
   assert.doesNotMatch(wide, /display:\s*none/);
+});
+
+test("on a phone the age sits on its own line under the status, on every row", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const phone = css.match(/@media \(max-width: 600px\) \{[\s\S]*?\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(phone, /flex-direction:\s*column/);
+  assert.doesNotMatch(phone, /flex-wrap/);
+});
+
+test("at 390px a source name moves a long address to the next line whole", async () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const address = "weekly-shopping@example.com";
+  const displayName = `Household grocery deliveries · ${address}`;
+  const html = renderSourcesView([{ ...base, displayName, rowTitle: displayName }]);
+  const extraCss = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, html, { extraCss, width: 390, viewportWidth: 390 });
+    try {
+      const lineCount = await page.evaluate(`(() => {
+        const name = document.querySelector(".rr-s-count-row .rr-g-row__name");
+        const address = "${address}";
+        const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+        const lines = new Set();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const offset = node.textContent.indexOf(address);
+          if (offset < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, offset);
+          range.setEnd(node, offset + address.length);
+          for (const rect of range.getClientRects()) lines.add(rect.top);
+        }
+        return lines.size;
+      })()`);
+      assert.equal(lineCount, 1, "the full address is drawn on one line");
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await closeBrowser(browser);
+  }
 });
 
 test("at 390px the status and last-synced boxes do not intersect", async () => {

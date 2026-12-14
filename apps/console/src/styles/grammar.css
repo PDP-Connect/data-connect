@@ -1129,6 +1129,10 @@ button.rr-g-chip:focus-visible {
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+  .rr-g-record-second--source {
+    display: inline;
+    overflow: visible;
+  }
   /* A currency figure or long date must not take the record title's entire
      column. Scope this to record rows: action and switch trails keep their size. */
   .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
@@ -1143,6 +1147,20 @@ button.rr-g-chip:focus-visible {
     overflow-wrap: anywhere;
     white-space: normal;
     text-align: end;
+  }
+  /* Leave the full text column for a joined source address, even beside a long time. */
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
+    grid-template-columns: var(--row-mark) minmax(0, 1fr);
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail:has(.rr-g-row__time) {
+    grid-column: -2;
+    justify-content: flex-start;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail .rr-g-row__time {
+    text-align: start;
   }
 }
 
@@ -1291,6 +1309,13 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   overflow-wrap: break-word;
   text-overflow: clip;
   white-space: normal;
+}
+
+.rr-source-name__part {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 /* Schedules: the cadence menu and Pause sit on one line; on a phone the name and its line

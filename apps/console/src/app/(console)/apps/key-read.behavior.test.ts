@@ -67,8 +67,8 @@ test("unnamed apps with full access show when each was made", async () => {
   assert.doesNotMatch(html, /No app can read your data yet/);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
-  assert.ok(rows[0]?.includes("Made Dec\u00a01"));
-  assert.ok(rows[1]?.includes("Made Dec\u00a02"));
+  assert.ok(rows[0]?.includes("Made\u00a0Dec\u00a01"));
+  assert.ok(rows[1]?.includes("Made\u00a0Dec\u00a02"));
 });
 
 function memberWithApproval() {
