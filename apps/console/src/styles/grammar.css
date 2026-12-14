@@ -1125,6 +1125,10 @@ button.rr-g-chip:focus-visible {
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+  .rr-g-record-second--source {
+    display: inline;
+    overflow: visible;
+  }
   /* A currency figure or long date must not take the record title's entire
      column. Scope this to record rows: action and switch trails keep their size. */
   .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
@@ -1287,6 +1291,13 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   overflow-wrap: break-word;
   text-overflow: clip;
   white-space: normal;
+}
+
+.rr-source-name__part {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 /* Schedules: the cadence menu and Pause sit on one line; on a phone the name and its line

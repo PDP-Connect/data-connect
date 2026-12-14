@@ -786,6 +786,41 @@ test("on a phone the age sits on its own line under the status, on every row", a
   assert.doesNotMatch(phone, /flex-wrap/);
 });
 
+test("at 390px a source name moves a long address to the next line whole", async () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const address = "weekly-shopping@example.com";
+  const displayName = `Household grocery deliveries · ${address}`;
+  const html = renderSourcesView([{ ...base, displayName, rowTitle: displayName }]);
+  const extraCss = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, html, { extraCss, width: 390, viewportWidth: 390 });
+    try {
+      const lineCount = await page.evaluate(`(() => {
+        const name = document.querySelector(".rr-s-count-row .rr-g-row__name");
+        const address = "${address}";
+        const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+        const lines = new Set();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const offset = node.textContent.indexOf(address);
+          if (offset < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, offset);
+          range.setEnd(node, offset + address.length);
+          for (const rect of range.getClientRects()) lines.add(rect.top);
+        }
+        return lines.size;
+      })()`);
+      assert.equal(lineCount, 1, "the full address is drawn on one line");
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await closeBrowser(browser);
+  }
+});
+
 test("at 390px the status and last-synced boxes do not intersect", async () => {
   const html = renderSourcesView([upToDateRow("Up to date \u00b7 synced 3 minutes ago")]);
   const extraCss = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");

@@ -3,6 +3,7 @@
 
 "use client";
 
+import { SourceName } from "../../../components/source-name.tsx";
 import { formatRelative } from "@pdpp/display";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
@@ -288,7 +289,7 @@ function SourceRow({
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={<SourceName value={instance.rowTitle} />}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>

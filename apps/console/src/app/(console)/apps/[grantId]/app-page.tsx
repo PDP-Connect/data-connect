@@ -1,4 +1,5 @@
 "use client";
+import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { appAccessEndLine, appAccessKindLine, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
@@ -216,6 +217,8 @@ export function AppPage({
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading && !local;
+            const label = joinList(source.accountNames ?? [], language) || name;
+            const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
             return (
               <Row
                 action={canRead ? (
@@ -229,7 +232,7 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={sourceHref ? <Link href={sourceHref}>{joinList(source.accountNames ?? [], language) || name}</Link> : joinList(source.accountNames ?? [], language) || name}
+                name={sourceHref ? <Link href={sourceHref}>{sourceLabel}</Link> : sourceLabel}
                 second={[
                   // An archived entry: this app's grant names a data source that was removed, and the server still
                   // returns its saved records to it (test/people-archived-source-app-reads.test.ts).
