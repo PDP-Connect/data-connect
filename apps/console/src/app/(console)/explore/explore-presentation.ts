@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanizeFieldLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { humanRecordTitle, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -459,10 +459,13 @@ export function exploreRecordSecond(
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // Who it is from first ("Cedar Workshop · Messages · Gmail"), unless the title already
   // names them ("From Cedar Workshop"). The body snippet does not displace the sender.
+  const declared = entry.preview?.declaredAuthor;
   const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
-  const actor = isMessageRoleWord(rawActor) ? undefined : rawActor;
+  const actor = declared
+    ? readingAuthorLabel(declared, entry.connectionDisplayName ?? options.account ?? "Data source")
+    : isMessageRoleWord(rawActor) ? undefined : rawActor;
   if (actor && actor !== title && !named?.fromActor) {
-    return joined([actor, options.hideKind || fromKind ? undefined : kind, options.account]);
+    return joined([actor, options.hideKind || fromKind ? undefined : kind, options.account === actor ? undefined : options.account]);
   }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
   if (options.hideKind || fromKind || own) return joined([options.account, own]);

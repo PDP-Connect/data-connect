@@ -46,6 +46,7 @@ import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
 import { formattedRecordExcerpt, recordTextMediaType } from "./formatted-text-signs.ts";
 import { isPageCode } from "./record-text.ts";
+import { declaredActorValues, declaredReadingAuthor, readingAuthorLabel, type ReadingAuthor } from "./reading-author.ts";
 
 /** One humanized key/value row of the honest generic card (design.md §5.4). */
 export interface GenericField {
@@ -75,7 +76,9 @@ export interface RecordPreview {
   amountPositive?: boolean | undefined;
   /** False for a bare amount whose schema declares no monetary unit. */
   amountHasCurrency?: boolean;
-  /** Sender / author / role for message rows. */
+  /** The author named by classes in the manifest. Null means a declaration names nobody. */
+  declaredAuthor?: ReadingAuthor | null;
+  /** Sender / author for message rows. */
   author?: string | undefined;
   /** Names or count of files, only from manifest-declared attachment fields. */
   attachments?: string | undefined;
@@ -455,7 +458,21 @@ export function buildRecordPreview(
   if (bodyField && typeof readable[bodyField] === "string") {
     readable[bodyField] = formattedRecordExcerpt(readable[bodyField], recordTextMediaType(properties?.[bodyField]));
   }
+  const actorField = fieldForRole(roles, "actor");
+  const actorSchema = actorField ? properties?.[actorField] : undefined;
+  const rawActor = actorField ? readable[actorField] : undefined;
   const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
+  if (preview && actorSchema && typeof actorSchema === "object" && "x_pdpp_actor_values" in actorSchema) {
+    const by = typeof rawActor === "string"
+      ? declaredReadingAuthor(declaredActorValues(actorSchema.x_pdpp_actor_values), rawActor)
+      : null;
+    preview.declaredAuthor = by;
+    preview.author = by && by.who !== "service" ? readingAuthorLabel(by, "") : undefined;
+    if (preview.titleFallback) {
+      const { actor: _actor, ...fallback } = preview.titleFallback;
+      preview.titleFallback = fallback;
+    }
+  }
   const files = attachmentsText(data, attachments);
   if (!files) return preview;
   // Inspect the whole declared value, before first-line truncation or title screening.

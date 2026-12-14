@@ -210,6 +210,37 @@ test("rows from the shipped ChatGPT manifest show no role as a second line", () 
   }
 });
 
+test("the reading view and record rows both name a declared self sender You", () => {
+  const properties = {
+    author: { x_pdpp_role: "actor", x_pdpp_actor_values: { self: ["account-owner"] } },
+    text: { x_pdpp_role: "primary-title" },
+    parent_id: {},
+    sent_at: {},
+  };
+  const edge = readingViewEdge([{
+    name: "messages",
+    cursor_field: "sent_at",
+    query: { range_filters: { sent_at: ["gte", "lt"] } },
+    relationships: [{ cardinality: "has_one", foreign_key: "parent_id", stream: "threads" }],
+    schema: { properties },
+  }], "threads");
+  assert.ok(edge);
+  const data = { author: "account-owner", text: "See you Saturday" };
+  const sourceName = "Workshop Mail";
+  const html = render({ items: readingEntries([{ id: "m1", data }], edge), sourceName });
+  assert.match(html, /rr-g-reading__who">You</);
+
+  const preview = buildRecordPreview("message", data, undefined, { author: "actor", text: "primary-title" }, [], "en-US", properties) ?? undefined;
+  const row = renderToStaticMarkup(React.createElement(RecordRow, {
+    entry: { connectionId: "workshop", connectorId: "mail", connectionDisplayName: sourceName, displayAt: "", displayIsSemantic: false, emittedAt: "", preview, recordId: "m1", stream: "messages" },
+    language: "en-US",
+    now: Date.parse("2026-12-07T12:00:00Z"),
+    zone: 0,
+  }));
+  assert.match(row, />You · Messages · Workshop Mail</);
+  assert.doesNotMatch(row, /account-owner/);
+});
+
 // Sweep question: a record page writes one moment one way. The year is left out of the current year by the same rule everywhere.
 test("a message’s time drops the year in the current year, as the record’s own date does, and keeps it in another", async () => {
   const { exploreRecordMoment } = await import("../explore/explore-presentation.ts");
