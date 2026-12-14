@@ -109,7 +109,7 @@ test("every sentence a person reads calls the feature sign-in help", async () =>
   }
   assert.equal(
     words.activitySentence({ id: "hlp_1", at: 0, kind: "cancelled", otherName: "Sam", reason: "turned_off", role: "helper" }),
-    "Your link for Sam was cancelled: Sam turned off sign-in help.",
+    "Your link for Sam was cancelled: Sam turned off sign-in help",
   );
   // The server's own refusals reach a person through the console and tools.
   const server = await readFile(new URL("../../../../../../../reference-implementation/server/owner-people-routes.ts", import.meta.url), "utf8");
