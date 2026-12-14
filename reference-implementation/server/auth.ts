@@ -4819,7 +4819,7 @@ function buildConsentDeclarationDisplay(
     return {
       sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
       streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
-        approvalTypeLabel(stream.name, stream.display?.label, stream.description),
+        approvalTypeLabel(stream.name, stream.display?.label),
       ])),
       fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
         ? [[stream.name, Object.keys(stream.schema.properties).length]]

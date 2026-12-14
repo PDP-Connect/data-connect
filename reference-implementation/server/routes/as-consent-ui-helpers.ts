@@ -1129,11 +1129,9 @@ async function buildConnectorPickerRows(
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
       const words = isArchived ? archivedWords.get(conn.connectorInstanceId ?? "") : undefined;
       const connectionName = words ? words.line : connectionId ? labels.get(connectionId) || null : null;
-      // Which types hold records, read directly: a type with no records always says "Nothing copied
-      // yet" and a type with records never does, so the mark cannot depend on whether a retained-size
-      // projection row happens to be current. Only a failed/absent read falls back to the projection's
-      // known-empty list, where an unread count is never zero.
-      const held = caps.listStreamsWithRecords
+      // Which types an archived entry still holds records of. A live row does not use this list: its
+      // "Nothing copied yet" marks come from the known-empty list below, where an unread count is never zero.
+      const held = isArchived && caps.listStreamsWithRecords
         ? await caps.listStreamsWithRecords({ connectorId, connectorInstanceId: connectionId ?? null })
             .then((names) => new Set(names))
             .catch(() => null)
@@ -1145,8 +1143,8 @@ async function buildConnectorPickerRows(
       if (isArchived && offeredStreams.length === 0) {
         return null;
       }
-      const emptyNames = held
-        ? new Set(streamSummaries.map((stream) => stream.name).filter((name) => !held.has(name)))
+      const emptyNames = isArchived
+        ? new Set<string>()
         : new Set(
             await caps
               .listKnownEmptyStreams({
@@ -3800,8 +3798,10 @@ export async function renderHostedMcpSourceSelection(
           const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
           // The row's own name as the row shows it: its account name when grouped, its archived name, else the service.
           const rowName = grouped && !row.archived && row.connectionName ? row.connectionName : row.connectorTypeLabel;
+          // The review list has no service headings, so a grouped row is named there with its service.
+          const reviewTitle = grouped && !row.archived && row.connectionName ? reviewName : rowName;
           return `${serviceHead}
-          <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-review-name="${ui.escapeHtml(reviewName)}" data-row-name="${ui.escapeHtml(rowName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
+          <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-review-name="${ui.escapeHtml(reviewName)}" data-row-name="${ui.escapeHtml(rowName)}" data-review-title="${ui.escapeHtml(reviewTitle)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">
               <label class="hosted-ui-option">
                 <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${countBlock ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
@@ -4677,9 +4677,11 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       for (const selected of decision.sources) {
         const source = sources.find(row => row.dataset.sourceKey === selected.sourceKey);
         if (!source) continue;
-        const title = source.dataset.rowName || source.dataset.reviewName || "Data source";
+        const title = source.dataset.reviewTitle || source.dataset.reviewName || "Data source";
         const sourceRow = addRow(reviewScope, title, "hosted-ui-consent-source");
-        const mark = source.querySelector(".hosted-ui-consent-source-mark");
+        // A grouped row carries no mark of its own: its service heading does.
+        const mark = source.querySelector(".hosted-ui-consent-source-mark")
+          ?? Array.from(document.querySelectorAll("[data-hosted-mcp-service-head]")).find(head => head.dataset.service === source.dataset.service)?.querySelector(".hosted-ui-consent-source-mark");
         if (mark) sourceRow.prepend(mark.cloneNode(true));
         // Declared order, as the opened row lists them; readDecision's sorted order is only for the digest.
         const chosenByName = new Map(selected.streams.map(stream => [stream.name, stream]));

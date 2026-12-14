@@ -1294,6 +1294,13 @@ test("server picker keeps the five visible facts after closing and filtering two
     const selected = before("[data-hosted-mcp-review]");
     assert.ok(selected.includes(approvalLabels.types));
     for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
+    // The review has no service headings: each grouped account is named with its service, and carries its mark.
+    const reviewRows = Array.from(p.document.querySelectorAll("[data-hosted-mcp-review] .hosted-ui-consent-source"));
+    for (const name of names) {
+      const row = reviewRows.find(element => (element.textContent ?? "").includes(name) && (element.textContent ?? "").includes("Spotify"));
+      assert.ok(row, `the review names "${name}" with Spotify`);
+      assert.ok(row.querySelector(".hosted-ui-consent-source-mark"), `the review row for "${name}" has the service mark`);
+    }
     assert.doesNotMatch(selected, /GitHub/);
     assert.match(before(".hosted-ui-picker-duration"), /For how long/);
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="90d"]')?.checked);
