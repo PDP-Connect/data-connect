@@ -32,7 +32,10 @@ test("unknown key inventory never claims that no app can read data", async () =>
   for (const state of ["failed", "paged", "empty"]) {
     failed = state === "failed"; more = state === "paged";
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
-    if (state === "empty") assert.match(html, /No app can read your data yet/);
+    if (state === "empty") {
+      assert.match(html, /No app can read your data yet/);
+      assert.equal([...html.matchAll(/href="\/connect-an-app"/g)].length, 1);
+    }
     else { assert.doesNotMatch(html, /No app can read your data yet/); assert.match(html, /role="alert"/); }
   }
 });
@@ -45,6 +48,7 @@ test("unnamed apps with full access show when each was made", async () => {
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
   const rows = html.split('href="/server-checks/access-for-scripts-and-tools">').slice(1);
+  assert.doesNotMatch(html, /No app can read your data yet/);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
   assert.ok(rows[0]?.includes("Made Dec\u00a01"));

@@ -6,10 +6,10 @@ import { test } from "node:test";
 
 const read = (rel: string) => readFile(new URL(rel, import.meta.url), "utf8");
 
-test("the Apps page shows one Connect an app button when the header already has one", async () => {
+test("the empty Apps group shows the sentence then an outlined Connect an app button", async () => {
   const groups = await read("./apps-groups.tsx");
-  // A sentence may link to it ("Connect an app to let one read it."); it draws no second button.
-  assert.doesNotMatch(groups, /buttonClass|Connect an app<\/Button>/);
+  assert.match(groups, /NO_APP_CAN_READ_YET/);
+  assert.match(groups, /buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
 });
 
 test("the app page puts the warning before Remove access, and says 'not read yet' once", async () => {
