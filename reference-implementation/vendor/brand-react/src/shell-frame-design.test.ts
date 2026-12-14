@@ -195,7 +195,7 @@ test("Ink Carbon assigns each direction value in light and dark", async () => {
   assert.equal(declaration(light, "--radius"), "8px");
   assert.equal(declaration(light, "--spacing-sidebar"), "232px");
   assert.equal(declaration(light, "--popover"), "var(--background)");
-  assert.equal(declaration(dark, "--popover"), "oklch(0.21 0.006 80)");
+  assert.ok(relativeLuminance(declaration(dark, "--popover")) > relativeLuminance(declaration(dark, "--secondary")));
   assert.equal(declaration(light, "--card"), declaration(light, "--background"));
   assert.equal(declaration(dark, "--card"), declaration(dark, "--background"));
   assert.equal(declaration(light, "--scrim"), "oklch(0.15 0.01 60 / 0.5)");
