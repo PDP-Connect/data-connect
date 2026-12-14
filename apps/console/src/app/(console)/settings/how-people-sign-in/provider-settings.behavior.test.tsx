@@ -270,6 +270,19 @@ test("preserves the saved draft after a callback failure and clears the outcome 
   );
 });
 
+test("a failed test with no way to test again shows the password prerequisite once", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: active }),
+    (container) => {
+      assert.equal(button(container, "Test sign-in").disabled, true);
+      assert.match(container.textContent ?? "", /Set a password before testing these sign-in settings\./);
+      assert.equal(button(container, "Turn on Pocket ID").getAttribute("aria-describedby"), null);
+    },
+    "?test=provider_discovery_failed",
+    false
+  );
+});
+
 test("confirms with the current provider for an admin without a password", async () => {
   const draft = { ...active, revision: "draft" };
   await withSettings(

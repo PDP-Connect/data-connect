@@ -270,8 +270,10 @@ function saveBlockedReason({
   const empty = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
   if (empty.length === REQUIRED_BOXES.length) return "Fill in the three boxes above first.";
   if (empty.length) return `Fill in ${empty.map(({ name }) => name).join(" and ")} first.`;
-  if (!tested && testFailed) return "Test sign-in must pass before you can save.";
-  if (!tested) return canTest ? "Run Test sign-in first." : null;
+  if (!tested) {
+    if (!canTest) return null;
+    return testFailed ? "Test sign-in must pass before you can save." : "Run Test sign-in first.";
+  }
   return registrationBlocked ? "Give these people a password, or remove them, first." : null;
 }
 
