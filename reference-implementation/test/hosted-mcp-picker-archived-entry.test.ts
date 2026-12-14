@@ -199,6 +199,7 @@ onBothStores("the chooser lists an archived entry that holds records; choosing i
     const archivedRow = rows.find((row) => row.connectionId === ARCHIVED_ID);
     assert.ok(archivedRow, `the chooser lists the archived entry that holds records (rows: ${JSON.stringify(rows.map((row) => row.connectionId))})`);
     assert.ok(String(archivedRow.account).startsWith(ARCHIVED_SOURCE_SENTENCE), "under the same sentence as Data sources");
+    assert.deepEqual(archivedRow.streams.map((stream) => stream.name), ["top_artists"], "an archived entry offers only the types it holds records of");
     assert.equal(rows.some((row) => row.connectionId === EMPTY_ARCHIVED_ID), false, "an archived entry with no records is not listed");
     assert.ok(rows.some((row) => row.connectionId === liveId), "the live data source is still listed");
 

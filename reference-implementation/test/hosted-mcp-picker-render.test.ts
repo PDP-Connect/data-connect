@@ -327,6 +327,10 @@ test("the source picker keeps its posted field names and values", async () => {
   // "Pick a date" posts its day in its own field, bounded as the server bounds it.
   const bounds = grantExpiryDateBounds();
   assert.match(html, new RegExp(`<input type="date" class="hosted-ui-end-date" name="grant_end_date" value="" min="${bounds.min}" max="${bounds.max}" aria-label="End date \\(UTC\\)"`));
+  // The label is visible, as on the console; without scripts the browser's field stands under it and the
+  // scripted overlay face stays hidden.
+  assert.match(html, /<label class="hosted-ui-end-date-control"><span data-hosted-mcp-end-date-label>End date \(UTC\)<\/span>/);
+  assert.match(html, /data-hosted-mcp-end-date-display hidden/);
   assert.equal(namedInputs.some(([name]) => name === "access_mode" || name === "grant_expiry"), false);
   // Each radio names the pair the page script hashes; the server expands the same pair.
   assert.deepEqual(
@@ -419,8 +423,8 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   });
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  // The third GitHub data source has no name to tell it apart; under its service heading it is still an account.
-  assert.deepEqual(names, ["Account", "added Mar\u00a03", "practice@example.test"]);
+  // The third GitHub data source has no name to tell it apart, so it is called by its service.
+  assert.deepEqual(names, ["GitHub", "added Mar\u00a03", "practice@example.test"]);
 });
 
 test("typing a date-only account label with a plain space still finds it in the filter", async () => {
@@ -935,6 +939,9 @@ test("the duration control renders as a row of chips over a real radio group", a
   assert.equal((html.match(/<input type="radio" name="grant_duration"/g) ?? []).length, 5);
   // An opened chooser row gives the count alone: the type preview hides while open.
   assert.match(html, /\.hosted-ui-option-source\[open\] \.hosted-ui-option-preview \{\s*display: none;/);
+  // The types list takes the full width under the name; "Choose data" sits on the name's line at the right.
+  assert.match(html, /\.hosted-ui-option-summary :is\(\.hosted-ui-option-preview, \.hosted-ui-option-meta, \.hosted-ui-option-source-kind\) \{\s*grid-column: 1 \/ -1;/);
+  assert.match(html, /\.hosted-ui-option-summary :is\(\[data-hosted-mcp-native-details\], \.hosted-ui-disclosure\) \{\s*grid-column: 3;\s*grid-row: 1;/);
 });
 
 // ── The H1 names the requester and the verb; the URL is not headline material ──
@@ -1360,7 +1367,8 @@ test("the filter names what it searches, and is not a form field", async () => {
   // It must never post: this form's field set IS the grant. A stray `name`
   // would put the owner's search string into the authorization request.
   assert.equal(/\sname=/.test(tag[0]), false, "the filter must carry no name — it is not part of the decision");
-  assert.match(html, new RegExp(`for="hosted-mcp-filter">${approvalSourceWords.find}<`), "the filter is labelled for screen readers and sighted users alike");
+  assert.match(tag[0], new RegExp(`aria-label="${approvalSourceWords.find}"`), "the filter is labelled for screen readers");
+  assert.match(tag[0], new RegExp(`placeholder="${approvalSourceWords.find}"`), "the empty field says what it searches");
 });
 
 test("the picker renders one live decision summary, starting at nothing selected", async () => {
