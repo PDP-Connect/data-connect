@@ -33,6 +33,7 @@ about component internals — verify them. Do not pass props that match defaults
 - Use the shared console `Button` from `apps/console/src/app/(console)/components/button.tsx` where appropriate and preserve its focus styles.
 - Read the `withIcon` and `withInlineIcon` behavior before laying out text and icons.
 - Use typographic ellipsis (`…`) in user-visible UI copy for in-progress/loading/truncated labels (e.g. `Loading…`, `Refreshing…`, `Testing…`), not three periods (`...`).
+- Use the typographic apostrophe (`’`) in user-visible copy instead of the straight apostrophe (`'`), as in “Couldn’t load more activity.”
 - Do not set `weight` unless the Figma design explicitly shows non-normal weight. Models tend to over-apply `font-medium` and `font-bold` — normal weight is almost always correct.
 - No inline styles; use Tailwind classes + tokens.
 - **Do not introduce `cn` as a formatting tool.** Use `cn` only when class names are dynamic or need conditional logic. For static classes (even 5-7 of them), prefer a plain string literal `className="..."`. Only group into `cn(...)` arrays when the element has 8+ classes (per Tailwind sort rule) or when classes are extracted into a reusable constant.

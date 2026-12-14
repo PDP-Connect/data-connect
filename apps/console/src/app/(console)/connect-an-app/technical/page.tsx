@@ -312,7 +312,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
-  const connectedApps = groupGrantAccessByApp(registrations, now, [], sourceNames);
+  const connectedApps = groupGrantAccessByApp(registrations, now, [], sourceNames)
+    .filter((app) => app.state === "reading");
   const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
@@ -383,6 +384,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground" data-prose>
             {assistant.steps.map((step) => <li key={step}>{step}</li>)}
           </ol>
+          {assistant.note ? <p className="rr-g-text-small text-muted-foreground">{assistant.note}</p> : null}
+          {assistant.help ? <Row external href={assistant.help} name={`${assistant.name} help`} /> : null}
         </Section>
       )) : null}
 

@@ -446,6 +446,10 @@ export const pageScenes = [
       absent: ["No longer have access"],
       expect: "Scene Assistant",
       path: "/apps",
+    }, {
+      absent: ["Connected apps"],
+      expect: "Technical details for connecting an app",
+      path: "/connect-an-app/technical",
     }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],

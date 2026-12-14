@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+/** A count and its noun never split across lines: "1\u00a0time", not "1" / "time". */
+const countWordsNoSplit = (...args: Parameters<typeof countWords>) => countWords(...args).replaceAll(" ", "\u00a0");
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -41,11 +43,11 @@ export function ReadDayLines({
   sourceLabel?: (source: NamedAppDay["sources"][number]) => string;
 }) {
   const oneLine = row.sources.length + Number(row.across_sources > 0) === 1;
-  const readCount = (reads: number) => oneLine && reads === row.reads ? "" : ` · ${countWords(reads, TIMES, language)}`;
+  const readCount = (reads: number) => oneLine && reads === row.reads ? "" : ` · ${countWordsNoSplit(reads, TIMES, language)}`;
   const ranked = row.sources.map(source => ({
     reads: source.reads,
     href: appDayHref(row, demo, source.connection_id ?? source.source_id),
-    text: `${sourceLabel(source)}${readCount(source.reads)}${source.records === null ? "" : ` · ${countWords(source.records, RECORDS, language)}`}`,
+    text: `${sourceLabel(source)}${readCount(source.reads)}${source.records === null ? "" : ` · ${countWordsNoSplit(source.records, RECORDS, language)}`}`,
   }));
   if (row.across_sources) {
     ranked.push({
@@ -143,10 +145,10 @@ export function activityDayGroups({rows,changes,looks=[],apps,sources,removals,o
     rows: listed.filter(item=>item.day===day).map((item): ListRowData => {
       if ("row" in item && item.row) {
         const readSources = readSourcesPhrase(item.row, sources, language);
-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSources ? `read ${readSources}` : "searched across your data sources"} · ${countWords(item.row.reads, TIMES, language)}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
+        return { id: item.key, title: `${appTitle(item.row.app)} ${readSources ? `read ${readSources}` : "searched across your data sources"} · ${countWordsNoSplit(item.row.reads, TIMES, language)}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
       }
       if ("refusal" in item && item.refusal) {
-        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWords(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWordsNoSplit(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
       }
       if ("removal" in item && item.removal) {
         return { id: item.key, title: connectorRemovalSentence(item.removal).replace(/\.$/, ""), time: personHistoryTime(item.at,zone,language,now) };
@@ -158,7 +160,7 @@ export function activityDayGroups({rows,changes,looks=[],apps,sources,removals,o
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
       const repeated = change.count > 1;
-      return { id: item.key, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWords(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
+      return { id: item.key, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWordsNoSplit(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
     }),
   }));
 }

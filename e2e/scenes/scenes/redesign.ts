@@ -58,7 +58,12 @@ export const redesignScenes = [
     steps: [],
     pages: [
       { ...healthyAssistantPage(`${publicOrigin}/mcp`), also: ["Add custom MCP server"] },
-      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp`, also: ["Add custom MCP server"], absent: ["Connected apps"] },
+      {
+        path: "/connect-an-app/technical",
+        expect: `${publicOrigin}/mcp`,
+        also: ["Add custom MCP server", "Add custom connector", "ChatGPT’s menus differ by plan", "ChatGPT help"],
+        absent: ["Connected apps"],
+      },
     ],
   }),
   defineScene({

@@ -117,20 +117,24 @@ export function connectionPresentationNames(
   rows: readonly ConnectionNameRow[],
   formatDate?: (date: string) => string,
 ): Map<string, SourcePresentationName> {
+  const fallbackLabels = sourceAccountLabels(rows);
   const grouped = new Map<string, SourcePresentationInput[]>();
   const archived = new Map<string, SourcePresentationName>();
   for (const row of rows) {
     const serviceId = row.connector_id;
     const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
+    const isArchived = isArchivedRow(row);
+    const hasDate = !isArchived && formatDate && row.connection_added_at && Number.isFinite(Date.parse(row.connection_added_at));
+    const account = row.connection_account_label ?? (statedAccountOf(row) || (hasDate ? "" : fallbackLabels.get(row.connection_id)));
     const input: SourcePresentationInput = {
       id: row.connection_id,
       serviceId,
       service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
-      account: row.connection_account_label ?? statedAccountOf(row),
+      account,
       connectedAt: row.connection_added_at,
     };
     // An archived entry is never a sibling: it gets no date, and it gives none to a live source of the same service.
-    if (isArchivedRow(row)) {
+    if (isArchived) {
       const account = input.account?.trim() || null;
       archived.set(row.connection_id, {
         line: removedSourceName(archivedEntryName(input.service, account), row.archive?.name_detail),
@@ -143,8 +147,21 @@ export function connectionPresentationNames(
     group.push(input);
     grouped.set(serviceId, group);
   }
-  return new Map([...[...grouped.values()].flatMap(group => group.map(row =>
-    [row.id, sourcePresentationName(row, group, formatDate)] as const)), ...archived]);
+  const names = new Map(archived);
+  for (const group of grouped.values()) {
+    const candidates = group.map(row => ({ id: row.id, name: sourcePresentationName(row, group, formatDate) }));
+    const counts = new Map<string, number>();
+    for (const { name } of candidates) {
+      counts.set(name.line, (counts.get(name.line) ?? 0) + 1);
+    }
+    for (const { id, name } of candidates) {
+      // A shared date or name may match more than one account. Use the existing
+      // distinct account label in that case, including its ordinal if needed.
+      const distinct = counts.get(name.line) === 1 ? undefined : fallbackLabels.get(id);
+      names.set(id, distinct ? { line: `${name.title} · ${distinct}`, title: name.title, under: distinct } : name);
+    }
+  }
+  return names;
 }
 
 function isArchivedRow(row: ConnectionNameRow): boolean {
