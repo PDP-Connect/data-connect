@@ -136,7 +136,7 @@ export function Stage({
             <path className="site-stage__thread" d={thread.d} key={`${turn}-${thread.id}`} pathLength={1} />
           ))}
         </svg>
-        <div aria-hidden="true" className="site-stage__tiles" data-density="few">
+        <div aria-hidden="true" className="site-stage__tiles">
           {placed.slice(0, spots.length).map((tile, index) => {
             const spot = spots[index];
             if (!spot) return null;

@@ -437,24 +437,13 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   display: none;
 }
 
-/* On a phone the tiles are two rows above the card, each in its one place whichever card shows. */
+/* On a phone the marks, all of them available today, sit as one centred block above the card: at most five to a row, none cut off. */
 .site-stage__tiles {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--scale-10);
-  height: calc(var(--site-tile-band) * 2 + var(--scale-10) + var(--scale-8));
-  padding: var(--scale-4);
-  overflow: hidden;
-}
-
-/* A few marks, all of them available today, sit as one centred block: at most five to a row, none cut off. */
-.site-stage__tiles[data-density="few"] {
   gap: var(--scale-8);
-  height: auto;
-  max-width: calc(var(--site-tile-few-per-row) * var(--site-tile-band) + (var(--site-tile-few-per-row) - 1) * var(--scale-8));
-  padding: 0;
-  overflow: visible;
+  max-width: calc(var(--site-tile-per-row) * var(--site-tile-band) + (var(--site-tile-per-row) - 1) * var(--scale-8));
 }
 
 .site-tile {
@@ -485,12 +474,6 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   box-shadow: var(--site-shadow-awake);
   filter: none;
   opacity: 1;
-}
-
-/* A few marks are all available today, so they rest clearly and in full colour at every width. */
-.site-stage__tiles[data-density="few"] .site-tile:not([data-awake="true"]) .site-tile__body {
-  filter: saturate(var(--site-tile-few-colour));
-  opacity: var(--site-tile-few-rest);
 }
 
 .site-tile .pdpp-connector-icon {
@@ -1765,8 +1748,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 
 @media not all and (min-width: 1100px) {
   /* The marks an answer did not use rest faded, so the ones it used stand out. */
-  .site-tile:not([data-awake="true"]) .site-tile__body,
-  .site-stage__tiles[data-density="few"] .site-tile:not([data-awake="true"]) .site-tile__body {
+  .site-tile:not([data-awake="true"]) .site-tile__body {
     filter: saturate(var(--site-tile-phone-colour));
     opacity: var(--site-tile-phone-rest);
   }
@@ -1837,9 +1819,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
     position: absolute;
     inset: 0;
     display: block;
-    height: auto;
-    padding: 0;
-    overflow: visible;
+    max-width: none;
   }
 
   .site-tile {
@@ -1850,25 +1830,13 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
     translate: -50% -50%;
   }
 
-  .site-tile[data-size="0"] { width: var(--site-tile-0); height: var(--site-tile-0); }
   .site-tile[data-size="1"] { width: var(--site-tile-1); height: var(--site-tile-1); }
   .site-tile[data-size="2"] { width: var(--site-tile-2); height: var(--site-tile-2); }
-
-  .site-tile[data-size="0"] .site-tile__body { opacity: var(--site-tile-rest-far); }
-  .site-tile[data-size="2"] .site-tile__body { opacity: var(--site-tile-rest-near); }
 
   .site-tile[data-awake="true"] .site-tile__body {
     opacity: 1;
     scale: var(--site-tile-awake);
   }
-
-  /* A few marks, all of them available today: larger, clearly at rest and in full colour. */
-  .site-stage__tiles[data-density="few"] {
-    max-width: none;
-  }
-
-  .site-stage__tiles[data-density="few"] .site-tile[data-size="1"] { width: var(--site-tile-few-1); height: var(--site-tile-few-1); }
-  .site-stage__tiles[data-density="few"] .site-tile[data-size="2"] { width: var(--site-tile-few-2); height: var(--site-tile-few-2); }
 
   .site-stage__card {
     width: min(var(--site-stage-card), var(--site-stage-card-share));
@@ -1979,11 +1947,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 
   @media (min-width: 1100px) {
     .site-tile__body {
-      animation: site-drift calc(5s + var(--drift) * 0.6s) ease-in-out calc(var(--drift) * -1.3s) infinite alternate;
-    }
-
-    .site-stage__tiles[data-density="few"] .site-tile__body {
-      animation-duration: calc((5s + var(--drift) * 0.6s) * var(--site-tile-few-drift));
+      animation: site-drift calc((5s + var(--drift) * 0.6s) * var(--site-tile-drift)) ease-in-out calc(var(--drift) * -1.3s) infinite alternate;
     }
 
     .site-tile[data-awake="true"] .site-tile__body {

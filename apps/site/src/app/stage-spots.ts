@@ -10,11 +10,11 @@
 export interface Spot {
   readonly x: number;
   readonly y: number;
-  /** 0 small and far, 1 middle, 2 large and near. */
-  readonly size: 0 | 1 | 2;
+  /** 1 middle, 2 large and near. */
+  readonly size: 1 | 2;
 }
 
-// The open layout, in hundredths of the stage. Each side is an arc that opens toward the card, like a pair of
+// The layout, in hundredths of the stage. Each side is an arc that opens toward the card, like a pair of
 // brackets around it: the marks at the top and bottom of a side are nearest the card, the ones in the middle are
 // farthest. A thread runs from a mark toward the card, so on an arc it can never pass through another mark.
 const ARC_TOP = 10;
@@ -33,24 +33,20 @@ function arc(side: "left" | "right", count: number): Spot[] {
   });
 }
 
-/**
- * For PLACES marks or fewer. Marks go left, right, left, right in the order given, so neighbours in the list land on
- * opposite sides and no side ever has more than one mark over the other.
- */
-export function fewSpots(count: number): Spot[] {
-  const left = arc("left", Math.ceil(count / 2));
-  const right = arc("right", Math.floor(count / 2));
-  return Array.from({ length: count }, (_, index) => (index % 2 === 0 ? left[index / 2] : right[(index - 1) / 2])).filter((spot): spot is Spot => spot !== undefined);
-}
-
 /** The most marks the stage holds: five down each side. Five is the most a side can hold with no two of its marks touching, lit or at rest, on the shortest stage. */
 export const PLACES = 10;
 
 /**
  * The spots for a number of marks, never more than PLACES, and never two marks on one spot: with more marks than places only the places
- * are filled.
+ * are filled. Marks go left, right, left, right in the order given, so neighbours in the list land on opposite sides and no side ever has
+ * more than one mark over the other.
  */
-export const spotsFor = (count: number): readonly Spot[] => fewSpots(Math.min(Math.max(count, 0), PLACES));
+export function spotsFor(marks: number): readonly Spot[] {
+  const count = Math.min(Math.max(marks, 0), PLACES);
+  const left = arc("left", Math.ceil(count / 2));
+  const right = arc("right", Math.floor(count / 2));
+  return Array.from({ length: count }, (_, index) => (index % 2 === 0 ? left[index / 2] : right[(index - 1) / 2])).filter((spot): spot is Spot => spot !== undefined);
+}
 
 /**
  * The order marks take places in, so that the places always go to the marks the cards draw on. `drawnFrom` is, for each card the stage

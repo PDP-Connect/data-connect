@@ -94,29 +94,21 @@
   --site-tile-spread: 1.07;
   --site-tile-edge: 3.5%;
   --site-stage-inset: var(--scale-16);
-  --site-tile-0: 40px;
-  --site-tile-1: 52px;
-  --site-tile-2: 68px;
   --site-tile-band: 40px;
   /* A mark a card draws on grows by this much; stage-geometry.ts keeps boxes that clear each other at that size. */
   --site-tile-awake: 1.16;
-  /* How present a resting tile is, by its size: on paper they stay clear, at night they dim. */
-  --site-tile-rest-far: 0.7;
-  --site-tile-rest: 0.82;
-  --site-tile-rest-near: 0.94;
-  --site-tile-rest-colour: 0.7;
-  /* The opening with a few marks (stage-spots.ts, data-density="few"): all of them are data sources a person can add
-     today, so they are larger, rest clearly and drift at half the speed. */
-  --site-tile-few-1: 64px;
-  --site-tile-few-2: 84px;
-  --site-tile-few-rest: 0.92;
-  --site-tile-few-colour: 1;
-  --site-tile-few-drift: 2;
+  /* The opening's marks (stage-spots.ts): all of them are data sources a person can add today, so they rest clearly
+     and in full colour, and drift slowly. On paper they stay clear, at night they dim. */
+  --site-tile-1: 64px;
+  --site-tile-2: 84px;
+  --site-tile-rest: 0.92;
+  --site-tile-rest-colour: 1;
+  --site-tile-drift: 2;
   /* On a phone, below 1100px, the marks an answer did not use are faded so the ones it used stand out. */
   --site-tile-phone-rest: 0.45;
   --site-tile-phone-colour: 0.6;
   /* On a phone, marks per row: nine sit as five and four, never eight and one. */
-  --site-tile-few-per-row: 5;
+  --site-tile-per-row: 5;
   --site-client-tile: 44px;
   --site-client-width: 5.75rem;
   --site-client-pad: 14%;
@@ -166,11 +158,7 @@
   --site-paint-image-4: url("/paint/phone-dark-clay.webp");
   --site-ink-image: url("/paint/ink-dark.webp");
   --site-ink-colour: 1;
-  --site-tile-rest-far: 0.42;
-  --site-tile-rest: 0.55;
-  --site-tile-rest-near: 0.66;
-  --site-tile-rest-colour: 0.25;
-  --site-tile-few-rest: 0.8;
+  --site-tile-rest: 0.8;
   --site-tile-phone-rest: 0.4;
   --site-chip-dev-mark: 0.5;
   --site-chip-dev-saturation: 0.25;

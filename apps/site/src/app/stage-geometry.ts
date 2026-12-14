@@ -7,8 +7,8 @@
 
 import type { Spot } from "./stage-spots.ts";
 
-/** A mark's side in px by its size (0 small, 1 middle, 2 large): `--site-tile-0`, `--site-tile-few-1`, `--site-tile-few-2`. The open layout draws sizes 1 and 2. */
-export const TILE_PX: readonly [number, number, number] = [40, 64, 84];
+/** A mark's side in px by its size (1 middle, 2 large): `--site-tile-1`, `--site-tile-2`. */
+export const TILE_PX: Readonly<Record<Spot["size"], number>> = { 1: 64, 2: 84 };
 
 /** A mark the card draws on is drawn this much larger (`--site-tile-awake`, the `scale` on its body). */
 export const AWAKE_SCALE = 1.16;

@@ -33,7 +33,7 @@ import {
   cardShareAt,
   spreadAt,
 } from "./stage-geometry.ts";
-import { fewSpots, markOrder, PLACES, type Spot, spotsFor } from "./stage-spots.ts";
+import { markOrder, PLACES, type Spot, spotsFor } from "./stage-spots.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const TOKENS = readFileSync(join(HERE, "../styles/site-tokens.css"), "utf8");
@@ -51,11 +51,11 @@ const at = (spot: { x: number; y: number }): string => `${spot.x},${spot.y}`;
 const tokenValues = (name: string): string[] => [...TOKENS.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g"))].map((match) => (match[1] ?? "").trim());
 const px = (value: string | undefined): number => (value?.endsWith("rem") ? Number.parseFloat(value) * 16 : Number.parseFloat(value ?? "NaN"));
 
-test("no two spots are the same place, in the open layout for any number of marks", () => {
-  for (let count = 0; count <= PLACES; count += 1) assert.equal(new Set(fewSpots(count).map(at)).size, count);
+test("no two spots are the same place, for any number of marks", () => {
+  for (let count = 0; count <= PLACES; count += 1) assert.equal(new Set(spotsFor(count).map(at)).size, count);
 });
 
-test("the open layout puts at most one more mark on one side than the other, for every number of marks up to the places", () => {
+test("the stage puts at most one more mark on one side than the other, for every number of marks up to the places", () => {
   for (let count = 1; count <= PLACES; count += 1) {
     const chosen = spotsFor(count);
     assert.equal(chosen.length, count);
@@ -64,11 +64,11 @@ test("the open layout puts at most one more mark on one side than the other, for
   }
 });
 
-test("in the open layout a thread to the card cannot pass through another mark", () => {
+test("a thread to the card cannot pass through another mark", () => {
   // A thread leaves a mark level and runs toward the card. It is clear of every other mark when, on each side, a mark
   // nearer the card is also farther from the middle height than any mark behind it: the arc opens toward the card.
   for (let count = 1; count <= PLACES; count += 1) {
-    for (const side of [fewSpots(count).filter((spot) => spot.x < 50), fewSpots(count).filter((spot) => spot.x > 50)]) {
+    for (const side of [spotsFor(count).filter((spot) => spot.x < 50), spotsFor(count).filter((spot) => spot.x > 50)]) {
       for (const from of side) {
         for (const other of side) {
           const nearerCard = Math.abs(other.x - 50) < Math.abs(from.x - 50);
@@ -92,7 +92,7 @@ test("more marks than places fill the places and no more: nothing wraps onto an 
 // ------------------------------------------------------------------------------------------ the numbers are the page's
 
 test("the sizes, the lit size, the drift, the edge, the spread and the card the boxes are made from are the ones the stylesheet draws with", () => {
-  assert.deepEqual([px(tokenValues("--site-tile-0")[0]), px(tokenValues("--site-tile-few-1")[0]), px(tokenValues("--site-tile-few-2")[0])], [...TILE_PX]);
+  assert.deepEqual([px(tokenValues("--site-tile-1")[0]), px(tokenValues("--site-tile-2")[0])], [TILE_PX[1], TILE_PX[2]]);
   assert.equal(Number.parseFloat(tokenValues("--site-tile-awake")[0] ?? ""), AWAKE_SCALE);
   assert.equal(px(tokenValues("--site-drift")[0]), -DRIFT_PX);
   assert.equal(Number.parseFloat(tokenValues("--site-tile-edge")[0] ?? ""), EDGE_PERCENT);
@@ -110,8 +110,8 @@ test("the stylesheet places a mark by the formula the boxes use, and draws a lit
   assert.match(CSS, /left: clamp\(var\(--site-tile-edge\), calc\(50% \+ \(var\(--x\) - 50\) \* var\(--site-tile-spread\) \* 1%\), calc\(var\(--site-full\) - var\(--site-tile-edge\)\)\);/);
   assert.match(CSS, /translate: -50% -50%;/);
   assert.match(CSS, /\.site-tile\[data-awake="true"\] \.site-tile__body \{\s*opacity: 1;\s*scale: var\(--site-tile-awake\);/);
-  assert.match(CSS, /\.site-stage__tiles\[data-density="few"\] \.site-tile\[data-size="1"\] \{ width: var\(--site-tile-few-1\); height: var\(--site-tile-few-1\); \}/);
-  assert.match(CSS, /\.site-stage__tiles\[data-density="few"\] \.site-tile\[data-size="2"\] \{ width: var\(--site-tile-few-2\); height: var\(--site-tile-few-2\); \}/);
+  assert.match(CSS, /\.site-tile\[data-size="1"\] \{ width: var\(--site-tile-1\); height: var\(--site-tile-1\); \}/);
+  assert.match(CSS, /\.site-tile\[data-size="2"\] \{ width: var\(--site-tile-2\); height: var\(--site-tile-2\); \}/);
   assert.match(CSS, /@keyframes site-drift \{\s*to \{ translate: 0 var\(--site-drift\); \}/);
   // The stage's padding above and below its card, and the card's own width.
   assert.match(CSS, /\.site-stage__field \{[^}]*padding-block: var\(--scale-24\);/);
@@ -220,7 +220,7 @@ test("markOrder puts the services cards draw on first, keeps each group's own or
   assert.deepEqual(markOrder(marks, [["zzz"]]).map((mark) => mark.id), ["a", "b", "c", "d", "e"]);
 });
 
-test("the nine services the cards draw on keep their order, so the nine marks keep the places the open layout gives nine", async () => {
+test("the nine services the cards draw on keep their order, so the nine marks keep the places the stage gives nine", async () => {
   const { marks } = await pageWith(NINE);
   const services = stageServices(LIFE_AREAS, wallState(catalogOffering(NINE), LIFE_AREAS, SAME_SERVICE).tiers).map((service) => service.id);
   assert.deepEqual(marks, services);
