@@ -22,8 +22,9 @@ test("an app's read titles the entry as an app read, also when the server record
 for (const [name, displayedName] of [
   ["DataConnect console", "DataConnect console"],
   ["W".repeat(500), `${"W".repeat(59)}…`],
+  [null, "An app"],
 ] as const) {
-  test(`Activity uses the same displayed app name in the list and entry (name length ${name.length})`, () => {
+  test(`Activity names the app independently of the data source (name length ${name?.length ?? 0})`, () => {
     const summary = {
       actor_id: null,
       actor_type: null,
@@ -38,6 +39,7 @@ for (const [name, displayedName] of [
       object: "trace_summary",
       request_id: null,
       run_id: null,
+      source: { id: "cedar-notebook", kind: "connector" },
       status: "succeeded",
       trace_id: "trace-1",
     } satisfies TraceSummary;

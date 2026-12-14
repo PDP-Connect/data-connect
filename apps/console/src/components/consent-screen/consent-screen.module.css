@@ -28,6 +28,12 @@
   gap: var(--group-gap, var(--scale-32));
   color: var(--foreground);
 }
+/* Opened on its own (no side menu, no review inside the console), the page centres its
+   task column the way the invitation pages centre theirs, instead of starting the
+   narrower task measure at the left of the full page width (sweep 12-14 row 16). */
+.page:not([data-review]) {
+  max-width: calc(var(--page-width-task) + 2 * var(--page-margin, var(--scale-16)));
+}
 .unavailable {
   display: flex;
   width: min(calc(100% - 2rem), 34rem);

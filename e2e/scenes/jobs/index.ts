@@ -324,7 +324,7 @@ export const jobs: readonly Job[] = [
       return added.length === 1 ? pass("one new Steam source is active (its account id is not in the facts)") : failed(`new active Steam sources: ${added.length}`)
     }),
     sentence: "I want to bring in my Steam account.",
-    shortestPath: ["Add a data source", "Steam", "Steam identity", "Steam API Key", "Connect Steam"],
+    shortestPath: ["Add a data source", "Steam", "Steam profile number or custom name", "Steam Web API key", "Connect Steam"],
     start: "/",
     uses: ["provider"],
     validFirstSteps: ["Add a data source", "Open navigation"],
@@ -388,7 +388,7 @@ export const jobs: readonly Job[] = [
       return kept ? pass("a new sync succeeded and no records were lost") : failed("records were lost")
     }),
     sentence: "Steam stopped updating. I have a new key; I want it working again without losing what I have.",
-    shortestPath: ["Steam", "Enter the key again", "Steam API Key", "Save"],
+    shortestPath: ["Steam", "Enter the key again", "Steam Web API key", "Save"],
     start: "/",
     uses: ["provider"],
     validFirstSteps: ["Steam", "Data sources", "Open navigation"],

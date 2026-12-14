@@ -653,7 +653,7 @@ test("missing, malformed and changed retained snapshots reject resumed pages and
   } finally { await closeServer(server); }
 });
 
-test("snapshot stream descriptions use one short line, else humanised identifiers", async () => {
+test("a stream description never names the type: the humanised identifier does", async () => {
   const { asUrl, server } = await setup();
   try {
     for (const description of ["Saved favorites", "x".repeat(60), "x".repeat(61), "Two\nlines"]) {
@@ -664,11 +664,12 @@ test("snapshot stream descriptions use one short line, else humanised identifier
       declared.description = description;
       await registerConnector(manifest);
       const requestUri = await stage(asUrl, [selection("Fallbacks")]);
-      const expected = description.length <= 60 && !description.includes("\n") ? description : "Top artists";
+      const expected = "Top artists";
       for (const final of [false, true]) {
         if (final) await finalizeJsonReview(asUrl, requestUri);
         const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
         assert.ok(html.includes(expected));
+        assert.ok(!html.includes("Saved favorites"), "the engineers' description is not shown");
         assert.match(html, /Approval artifact Spotify/);
       }
     }
