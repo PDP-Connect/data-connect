@@ -261,7 +261,9 @@ export function oneSyncSections(m: OneSyncModel) {
         canRetry: gap.recovery_hint?.retryable === true,
         // The runtime holds the checkpoint for a skipped stream without a continuation.
         // A transient skip can be copied on a later run that includes the stream.
-        canRetryOnLaterSync: gap.kind === "skip_result" && kind !== null && !gap.recovery_hint &&
+        // A missing connector hint is stored with the action "unknown".
+        canRetryOnLaterSync: gap.kind === "skip_result" && kind !== null &&
+          (gap.recovery_hint?.action ?? "unknown") === "unknown" && gap.recovery_hint?.retryable !== true &&
           (gap.reason === "rate_limited" || gap.reason === "upstream_pressure"),
       } : {}),
     });

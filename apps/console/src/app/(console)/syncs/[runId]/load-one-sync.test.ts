@@ -186,7 +186,9 @@ test("each finished-run place and both finished headlines read in the ruled word
   assert.match(notCopied, /Not copied this time/);
   assert.match(notCopied, />Try again</);
   assert.doesNotMatch(notCopied, /Nothing to copy/, "a run with a kind not copied does not say there was nothing to copy");
-  const skipped = text({ ...base, kinds: [], total: 0, knownGaps: [{ kind: "skip_result", reason: "rate_limited", stream: "attachments" }] });
+  const skipped = text({ ...base, kinds: [], total: 0, knownGaps: [{
+    kind: "skip_result", reason: "rate_limited", stream: "attachments", recovery_hint: { action: "unknown", retryable: false },
+  }] });
   assert.match(skipped, /Northwind asked DataConnect to slow down\. A later sync can try to copy these records again\./);
   assert.doesNotMatch(skipped, />Try again</, "a skip without a retry hint does not offer a retry button");
   for (const page of [clean, needsYou, partial, pendingNone, notCopied]) assert.doesNotMatch(page, /with gaps|Didn.t come|the next sync/i);
