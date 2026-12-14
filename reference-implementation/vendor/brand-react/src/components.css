@@ -275,10 +275,10 @@
    deterministic hue custom property. Every other .pdpp-monogram caller is
    unaffected since --pdpp-monogram-hue and this class are never set by them. */
 .pdpp-monogram--tinted {
-  color: oklch(from oklch(0.55 0.12 var(--pdpp-monogram-hue)) l c h);
-  background: oklch(from oklch(0.55 0.12 var(--pdpp-monogram-hue)) l c h / 12%);
+  color: oklch(var(--monogram-text-lightness, 0.55) 0.12 var(--pdpp-monogram-hue));
+  background: oklch(0.55 0.12 var(--pdpp-monogram-hue) / 12%);
   box-shadow: inset 0 0 0 1px
-    oklch(from oklch(0.55 0.12 var(--pdpp-monogram-hue)) l c h / 42%);
+    oklch(var(--monogram-edge-lightness, 0.55) 0.12 var(--pdpp-monogram-hue) / var(--monogram-edge-opacity, 42%));
 }
 
 /* ─── Endorsement — status typed by the protocol ─────────────────
@@ -404,6 +404,21 @@
 .pdpp-btn--destructive:hover:not(:disabled) {
   background: var(--destructive-tint);
 }
+}
+.pdpp-btn:disabled:where([data-theme="dark"], [data-theme="dark"] *) {
+  color: var(--disabled-control-text);
+  opacity: 1;
+}
+.pdpp-btn:disabled:where([data-theme="dark"], [data-theme="dark"] *):not(.pdpp-btn--ghost, .pdpp-btn--destructive) {
+  background: var(--disabled-control-fill);
+  border-color: var(--disabled-control-fill);
+}
+.pdpp-btn--ghost:disabled:where([data-theme="dark"], [data-theme="dark"] *) {
+  border-color: var(--disabled-control-border);
+}
+.pdpp-btn--destructive:disabled:where([data-theme="dark"], [data-theme="dark"] *) {
+  color: var(--disabled-destructive);
+  border-color: var(--disabled-destructive);
 }
 .pdpp-btn--sm {
   /* Deliberately opts out of the default size's 44px touch-target floor —
@@ -632,6 +647,24 @@
   transition: none;
 }
 
+/* A scroll lock can reserve the scrollbar gutter outside the fixed inset. */
+.pdpp-dialog-backdrop:where([data-theme="dark"], [data-theme="dark"] *) {
+  width: 100vw;
+  height: 100dvh;
+  background: var(--dialog-backdrop);
+}
+
+/* The browser paints a stable scrollbar gutter from the root canvas, outside
+   the backdrop's paint area. Shade the canvas and keep the page under the
+   backdrop at its usual color so the gutter and the dimmed page match. */
+:root[data-theme="dark"]:has(.pdpp-dialog-backdrop[data-open]:not(.rr-drawer-overlay, .pdpp-stream-dialog-backdrop)) {
+  background-color: var(--dialog-gutter-background, var(--background));
+
+  & > body {
+    background-color: var(--background);
+  }
+}
+
 .pdpp-dialog {
   position: fixed;
   top: 50%;
@@ -646,7 +679,7 @@
   color: var(--foreground);
   outline: none;
   background: var(--popover);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--dialog-border, var(--border-strong));
   border-radius: var(--radius);
   /* The one shadow exception: a floating modal earns soft elevation. */
   box-shadow: var(--shadow-floating);
