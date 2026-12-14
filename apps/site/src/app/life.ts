@@ -130,7 +130,7 @@ export const LIFE_AREAS: readonly LifeArea[] = [
       source("google_contacts", "Google Contacts"),
       source("apple_contacts", "Apple Contacts"),
       source("icloud_notes", "iCloud Notes"),
-      source("ical", "Calendar"),
+      source("ical", "Apple Calendar"),
       source("google_takeout", "Google Takeout"),
     ],
     title: "Days",
