@@ -41,7 +41,7 @@ export function StreamCollectionFactsLine({
     facts;
   return (
     <div className="mt-2 flex flex-col gap-1 border-t border-border pt-2" data-stream={facts.stream} data-testid="stream-collection-facts">
-      {label ? <Caption as="h3" className="text-foreground" data-testid="stream-collection-facts-label">{label}</Caption> : null}
+      {label ? <Caption as="p" className="text-foreground" data-testid="stream-collection-facts-label">{label}</Caption> : null}
       <Caption as="p" className="text-muted-foreground" data-testid="stream-coverage-fact" title={coverage.title}>
         {coverage.dimension.toLowerCase() === "coverage" ? "Records" : coverage.dimension}: {coverage.value}
       </Caption>
