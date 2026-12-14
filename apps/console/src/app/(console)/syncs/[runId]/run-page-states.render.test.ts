@@ -434,7 +434,7 @@ test("an owner-stopped sync says stopped and omits gaps and empty collection cou
     events: [
       started,
       progress,
-      event("run.assistance_resolved", { reason: "owner_cancelled" }, { status: "cancelled" }),
+      event("run.assistance_cancelled", { reason: "owner_cancelled" }, { status: "cancelled" }),
       event("run.cancelled", {
         reason: "owner_cancelled",
         collection_facts: { streams: [{ collected: 0, stream: "activities" }] },
@@ -447,6 +447,7 @@ test("an owner-stopped sync says stopped and omits gaps and empty collection cou
   });
   assert.match(visible, /It was stopped before it finished\./);
   assert.match(details, /Run stopped/i);
+  assert.match(details, /Run assistance stopped/i);
   assert.doesNotMatch(visible + details, /\bcancelled\b|Known source gaps|could not be copied|Collected before it stopped|Nothing was collected/i);
 });
 

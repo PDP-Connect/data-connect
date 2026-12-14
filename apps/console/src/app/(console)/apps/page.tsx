@@ -79,7 +79,7 @@ export default async function AppsPage({
       <ListPage
         id="apps-page"
         action={emptyAppBox ? null : (
-          <Link className={buttonClass({ tone: "outlined", className: "[#apps-page:has([data-empty-apps-action])_&]:hidden" })} href="/connect-an-app">
+          <Link className={buttonClass({ tone: "outlined", className: "[#apps-page:has([data-empty-apps-action])_&]:hidden!" })} href="/connect-an-app">
             Connect an app
           </Link>
         )}

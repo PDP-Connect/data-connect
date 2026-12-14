@@ -132,6 +132,8 @@ function EventRow({ event, index, stopWording }: { event: SpineEvent; index: num
   const runStopped = stopWording && (
     event.event_type === "run.cancelled" || event.event_type === "run.failed" || (stopped && event.event_type === "run.completed")
   );
+  const assistanceStopped = stopWording && event.event_type === "run.assistance_cancelled";
+  const label = runStopped ? "Run stopped" : assistanceStopped ? "Run assistance stopped" : humanizeFieldLabel(event.event_type);
   return (
     <li
       className={`rounded-md border border-border/70 border-l-4 bg-muted/15 px-3 py-2 ${eventRowClass(event)}`}
@@ -142,8 +144,8 @@ function EventRow({ event, index, stopWording }: { event: SpineEvent; index: num
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(index + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={runStopped ? undefined : event.event_type}>
-            {runStopped ? "Run stopped" : humanizeFieldLabel(event.event_type)}
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={runStopped || assistanceStopped ? undefined : event.event_type}>
+            {label}
           </code>
           <span
             className={`pdpp-eyebrow rounded px-1.5 py-0.5 font-medium ${
@@ -152,7 +154,7 @@ function EventRow({ event, index, stopWording }: { event: SpineEvent; index: num
                 : "bg-muted text-muted-foreground"
             }`}
           >
-            {stopped || runStopped ? "stopped" : event.status}
+            {stopped || runStopped || assistanceStopped ? "stopped" : event.status}
           </span>
         </div>
         <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">
