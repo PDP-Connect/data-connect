@@ -130,12 +130,12 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
       className={`rounded-md border border-border/70 border-l-4 bg-muted/15 px-3 py-2 ${eventRowClass(event)}`}
       id={event.event_id}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 max-sm:group-data-[sync-timeline]/sync-timeline:grid max-sm:group-data-[sync-timeline]/sync-timeline:grid-cols-[minmax(0,1fr)_fit-content(45%)]">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(index + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans" title={event.event_type}>
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={event.event_type}>
             {humanizeFieldLabel(event.event_type)}
           </code>
           <span
@@ -148,7 +148,7 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
             {event.status}
           </span>
         </div>
-        <span className="pdpp-caption text-muted-foreground">
+        <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">
           <Timestamp value={event.occurred_at} />
         </span>
       </div>
@@ -228,19 +228,19 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
 
   return (
     <li className="rounded-md border border-border/70 border-l-4 border-l-blue-500/70 bg-muted/15 px-3 py-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 max-sm:group-data-[sync-timeline]/sync-timeline:grid max-sm:group-data-[sync-timeline]/sync-timeline:grid-cols-[minmax(0,1fr)_fit-content(45%)]">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(startIndex + 1).padStart(2, "0")}–{String(endIndex + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans" title="run.progress_reported">
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title="run.progress_reported">
             {humanizeFieldLabel("run.progress_reported")}
           </code>
           <span className="pdpp-eyebrow rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
             {formatCount(events.length, COUNT_LANGUAGE)} reports
           </span>
         </div>
-        <span className="pdpp-caption text-muted-foreground">
+        <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">
           <Timestamp value={first.occurred_at} />
           {" → "}
           <Timestamp value={last.occurred_at} />

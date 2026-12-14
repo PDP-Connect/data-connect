@@ -302,10 +302,12 @@ export default async function RunDetailPage({
               <dt className="text-muted-foreground">events in this page</dt>
               <dd className="tabular-nums">{events.length}</dd>
             </dl>
-            <TimelineView
-              events={events}
-              loadMoreHref={envelope.truncated && envelope.next_cursor ? runTimelineHref(runId, envelope.next_cursor) : null}
-            />
+            <div className="group/sync-timeline" data-sync-timeline="">
+              <TimelineView
+                events={events}
+                loadMoreHref={envelope.truncated && envelope.next_cursor ? runTimelineHref(runId, envelope.next_cursor) : null}
+              />
+            </div>
           </Section>
           <Section title="Command line">
             <pre className="pdpp-caption overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">

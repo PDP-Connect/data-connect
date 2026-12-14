@@ -7,12 +7,11 @@ import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { EmptyRows, Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
+import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
-import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
@@ -42,9 +41,18 @@ export function AppsForSource({
       {apps.length ? (
         <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
       ) : (
-        <EmptyRows note={NO_APP_CAN_READ_YET} />
+        <ConnectAppEmptyState />
       )}
     </RowGroup>
+  );
+}
+
+function ConnectAppEmptyState() {
+  return (
+    <div className="rr-g-stack">
+      <p className="rr-g-second">No app can read your data yet.</p>
+      <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
+    </div>
   );
 }
 
@@ -205,10 +213,7 @@ export function AppsGroups({
         </>
       ) : (
         <RowGroup>
-          <div className="rr-g-stack">
-            <p className="rr-g-second">No app can read your data {stopped.length ? "now" : "yet"}.</p>
-            <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
-          </div>
+          <ConnectAppEmptyState />
         </RowGroup>
       )}
       {stopped.length ? (

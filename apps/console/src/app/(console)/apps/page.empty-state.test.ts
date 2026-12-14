@@ -78,9 +78,10 @@ test("the empty Apps box shows the sentence then a Connect an app button", async
   assert.doesNotMatch(sourceApps, /EmptyRows add=/);
 });
 
-test("the empty section says 'now' when an app was removed, 'yet' when none was ever connected", async () => {
-  const groups = await readFile(fileURLToPath(new URL("./apps-groups.tsx", import.meta.url)), "utf8");
-  assert.match(groups, /No app can read your data \{stopped\.length \? "now" : "yet"\}\./);
+test("the source-filtered Apps page offers a button when the source has no apps", async () => {
+  const groups = await readFile(new URL("./apps-groups.tsx", import.meta.url), "utf8");
+  assert.match(groups, /apps\.length \?[\s\S]*?: \(\s*<ConnectAppEmptyState \/>/);
+  assert.match(groups, /No app can read your data yet\.<\/p>\s*<Link[^>]+href="\/connect-an-app">Connect an app<\/Link>/);
 });
 
 // First-answer fix brief: Today puts records first; Apps keeps its primary add action.

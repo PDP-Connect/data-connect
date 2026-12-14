@@ -41,7 +41,9 @@ test("row 44: a stopped sync's technical page says stopped, with no gaps box or 
 
 test("row 45: on a phone the time sits at the right of every row", async () => {
   const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../../sources/sources-view.css", import.meta.url), "utf8");
-  assert.match(css, /@media \(max-width: 600px\) \{[\s\S]*\.rr-s-row__status-parts \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/);
-  assert.match(css, /\.rr-s-row__status-when \{[^}]*justify-self: end;/);
+  const technicalPage = await readFile(new URL("./technical-page.tsx", import.meta.url), "utf8");
+  const timeline = await readFile(new URL("../../../../../../../reference-implementation/vendor/operator-ui/src/components/timeline-view.tsx", import.meta.url), "utf8");
+  assert.match(technicalPage, /data-sync-timeline=""[\s\S]*?<TimelineView/);
+  assert.equal(timeline.split("max-sm:group-data-[sync-timeline]/sync-timeline:grid-cols-[minmax(0,1fr)_fit-content(45%)]").length - 1, 2);
+  assert.equal(timeline.split("max-sm:group-data-[sync-timeline]/sync-timeline:text-right").length - 1, 2);
 });
