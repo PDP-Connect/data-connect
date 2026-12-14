@@ -225,15 +225,20 @@ async function withServer(
   try {
     await fn({ asUrl, rsUrl, startPath: connectorFixture.startPath });
   } finally {
+    let runsDrained = false;
     try {
       // A 202 only admits the run. Keep the servers available until the
       // connector child has closed and can no longer publish start.json.
       const drain = await server.controller.drainActiveRuns(5000);
       assert.equal(drain.timedOut, 0, "fixture connector runs should finish before scratch cleanup");
+      runsDrained = true;
     } finally {
-      await closeTestServer(server);
+      try {
+        await closeTestServer(server);
+      } finally {
+        if (runsDrained) rmSync(tmpDir, { force: true, recursive: true });
+      }
     }
-    rmSync(tmpDir, { force: true, recursive: true });
   }
 }
 

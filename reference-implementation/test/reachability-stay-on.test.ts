@@ -137,6 +137,7 @@ test(
     });
     const booting = second.service.boot();
     try {
+      assert.equal(second.service.stayOn().state, "checking", "the first read shows the address is being checked");
       await Promise.race([checkStarted, booting.then(() => assert.fail("boot finished without checking the route"))]);
       assert.equal(second.service.stayOn().state, "checking", "the owner sees that what was left on is being checked");
     } finally {
