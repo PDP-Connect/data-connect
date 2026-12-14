@@ -1193,6 +1193,36 @@ eachBackend("a clean zero stream whose seeded live count is positive is healed w
   await assertMessagesHealed();
 });
 
+eachBackend("a stale positive live count over a truly empty stream does not re-dirty it on every pass", async () => {
+  await corruptMessagesToCleanZero(0);
+  // The stream really is empty; only the maintained count still says two.
+  await exec(`UPDATE records SET deleted = ${isPostgresStorageBackend() ? "TRUE" : "1"} WHERE connector_instance_id = ? AND stream = 'messages'`, [CONNECTION]);
+  await exec(
+    `INSERT INTO record_live_count_seeds(connector_instance_id, seeded_at) VALUES(?, '2026-01-01T00:00:00.000Z')
+     ON CONFLICT(connector_instance_id) DO UPDATE SET seeded_at = excluded.seeded_at`,
+    [CONNECTION]
+  );
+  await exec(
+    `INSERT INTO record_live_counts(connector_instance_id, stream, live_count) VALUES(?, 'messages', 2)
+     ON CONFLICT(connector_instance_id, stream) DO UPDATE SET live_count = excluded.live_count`,
+    [CONNECTION]
+  );
+  if (isPostgresStorageBackend()) {
+    await exec("DELETE FROM record_live_count_offsets WHERE connector_instance_id = ?", [CONNECTION]);
+  }
+  const generation = async () =>
+    Number((await rows<{ generation: number | string }>("SELECT generation FROM retained_size_stream WHERE stream = 'messages'"))[0]?.generation);
+  const before = await generation();
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  await reconcilePersonalRetainedSize(ownerScope(OWNER));
+  const [stream] = await rows<{ dirty: number | string; record_count: number | string }>(
+    "SELECT record_count, dirty FROM retained_size_stream WHERE stream = 'messages'"
+  );
+  assert.equal(Number(stream?.record_count), 0);
+  assert.equal(Number(stream?.dirty), 0);
+  assert.equal(await generation(), before, "no pass marked the empty stream for a remeasure");
+});
+
 eachBackend("an ordinary update delta on a correct clean stream does not trigger a full recompute", async () => {
   await seedRecords();
   await reads().refreshStoredFigures();

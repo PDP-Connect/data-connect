@@ -2570,26 +2570,36 @@ async function healCleanZeroStreams(owner: string | null, db: RefreshSql): Promi
     `(COALESCE((SELECT live_count FROM record_live_counts
                   WHERE connector_instance_id = ${alias}.connector_instance_id AND stream = ${alias}.stream), 0)
       ${offsetOf(alias)})`;
+  // The seeded count alone is not proof: a stale-positive count over a truly empty stream would re-dirty it on
+  // every pass. One live record must exist too (the first index hit ends the probe).
+  const liveRecordExists = (alias: string) =>
+    `EXISTS (SELECT 1 FROM records live
+              WHERE live.connector_instance_id = ${alias}.connector_instance_id AND live.stream = ${alias}.stream
+                AND live.deleted = ${isPostgresStorageBackend() ? "FALSE" : "0"})`;
   const wrong = `EXISTS (
       SELECT 1 FROM retained_size_stream wrong
        WHERE wrong.connector_instance_id = retained_size_connection.connector_instance_id
          AND wrong.dirty = 0 AND wrong.record_count = 0
          AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
                       WHERE seed.connector_instance_id = wrong.connector_instance_id AND seed.seeded_at IS NOT NULL)
-         AND ${seededLiveCount("wrong")} > 0)`;
+         AND ${seededLiveCount("wrong")} > 0
+         AND ${liveRecordExists("wrong")})`;
   const ownerFilter = `(CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`;
-  // Connection first: the stream update below clears the predicate this one matches on.
+  // Connection first: the stream update below clears the predicate this one matches on. Both bump generation, as
+  // every other dirty mark does, so a reconcile publishing this connection between the two updates misses its
+  // generation guard and retries instead of storing totals summed from the still-wrong stream.
   await db.run(
-    `UPDATE retained_size_connection SET dirty = 1 WHERE dirty = 0 AND ${wrong} AND ${ownerFilter}`,
+    `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE dirty = 0 AND ${wrong} AND ${ownerFilter}`,
     [owner, owner]
   );
   await db.run(
-    `UPDATE retained_size_stream SET dirty = 1
+    `UPDATE retained_size_stream SET dirty = 1, generation = generation + 1
       WHERE dirty = 0 AND record_count = 0 AND ${ownerFilter}
         AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
                      WHERE seed.connector_instance_id = retained_size_stream.connector_instance_id
                        AND seed.seeded_at IS NOT NULL)
-        AND ${seededLiveCount("retained_size_stream")} > 0`,
+        AND ${seededLiveCount("retained_size_stream")} > 0
+        AND ${liveRecordExists("retained_size_stream")}`,
     [owner, owner]
   );
 }
