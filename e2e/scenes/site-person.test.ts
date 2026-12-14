@@ -530,13 +530,14 @@ test("an app that reads is one Sam allowed: Claude reads YNAB transactions and G
   ])
 })
 
-test("the approval is not a message: Claude, Amazon, since Jan 1, no figures", () => {
+test("the approval is not a message: Claude, Amazon, orders ticked, since Jan 1, no figures", () => {
   const slice = SAM_MOMENTS.find((candidate): candidate is SamSliceMoment => candidate.key === "slice")!
-  assert.deepEqual(slice, { app: "Claude", key: "slice", since: "2026-01-01", sources: ["amazon"], title: "Share only the slice you mean to" })
+  assert.deepEqual(slice, { app: "Claude", key: "slice", since: "2026-01-01", sources: ["amazon"], title: "Share only the slice you mean to", types: ["orders"] })
   assert.equal("message" in slice, false)
   assert.doesNotMatch(JSON.stringify(slice), /\$/, "no dollar figure")
   const connectors = new Set(SAM_SOURCES.map(source => source.connector))
   for (const source of slice.sources) assert.ok(connectors.has(source), `${source} is not a source`)
+  for (const source of slice.sources) for (const type of slice.types) assert.ok(stream(source, type).length > 0, `${source} holds no ${type} to tick`)
   assert.ok(stream("amazon", "orders").some(record => String(record.data.order_date) >= slice.since), "Amazon has orders since the date")
   assert.ok(stream("ynab", "transactions").length > 0, "other sources hold records the slice leaves out")
 })
