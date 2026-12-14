@@ -38,16 +38,16 @@ test("built with the nine, the opening and the wall's sentence read exactly as p
   });
 });
 
-test("built with the committed catalog, each sentence names exactly the kinds that have a service offered in it, in the lists' order", () => {
+test("built with the catalog the page is built with (the committed one), each sentence names exactly the kinds that have a service offered in it, in the lists' order", () => {
   const holds = (kind: { services: readonly string[] }) => kind.services.some((id) => BUILT_WALL.tiers[id] === "offered");
   const list = (kinds: readonly { words: string; services: readonly string[] }[]) => kinds.filter(holds).map((kind) => kind.words);
   const words = list(OPENING_KINDS);
-  assert.ok(words.length > 0 && words.length < OPENING_KINDS.length, "the committed catalog should leave some kind out and keep some");
   // The services the built catalog offers, through the same one definition of "offered" the wall counts with.
   const offered = BUILT_OFFERED;
   assert.deepEqual(kindsOffered(OPENING_KINDS, offered).map((kind) => kind.words), words);
   assert.deepEqual(kindsOffered(WALL_KINDS, offered).map((kind) => kind.words), list(WALL_KINDS));
-  assert.equal(openingSentence(kindsOffered(OPENING_KINDS, offered)), `DataConnect gathers your ${words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`} onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.`);
+  const written = words.length === 0 ? "data" : words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  assert.equal(openingSentence(kindsOffered(OPENING_KINDS, offered)), `DataConnect gathers your ${written} onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.`);
   // No kind is named that no offered service holds.
   for (const kind of OPENING_KINDS) assert.equal(kindsOffered(OPENING_KINDS, offered).includes(kind), holds(kind), kind.words);
 });

@@ -15,7 +15,7 @@ import ts from "typescript";
 import { productNouns, productPageNames } from "@pdpp/display/product-words";
 
 const APP = dirname(new URL(import.meta.url).pathname);
-const COPY_FILES = ["page.tsx", "life.ts", "layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "sentences.ts", "kinds-sentence.tsx"];
+const COPY_FILES = ["page.tsx", "life.ts", "layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "sentences.ts", "kinds-sentence.tsx", "preview-line.tsx"];
 
 /** JSX attributes whose values are addresses, keys or classes, not words a visitor reads. */
 const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|target|loading|tier|htmlFor|d|viewBox|rx|width|height|aria-labelledby|aria-hidden|data-[\w-]+)$/;

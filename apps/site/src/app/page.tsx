@@ -16,7 +16,7 @@ import { Row, RowGroup } from "../../../console/src/app/(console)/components/row
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, Count, PINNED_BUILD, STAGE_SERVICES } from "./built-catalog.tsx";
 import { IN_DEVELOPMENT } from "./catalog.ts";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
 import { KindsSentence } from "./kinds-sentence.tsx";
@@ -24,6 +24,7 @@ import { LiveCatalog } from "./live-catalog.tsx";
 import { sliceView, stageMoments } from "./moments.ts";
 import { kindsOffered, listOf } from "./sentences.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
+import { PreviewLine } from "./preview-line.tsx";
 import { Stage } from "./stage.tsx";
 import { ThemeToggle } from "./theme-toggle.tsx";
 
@@ -173,6 +174,7 @@ export default async function Page() {
 
   return (
     <div className="site-page">
+      <PreviewLine pinned={PINNED_BUILD} />
       <header className="site-bar">
         <a className="site-bar__home" href="#top">
           <Mark />
@@ -306,6 +308,7 @@ export default async function Page() {
           <LiveCatalog
             areas={LIFE_AREAS.map((area) => ({ sources: area.sources.map(({ id, name }) => ({ id, name })) }))}
             builtAt={BUILT_CATALOG.generated_at}
+            follow={!PINNED_BUILD}
             sameService={SAME_SERVICE}
           />
         </section>

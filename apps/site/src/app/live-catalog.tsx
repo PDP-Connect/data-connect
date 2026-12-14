@@ -32,7 +32,18 @@ function setCounts(spans: Iterable<HTMLElement>, counts: Record<WallTier, number
   }
 }
 
-export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly WallArea[]; builtAt: string; sameService: Readonly<Record<string, string>> }) {
+export function LiveCatalog({
+  areas,
+  builtAt,
+  follow,
+  sameService,
+}: {
+  areas: readonly WallArea[];
+  builtAt: string;
+  /** Whether to ask for a newer catalog. False in a preview build, which stands on the catalog it was built with: the fill still runs, the store is never set. */
+  follow: boolean;
+  sameService: Readonly<Record<string, string>>;
+}) {
   const template = useRef<HTMLTemplateElement>(null);
 
   useEffect(() => {
@@ -93,8 +104,18 @@ export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly W
       watch.observe(list);
     }
 
-    // The published catalog, if it is newer than the one the page was built with.
     const abort = new AbortController();
+    const stop = () => {
+      abort.abort();
+      watch?.disconnect();
+      cancelAnimationFrame(frame);
+      // Never leave the wall hidden or half counted.
+      if (phase !== "done") finish();
+    };
+    // A preview build stands on the catalog it was built with: it asks for no other, so the shared store (stage-live.ts) is never set.
+    if (!follow) return stop;
+
+    // The published catalog, if it is newer than the one the page was built with.
     fetch("/catalog.json", { signal: abort.signal })
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
       .then((raw: unknown) => {
@@ -150,14 +171,8 @@ export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly W
         // The built page stands.
       });
 
-    return () => {
-      abort.abort();
-      watch?.disconnect();
-      cancelAnimationFrame(frame);
-      // Never leave the wall hidden or half counted.
-      if (phase !== "done") finish();
-    };
-  }, [areas, builtAt, sameService]);
+    return stop;
+  }, [areas, builtAt, follow, sameService]);
 
   return <template dangerouslySetInnerHTML={{ __html: CHIP }} ref={template} />;
 }

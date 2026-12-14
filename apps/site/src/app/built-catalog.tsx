@@ -1,16 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The catalog the page is built with (public/catalog.json, written by `pnpm run catalog:refresh`), and the wall it
+// The catalog the page is built with (public/catalog.json, written by `pnpm run catalog:refresh`; for a preview build, pinned/catalog.json), and the wall it
 // gives. Every service count in the page's copy is a <Count>, so the copy cannot disagree with the catalog; in the
 // browser live-catalog.tsx updates the same spans when the published catalog has moved on.
 
-import builtCatalog from "../../public/catalog.json";
+import pinnedCatalog from "../../pinned/catalog.json";
+import publishedCatalog from "../../public/catalog.json";
+import { isPinnedBuild, pickBuiltCatalog } from "./catalog-source.ts";
 import { byOffered, readCatalog, type WallTier, wallState } from "./catalog.ts";
 import { LIFE_AREAS, type LifeArea, SAME_SERVICE, type Source } from "./life.ts";
 import { offeredIds } from "./stage-live.ts";
 
-export const BUILT_CATALOG = readCatalog(builtCatalog);
+/** A preview build (SITE_PINNED_CATALOG=1): built from the pinned catalog, and asking no newer one. Never true for the public site. */
+export const PINNED_BUILD = isPinnedBuild(process.env.SITE_PINNED_CATALOG);
+
+/** The catalog the whole page is built with: every mark, card, count, chip and sentence reads it, and this is the one place that picks the copy. */
+export const BUILT_CATALOG = readCatalog(pickBuiltCatalog(process.env.SITE_PINNED_CATALOG, publishedCatalog, pinnedCatalog));
 
 export const BUILT_WALL = wallState(BUILT_CATALOG, LIFE_AREAS, SAME_SERVICE);
 
