@@ -80,6 +80,22 @@ export const pageScenes = [
     title: "Home: one healthy source, one waiting for a security code",
   }),
   defineScene({
+    id: "home-notifications-offer",
+    // Preview the offer below the seeded source's security check.
+    pages: [{
+      also: ["Needs you", "Turn on notifications"],
+      expect: "Want a message on this device the next time a data source needs you?",
+      heading: "Today",
+      path: "/?demo=offer",
+    }],
+    steps: [
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
+    title: "Home: a source waiting, with the offer to turn on notifications",
+  }),
+  defineScene({
     id: "home-source-failed",
     journey: "home",
     pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
