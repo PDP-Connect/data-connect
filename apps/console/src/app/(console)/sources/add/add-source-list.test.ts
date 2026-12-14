@@ -36,7 +36,7 @@ const practiceSource = "practice-archive";
 const practiceName = "Practice Archive";
 const reviewLine = "You added this data source yourself. DataConnect has not checked it.";
 // Read without the admin projection (no removal offered): the server does not say who added it.
-const adminAddedLine = "An admin added this data source. DataConnect has not checked it.";
+const adminAddedLine = "An admin added this kind of data source to this server. It is not from DataConnect’s own list.";
 const unknownLine = "DataConnect has not checked this data source.";
 const revision = `sha256:${"a".repeat(64)}`;
 

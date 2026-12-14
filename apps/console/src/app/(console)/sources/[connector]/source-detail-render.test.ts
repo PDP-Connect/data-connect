@@ -633,7 +633,7 @@ test("a sync that finished with a recognised gap while cooling off still offers 
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);
-    assert.doesNotMatch(visibleOutsideDetails(dom), /Recent syncs|No syncs yet|Recent syncs are not listed here/);
+    assert.doesNotMatch(visibleOutsideDetails(dom), /Sync history|No syncs yet|Sync history are not listed here/);
   }
 });
 
@@ -1152,7 +1152,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
   }
 });
 
- test("archives carry no sync timeline", async () => { assert.doesNotMatch(visibleOutsideDetails(await renderDemo("archive-leftover")), /Last updated|Recent syncs/); });
+ test("archives carry no sync timeline", async () => { assert.doesNotMatch(visibleOutsideDetails(await renderDemo("archive-leftover")), /Last updated|Sync history/); });
 
 test("polished controls give disconnected setup one filled action and device navigation one home", async () => {
   const disconnected = (await renderDemo("status-3")).window.document;
@@ -1326,11 +1326,11 @@ test("the reason comes before its action on the source page", async (t) => {
   assert.ok(checked > 0);
 });
 
-test("while a sync runs, Recent syncs lists it first and the page offers Stop", async (t) => {
+test("while a sync runs, Sync history lists it first and the page offers Stop", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("status-11")).window.document;
-  const section = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
-  assert.ok(section, "Recent syncs is listed");
+  const section = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Sync history");
+  assert.ok(section, "Sync history is listed");
   assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /In progress/);
   assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Stop"), "Stop is offered");
 });
@@ -1340,8 +1340,8 @@ test("a sync that waits for the person reads Needs you, never In progress", asyn
   const running = buildRecoveryDemoModel(11);
   const waiting = { ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: true })) };
   const page = await renderModelPage(waiting);
-  const section = [...page.document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
-  assert.ok(section, "Recent syncs is listed");
+  const section = [...page.document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Sync history");
+  assert.ok(section, "Sync history is listed");
   assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /Needs you/);
   assert.doesNotMatch(section.textContent ?? "", /In progress/);
   const moving = await renderModelPage({ ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: false })) });
@@ -1602,14 +1602,14 @@ test("the source page says No records yet only when every count on the page is a
 });
 
 // Row 36: one place to open the history of syncs, whether or not a sync is running.
-test("Recent syncs appears once on the source page, running or not", async (t) => {
+test("Sync history appears once on the source page, running or not", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   for (const demo of ["status-11", "status-17", "status-16"]) {
     const text = (await renderDemo(demo)).window.document.body.textContent ?? "";
-    assert.ok((text.match(/Recent syncs/g) ?? []).length <= 1, `${demo}: Recent syncs is said at most once`);
+    assert.ok((text.match(/Sync history/g) ?? []).length <= 1, `${demo}: Sync history is said at most once`);
   }
-  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a running sync still lists the history");
-  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a source with past syncs offers the history once");
+  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a running sync still lists the history");
+  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a source with past syncs offers the history once");
 });
 
 // Row 37: the panel's heading is the row's own name; the question under it is a different sentence.
@@ -1656,6 +1656,6 @@ test("a data source DataConnect has not checked says so on its own page, once, a
   const notes = render(yours).querySelectorAll('[data-testid="definition-origin"]');
   assert.equal(notes.length, 1);
   assert.equal(notes[0]?.textContent, yours);
-  assert.equal(render(definitionOriginNote({ origin: "added_on_server" })).querySelector('[data-testid="definition-origin"]')?.textContent, "An admin added this data source. DataConnect has not checked it.");
+  assert.equal(render(definitionOriginNote({ origin: "added_on_server" })).querySelector('[data-testid="definition-origin"]')?.textContent, "An admin added this kind of data source to this server. It is not from DataConnect’s own list.");
   assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
 });
