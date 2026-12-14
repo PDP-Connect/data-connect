@@ -68,6 +68,7 @@ import {
   approvalIdentity,
   approvalReviewNote,
   approvalSummaryLine,
+  approvalSubmissionInterrupted,
   recordIdentifierDisclosure,
   approvalSourceCount,
   approvalSourceMatches,
@@ -1121,7 +1122,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     } catch {
       submitting.current = false;
       setSubmitState("failed");
-      setSubmitError({ ok: false, terminal: true, message: "This request could not be completed." });
+      setSubmitError({ ok: false, terminal: true, message: approvalSubmissionInterrupted });
     }
   }
 

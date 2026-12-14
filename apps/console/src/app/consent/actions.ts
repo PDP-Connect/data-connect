@@ -19,7 +19,7 @@
  * owner-facing copy for the page to show.
  */
 
-import { approvalNotCompleted } from "@pdpp/display";
+import { approvalNotCompleted, approvalSubmissionInterrupted } from "@pdpp/display";
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
@@ -111,7 +111,7 @@ async function postChallenge(
 
   const { redirect_url } = (await response.json()) as { redirect_url?: string };
   if (!redirect_url) {
-    return { ok: false, message: "This request could not be completed.", terminal: true };
+    return { ok: false, message: approvalSubmissionInterrupted, terminal: true };
   }
   return { ok: true, redirectUrl: redirect_url };
 }
