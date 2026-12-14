@@ -1278,9 +1278,14 @@ test("server picker keeps the five visible facts after closing and filtering two
       control.checked = true;
       p.fire(control, "change");
     };
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
-    assert.equal(allow.disabled, false);
+    const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason above Allow");
+    assert.equal(reason.hidden, false);
+    assert.equal(reason.textContent, approvalConfirmFirst);
+    assert.equal(allow.disabled, true, "Allow stays disabled with two accounts selected and the confirmation unticked");
+    tickConfirmation(p);
+    assert.equal(allow.disabled, false, "confirming the two-account choice enables Allow");
+    assert.equal(reason.hidden, true);
     const before = (selector: string) => {
       const element = mustExist(p.document.querySelector(selector), selector);
       assert.ok(element.compareDocumentPosition(allow) & 4, `${selector} comes before Allow`);
@@ -1306,6 +1311,8 @@ test("server picker keeps the five visible facts after closing and filtering two
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="90d"]')?.checked);
     select("grant_duration", "never");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="never"]')?.checked);
+    assert.equal(reason.textContent, approvalConfirmFirst);
+    assert.equal(allow.disabled, true, "changing the duration requires a new confirmation");
     select("grant_duration", "24h");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="24h"]')?.checked);
     assert.equal(Array.from(p.form.querySelectorAll('input[name="grant_duration"]:checked')).length, 1, "one list: one choice at a time");
