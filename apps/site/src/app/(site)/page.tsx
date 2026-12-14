@@ -24,6 +24,7 @@ import { stageMoments } from "../moments.ts";
 import { kindsOffered, listOf } from "../sentences.ts";
 import { PaintCanvas } from "../paint-canvas.tsx";
 import { PreviewLine } from "../preview-line.tsx";
+import { ServiceMark } from "../service-mark.tsx";
 import { Stage } from "../stage.tsx";
 import { ThemeToggle } from "../theme-toggle.tsx";
 
@@ -100,7 +101,7 @@ function ClientMark({ name }: { name: string }) {
 
 /** A source's own mark, at the size its place gives it. */
 function Tile({ source }: { source: Source }) {
-  return <ConnectorMark connectorId={source.id} name={source.name} />;
+  return <ServiceMark id={source.id} name={source.name} />;
 }
 
 function MomentCard({ moment }: { moment: StageMoment }) {

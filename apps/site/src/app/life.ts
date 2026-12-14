@@ -12,6 +12,11 @@ export interface Source {
   /** The connector key the mark is drawn from. */
   readonly id: string;
   readonly name: string;
+  /**
+   * Draw this service with the letter tile (the first letter of its name), the mark every service with no logo gets, even if the app has a
+   * mark for its connector. For a service that is more than that connector's brand, until the connector's own mark says the same.
+   */
+  readonly letterTile?: true;
 }
 
 export interface LifeArea {
@@ -130,7 +135,10 @@ export const LIFE_AREAS: readonly LifeArea[] = [
       source("google_contacts", "Google Contacts"),
       source("apple_contacts", "Apple Contacts"),
       source("icloud_notes", "iCloud Notes"),
-      source("ical", "Apple Calendar"),
+      // Reads any calendar's .ics file or subscription feed (Apple, Google, Outlook or any other), so no brand's mark is its own. The app's
+      // icon for this connector is still Apple's logo: drawn as the letter tile until the connector's own icon is no longer Apple's logo.
+      // Then remove `letterTile` (the test in service-mark.test.ts holds this entry to it and says so).
+      { ...source("ical", "Calendar"), letterTile: true },
       source("google_takeout", "Google Takeout"),
     ],
     title: "Days",
@@ -164,6 +172,9 @@ export const WALL_KINDS: readonly Kind[] = [
   { services: ["steam"], words: "game" },
   { services: ["chatgpt", "anthropic", "perplexity", "character_ai"], words: "chat" },
 ];
+
+/** The services drawn as the letter tile whatever mark the app has for their connectors (`letterTile` on their entries above). */
+export const LETTER_TILE_IDS: ReadonlySet<string> = new Set(LIFE_AREAS.flatMap((area) => area.sources).filter((entry) => entry.letterTile).map((entry) => entry.id));
 
 /** A second way to collect the same service; the wall shows the service once. */
 export const SAME_SERVICE: Readonly<Record<string, string>> = {
