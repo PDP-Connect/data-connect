@@ -53,6 +53,10 @@ test("Sync history keeps its filter controls on one line at 390px", async () => 
       for (const control of [filter, problems, date]) {
         assert.ok(await control.evaluate(node => node.scrollWidth <= node.clientWidth), "the control fits its contents");
       }
+      if (source === "All data sources") {
+        const label = filter.getByText(source, { exact: true });
+        assert.ok(await label.evaluate(node => node.scrollWidth <= node.clientWidth), "the default filter label is fully visible");
+      }
       assert.equal(await date.getAttribute("data-tone"), "link");
       assert.equal(await date.evaluate(node => getComputedStyle(node).textDecorationLine), "underline");
       assert.equal(await date.getAttribute("aria-expanded"), String(dateOpen));
