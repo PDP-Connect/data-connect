@@ -49,19 +49,20 @@ function collector(as: string, connector: string, name: string, pending: number)
 }
 
 function retrying(as: string): SceneStep {
+  const intervalSeconds = 86_400
   return {
     store: "scheduled retry",
-    why: "Give the scheduler three recent transient failures so it is waiting on a retry.",
+    why: "Give the scheduler three transient failures at the daily schedule’s cadence so it is waiting on a retry.",
     sql: [
       `INSERT OR REPLACE INTO connector_schedules (connector_instance_id, connector_id, interval_seconds, enabled, created_at, updated_at)
-       SELECT connector_instance_id, connector_id, 86400, 1, created_at, updated_at
+       SELECT connector_instance_id, connector_id, ${intervalSeconds}, 1, created_at, updated_at
        FROM connector_instances WHERE connector_instance_id = '{conn:${as}}'`,
       `UPDATE run_history SET scheduler_managed = 1, trigger_kind = 'scheduled' WHERE run_id = '{run:${as}}'`,
-      ...[1, 2].map(minutes => `INSERT INTO run_history (connector_instance_id, connector_id, trigger_kind, source_json, status,
+      ...[1, 2].map(intervals => `INSERT INTO run_history (connector_instance_id, connector_id, trigger_kind, source_json, status,
         connector_error_json, failure_reason, terminal_reason, started_at, completed_at, scheduler_managed)
        SELECT connector_instance_id, connector_id, 'scheduled', source_json, status, connector_error_json, failure_reason, terminal_reason,
-        strftime('%Y-%m-%dT%H:%M:%fZ', started_at, '-${minutes} minutes'),
-        strftime('%Y-%m-%dT%H:%M:%fZ', completed_at, '-${minutes} minutes'), 1
+        strftime('%Y-%m-%dT%H:%M:%fZ', started_at, '-${intervals * intervalSeconds} seconds'),
+        strftime('%Y-%m-%dT%H:%M:%fZ', completed_at, '-${intervals * intervalSeconds} seconds'), 1
        FROM run_history WHERE run_id = '{run:${as}}'`),
       `INSERT OR REPLACE INTO scheduler_last_run_times (connector_instance_id, connector_id, last_run_time_ms, updated_at)
        SELECT connector_instance_id, connector_id, unixepoch(completed_at) * 1000, completed_at
