@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalChooseEndDate, approvalCustomEndLine, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalLabels, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalChooseEndDate, approvalCustomEndLine, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { startOfNextZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1048,9 +1048,9 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     });
 
     assert.equal(actual, expected, "browser digest must match the AS recomputation payload");
-    const review = mustExist(p.document.querySelector("[data-hosted-mcp-review-scope]"), "visible selection");
-    assert.match(review.textContent ?? "", /3 of \d+ fields/);
-    assert.match(review.textContent ?? "", /From Jan 1, 2025.*Through Jan 31, 2025/);
+    const label = mustExist(scope.querySelector("summary"), "scope beside the type's checkbox");
+    assert.match(label.textContent ?? "", /3 of \d+ fields/);
+    assert.match(label.textContent ?? "", /From Jan 1, 2025.*Through Jan 31, 2025/);
   } finally {
     await p.close();
   }
@@ -1251,23 +1251,18 @@ test("picker runtime: Enter in a field never answers the request", async () => {
 });
 
 
-test("server picker keeps the five visible facts after closing and filtering two accounts on one service", async () => {
+test("server picker keeps the checked choices when their accounts are closed and filtered", async () => {
   const p = await openPickerDom(8);
   try {
-    const accounts = p.sources().filter(source => source.dataset.reviewName?.startsWith("Spotify")).slice(0, 2);
+    const accounts = p.sources().filter(source => source.dataset.service === "spotify").slice(0, 2);
     assert.equal(accounts.length, 2);
-    const names: string[] = [];
-    const types: string[] = [];
-    for (const source of accounts) {
+    const choices = accounts.map(source => {
       const stream = mustExist(p.streamsIn(source)[0], "a selectable type");
-      const label = mustExist(stream.closest("label")?.querySelector(".hosted-ui-stream-name")?.textContent, "type label");
-      names.push(mustExist(source.dataset.rowName, "account label"));
-      types.push(label);
       stream.checked = true;
       p.fire(stream, "change");
       source.open = false;
-    }
-    assert.notEqual(names[0], names[1]);
+      return stream;
+    });
     const search = mustExist(p.form.querySelector("[data-hosted-mcp-filter]"), "filter field");
     search.value = "GitHub";
     p.fire(search, "input");
@@ -1296,17 +1291,9 @@ test("server picker keeps the five visible facts after closing and filtering two
     const app = "Hosted MCP picker runtime client";
     assert.ok(identity.includes(app));
     assert.ok(identity.includes(unverifiedAppWarning));
-    const selected = before("[data-hosted-mcp-review]");
-    assert.ok(selected.includes(approvalLabels.types));
-    for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
-    // The review has no service headings: each grouped account is named with its service, and carries its mark.
-    const reviewRows = Array.from(p.document.querySelectorAll("[data-hosted-mcp-review] .hosted-ui-consent-source"));
-    for (const name of names) {
-      const row = reviewRows.find(element => (element.textContent ?? "").includes(name) && (element.textContent ?? "").includes("Spotify"));
-      assert.ok(row, `the review names "${name}" with Spotify`);
-      assert.ok(row.querySelector(".hosted-ui-consent-source-mark"), `the review row for "${name}" has the service mark`);
-    }
-    assert.doesNotMatch(selected, /GitHub/);
+    assert.ok(choices.every(choice => choice.checked));
+    assert.ok(p.document.querySelector('[data-service="spotify"] .hosted-ui-consent-source-mark'));
+    assert.ok(!Array.from(p.form.querySelectorAll("h2")).some(heading => heading.textContent === "Types of data"));
     assert.match(before(".hosted-ui-picker-duration"), /For how long/);
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="90d"]')?.checked);
     select("grant_duration", "never");

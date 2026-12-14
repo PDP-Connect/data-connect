@@ -317,6 +317,7 @@ test("No longer have access is folded by default and shows at most three when op
   const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, presentationIdentity: `fixture.stopped.${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
   assert.equal(view.queryByText("Gone 4"), null);
+  assert.equal(view.queryByRole("heading", { name: "No longer have access" }), null);
   fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
   assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
   assert.ok(view.getByText("Gone 4"));
