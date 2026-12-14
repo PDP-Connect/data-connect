@@ -10,7 +10,7 @@
 // in once as it comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
 
 import { useEffect, useRef } from "react";
-import { byOffered, countsAt, fillStep, IN_DEVELOPMENT, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
+import { byOffered, countsAt, fillStep, hiddenAt, IN_DEVELOPMENT, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
 import { offeredIds, setLiveOffered } from "./stage-live.ts";
 
 /** A chip for a service the page was built without: a letter for a mark. Filled in and cloned by the script. */
@@ -30,6 +30,11 @@ function setCounts(spans: Iterable<HTMLElement>, counts: Record<WallTier, number
     const tier = span.dataset.count;
     if (isTier(tier)) span.textContent = String(counts[tier]);
   }
+}
+
+/** Of the copy written twice, for some services offered and for none (count-lines.tsx), the one that fits `counts`. */
+export function setLines(lines: Iterable<{ hidden: boolean | string; readonly dataset: { readonly counts?: string } }>, counts: Readonly<Record<WallTier, number>>) {
+  for (const line of lines) line.hidden = hiddenAt(line.dataset.counts === "none" ? "none" : "some", counts.offered);
 }
 
 export function LiveCatalog({
@@ -56,6 +61,8 @@ export function LiveCatalog({
     const tiers = () => chips().map((chip) => (chip.dataset.tier === "offered" ? "offered" : "development") as WallTier);
     const legend = () => section.querySelectorAll<HTMLElement>("[data-count]");
     const elsewhere = () => [...document.querySelectorAll<HTMLElement>("[data-count]")].filter((span) => !section.contains(span));
+    const legendLines = () => section.querySelectorAll<HTMLElement>("[data-counts]");
+    const linesElsewhere = () => [...document.querySelectorAll<HTMLElement>("[data-counts]")].filter((line) => !section.contains(line));
     const final = () => countsAt(tiers(), Number.POSITIVE_INFINITY);
 
     let phase: "wait" | "filling" | "done" = "done";
@@ -66,6 +73,7 @@ export function LiveCatalog({
       phase = "done";
       list?.setAttribute("data-fill", "done");
       setCounts(legend(), final());
+      setLines(legendLines(), final());
     }
 
     function fill() {
@@ -165,7 +173,11 @@ export function LiveCatalog({
         }
         if (fresh && arrivals.length > 0) fresh.hidden = false;
         setCounts(elsewhere(), final());
-        if (phase === "done") setCounts(legend(), final());
+        setLines(linesElsewhere(), final());
+        if (phase === "done") {
+          setCounts(legend(), final());
+          setLines(legendLines(), final());
+        }
       })
       .catch(() => {
         // The built page stands.

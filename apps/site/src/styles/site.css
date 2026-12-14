@@ -861,6 +861,10 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   gap: var(--scale-8);
 }
 
+.site-legend__item[hidden] {
+  display: none;
+}
+
 .site-legend__swatch {
   flex: none;
   width: var(--site-swatch-width);

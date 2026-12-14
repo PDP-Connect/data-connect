@@ -36,10 +36,10 @@ export const BUILT_OFFERED: ReadonlySet<string> = new Set(offeredIds(BUILT_WALL.
 export const BUILT_AREAS = wallAreas(LIFE_AREAS, BUILT_WALL.tiers);
 
 /** A count of services from the catalog, marked so the live catalog can change it. */
-export function Count({ tier }: { tier: WallTier }) {
+export function Count({ counts = BUILT_WALL.counts, tier }: { counts?: Readonly<Record<WallTier, number>>; tier: WallTier }) {
   return (
     <span className="site-count" data-count={tier}>
-      {BUILT_WALL.counts[tier]}
+      {counts[tier]}
     </span>
   );
 }

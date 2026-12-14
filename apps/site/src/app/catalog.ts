@@ -142,6 +142,12 @@ export function isNewer(live: Catalog, built: { readonly generated_at: string })
   return Number.isNaN(was) || (!Number.isNaN(at) && at >= was);
 }
 
+/**
+ * Whether a piece of copy is hidden for a number of offered services. Copy that counts what is offered ("when" some) reads wrongly at zero
+ * ("It works with 0 services today"), so a second wording for none sits beside it and only one shows. The build and the browser both ask this.
+ */
+export const hiddenAt = (when: "some" | "none", offered: number): boolean => (when === "none") === offered > 0;
+
 /** The time between one chip and the next, so the whole wall fills in `duration` however many chips it has. */
 export const fillStep = (total: number, duration: number): number => (total > 1 ? duration / (total - 1) : 0);
 

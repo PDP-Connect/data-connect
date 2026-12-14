@@ -54,10 +54,11 @@ test("the numbers in the page's copy are the catalog's", () => {
   assert.equal(renderToStaticMarkup(createElement(Count, { tier: "offered" })), `<span class="site-count" data-count="offered">${counts.offered}</span>`);
   assert.equal(renderToStaticMarkup(createElement(Count, { tier: "development" })), `<span class="site-count" data-count="development">${counts.development}</span>`);
   // The page writes no service count by hand: every one is a <Count>.
-  const page = readFileSync(join(HERE, "page.tsx"), "utf8");
+  const page = readFileSync(join(HERE, "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
   assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
-  assert.equal(page.match(/<Count tier="offered" \/>/g)?.length, 2);
-  assert.equal(page.match(/<Count tier="development" \/>/g)?.length, 2);
+  // The line under the opening sentence (written for some and for none) and the legend: two counts of offered, three of development.
+  assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 2);
+  assert.equal(page.match(/<Count counts=\{counts\} tier="development" \/>/g)?.length, 3);
 });
 
 test("every shipped connector is on the wall, or is a second way to collect a source that is", () => {

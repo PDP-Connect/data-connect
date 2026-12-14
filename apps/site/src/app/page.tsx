@@ -16,7 +16,8 @@ import { Row, RowGroup } from "../../../console/src/app/(console)/components/row
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, Count, PINNED_BUILD, STAGE_SERVICES } from "./built-catalog.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "./built-catalog.tsx";
+import { Legend, OpeningCount } from "./count-lines.tsx";
 import { IN_DEVELOPMENT } from "./catalog.ts";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "./life.ts";
 import { KindsSentence } from "./kinds-sentence.tsx";
@@ -212,9 +213,7 @@ export default async function Page() {
             </h1>
             <p className="site-lede site-open__lede">
               <KindsSentence kinds={kindsOffered(OPENING_KINDS, BUILT_OFFERED)} which="opening" />{" "}
-              <span className="site-open__count">
-                It works with <Count tier="offered" /> services today; <Count tier="development" /> more are {IN_DEVELOPMENT}.
-              </span>
+              <OpeningCount />
             </p>
             <p className="site-open__acts">
               <DownloadLink className={buttonVariants({ className: "site-cta" })} />
@@ -254,20 +253,7 @@ export default async function Page() {
         <section aria-labelledby="sources-title" className="site-section" id="sources">
           <div className="site-head">
             {/* The two looks of a chip, explained once. */}
-            <p className="site-legend">
-              <span className="site-legend__item">
-                <span aria-hidden="true" className="site-legend__swatch" data-tier="offered" />
-                <span>
-                  <Count tier="offered" /> data sources today
-                </span>
-              </span>
-              <span className="site-legend__item">
-                <span aria-hidden="true" className="site-legend__swatch" data-tier="development" />
-                <span>
-                  <Count tier="development" /> {IN_DEVELOPMENT}
-                </span>
-              </span>
-            </p>
+            <Legend />
             <h2 className="site-h2" id="sources-title">
               Your life is scattered across dozens of apps. Bring it home.
             </h2>
