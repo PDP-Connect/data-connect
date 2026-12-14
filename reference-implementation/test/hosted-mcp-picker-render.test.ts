@@ -409,7 +409,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   }
 });
 
-test("picker rows distinguish filtered-out names when they have a sign-in or added date", async () => {
+test("picker rows distinguish filtered-out names by sign-in or account number", async () => {
   const caps = makeCaps({
     listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
       { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
@@ -423,11 +423,10 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   });
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  // The third GitHub data source has no name to tell it apart, so it is called by its service.
-  assert.deepEqual(names, ["GitHub", "added Mar\u00a03", "practice@example.test"]);
+  assert.deepEqual(names, ["Account 1", "Account 2", "practice@example.test"]);
 });
 
-test("typing a date-only account label with a plain space still finds it in the filter", async () => {
+test("typing a numbered account label still finds it in the filter", async () => {
   const caps = makeCaps({
     listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
       { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
@@ -436,16 +435,16 @@ test("typing a date-only account label with a plain space still finds it in the 
   });
   const html = await renderPicker(caps);
   const filterTexts = [...html.matchAll(/data-filter-text="([^"]*)"/g)].map(match => match[1] ?? "");
-  assert.ok(filterTexts.some(text => text.includes("added mar")), "the date-only label is part of what the filter searches");
+  assert.ok(filterTexts.some(text => text.includes("account 1")), "the visible account number is part of what the filter searches");
   // Run the page's own needle line, so the typed text is read the way the page reads it.
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
   const needleLine = /const needle = (query[^;]*);/.exec(script);
   assert.ok(needleLine, "the filter script reads the typed text into a needle");
   const needleOf = new Function("query", `return ${needleLine[1]};`) as (query: string) => string;
-  for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
+  for (const typed of ["Account 1", "account 1", "account  1"]) {
     assert.ok(
       filterTexts.some(text => text.includes(needleOf(typed))),
-      `typing "${typed}" finds the account added on March 3`,
+      `typing "${typed}" finds the first account`,
     );
   }
 });

@@ -44,3 +44,9 @@ test("Explore's failed page says it could not load once", () => {
   assert.doesNotMatch(src, /description=/u);
   assert.doesNotMatch(src, /EXPLORE_FAILED_MESSAGE/u);
 });
+
+test("Copy details for support is a button in line with the failed page's buttons", () => {
+  const src = read("./error-frame.tsx");
+  assert.doesNotMatch(src, /SupportCopy[^>]*tone="quiet"/u);
+  assert.match(src, /rr-g-buttons[\s\S]*<SupportCopy/u);
+});

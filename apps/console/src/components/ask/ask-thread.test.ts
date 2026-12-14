@@ -416,7 +416,7 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	];
 	assert.equal(rows.length, 2);
 	assert.match(rows[0]?.textContent ?? "", /Melitta filters/);
-	assert.match(rows[0]?.textContent ?? "", /Amazon · Orders$/, "source and kind, no date");
+	assert.match(rows[0]?.textContent ?? "", /Orders · Amazon$/, "kind and source, no date");
 	assert.equal(ui.container.querySelectorAll("a").length, 0);
 	const details =
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";

@@ -7,12 +7,12 @@ import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { recordTimeValue } from "../explore/record-calendar-day.ts";
+import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false, sourceList = false, hideSource = false }: {
+export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, account, hideKind, hideMark = false, sourceList = false, hideSource = false }: {
   entry: ExplorerFeedEntry;
   /** The person's language: the date a record is from is written in it. */
   language: string;
@@ -21,7 +21,6 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   zone: PersonZone;
   underDayHeading?: boolean;
   timeLabel?: string | null;
-  detail?: string | undefined;
   /** Whose it is: the source's plain name and, only when the person has two accounts of that source, the account beside it. null when the list already says it. Left out, the source's plain name. */
   account?: string | null | undefined;
   /** A list of one source's records says whose they are once; its rows carry no icon. Mixed lists keep it. */
@@ -37,7 +36,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
   const displayTime = readStoredTime(displayAt);
   const time = underDayHeading
-    ? null
+    ? recordClockLabel(displayAt, zone, language)
     : displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
       ? row.time
       : formatReadRelativeTime(displayTime, { language, now, zone });
@@ -46,11 +45,12 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
     fallbackLabel: timeLabel === undefined ? time : timeLabel,
     language, now, zone, showInstant: !underDayHeading && timeLabel === undefined,
   });
+  // A source list keeps a declared sender and date when the page already names the kind and source.
   const subtitle = sourceList ? row.subtitle : undefined;
   const sourceName = hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
-  const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: sourceName, hideKind });
-  const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
-  const wrapsSourceName = !lead && detail === undefined && subtitle === undefined && sourceName?.includes(" · ");
+  const second = subtitle ?? exploreRecordSecond(entry, { account: sourceName, hideKind });
+  const lead = subtitle === undefined && !entry.preview?.author && !entry.preview?.declaredAuthor ? recordLead(entry) : undefined;
+  const wrapsSourceName = !lead && subtitle === undefined && sourceName?.includes(" · ");
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
@@ -72,7 +72,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, children }: {
+export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
@@ -84,10 +84,12 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
   /** The person's own zone: the day the run's time reads in. */
   zone: PersonZone;
   hideMark?: boolean;
+  underDayHeading?: boolean;
   /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
   open?: boolean;
   children: ReactNode;
 }) {
+  const time = underDayHeading ? recordClockLabel(at, zone, language) : exploreRecordTime(at, now, zone, language);
   return (
     <details className="rr-g-run" open={open}>
       <summary className="rr-g-run__summary">
@@ -96,7 +98,7 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
           second={<span className="rr-g-record-second">Show them</span>}
           oneLine
           mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={<span>{exploreRecordTime(at, now, zone, language)}</span>}
+          time={time ? <span>{time}</span> : undefined}
         />
       </summary>
       {children}

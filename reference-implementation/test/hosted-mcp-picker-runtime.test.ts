@@ -404,7 +404,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.equal(grants.length, 1, "exactly the saved choices were granted, nothing unsaved");
     const expiresAt = new Date(String(grants[0]?.expires_at));
     const cutoff = new Intl.DateTimeFormat("en-US", {
-      day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+      day: "numeric", hour: "numeric", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
     }).format(expiresAt);
     assert.ok(confirmationText.replaceAll("\u00a0", " ").includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
     const seconds = (expiresAt.getTime() - Date.now()) / 1000;

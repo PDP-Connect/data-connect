@@ -42,8 +42,8 @@ test("unnamed accounts added on the same day remain distinguishable", () => {
     { ...source, connection_id: "first", connection_added_at: "2026-11-07T12:00:00Z" },
     { ...source, connection_id: "second", connection_added_at: "2026-11-07T14:00:00Z" },
   ], format);
-  assert.match(names.get("first")?.line ?? "", /^Example Mail · added Nov\u00a07 · Account 1$/u);
-  assert.match(names.get("second")?.line ?? "", /^Example Mail · added Nov\u00a07 · Account 2$/u);
+  assert.equal(names.get("first")?.line, "Example Mail · Account 1");
+  assert.equal(names.get("second")?.line, "Example Mail · Account 2");
 });
 
 test("a connection's account label takes precedence over its combined display name", () => {
