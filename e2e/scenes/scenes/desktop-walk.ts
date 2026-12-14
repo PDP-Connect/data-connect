@@ -7,7 +7,12 @@ import { defineScene } from "../scene-types.ts"
 const collectorKey = "codex"
 const collectorPage = `/data-sources/add/${collectorKey}`
 const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
-const localSetup = [...addCollector, { role: "button", name: programCopy.localSetup }] as const
+const localSetup = [{ role: "button", name: programCopy.localSetup }] as const
+const installedCollector = [
+  { register: [collectorKey] },
+  { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] },
+  { enableEarlyFeature: "Data sources that copy from your own devices" },
+] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
   stream: "coverage_diagnostics",
@@ -34,18 +39,18 @@ export const desktopWalkScenes = [
   defineScene({
     id: "desktop-collector-before-sync",
     title: "The collector checked in and sent only retired diagnostics",
-    steps: [],
+    steps: installedCollector,
     pages: [
       { actions: localSetup, enrollCollector: { as: "a", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
       { expect: "Not synced yet", path: "/data-sources" },
-      { expect: "Not synced yet", path: "/data-sources/{conn:a}" },
+      { absent: ["Copy everything again"], also: ["This computer", "Copy everything", "Remove OpenAI Codex CLI"], expect: "Not synced yet", path: "/data-sources/{conn:a}" },
     ],
   }),
   defineScene({
     id: "desktop-collector-after-sync",
     title: "The collector has records and skips retired diagnostics",
-    steps: [{ picker: { as: "reader", client: "Practice reader" } }],
+    steps: [{ picker: { as: "reader", client: "Practice reader" } }, ...installedCollector],
     pages: [
       {
         actions: localSetup,
@@ -63,7 +68,7 @@ export const desktopWalkScenes = [
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
       { expect: "Synced ", path: "/data-sources" },
-      { expect: "Synced ", path: "/data-sources/{conn:a}" },
+      { also: ["This computer", "Copy everything again", "Remove OpenAI Codex CLI"], expect: "Synced ", path: "/data-sources/{conn:a}" },
       { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
