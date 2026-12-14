@@ -2161,3 +2161,15 @@ test("data source rows show the name the source supplies", () => {
   const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example", display_name: "example" }));
   assert.equal(row.displayName, "Example");
 });
+
+test("the warning age is only a scheduled row later than twice its own schedule", () => {
+  const now = new Date("2026-11-24T12:00:00.000Z");
+  const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000).toISOString();
+  const hourly = (minutesAgo: number) => toSourceInstanceView(summary({
+    connection_health: { ...health("healthy"), last_success_at: at(minutesAgo) },
+    schedule: scheduleFixture({ interval_seconds: 3600, last_successful_at: at(minutesAgo) }),
+  }), { now });
+  assert.equal(hourly(52).listSync?.overdue, false, "an hourly source synced 52 minutes ago is not late");
+  assert.equal(hourly(120).listSync?.overdue, false, "exactly twice the schedule is not later than twice");
+  assert.equal(hourly(121).listSync?.overdue, true, "later than twice the schedule is late");
+});

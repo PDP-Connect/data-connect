@@ -1407,18 +1407,15 @@
 			"AS GET /_ref/deployment",
 			"AS GET /_ref/device-exporters/diagnostics",
 			"AS GET /_ref/event-subscriptions",
-			"AS GET /_ref/runs",
 			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/password",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
-			"AS POST /owner/desktop-pairings",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"RS GET /v1/owner/app-config",
-			"RS GET /v1/owner/autostart",
 			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
@@ -1426,9 +1423,7 @@
 			"RS GET /v1/owner/connector-templates",
 			"RS GET /v1/owner/early-features",
 			"RS POST /v1/owner/app-config",
-			"RS POST /v1/owner/autostart",
-			"RS POST /v1/owner/early-features",
-			"RS POST /v1/owner/recovery-kit/export"
+			"RS POST /v1/owner/early-features"
 		],
 		"console page /settings/data-source-updates": [
 			"AS GET /_ref/connector-manifests",
@@ -1484,6 +1479,7 @@
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS GET /owner/sign-in-help",
+			"AS POST /owner/desktop-pairings",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS POST /owner/me/name",
@@ -1524,6 +1520,15 @@
 			"AS POST /owner/people/claim-unowned",
 			"AS POST /owner/people/first-invite"
 		],
+		"console page /settings/recovery-code": [
+			"AS GET /owner/login",
+			"AS GET /owner/password",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS POST /v1/owner/recovery-kit/export"
+		],
 		"console page /settings/remote-access": [
 			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
@@ -1537,6 +1542,21 @@
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
+		],
+		"console page /settings/this-computer": [
+			"AS GET /_ref/connector-manifests",
+			"AS GET /_ref/connectors",
+			"AS GET /_ref/runs",
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/app-config",
+			"RS GET /v1/owner/autostart",
+			"RS POST /v1/owner/app-config",
+			"RS POST /v1/owner/autostart"
 		],
 		"console page /settings/troubleshooting": [
 			"AS GET /.well-known/oauth-authorization-server",
@@ -2411,7 +2431,6 @@
 		],
 		"console page /settings": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
@@ -2437,6 +2456,9 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
+		"console page /settings/recovery-code": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
 		"console page /settings/remote-access": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
@@ -2445,6 +2467,12 @@
 		],
 		"console page /settings/storage": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+		],
+		"console page /settings/this-computer": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
 		"console page /settings/troubleshooting": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -3345,16 +3373,11 @@
 		"console page /settings": [
 			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
 			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
-			"app/(console)/lib/autostart-client.ts#autostartFetch@1",
-			"app/(console)/lib/autostart-client.ts#autostartFetch@2",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
-			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
-			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction@1",
 			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
@@ -3381,6 +3404,7 @@
 		],
 		"console page /settings/password-and-sign-in": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction@1",
 			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1",
 			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
 			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
@@ -3404,6 +3428,14 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
+		"console page /settings/recovery-code": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
+			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2",
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
+		],
 		"console page /settings/remote-access": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
@@ -3414,6 +3446,17 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/people/people-data.ts#requestPeople@1"
+		],
+		"console page /settings/this-computer": [
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
+			"app/(console)/lib/autostart-client.ts#autostartFetch@1",
+			"app/(console)/lib/autostart-client.ts#autostartFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings/troubleshooting": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",

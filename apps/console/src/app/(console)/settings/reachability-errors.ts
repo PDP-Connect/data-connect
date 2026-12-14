@@ -23,8 +23,8 @@ export const genericErrorFor = (action: ActionKind): string => GENERIC_BY_ACTION
 export const CLEANUP_UNCONFIRMED = "DataConnect couldn’t confirm that your address closed. Turn it off again to check.";
 const TRY_AGAIN = "Something changed while we were connecting. Try again.";
 // One cause, one sentence, on every page that meets it (Connect, Settings, Remote access).
-export const DATACONNECT_NOT_RUNNING = "DataConnect isn’t running on this computer. Quit DataConnect and open it again.";
-const SERVICE_DOWN = `${DATACONNECT_NOT_RUNNING} Try again.`;
+export const DATACONNECT_NOT_RUNNING = "DataConnect can’t check remote access right now. Quit DataConnect and open it again.";
+const SERVICE_DOWN = DATACONNECT_NOT_RUNNING;
 // The codes that all mean DataConnect itself is not running, so a page says it once and not per failed check.
 const SERVICE_DOWN_CODES: readonly string[] = ["host_supervisor_unavailable", "host_runtime_unavailable", "service_unreachable"];
 export const isServiceDownCode = (code: string | undefined): boolean => code !== undefined && SERVICE_DOWN_CODES.includes(code);

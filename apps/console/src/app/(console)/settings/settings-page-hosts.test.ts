@@ -41,7 +41,10 @@ function loadPage(): Promise<Page> {
     stub("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
     stub("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
     stub("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairing")
-    stub("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings")
+    mock.module(new URL("./desktop-settings-setting.tsx", import.meta.url).href, { namedExports: {
+      DesktopSettingsSetting: () => createElement("div", { "data-widget": "desktop-settings" }),
+      ThisComputerRow: () => createElement("div", null, "This computer"),
+    } })
     const { RecoveryKeySetting } = await import("./recovery-key-setting.tsx")
     mock.module(new URL("./recovery-key-setting.tsx", import.meta.url).href, {
       namedExports: {
@@ -115,12 +118,11 @@ async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesk
   }
 }
 
-test("an unmanaged server host renders Remote access and Connect a DataConnect app on another computer but not Desktop or Vault recovery", async () => {
+test("an unmanaged server host renders Remote access but not Desktop or Vault recovery", async () => {
   const html = await render(false)
   assert.match(html, /href="\/settings\/remote-access"[\s\S]*?Remote access/)
   assert.match(await renderRemoteAccess(false), /This address works only on this computer/)
-  assert.match(html, /data-widget="desktop-pairing"/)
-  assert.match(html, /data-widget="desktop-pairing"/)
+  assert.doesNotMatch(html, /data-widget="desktop-pairing"/)
   assert.doesNotMatch(html, /data-widget="desktop-settings"/, "Desktop widget must not render on a server")
   assert.doesNotMatch(html, /data-widget="recovery-key"/, "recovery widget must not render on a server")
   assert.doesNotMatch(html, /Recovery code/)
@@ -130,21 +132,10 @@ test("an unmanaged server host renders Remote access and Connect a DataConnect a
 test("in the desktop app window a managed desktop host renders the Desktop and Vault recovery sections alongside Remote access", async () => {
   const html = await render(true)
   assert.match(await renderRemoteAccess(true), /data-widget="remote-access"/)
-  assert.match(html, /Control how DataConnect starts on the computer that runs it/)
-  assert.match(html, /data-widget="desktop-settings"/)
+  assert.match(html, /This computer/)
   assert.match(html, /Recovery code/)
-  assert.match(html, /data-widget="recovery-key"/)
-  assert.match(html, /Show recovery code/)
-  assert.match(html, /your saved sign-ins/)
-
-  severalPeople = true
-  try {
-    const shared = await render(true)
-    assert.match(shared, /Show recovery code/)
-    assert.match(shared, /everyone’s saved sign-ins/)
-  } finally {
-    severalPeople = false
-  }
+  assert.doesNotMatch(html, /data-widget="desktop-settings"/)
+  assert.doesNotMatch(html, /data-widget="recovery-key"/)
 })
 
 test("a remote browser hides controls for this computer", async () => {
@@ -160,7 +151,7 @@ test("a remote browser hides controls for this computer", async () => {
 
 test("settings keeps the required section order and leaves the developer pages to For developers", async () => {
   const html = await render(true)
-  const order = ["Your account", "This server", "For developers", "This computer", "About"]
+  const order = ["Your account", "This server", "For developers", "About"]
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))

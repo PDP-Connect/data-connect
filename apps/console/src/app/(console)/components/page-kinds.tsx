@@ -78,8 +78,9 @@ function Trail({ items }: { items: readonly Crumb[] }) {
       <p className="rr-g-page__trail">
         {items.map((item, index) => (
           // The separator leads the item it introduces, so a line can end after an item but never after a "/".
-          <span key={`${item.href ?? "here"}:${item.label}`}>
-            {index > 0 ? <span aria-hidden="true">/</span> : null}
+            <span data-parent={index === items.length - 2 ? "" : undefined} key={`${item.href ?? "here"}:${item.label}`}>
+            {index > 0 ? <span aria-hidden="true" className="rr-g-page__trail-sep">/</span> : null}
+            {index === items.length - 2 ? <span aria-hidden="true" className="rr-g-page__trail-back">‹</span> : null}
             {item.href ? <Link href={item.href}>{item.label}</Link> : <span aria-current={index === items.length - 1 ? "page" : undefined}>{item.label}</span>}
           </span>
         ))}

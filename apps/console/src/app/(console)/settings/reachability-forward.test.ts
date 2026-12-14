@@ -69,7 +69,7 @@ test('an unknown code gets the generic message; a dead service gets the backgrou
     const down = await forwardReachability('/state');
     assert.equal(down.status, 502);
     assert.equal(!down.result.ok && down.result.code, 'service_unreachable');
-    assert.match(!down.result.ok ? down.result.message : '', /DataConnect isn’t running on this computer/);
+    assert.match(!down.result.ok ? down.result.message : '', /DataConnect can’t check remote access right now/);
   } finally { fetchMock.mock.restore(); }
 });
 
