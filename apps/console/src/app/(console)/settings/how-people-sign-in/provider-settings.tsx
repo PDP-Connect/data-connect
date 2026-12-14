@@ -120,7 +120,7 @@ function SetupScreen({
       ) : active ? null : (
         <p role="status">
           This server has no address people can reach it at yet, so there is no return address to copy.{" "}
-          <Link href={REMOTE_ACCESS_PATH}>Set one in Remote access</Link> first.
+          <Link href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
         </p>
       )}
 

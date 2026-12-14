@@ -416,7 +416,7 @@ export const peopleScenes = [
       path: "/settings/how-people-sign-in",
       heading: "How people sign in",
       expect: "Provider address",
-      also: ["Set one in Remote access first.", "as “Continue with the name you type”."],
+      also: ["Set one in Remote access.", "as “Continue with the name you type”."],
       absent: ["Set one first.", "<name>"],
     }],
   }),
