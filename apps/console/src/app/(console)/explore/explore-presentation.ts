@@ -467,9 +467,10 @@ export function exploreRecordSecond(
   const declared = entry.preview?.declaredAuthor;
   const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
   const source = entry.sourceName ?? (entry.connectionDisplayName ?? options.account)?.split(" · ", 1)[0] ?? "Data source";
-  const legacyName = declared === undefined && rawActor && !isMessageRoleWord(rawActor)
-    ? EMAIL_RE.test(rawActor) ? rawActor : undeclaredActorPresentation(rawActor).name
-    : undefined;
+  // A record can name its sender with a short number or an email address. Apply the reader's
+  // hidden-value check to other legacy actor text before showing it as context.
+  const legacyName = declared === undefined && rawActor && !isMessageRoleWord(rawActor) &&
+    (EMAIL_RE.test(rawActor) || !undeclaredActorPresentation(rawActor).hide) ? rawActor : undefined;
   const actor = declared ? readingAuthorLabel(declared, source) : legacyName;
   if (actor && actor !== title && !named?.fromActor) {
     const account = options.account === actor ? undefined
