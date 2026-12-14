@@ -45,7 +45,7 @@
   gap: var(--scale-8);
   min-height: var(--site-bar-height);
   padding-inline: max(var(--site-gutter), calc((var(--site-full) - var(--site-width-wide)) / 2 + var(--site-gutter)));
-  background: var(--site-glass);
+  background: var(--site-bar-glass);
   -webkit-backdrop-filter: var(--site-blur);
   backdrop-filter: var(--site-blur);
 }

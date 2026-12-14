@@ -78,6 +78,8 @@
 
   /* Things that float on the painting. */
   --site-glass: color-mix(in oklab, var(--background) 74%, transparent);
+  /* The top bar's own, stronger fill: the hero's black button passing under it must not show through behind its words. */
+  --site-bar-glass: color-mix(in oklab, var(--background) 95%, transparent);
   --site-glass-line: color-mix(in oklab, var(--foreground) 12%, transparent);
   --site-blur: blur(18px) saturate(1.5);
   --site-shadow-float: 0 1px 1px rgb(40 30 20 / 5%), 0 10px 20px -8px rgb(40 30 20 / 14%), 0 36px 72px -24px rgb(40 30 20 / 26%);
