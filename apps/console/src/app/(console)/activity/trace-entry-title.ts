@@ -4,7 +4,7 @@
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { SpineEvent } from "../lib/ref-client.ts";
-import { approvalAppName, humanizeFieldLabel, traceRowLabel } from "@pdpp/display";
+import { approvalAppName, humanizeFieldLabel } from "@pdpp/display";
 import type { TraceSummary } from "../lib/ref-client.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
 
@@ -17,17 +17,13 @@ export interface TraceEntryTitle {
 }
 
 export function traceAppName(trace: TraceSummary | null): string {
-  if (!trace) return "An app";
-  const name = approvalAppName(trace.client?.client_name, "");
-  if (name) return name;
-  const label = traceRowLabel(trace);
-  return label.startsWith("client ") || label.startsWith("provider ") ? "App" : label;
+  return approvalAppName(trace?.client?.client_name, "An app");
 }
 
 /**
  * Plain title for one Activity entry, from the first event of its timeline.
  *
- * The timeline carries no app display name, so the actor is a generic word.
+ * When the trace summary has no app display name, the actor is a generic word.
  * A read made with an app's access is an app's read even when the server
  * records the acting party as the owner (`actor_type: "subject"`), so a
  * `client_id` on the event also counts as "An app". When nothing says who
