@@ -14,8 +14,7 @@ export const CAN_READ_EVERYTHING = "Can read everything";
 export const SCRIPT_OR_TOOL = "Script or tool";
 export const RETURNS_TO_THIS_COMPUTER = "Returns to this computer";
 
-/** The empty state when no app can read a source, on the Apps list and on a source page. */
-export const NO_APP_CAN_READ_YET = "No app can read this yet.";
+export const NO_APP_CAN_READ_YET = "No app can read your data yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 

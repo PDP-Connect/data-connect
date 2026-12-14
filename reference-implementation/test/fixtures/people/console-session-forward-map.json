@@ -1125,6 +1125,7 @@
 			"AS DELETE /_ref/connectors/:connectorId/schedule",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/clients",
 			"AS GET /_ref/connections",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",

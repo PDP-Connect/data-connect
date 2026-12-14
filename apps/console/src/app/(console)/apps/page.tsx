@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
-import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
+import { RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { StateMark } from "../components/state-mark.tsx";
@@ -17,7 +17,7 @@ import { loadApps, loadRefusedApp } from "./load-apps.ts";
 import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "./full-access.ts";
-import { CAN_READ_EVERYTHING, FULL_ACCESS, SCRIPT_OR_TOOL } from "./app-access-words.ts";
+import { CAN_READ_EVERYTHING, FULL_ACCESS, NO_APP_CAN_READ_YET, SCRIPT_OR_TOOL } from "./app-access-words.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
@@ -52,6 +52,8 @@ export default async function AppsPage({
   // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
   // source id or repeated source parameter leaves the normal page unfiltered.
   const forSource = typeof query.source === "string" && query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
+  const emptyAppBox = !full.incomplete && rows.length === 0 &&
+    (forSource ? forSource.apps.length === 0 : !apps.some(app => app.state === "reading"));
   const fullAccess: ListGroupData = {
     id: "full-access",
     heading: FULL_ACCESS,
@@ -65,8 +67,9 @@ export default async function AppsPage({
   return (
     <RecordroomShellWithPalette>
       <ListPage
-        action={(
-          <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect-an-app">
+        id="apps-page"
+        action={emptyAppBox ? null : (
+          <Link className={buttonClass({ tone: "outlined", className: "[#apps-page:has([data-empty-apps-action])_&]:hidden!" })} href="/connect-an-app">
             Connect an app
           </Link>
         )}
@@ -80,22 +83,25 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {!forSource && full.incomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
+        {full.incomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
         {forSource ? (
-          <AppsForSource apps={forSource.apps.filter((app) => !promoted.has(app.hrefId))} clock={clock} fullAccess={fullAccess} demo={demo} language={language} now={now} sourceName={forSource.name} />
+          <AppsForSource apps={forSource.apps.filter((app) => !promoted.has(app.hrefId))} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!full.incomplete} language={language} now={now} sourceName={forSource.name} />
         ) : null}
         {!forSource && empty ? (
           <RowGroup>
-            <EmptyRows note="No app can read your data yet." />
+            <div className="rr-g-stack">
+              <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
+              <Link className={buttonClass({ tone: "filled" })} href="/connect-an-app">Connect an app</Link>
+            </div>
           </RowGroup>
         ) : null}
         {!forSource && !empty && (shownApps.length > 0 || waiting.size > 0 || rows.length > 0) ? (
           <AppsGroups
-            accessUnknown={full.incomplete}
             apps={shownApps}
             clock={clock}
             language={language}
             fullAccess={fullAccess}
+            fullAccessKnown={!full.incomplete}
             showUnused={!full.isMember}
             demo={demo}
             now={now}

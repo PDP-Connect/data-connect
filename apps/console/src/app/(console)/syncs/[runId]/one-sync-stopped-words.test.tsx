@@ -30,3 +30,12 @@ test("typed owner-cancelled evidence uses canonical words only for a verified ow
   assert.match(await stoppedPage(undefined), /It was stopped before it finished\./, "unknown ownership uses neutral words");
   assert.doesNotMatch(await stoppedPage(false), /You stopped/);
 });
+
+test("row 45: on a phone the time sits at the right of every row", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const technicalPage = await readFile(new URL("./technical-page.tsx", import.meta.url), "utf8");
+  const timeline = await readFile(new URL("../../../../../../../reference-implementation/vendor/operator-ui/src/components/timeline-view.tsx", import.meta.url), "utf8");
+  assert.match(technicalPage, /data-sync-timeline=""[\s\S]*?<TimelineView/);
+  assert.equal(timeline.split("max-sm:group-data-[sync-timeline]/sync-timeline:grid-cols-[minmax(0,1fr)_fit-content(45%)]").length - 1, 2);
+  assert.equal(timeline.split("max-sm:group-data-[sync-timeline]/sync-timeline:text-right").length - 1, 2);
+});

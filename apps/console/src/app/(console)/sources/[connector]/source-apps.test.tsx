@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test, { mock } from "node:test";
+import test, { before, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,6 +9,19 @@ import type { AppAccess as Registration } from "../../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { AppAccessList } from "../../apps/app-access-list.tsx";
 Object.assign(globalThis, { React });
+let hasFullAccess = true;
+before(async () => {
+  const refClient = await import("../../lib/ref-client.ts");
+  mock.module("../../lib/ref-client.ts", {
+    namedExports: {
+      ...refClient,
+      listOwnerIssuedClients: async () => ({
+        data: hasFullAccess ? [{ active_token_count: 1 }] : [],
+        has_more: false,
+      }),
+    },
+  });
+});
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 
@@ -193,4 +206,19 @@ test("an archived entry's apps are listed by name, and with none it says so, wit
   assert.doesNotMatch(none.body.textContent ?? "", /yet/);
   // The approval chooser offers an archived entry that holds records, so an app can be given it.
   assert.ok(none.querySelector('a[href="/connect-an-app"]'), "it offers to connect an app");
+});
+
+
+test("the source page checks full access before calling an empty grant list empty", async () => {
+  const { SourceApps } = await import("./source-apps.tsx");
+  const view = async () => renderToStaticMarkup(await SourceApps({
+    connectionId: "mail",
+    language: "en-US",
+    offset: 0,
+    rows: Promise.resolve([]),
+  }));
+  assert.match(await view(), /Apps with full access/);
+  assert.doesNotMatch(await view(), /No app can read your data yet/);
+  hasFullAccess = false;
+  assert.match(await view(), /No app can read your data yet/);
 });
