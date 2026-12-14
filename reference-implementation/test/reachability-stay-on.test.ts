@@ -121,12 +121,32 @@ test(
     assert.equal(first.service.stayOn().state, "on");
     await first.service.release(3000);
 
-    const second = await boot(t, dirs, target);
-    await second.service.boot();
+    let releaseCheck!: () => void;
+    const checkGate = new Promise<void>((resolve) => {
+      releaseCheck = resolve;
+    });
+    let markCheckStarted!: () => void;
+    const checkStarted = new Promise<void>((resolve) => {
+      markCheckStarted = resolve;
+    });
+    const second = await boot(t, dirs, target, {
+      prepare: () => {
+        markCheckStarted();
+        return checkGate;
+      },
+    });
+    const booting = second.service.boot();
+    try {
+      assert.equal(second.service.stayOn().state, "checking", "the first read shows the address is being checked");
+      await Promise.race([checkStarted, booting.then(() => assert.fail("boot finished without checking the route"))]);
+      assert.equal(second.service.stayOn().state, "checking", "the owner sees that what was left on is being checked");
+    } finally {
+      releaseCheck();
+      await booting;
+    }
     await until(second.service, (snapshot) => snapshot.status === "on");
     const status = second.service.stayOn();
     assert.equal(status.state, "on");
-    assert.equal(second.seen[0], "checking", "from the first read the owner sees that what was left on is being checked");
     assert.ok(!second.seen.includes("needs-you"), "the unchanged approval is reused");
     if (status.state === "on" && status.address !== new URL(on.address!.url).origin) {
       assert.equal(status.changedFrom, new URL(on.address!.url).origin, "a changed address is never silent");
