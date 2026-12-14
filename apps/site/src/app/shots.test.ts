@@ -13,6 +13,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { readCatalog, wallState } from "./catalog.ts";
+import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
+import { offeredIds } from "./stage-live.ts";
 
 const APP = dirname(new URL(import.meta.url).pathname);
 const SHOTS = join(APP, "..", "..", "public", "shots");
@@ -20,6 +23,8 @@ const SHOTS = join(APP, "..", "..", "public", "shots");
 interface ShotsRecord {
   app_commit: string;
   scene: string;
+  /** public/share.png, the picture a pasted link shows: the services offered by the page it was taken from, and the day. */
+  share: { offered: string[]; taken: string };
   taken: string;
 }
 
@@ -117,6 +122,36 @@ test("the pictures' app commit is in this branch's history", (t) => {
     return;
   }
   assert.equal(verdict.outcome, "pass", verdict.outcome === "fail" ? verdict.reason : undefined);
+});
+
+/** The ids offered by one copy of the catalog, by the one definition the page uses (wallState tiers, as built-catalog.tsx reads them). */
+const offeredIn = (file: "public" | "pinned"): string[] => {
+  const catalog = readCatalog(JSON.parse(readFileSync(join(APP, "..", "..", file, "catalog.json"), "utf8")));
+  return offeredIds(wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers).sort();
+};
+
+/** The share picture's recorded set against the two copies a build can use. Pure, so the failure message can be tested. */
+export function shareProblem(recorded: readonly string[], published: readonly string[], pinned: readonly string[]): string | undefined {
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  if (same(recorded, published) || same(recorded, pinned)) return undefined;
+  return `public/share.png shows the marks of [${[...recorded].sort().join(", ")}], which is neither the services the published catalog offers [${[...published].join(", ")}] nor the pinned catalog's [${[...pinned].join(", ")}]: retake the picture (public/shots/MAKING.md) and record it in shots.json`;
+}
+
+// The picture is one file for both builds, so it may match either copy of the catalog, not only the one this run was built with. The picture goes public
+// with the next release, whose catalog is the pinned one; the published copy still matches until the catalog the site publishes moves on.
+test("the picture a pasted link shows is of the services offered in the published or the pinned catalog", () => {
+  assert.ok(existsSync(join(SHOTS, "..", "share.png")), "public/share.png is missing");
+  assert.match(record.share.taken, /^\d{4}-\d{2}-\d{2}$/, "shots.json share.taken: not a YYYY-MM-DD date");
+  assert.equal(shareProblem(record.share.offered, offeredIn("public"), offeredIn("pinned")), undefined);
+});
+
+test("the share picture check fails for a set that is neither copy's", () => {
+  const published = ["amazon", "chase", "whatsapp"];
+  const pinned = ["amazon", "gmail"];
+  assert.equal(shareProblem(["whatsapp", "chase", "amazon"], published, pinned), undefined);
+  assert.equal(shareProblem(["gmail", "amazon"], published, pinned), undefined);
+  assert.match(shareProblem(["amazon", "gmail", "whatsapp"], published, pinned) ?? "", /retake the picture \(public\/shots\/MAKING\.md\)/);
+  assert.notEqual(shareProblem([], published, pinned), undefined);
 });
 
 test("the picture checks catch what they are for", () => {

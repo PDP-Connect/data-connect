@@ -1,1 +1,9 @@
-{ "scene": "site-person", "app_commit": "f9a70dae23960f1e97f8b00961910218805ff252", "taken": "2026-12-12" }
+{
+  "scene": "site-person",
+  "app_commit": "f9a70dae23960f1e97f8b00961910218805ff252",
+  "taken": "2026-12-12",
+  "share": {
+    "offered": ["amazon", "apple_contacts", "chatgpt", "gmail", "groupme", "jellyfin", "reddit", "steam", "ynab"],
+    "taken": "2026-12-14"
+  }
+}

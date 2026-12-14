@@ -20,7 +20,7 @@ for t in light dark; do
   magick <dir>/shots/site-person--02-sources--desktop-$t.png -resize 2400x -quality 86 -define webp:method=6 sources-$t.webp
 done
 # Last: record the scene and the app commit the pictures show (the commit that holds the scene, in full).
-printf '{ "scene": "site-person", "app_commit": "%s", "taken": "%s" }\n' "$(git rev-parse HEAD)" "$(date +%F)" > shots.json
+node -e 'const f="shots.json",r=JSON.parse(require("fs").readFileSync(f,"utf8"));r.scene="site-person";r.app_commit=process.argv[1];r.taken=process.argv[2];require("fs").writeFileSync(f,JSON.stringify(r,null,2)+"\n")' "$(git rev-parse HEAD)" "$(date +%F)"   # keeps the "share" entry
 ```
 
 Take `app_commit` before you commit the pictures, with the scene already committed; the files are 2400x1500.
@@ -36,4 +36,12 @@ Known gaps:
 - The lower left corner reads "Sam Reyes": the scene saves the one person's name the way Settings, Your name does. Without that step it reads "Account" (letter A), the app's name for an owner with none.
 - Today's "Apps that can read your data" lists Claude, ChatGPT and Codex only. The scene registers the apps through the owner's session, which would make Home count their tokens as "4 scripts or tools can read everything"; a scene step takes that mark off the three registrations.
 
-`../share.png` (1200x630) is the page's own opening, taken with the page running: headline over the stage, with the paragraph, buttons and bar links hidden.
+## The picture a pasted link shows (`../share.png`)
+
+`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from a build with `SITE_PINNED_CATALOG=1` (the picture goes public with the next release, whose catalog is the pinned one), served by any static server from the build's `out` folder:
+
+- Build with the setting; a package build deletes a `dist` folder other suites read, so run one build at a time.
+- Open the page in Chrome at viewport 1200x630, device scale 1, colour scheme light, with `localStorage["site-theme"]="light"` set before the page paints; wait for the network to go quiet and 2.5 seconds more, so the first card has settled.
+- Hide, with a style tag in the capture script only (the page itself is unchanged): `.site-preview, .site-open__lede, .site-open__acts, .site-open__note, .site-open__star, .site-bar__links, .site-bar__acts { display: none !important; }`. That leaves the preview line out (the public page has no such line), the paragraph, the buttons and the bar's links and buttons.
+- Take one screenshot of the viewport. Look at it: no preview line, no paragraph or button, the first card is "Dinner with Maya at 7...", the marks are the services offered (not a service in development), nothing is cut off mid-letter in the headline.
+- Record it in `shots.json`: `share.offered` is the ids of every service the built catalog offers (the same ids `pinned/catalog.json` gives through the page's own tiers), `share.taken` is the date. Not every offered mark fits in the frame; the record is of the page the picture was taken from. `src/app/shots.test.ts` fails when that set is neither the set offered in `public/catalog.json` nor the set offered in `pinned/catalog.json`, so retake the picture when either file moves on.
