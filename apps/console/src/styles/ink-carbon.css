@@ -215,7 +215,10 @@
   --disabled-control-border: oklch(0.55 0.005 80);
   --disabled-destructive: oklch(0.59 0.125 27);
 
-  --dialog-backdrop: oklch(0.08 0 0 / 0.72);
+  --dialog-scrim-ink: oklch(0.08 0 0);
+  --dialog-scrim-opacity: 72%;
+  --dialog-backdrop: color-mix(in srgb, var(--dialog-scrim-ink) var(--dialog-scrim-opacity), transparent);
+  --dialog-gutter-background: color-mix(in srgb, var(--dialog-scrim-ink) var(--dialog-scrim-opacity), var(--background));
   --dialog-border: var(--control-border);
   --empty-checkbox-appearance: none;
   --checkbox-size: 13px;

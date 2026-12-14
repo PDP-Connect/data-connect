@@ -10,7 +10,7 @@ import {
 } from "../explore/compiled-console-css.harness.ts";
 
 const CONTROLS = `
-<div class="pdpp-dialog-backdrop"></div>
+<div class="pdpp-dialog-backdrop" data-open></div>
 <div class="pdpp-dialog pdpp-dialog--sheet">
 	<input type="checkbox" aria-label="Check">
 	<label class="rr-g-field"><input type="text" aria-label="Field"></label>
@@ -80,7 +80,7 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 		const dialog = style(".pdpp-dialog");
 		const surface = dialog.backgroundColor;
 		const dialogLight = luminance(surface);
-		const pageColor = style("html").backgroundColor;
+		const pageColor = style("html").getPropertyValue("--background");
 		const pageLight = luminance(pageColor);
 		const backdrop = document.querySelector(".pdpp-dialog-backdrop")?.getBoundingClientRect();
 		const checkbox = style('input[type="checkbox"]');
@@ -168,6 +168,33 @@ test("dark controls have findable edges, readable unavailable labels and a dimme
 		(unavailable[0]?.fill ?? 1) <= colors.dialogLight + 0.02 || "the unavailable main button fill must stay close to its surface",
 	];
 	assert.deepEqual(problems.filter((result) => result !== true), []);
+});
+
+test("the dialog dims the scrollbar gutter as well as the page", async (t) => {
+	const browser = await launchBrowser();
+	t.after(() => browser.close());
+	const page = await openShippedPage(browser, CONTROLS, {
+		theme: "dark",
+		viewportWidth: 390,
+		width: 390,
+		extraCss: "html { overflow: hidden; scrollbar-gutter: stable }",
+	});
+	const picture = (await page.screenshot()).toString("base64");
+	const difference = await page.evaluate(async (png) => {
+		const image = new Image();
+		image.src = `data:image/png;base64,${png}`;
+		await image.decode();
+		const canvas = document.createElement("canvas");
+		canvas.width = image.naturalWidth;
+		canvas.height = 1;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) throw new Error("No canvas context");
+		ctx.drawImage(image, 0, 0);
+		const edge = ctx.getImageData(canvas.width - 1, 0, 1, 1).data;
+		const page = ctx.getImageData(canvas.width - 32, 0, 1, 1).data;
+		return Math.abs((edge[0] ?? 0) - (page[0] ?? 0));
+	}, picture);
+	assert.ok(difference <= 2, `the gutter differs from the dimmed page by ${difference} red-channel values`);
 });
 
 test("the light switch keeps a light knob on the colored track", async (t) => {

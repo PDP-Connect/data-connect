@@ -654,6 +654,17 @@
   background: var(--dialog-backdrop);
 }
 
+/* The browser paints a stable scrollbar gutter from the root canvas, outside
+   the backdrop's paint area. Shade the canvas and keep the page under the
+   backdrop at its usual color so the gutter and the dimmed page match. */
+:root[data-theme="dark"]:has(.pdpp-dialog-backdrop[data-open]:not(.rr-drawer-overlay, .pdpp-stream-dialog-backdrop)) {
+  background-color: var(--dialog-gutter-background, var(--background));
+
+  & > body {
+    background-color: var(--background);
+  }
+}
+
 .pdpp-dialog {
   position: fixed;
   top: 50%;
