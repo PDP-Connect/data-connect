@@ -5,6 +5,7 @@
 // record keeps its own row (7a8258edef: "show every record of one kind as its
 // own row"). The page derives kindChosen from data.selectedStreams and passes it
 // through ExploreRowContext; these renders pin that wiring end to end.
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
@@ -23,7 +24,7 @@ mock.module("next/navigation", {
 
 // Two records with no human title text: both would read "Message from <date>",
 // so a mixed feed folds them into one run row (groupDateFallbackRuns).
-function untitledRecord(recordId: string, displayAt: string) {
+function untitledRecord(recordId: string, displayAt: string): ExplorerFeedEntry {
   return {
     connectionDisplayName: "ChatGPT work profile",
     connectionId: "cin_demo_chatgpt_work",
@@ -31,7 +32,7 @@ function untitledRecord(recordId: string, displayAt: string) {
     displayAt,
     displayIsSemantic: true,
     emittedAt: displayAt,
-    kind: "generic" as const,
+    kind: "generic",
     preview: {
       fields: [{ label: "Score", name: "score", value: "892" }],
       kind: "generic",
@@ -55,8 +56,8 @@ async function render(selectedStreams: string[], overrides: Partial<DemoData> = 
   const data = { ...base, feed: FEED, selectedStreams, upcoming: [], upcomingTotal: 0, ...overrides };
   return renderToStaticMarkup(
     createElement(ExploreCanvas, {
-      data: data as never,
-      kindTotal,
+      data,
+      kindTotal: kindTotal ?? null,
       explorePath: "/explore",
       order: "newest",
       peekRelationships: null,
@@ -136,9 +137,9 @@ test("typing a local link filter hides the whole-kind total in both places", asy
   const container = dom.window.document.getElementById("root")!;
   const root = createRoot(container);
   try {
-    const { activitySummary: _summary, ...base } = buildExploreDemoData("results");
+    const base = buildExploreDemoData("results");
     const data = {
-      ...base, query: "", feed: FEED, upcoming: [], upcomingTotal: 0,
+      ...base, query: "", feed: FEED, upcoming: [], upcomingTotal: 0, activitySummary: null,
       selectedConnectionIds: ["cin_demo_chatgpt_work"], selectedStreams: ["messages"],
     };
     const kindTotal = Object.assign(Promise.resolve(1500), { status: "fulfilled" as const, value: 1500 });
