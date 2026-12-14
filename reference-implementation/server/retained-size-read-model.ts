@@ -2560,7 +2560,7 @@ async function hasDirtyStream(scope: PersonScope, db: RefreshSql): Promise<boole
  * predicate itself and by the owner's connections. The seeded count is the maintained count plus, on Postgres,
  * the seed offset (see record-live-counts.ts); SQLite has no offsets table.
  */
-async function healCleanZeroStreams(owner: string | null, db: RefreshSql): Promise<void> {
+async function healCleanZeroStreams(owner: string | null, db: RefreshSql, withinMs?: number): Promise<void> {
   const offsetOf = (alias: string) =>
     isPostgresStorageBackend()
       ? `+ COALESCE((SELECT delta FROM record_live_count_offsets
@@ -2591,7 +2591,8 @@ async function healCleanZeroStreams(owner: string | null, db: RefreshSql): Promi
     `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1
       WHERE dirty = 0 AND ${wrong}
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
-    [owner, owner]
+    [owner, owner],
+    withinMs
   );
   await db.run(
     `UPDATE retained_size_stream SET dirty = 1, generation = generation + 1
@@ -2602,14 +2603,22 @@ async function healCleanZeroStreams(owner: string | null, db: RefreshSql): Promi
                        AND seed.seeded_at IS NOT NULL)
         AND ${seededLiveCount("retained_size_stream")} > 0
         AND ${liveRecordExists("retained_size_stream")}`,
-    [owner, owner]
+    [owner, owner],
+    withinMs
   );
 }
 
 async function reconcileStored(scope: StorageScope, options: ReconcileOptions, db: RefreshSql): Promise<ReconcileResult> {
   const { budget, limit } = options;
   const owner = ownerOf(scope);
-  await healCleanZeroStreams(owner, db);
+  // The heal is best effort and takes only the run's time: a run with no time left, or a heal that time (or the
+  // configured limit) cancels, leaves it to the next run instead of failing this one.
+  const healWithin = budget ? budget.remainingMs() : undefined;
+  if (healWithin === undefined || healWithin > 0) {
+    await healCleanZeroStreams(owner, db, healWithin).catch((error: unknown) => {
+      if (!isStatementCancel(error)) throw error;
+    });
+  }
   const streams = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id, connector_id, stream
        FROM retained_size_stream
