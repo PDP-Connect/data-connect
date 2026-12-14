@@ -7,8 +7,8 @@
     },
     {
       "key": "anthropic",
-      "name": "Claude (Anthropic)",
-      "tier": "preview"
+      "name": "Claude",
+      "tier": "development"
     },
     {
       "key": "anthropic_live",
@@ -306,16 +306,16 @@
       "tier": "preview"
     }
   ],
-  "generated_at": "2026-12-14T16:48:25.029Z",
+  "generated_at": "2026-12-14T21:26:49.870Z",
   "pinned_from": {
-    "commit": "ac21b2127d5138c3c6d5d802391d8f3f2cade7f9",
+    "commit": "7ffd3b9da7518c4e412f6d408870949d0683ee92",
     "pull_request": 822,
     "repository": "https://github.com/PDP-Connect/data-connectors",
     "base": {
       "generated_at": "2026-12-08T16:35:47.000Z",
       "source_commit": "23d167dbdd141666b519244596c6a9803ec3bd8a"
     },
-    "written_at": "2026-12-14T16:48:25.029Z"
+    "written_at": "2026-12-14T21:26:49.870Z"
   },
-  "source_commit": "ac21b2127d5138c3c6d5d802391d8f3f2cade7f9"
+  "source_commit": "7ffd3b9da7518c4e412f6d408870949d0683ee92"
 }
