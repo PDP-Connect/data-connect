@@ -10,7 +10,7 @@
  * remote media, while the direct-CDP canvas is sized by Remote Surface's assembled session. */
 "use client";
 
-import { interactionDoneLabel, interactionStepLabel, isCodeStep } from "./interaction-step.ts";
+import { interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
 import "./stream.css";
 import {
   assessNekoMediaSettle,
@@ -6302,10 +6302,8 @@ function StreamInteractionDock({
   // The code step has a field to fill, so it is never folded away.
   const canCollapse = interactionKind === "manual_action";
   const stepLabel = interactionStepLabel(interactionKind, message);
-  // A plain sign-in step points at the page; a code step keeps the service's words, which say where the code arrives.
-  const instruction = interactionKind === "manual_action" && !isCodeStep(interactionKind, message)
-    ? (atTop ? "Use the page below." : "Use the page above.")
-    : message;
+  // A plain sign-in step points at the page; any other message is the connector's instruction and is kept.
+  const instruction = interactionInstruction(interactionKind, message, atTop ? "Use the page below." : "Use the page above.");
 
   // Folded, the card is one row: the step, Done and a chevron. Done is the same button either way.
   const folded = collapsed && canCollapse;

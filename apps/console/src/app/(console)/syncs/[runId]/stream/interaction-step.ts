@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const CODE_PROMPT = /\bcode\b/i;
+// One sentence that only asks the person to sign in ("Sign in to Example in the browser."), with nothing else to do.
+const PLAIN_SIGN_IN = /^(?:please\s+)?(?:sign|log)\s?in\b(?![^.!?]*\b(?:then|and)\b)[^.!?,;]*[.!?]?$/i;
 
 /**
  * The step line of the helper's instruction panel, taken from what the run is asking the person for.
@@ -25,4 +27,19 @@ export function isCodeStep(kind: string | undefined | null, message?: string | n
 export function interactionDoneLabel(kind: string | undefined | null, message?: string | null): string {
   if (kind === "otp") return "Continue";
   return isCodeStep(kind, message) ? "I’ve entered the code" : "I’ve signed in";
+}
+
+/**
+ * The instruction line of a browser step. A plain sign-in prompt, or none, points at the page, which is where the
+ * person signs in. Any other message is the connector's own instruction ("Approve the push notification on your
+ * phone", or where a code arrives) and is shown as written.
+ */
+export function interactionInstruction(
+  kind: string | undefined | null,
+  message: string | null | undefined,
+  pointer: string,
+): string {
+  const words = message?.trim() ?? "";
+  if (kind !== "manual_action" || isCodeStep(kind, words)) return words;
+  return !words || PLAIN_SIGN_IN.test(words) ? pointer : words;
 }

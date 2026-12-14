@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { interactionDoneLabel, interactionStepLabel } from "./interaction-step.ts";
+import { interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
 
 test("the step comes from what the run is asking for", () => {
   assert.equal(interactionStepLabel("otp"), "Step 2 of 2: Enter the security code");
@@ -28,4 +28,16 @@ test("the done button says what the step asked for", () => {
   assert.equal(interactionDoneLabel("manual_action", "Sign in to Venmo in the browser"), "I’ve signed in");
   assert.equal(interactionDoneLabel("manual_action", "Enter the code Venmo sent to your phone, in the browser"), "I’ve entered the code");
   assert.equal(interactionDoneLabel("manual_action"), "I’ve signed in");
+});
+
+test("a plain sign-in step points at the page; any other browser step keeps the connector's words", () => {
+  const pointer = "Use the page above.";
+  assert.equal(interactionInstruction("manual_action", "Sign in to Venmo in the browser", pointer), pointer);
+  assert.equal(interactionInstruction("manual_action", "Please log in to Example.", pointer), pointer);
+  assert.equal(interactionInstruction("manual_action", "", pointer), pointer);
+  assert.equal(interactionInstruction("manual_action", null, pointer), pointer);
+  assert.equal(interactionInstruction("manual_action", "Approve the push notification on your phone.", pointer), "Approve the push notification on your phone.");
+  assert.equal(interactionInstruction("manual_action", "Sign in, then pick the account to sync.", pointer), "Sign in, then pick the account to sync.");
+  assert.equal(interactionInstruction("manual_action", "Enter the code Venmo sent to your phone, in the browser", pointer), "Enter the code Venmo sent to your phone, in the browser");
+  assert.equal(interactionInstruction("otp", "Enter the code we sent", pointer), "Enter the code we sent");
 });
