@@ -438,6 +438,16 @@ test("a paused row says Paused with its last sync and offers Resume on the row",
   assert.ok(row.querySelector(".rr-s-row__last-sync"), "the paused row shows its age");
 });
 
+test("a late scheduled age stays plain when the row asks for no action", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const late = { ...base, listSync: { at: "2026-11-19T12:00:00Z", scheduled: true, overdue: true, olderNeed: false } };
+  const { document } = new JSDOM(renderSourcesView([late])).window;
+  const age = document.querySelector(".rr-s-row__last-sync");
+  assert.ok(age);
+  assert.equal(age.getAttribute("data-overdue"), null);
+});
+
 test("every row you sync yourself has Sync now, including one whose status action starts the sync", () => {
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
