@@ -468,10 +468,6 @@ export function buildRecordPreview(
       : null;
     preview.declaredAuthor = by;
     preview.author = by && by.who !== "service" ? readingAuthorLabel(by, "") : undefined;
-    if (preview.titleFallback) {
-      const { actor: _actor, ...fallback } = preview.titleFallback;
-      preview.titleFallback = fallback;
-    }
   }
   const files = attachmentsText(data, attachments);
   if (!files) return preview;

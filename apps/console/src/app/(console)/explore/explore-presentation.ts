@@ -139,7 +139,9 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: string; fromActor?: true } | undefined {
   const named = humanTitleText(preview?.title);
   const fallback = preview?.titleFallback;
-  const actor = fallback?.actor && !fallback.actor.includes("@") && !isMessageRoleWord(fallback.actor) ? humanTitleText(fallback.actor, true) : undefined;
+  const actor = fallback?.actor && !fallback.actor.includes("@") &&
+    (preview?.declaredAuthor !== undefined || !isMessageRoleWord(fallback.actor))
+    ? humanTitleText(fallback.actor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview);
   const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
@@ -464,7 +466,8 @@ export function exploreRecordSecond(
   const actor = declared
     ? readingAuthorLabel(declared, entry.connectionDisplayName ?? options.account ?? "Data source")
     : isMessageRoleWord(rawActor) ? undefined : rawActor;
-  if (actor && actor !== title && !named?.fromActor) {
+  const titleNamesActor = named?.fromActor && (!declared || title === `From ${actor}`);
+  if (actor && actor !== title && !titleNamesActor) {
     return joined([actor, options.hideKind || fromKind ? undefined : kind, options.account === actor ? undefined : options.account]);
   }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
