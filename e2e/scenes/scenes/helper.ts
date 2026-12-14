@@ -22,7 +22,7 @@ export const helperScenes = [
   defineScene({
     id: "helper-waiting-for-password",
     journey: "sign-in-helper",
-    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: Sign in", "Use the page above."], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 1,
     steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [signInInBrowser, done(0)] })],
     title: "Venmo: the sign-in helper waits for the password, over a remote browser",
@@ -30,7 +30,7 @@ export const helperScenes = [
   defineScene({
     id: "helper-waiting-for-security-code",
     journey: "sign-in-helper",
-    pages: [{ expect: "Venmo", heardOnce: ["Step 2 of 2: enter the security code", "Enter the code Venmo sent to your phone, in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 2 of 2: Enter the security code", "Enter the code Venmo sent to your phone, in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 2,
     steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ type: "_fakeBrowser", mode: "code" } as unknown as SceneMessage, signInRequest("Enter the code Venmo sent to your phone, in the browser"), done(0)] })],
     title: "Venmo: the sign-in helper waits for a security code typed in the browser",
