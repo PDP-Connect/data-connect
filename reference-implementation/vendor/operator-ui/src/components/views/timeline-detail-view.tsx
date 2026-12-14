@@ -150,7 +150,8 @@ export function TimelineDetailView({
   loadMoreHref?: string | null;
   count?: string;
   description?: React.ReactNode;
-  breadcrumbs: { label: string; href?: string }[];
+  /** Omit when the page around this view already draws its trail. */
+  breadcrumbs?: { label: string; href?: string }[];
   /** What to say about a pivot kind this view has no name for; the console supplies the shared sentence. */
   beforeTimelineContent?: React.ReactNode;
   metaContent?: React.ReactNode;

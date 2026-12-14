@@ -59,7 +59,6 @@ export function ErrorPage({
             Server checks
           </a>
         ) : null}
-        {/* Drawn as a button, in line with the buttons above it. */}
         <SupportCopy digest={error.digest} kind="load_failed" />
       </div>
     </CheckPage>

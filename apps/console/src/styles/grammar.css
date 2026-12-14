@@ -417,6 +417,10 @@
 :not(.rr-g-page__body) > .rr-g-group + .rr-g-group {
   margin-top: var(--group-gap);
 }
+/* A block that is not a row group but stands among groups keeps the same space above it. */
+.rr-g-group-gap {
+  margin-top: var(--group-gap);
+}
 .rr-g-group__head {
   display: flex;
   flex-wrap: wrap;

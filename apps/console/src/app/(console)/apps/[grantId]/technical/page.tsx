@@ -75,7 +75,6 @@ export default async function AppTechnicalPage({
                 <Link href={`/webhooks?grant_id=${encodeURIComponent(id)}`}>Event subscriptions →</Link>
               </div>
             }
-            breadcrumbs={navTrail("/apps", { label: app.name })}
             cliCommand={`pdpp ref grant timeline ${id}`}
             count={`${envelope.events.length} events`}
             envelope={envelope}

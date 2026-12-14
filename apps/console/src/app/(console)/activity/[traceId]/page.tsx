@@ -319,7 +319,7 @@ export default async function TraceDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro={title} title="Technical details for this activity" trail={navTrail("/activity", { label: "Technical details" })}>
+      <TechnicalPage title={title} trail={navTrail("/activity", { label: "Technical details" })}>
       <Sheet className="mb-6">
         <SheetBody>
           <KV>
@@ -330,9 +330,7 @@ export default async function TraceDetailPage({
           </KV>
         </SheetBody>
       </Sheet>
-      <details className="mb-6">
-        <summary className="cursor-pointer text-sm">Technical details</summary>
-        <div className="pt-4">
+      <div className="mb-6 pt-4">
       {/* ─── Identity sheet ─── */}
       <Sheet className="mb-6">
         <SheetHead>
@@ -506,8 +504,7 @@ export default async function TraceDetailPage({
           raw: <Typed as="code">{rsUrl}</Typed>
         </Caption>
       </ProtocolSurface>
-        </div>
-      </details>
+      </div>
       </TechnicalPage>
     </RecordroomShellWithPalette>
   );
