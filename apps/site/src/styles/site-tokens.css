@@ -98,6 +98,8 @@
   --site-tile-1: 52px;
   --site-tile-2: 68px;
   --site-tile-band: 40px;
+  /* A mark a card draws on grows by this much; stage-geometry.ts keeps boxes that clear each other at that size. */
+  --site-tile-awake: 1.16;
   /* How present a resting tile is, by its size: on paper they stay clear, at night they dim. */
   --site-tile-rest-far: 0.7;
   --site-tile-rest: 0.82;

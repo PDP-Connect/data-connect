@@ -1,8 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Where the opening's marks rest, in hundredths of the stage. Plain data and one function, so a test can read them
-// without a browser. The stage (stage.tsx) draws what this gives it.
+// Where the opening's marks rest, in hundredths of the stage. Plain data and a few functions, so a test can read them
+// without a browser. The stage (stage.tsx) draws what this gives it. The stage has a fixed set of places that fit around its card with
+// none touching another, at any count (stage-spots.test.ts, in pixels, from stage-geometry.ts): a number of marks up to PLACES each
+// take one, and more marks than that do not fit, so the services that cannot have a mark are the ones no card draws on (markOrder);
+// the wall is where every service is.
 
 export interface Spot {
   readonly x: number;
@@ -11,24 +14,11 @@ export interface Spot {
   readonly size: 0 | 1 | 2;
 }
 
-/** For thirteen marks or more: fifteen spots in the left field, fifteen in the right. */
-export const SPOTS: readonly Spot[] = [
-  { size: 2, x: 17.5, y: 21 }, { size: 1, x: 6, y: 13 }, { size: 0, x: 26.5, y: 9 }, { size: 1, x: 9.5, y: 38 }, { size: 2, x: 21.5, y: 50 },
-  { size: 0, x: 3.5, y: 58 }, { size: 1, x: 14, y: 68 }, { size: 2, x: 6.5, y: 84 }, { size: 0, x: 24.5, y: 76 }, { size: 1, x: 19, y: 90 },
-  { size: 0, x: 12.5, y: 5 }, { size: 0, x: 28, y: 20.5 }, { size: 0, x: 2.5, y: 30 }, { size: 0, x: 27, y: 93 }, { size: 0, x: 15, y: 52 },
-  { size: 2, x: 82, y: 19 }, { size: 1, x: 93.5, y: 11 }, { size: 0, x: 73.5, y: 8 }, { size: 1, x: 90, y: 36 }, { size: 2, x: 78.5, y: 49 },
-  { size: 0, x: 96.5, y: 55 }, { size: 1, x: 86, y: 67 }, { size: 2, x: 93, y: 83 }, { size: 0, x: 75.5, y: 75 }, { size: 1, x: 81, y: 91 },
-  { size: 0, x: 87, y: 4 }, { size: 0, x: 72.5, y: 30 }, { size: 0, x: 97.5, y: 28 }, { size: 0, x: 73, y: 93 }, { size: 0, x: 85, y: 51 },
-];
-
-/** The most marks the open layout holds; above it the full table is used. */
-export const FEW_LIMIT = 12;
-
 // The open layout, in hundredths of the stage. Each side is an arc that opens toward the card, like a pair of
 // brackets around it: the marks at the top and bottom of a side are nearest the card, the ones in the middle are
 // farthest. A thread runs from a mark toward the card, so on an arc it can never pass through another mark.
-const ARC_TOP = 13;
-const ARC_HEIGHT = 74;
+const ARC_TOP = 10;
+const ARC_HEIGHT = 80;
 const ARC = { left: { far: 7.5, near: 19.5 }, right: { far: 92.5, near: 80 } } as const;
 
 function arc(side: "left" | "right", count: number): Spot[] {
@@ -44,7 +34,7 @@ function arc(side: "left" | "right", count: number): Spot[] {
 }
 
 /**
- * For twelve marks or fewer. Marks go left, right, left, right in the order given, so neighbours in the list land on
+ * For PLACES marks or fewer. Marks go left, right, left, right in the order given, so neighbours in the list land on
  * opposite sides and no side ever has more than one mark over the other.
  */
 export function fewSpots(count: number): Spot[] {
@@ -53,11 +43,22 @@ export function fewSpots(count: number): Spot[] {
   return Array.from({ length: count }, (_, index) => (index % 2 === 0 ? left[index / 2] : right[(index - 1) / 2])).filter((spot): spot is Spot => spot !== undefined);
 }
 
+/** The most marks the stage holds: five down each side. Five is the most a side can hold with no two of its marks touching, lit or at rest, on the shortest stage. */
+export const PLACES = 10;
+
 /**
- * The spots for a number of marks, and which table they came from. Never two marks on one spot: with more marks than
- * spots the table's own length is all that is shown.
+ * The spots for a number of marks, never more than PLACES, and never two marks on one spot: with more marks than places only the places
+ * are filled.
  */
-export function spotsFor(count: number): { readonly density: "few" | "many"; readonly spots: readonly Spot[] } {
-  if (count <= FEW_LIMIT) return { density: "few", spots: fewSpots(count) };
-  return { density: "many", spots: SPOTS.slice(0, Math.min(count, SPOTS.length)) };
+export const spotsFor = (count: number): readonly Spot[] => fewSpots(Math.min(Math.max(count, 0), PLACES));
+
+/**
+ * The order marks take places in, so that the places always go to the marks the cards draw on. `drawnFrom` is, for each card the stage
+ * can show, the services it draws on. Every service any card draws on comes first, in the order given; the rest follow in the order
+ * given and take what is left. Whichever card is showing, each service it draws on has its place, when the places are enough for every
+ * service any card draws on (stage-spots.test.ts holds that for the cards the page has).
+ */
+export function markOrder<T extends { readonly id: string }>(marks: readonly T[], drawnFrom: readonly (readonly string[])[]): T[] {
+  const drawn = new Set(drawnFrom.flat());
+  return [...marks.filter((mark) => drawn.has(mark.id)), ...marks.filter((mark) => !drawn.has(mark.id))];
 }

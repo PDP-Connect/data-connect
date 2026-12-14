@@ -1859,7 +1859,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 
   .site-tile[data-awake="true"] .site-tile__body {
     opacity: 1;
-    scale: 1.16;
+    scale: var(--site-tile-awake);
   }
 
   /* A few marks, all of them available today: larger, clearly at rest and in full colour. */

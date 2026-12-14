@@ -13,7 +13,7 @@
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { cardShowing, liveOffered, noLiveOffered, stageNow, subscribeLiveOffered, tabColumns } from "./stage-live.ts";
-import { spotsFor } from "./stage-spots.ts";
+import { markOrder, spotsFor } from "./stage-spots.ts";
 
 export interface StageTile {
   readonly id: string;
@@ -60,8 +60,9 @@ export function Stage({
   const active = chosen;
   const position = now.cards.indexOf(active);
   const awake = drawnFrom[active] ?? [];
-  // A few marks sit on a table of their own, larger and in the open; with more marks than spots, only the spots are shown.
-  const { density, spots } = spotsFor(tiles.length);
+  // The marks take the stage's places in turn, those of services a card draws on first; with more marks than places, only the places are shown.
+  const placed = markOrder(tiles, drawnFrom);
+  const spots = spotsFor(placed.length);
 
   const show = (index: number) => {
     setChosen(index);
@@ -135,8 +136,8 @@ export function Stage({
             <path className="site-stage__thread" d={thread.d} key={`${turn}-${thread.id}`} pathLength={1} />
           ))}
         </svg>
-        <div aria-hidden="true" className="site-stage__tiles" data-density={density === "few" ? "few" : undefined}>
-          {tiles.slice(0, spots.length).map((tile, index) => {
+        <div aria-hidden="true" className="site-stage__tiles" data-density="few">
+          {placed.slice(0, spots.length).map((tile, index) => {
             const spot = spots[index];
             if (!spot) return null;
             return (
