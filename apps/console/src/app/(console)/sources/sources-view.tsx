@@ -29,7 +29,7 @@ import { CONTINUE_SETUP_LABEL, LAST_SYNCED_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_L
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, type SourceListSort } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, sourceRowSyncLabel, type SourceListSort } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -284,8 +284,20 @@ function SourceRow({
       }
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
+  const statusAction = instance.statusWords.action;
+  const rowActionShown = !continueSetup && (instance.statusWords.needsYou || rowOffersWayBack(instance) ||
+    (instance.statusWords.row === 16 && statusAction?.label === RETRY_AFTER_FAILURE_LABEL));
+  const manualStartShown = manual && !rowActionShown && !instance.manualStartWithheld && (
+    statusAction?.kind === "sync_now" || statusAction?.kind === "retry_first_sync" ||
+    sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync")
+  );
+  const manualStartNote = manual && !manualStartShown && !rowActionShown
+    ? (instance.manualStartNote ?? (instance.sourceKind === "manual"
+      ? "Add an export on this data source to copy more records."
+      : "Open this data source to see what it needs before it can sync."))
+    : null;
   const last = instance.listSync?.at;
-  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
+  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
@@ -293,21 +305,22 @@ function SourceRow({
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
         time={syncAge} />
-      {manual && (sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ||
-        instance.statusWords.action?.kind === "sync_now" || instance.statusWords.action?.kind === "retry_first_sync") ?
-        <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync()} tone="outlined" type="button">Sync now</Button> : null}
-      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || rowOffersWayBack(instance) || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
+      {manualStartShown ?
+        <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : statusAction?.retryOlderItems ? statusAction.label : sourceRowSyncLabel(instance)}</Button> : null}
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : rowActionShown ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}
-        onSync={() => startSync(false, instance.statusWords.action?.retryOlderItems)}
+        onSync={() => startSync(false, statusAction?.retryOlderItems)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
       /> : null}
       <SourceRowMenu
         instance={instance}
+        manualStartShown={manualStartShown}
+        rowActionShown={rowActionShown}
         interactive={interactive}
         pending={pending}
         onSync={() => startSync()}
@@ -350,7 +363,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
       <Button className="rr-g-need-action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
-        {pending ? "Starting…" : action.label}
+        {pending ? "Starting…" : action.retryOlderItems ? action.label : sourceRowSyncLabel(instance)}
       </Button>
     );
   }
@@ -396,9 +409,11 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   );
 }
 
-function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, reactivateAction, revokeAction }: {
+function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, reactivateAction, revokeAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
+  manualStartShown: boolean;
+  rowActionShown: boolean;
   pending: boolean;
   onSync: () => void;
   onReprocess: () => void;
@@ -409,7 +424,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
 }) {
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
   const [confirmingReactivate, setConfirmingReactivate] = useState(false);
-  const menuItems = sourceRowMenuItems(instance, interactive);
+  const menuItems = sourceRowMenuItems(instance, interactive).filter(item => !manualStartShown || item.kind !== "sync");
 
   return (
     <>
@@ -418,7 +433,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
-              {instance.statusWords.needsYou || rowOffersWayBack(instance) ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
+              {rowActionShown || manualStartShown ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;

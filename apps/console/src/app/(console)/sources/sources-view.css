@@ -12,11 +12,6 @@
   white-space: normal;
 }
 
-.rr-s-row__last-sync[data-overdue] {
-  color: var(--destructive);
-  font-weight: var(--weight-label);
-}
-
 /* Wide, "Last synced" is written once as the column heading and each row
    carries the age alone; on a phone the row keeps the words as its one line. */
 .rr-s-last-sync-heading {

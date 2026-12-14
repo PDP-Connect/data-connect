@@ -3,6 +3,8 @@
 // biome-ignore-all lint/performance/useTopLevelRegex: Keep copy assertions beside the states they exercise.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
 import test, { mock } from "node:test";
 import * as navigation from "next/navigation";
 import * as React from "react";
@@ -156,6 +158,21 @@ test("a verified empty result, missing evidence, and a failed result read each h
   assert.equal(unavailable.secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true, hasRetainedRecords: true }).secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true }).secondary, undefined);
+});
+
+test("the unverified result heading shows the whole sentence without clipping", async (t) => {
+  const outcome = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
+  const css = readFileSync(new URL("../../../../../styles/grammar.css", import.meta.url), "utf8");
+  const { window } = new JSDOM(`<style>${css}</style>${await markup(outcome)}`);
+  t.after(() => window.close());
+  const heading = window.document.querySelector("h1");
+  assert.ok(heading);
+  assert.equal(heading.textContent, "DataConnect couldn’t confirm that any Amazon records were saved");
+  const style = window.getComputedStyle(heading);
+  assert.equal(style.display, "block");
+  assert.equal(style.overflowWrap, "anywhere");
+  assert.notEqual(style.overflow, "hidden");
+  assert.equal(style.getPropertyValue("-webkit-line-clamp"), "");
 });
 
 test("zero counts, legacy zero yield and missing counts stay unverified without evidence of gaps", () => {

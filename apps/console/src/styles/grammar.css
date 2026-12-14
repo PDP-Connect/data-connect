@@ -1184,6 +1184,9 @@ button.rr-g-chip:focus-visible {
     display: inline;
     overflow: visible;
   }
+  .rr-g-record-preview-separator {
+    display: none;
+  }
   /* A currency figure or long date must not take the record title's entire
      column. Scope this to record rows: action and switch trails keep their size. */
   .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
@@ -1199,19 +1202,37 @@ button.rr-g-chip:focus-visible {
     white-space: normal;
     text-align: end;
   }
-  /* Leave the full text column for a joined source address, even beside a long time. */
+  /* Keep a source address and its time side by side when both fit. Let the
+     time wrap first, and then let an address wider than the row itself wrap. */
   .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
   }
-  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
-    grid-template-columns: var(--row-mark) minmax(0, 1fr);
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text {
+    display: block;
+    flex: 1 1 min-content;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text > :is(.rr-g-row__name, .rr-g-row__second) {
+    display: block;
+  }
+  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text {
+    max-width: calc(100% - var(--row-mark) - var(--row-gap));
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__mark {
+    flex: none;
   }
   .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail:has(.rr-g-row__time) {
-    grid-column: -2;
-    justify-content: flex-start;
+    flex: none;
+    margin-inline-start: auto;
+    max-width: 40%;
   }
   .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail .rr-g-row__time {
-    text-align: start;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: end;
+  }
+  .rr-g-row:has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text .rr-source-name__part[data-source-address] {
+    inline-size: max-content;
   }
 }
 
