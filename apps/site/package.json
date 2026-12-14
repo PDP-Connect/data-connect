@@ -6,6 +6,7 @@
     "build": "next build --webpack && node --import tsx scripts/mark-pinned-build.ts",
     "types:check": "next typegen && tsc --noEmit",
     "test": "node --import tsx --import ../../reference-implementation/vendor/operator-ui/css-stub-register.ts --test src/**/*.test.ts edge/*.test.ts",
+    "compare:example": "node scripts/compare-example-to-app.mjs",
     "catalog:refresh": "node --import tsx scripts/refresh-catalog.ts",
     "catalog:pin": "node --import tsx scripts/pin-catalog.ts"
   },
