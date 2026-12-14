@@ -1172,7 +1172,7 @@ export const firstSyncWords = {
   partial: (name: string | null) => name ? `Some ${name} records were copied.` : "Some records were copied.",
   nothingCopied: (name: string | null) => name ? `Nothing was copied from ${name}.` : "Nothing was copied.",
   incomplete: (name: string | null) => name ? `Some ${name} records may be missing.` : "Some records may be missing.",
-  signInStep: "Step 1 of 2: sign in",
+  signInStep: "Step 1 of 2: Sign in",
   copying: (name: string | null) => name ? `Syncing ${name}.` : "Syncing.",
   queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
   noneConfirmedBeforeStop: "No records were confirmed before the sync stopped.",

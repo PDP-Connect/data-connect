@@ -7,16 +7,17 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const source = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
+const css = readFileSync(fileURLToPath(new URL("./stream.css", import.meta.url)), "utf8");
 const manualCompletionLabelPattern = /let submitLabel = interactionDoneLabel\(interactionKind, message\);/;
 const submitButtonUsesLabelPattern = /<Button tone="filled" className="shrink-0" disabled=\{isPending[^>]*type="submit">\s*\{submitLabel\}/;
-const hideInstructionsPattern = /folded \? "Show instructions" : "Hide instructions"/;
-const showInstructionsPattern = /Show instructions/;
+const hideInstructionsPattern = /folded \? "Show steps" : "Hide steps"/;
+const showInstructionsPattern = /Show steps/;
 const oldCompletionLabelPattern = /I’m done/;
 const oldBrowserStepLabelPattern = /Mark browser step complete/;
 const collapsedStatePattern = /const \[collapsed, setCollapsed\] = useState\(false\)/;
 const hideClickPattern = /onClick=\{\(\) => setCollapsed\(!folded\)\}/;
 const showClickPattern = hideClickPattern;
-const hideButtonSubmitPattern = /onClick=\{\(\) => submitInteraction\(\)\}[\s\S]{0,120}>[\s\S]{0,80}Hide instructions/;
+const hideButtonSubmitPattern = /onClick=\{\(\) => submitInteraction\(\)\}[\s\S]{0,120}>[\s\S]{0,80}Hide steps/;
 // The corner close button is the only stream-killer on this surface. An owner
 // mid-auth read the icon-only X as "dismiss this notice" and lost the session,
 // so its label must say it ENDS the browser session, never an ambiguous "Close".
@@ -39,7 +40,7 @@ const confirmEndsSessionPattern = /handleCloseConfirm = useCallback\(\(\) => \{[
 // The native, lint-banned window.confirm must NOT be used as the guard.
 const noNativeConfirmPattern = /window\.confirm\(/;
 // The bubble's copy must name ending as destructive and point the owner at the
-// non-destructive "Hide instructions" alternative so the two never blur.
+// non-destructive "Hide steps" alternative so the two never blur.
 const guardCopyPattern = /Stop signing in to \{connectorName\}\?[\s\S]{0,260}can’t copy your/;
 // When no interaction is pending, the guarded handler falls straight through
 // to onClose() outside the `if (interactionPending)` block — unchanged.
@@ -96,7 +97,7 @@ test("no confirmation is required when no manual/browser interaction is pending"
 });
 
 test("hiding instructions does not arm the close guard or end the session", () => {
-  // The dock's "Hide instructions" control only flips `collapsed`; it must not
+  // The dock's "Hide steps" control only flips `collapsed`; it must not
   // touch the close-confirm state or submit/end the session.
   assert.match(source, hideDoesNotArmClosePattern);
   assert.doesNotMatch(source, hideButtonSubmitPattern);
@@ -117,7 +118,7 @@ test("the folded sign-in card keeps the step line and the Done button on one row
   assert.match(foldedDock, /\{stepLabel\}/);
   assert.match(foldedDock, /<Button tone="filled"[^>]*type="submit">\s*\{submitLabel\}/);
   assert.match(foldedDock, /folded \? \(\s*<>\s*\{doneButton\}\s*\{foldButton\}/);
-  assert.match(foldedDock, /"Show instructions"/);
+  assert.match(foldedDock, /"Show steps"/);
   assert.doesNotMatch(foldedDock, /Move to/);
 });
 
@@ -134,4 +135,22 @@ test("the first tap in the remote page folds the card once and never unfolds it"
   assert.doesNotMatch(source, /setCollapsed\(false\);\s*\}\s*,\s*\[(interactionKind, )?remoteTapped/);
   assert.match(source, /onPointerDownCapture=\{handleRemotePageTap\}/);
   assert.match(source, /closest\("\[data-pdpp-stream-ui\]"\)/);
+});
+
+// Row 18: the helper panel is in flow below the remote page, never an
+// overlay the page runs under; every surface can shrink (min-h-0) so it
+// re-measures into the space above the panel, on phone and desktop alike.
+test("the sign-in panel is in flow and the page surface shrinks above it", () => {
+  assert.match(
+    css,
+    /\.pdpp-stream-toast-zone\[data-slot="interaction"\] \{[^}]*position: relative;[^}]*flex: 0 0 auto;/
+  );
+  assert.doesNotMatch(
+    css,
+    /\.pdpp-stream-toast-zone\[data-slot="interaction"\] \{[^}]*position: absolute/
+  );
+  // Moved to the top, the surface is ordered below the in-flow panel.
+  assert.match(css, /data-position="top"[^}]*> \.pdpp-stream-surface \{\s*order: 1;/);
+  assert.equal((source.match(/pdpp-stream-surface[^"]*min-h-0 flex-1/g) ?? []).length, 3);
+  assert.match(source, /atTop \? "Use the page below\." : "Use the page above\."/);
 });
