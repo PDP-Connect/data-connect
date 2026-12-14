@@ -432,6 +432,23 @@ test("a paused row says Paused with its last sync and offers Resume on the row",
   assert.match(row.textContent ?? "", /Paused/);
   assert.match(paused.statusWords.words, /^Paused( · last synced .+)?$/);
   assert.ok([...row.querySelectorAll("button")].some((button) => button.textContent === "Resume"), "Resume is a button on the row, not only in the menu");
+  // The server never starts a paused connection, so the row offers Resume and no Sync now; it keeps its age.
+  assert.ok(![...row.querySelectorAll("button")].some((button) => button.textContent === "Sync now"), "a paused row offers no Sync now");
+  assert.ok(row.querySelector(".rr-s-row__last-sync"), "the paused row shows its age");
+});
+
+test("every row you sync yourself has Sync now, including one whose status action starts the sync", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const manual = {
+    ...base,
+    listSync: { at: new Date(NOW.getTime() - 86_400_000).toISOString(), scheduled: false, overdue: false, olderNeed: false },
+    statusWords: { row: 17 as const, words: "Last synced yesterday. DataConnect checks it only when you ask.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Sync now", filled: false } },
+  };
+  const html = renderSourcesView([manual]);
+  assert.match(html, /You sync these yourself/);
+  assert.ok([...new JSDOM(html).window.document.querySelectorAll("button")].some((button) => button.textContent === "Sync now"));
+  assert.match(html, /rr-s-row__last-sync/);
 });
 
 test("a source waiting for a security code leads to the sync where the code is entered", () => {
@@ -711,19 +728,33 @@ function upToDateRow(words: string) {
 }
 
 test("a source row shows when it last synced exactly once", () => {
-  for (const words of ["Up to date \u00b7 synced 3 minutes ago", "Last synced 3 minutes ago."]) {
+  for (const words of ["Up to date \u00b7 synced 3 minutes ago", "Last synced 3 minutes ago.", "Synced 3 minutes ago", "Imported 3 minutes ago"]) {
     const html = renderSourcesView([upToDateRow(words)]);
     const copy = renderedCopy(html).replace(/\s+/g, " ");
     assert.equal((copy.match(/3 minutes ago/g) ?? []).length, 1, words);
-    assert.match(copy, /Last synced 3 minutes ago/);
-    if (words.startsWith("Up to date")) assert.match(copy, /Up to date/);
+    // A healthy row has no status line, only its age. Wide, "Last synced" is the
+    // one column heading and the row's label span is hidden by the stylesheet;
+    // on a phone the label stays, so the row reads "Last synced 3 minutes ago".
+    assert.doesNotMatch(copy, /Up to date|Synced 3 minutes|Imported 3 minutes/, words);
+    assert.equal((copy.match(/Last synced/g) ?? []).length, 2, "the heading and the phone label");
+    assert.match(html, /rr-s-last-sync-heading[^>]*>Last synced</);
+    assert.match(html, /rr-s-row__last-sync-label[^>]*>Last synced <\/span>3 minutes ago/);
     // The one time flows with the status line, so narrow widths stack or wrap it
     // instead of squeezing a trailing column against the status.
     assert.match(html, /rr-s-count-row[^>]*data-time-flow/);
     const { document } = new JSDOM(html).window;
     assert.ok(document.querySelector(".rr-g-row__details .rr-s-row__last-sync"), "last synced sits in the row details flow");
-    assert.doesNotMatch(document.querySelector(".rr-s-row__status")?.textContent ?? "", /synced/i);
+    assert.equal(document.querySelector(".rr-s-row__status")?.textContent ?? "", "", "no status line on a healthy row");
   }
+});
+
+test("wide, the Last synced heading replaces the label on every row for sight only; on a phone the row keeps it", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  assert.match(css, /\.rr-s-last-sync-heading \{\s*display: none;/);
+  // The heading is aria-hidden, so the row label stays readable to a screen reader: clipped, never display: none.
+  const wide = css.match(/@media \(width > 600px\) \{[\s\S]*?\.rr-s-last-sync-heading \{[\s\S]*?display: block;[\s\S]*?\.rr-s-row__last-sync-label \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(wide, /clip-path:\s*inset\(50%\)/);
+  assert.doesNotMatch(wide, /display:\s*none/);
 });
 
 test("at 390px the status and last-synced boxes do not intersect", async () => {
@@ -754,4 +785,21 @@ test("at 390px the status and last-synced boxes do not intersect", async () => {
   } finally {
     await closeBrowser(browser);
   }
+});
+
+test("sources that need installing again are in Needs you, with no Waiting more than a week box", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const need = (id: string, olderNeed: boolean) => ({
+    ...base,
+    id,
+    displayName: id,
+    needKind: "install" as const,
+    listSync: { at: new Date(NOW.getTime() - 30 * 86_400_000).toISOString(), scheduled: false, overdue: false, olderNeed },
+    statusWords: { row: 4 as const, words: "Needs installing again", tone: "attention" as const, needsYou: true, action: { kind: "install" as const, label: "Reinstall", filled: true } },
+  });
+  const html = renderSourcesView([need("recent-install", false), need("old-install", true)]);
+  assert.match(html, /Needs you · 2/);
+  assert.doesNotMatch(html, /Waiting more than a week/);
+  assert.match(html, /2 data sources need installing again\./);
 });

@@ -17,7 +17,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { AUTOMATIC_SYNC_OFF, sourceStatusWords } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
-import { pausedScheduleReason, scheduleChoices, scheduleSentence } from "./schedule-presentation.ts";
+import { pausedScheduleReason, scheduleChoices, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
 import { visibleTimeout } from "./visible-timeout.ts";
@@ -286,9 +286,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     nextSync = "Next sync paused";
   }
 
+  // A paused, turned-off or sign-in-waiting schedule says so; the cadence menu alone would imply it runs.
+  const scheduleState = scheduleStateSentence(summary);
   if (presentation === "plain") return (
     <li className="rr-g-rowitem">
       <Row
+        className="rr-g-row--schedule"
         action={!localDevice ? (
           <div className="rr-g-buttons">
             <SourceCadenceControl
@@ -310,9 +313,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={confirmedOff ? AUTOMATIC_SYNC_OFF : schedule && !enabled && intervalSeconds !== null ?
-          `Paused · was ${formatIntervalWords(intervalSeconds).replace(/^Every/u, "about every")}` :
-          [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
+        second={confirmedOff ? AUTOMATIC_SYNC_OFF : scheduleState ? [scheduleState, pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ") : schedule && !enabled ? "Paused" :
+          // The cadence menu is the statement of how often it syncs; the line under the name
+          // only adds what the menu cannot say (a local device, a manual-only source, a pause reason).
+          localDevice || !schedule || schedule.ineligibility_reason
+            ? [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")
+            : pausedScheduleReason(summary, deviceName) ?? undefined}
       >
         {schedule?.enabled ? waitRecommendation : null}
         {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}

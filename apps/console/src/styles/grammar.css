@@ -432,6 +432,12 @@
   line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
+/* A heading's action ("Explore", "Connect an app", "Add a data source") is a link, drawn as one. */
+.rr-g-group__label a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: var(--underline-offset-tight);
+}
 .rr-g-group__note {
   margin: 0 0 var(--gap-label);
   max-width: var(--prose-width);
@@ -1099,10 +1105,11 @@ button.rr-g-chip:focus-visible {
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
   .rr-g-record-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    /* A record title wraps on a phone; it is never cut with an ellipsis. */
+    overflow: visible;
+    text-overflow: clip;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .rr-g-row.rr-g-add-way[data-mark] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(45%);
@@ -1280,4 +1287,13 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   overflow-wrap: break-word;
   text-overflow: clip;
   white-space: normal;
+}
+
+/* Schedules: the cadence menu and Pause sit on one line; on a phone the name and its line
+   take the row's first line at full width and the controls sit under them. */
+.rr-g-row--schedule .rr-g-buttons { flex-wrap: nowrap; }
+@media (max-width: 600px) {
+  .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
+  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; }
+  .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
 }

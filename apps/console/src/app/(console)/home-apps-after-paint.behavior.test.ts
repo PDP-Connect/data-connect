@@ -375,8 +375,8 @@ test("with sources and no apps, the Apps section's own call is the one primary b
   const filled = html.match(FILLED_LINK) ?? [];
   assert.equal(filled.length, 1);
   assert.match(filled[0]!, /href="\/connect"/);
-  assert.match(filled[0]!, />Connect your assistant</);
-  assert.doesNotMatch(html, />Connect an app</, "the quiet link is replaced, not repeated");
+  assert.match(filled[0]!, />Connect an app</);
+  assert.equal(html.match(/>Connect an app</g)?.length, 1, "the quiet link is replaced, not repeated");
 });
 
 /** Where a line of text sits in its section: the chain of tags and classes, and each step's index among its siblings. */
@@ -401,9 +401,9 @@ test("with no apps, the sentence comes first and the primary button under it, in
   await reset(); appNames = [];
   const result = await Page({ searchParams: Promise.resolve({}) });
   const html = await appsHtml(result);
-  assert.ok(html.indexOf("No app can read your data yet.") < html.indexOf("Connect your assistant"), "sentence, then button");
+  assert.ok(html.indexOf("No app can read your data yet.") < html.indexOf("Connect an app"), "sentence, then button");
   const heading = html.slice(0, html.indexOf("rr-g-group__body"));
-  assert.doesNotMatch(heading, /Connect your assistant/, "the button is not in the heading row");
+  assert.doesNotMatch(heading, /Connect an app/, "the button is not in the heading row");
   assert.doesNotMatch(heading, />Connect an app</, "no quiet link in the heading row for the no-apps state");
   const fallback = renderToStaticMarkup((await standing(result)).props.appsSlot.props.fallback);
   assert.equal(placeOf(html, "No app can read your data yet."), placeOf(fallback, "Checking app access…"), "the line does not move when the answer arrives");
@@ -447,7 +447,7 @@ test("a person with data sources and no apps sees Today; the connect button wait
   assert.notEqual(body.type, await homeSetupType());
   const html = await appsHtml(result);
   assert.match(html, /No app can read your data yet\./);
-  assert.match(html, /href="\/connect"[^>]*>Connect your assistant</);
+  assert.match(html, /href="\/connect"[^>]*>Connect an app</);
 });
 
 test("while the apps read is pending, a person with data sources sees Today and only the Apps section's reserved space", async () => {
@@ -460,7 +460,8 @@ test("while the apps read is pending, a person with data sources sees Today and 
     assert.notEqual(body.type, await homeSetupType());
     const pending = renderToStaticMarkup(body.props.appsSlot.props.fallback);
     assert.match(pending, /Checking app access…/);
-    assert.doesNotMatch(pending, /No app can read your data yet|Connect your assistant/);
+    assert.doesNotMatch(pending, /No app can read your data yet/);
+    assert.doesNotMatch(pending, /class="pdpp-btn[^"]*"[^>]*>Connect an app</, "no button until the answer arrives");
   } finally { release(); }
 });
 
