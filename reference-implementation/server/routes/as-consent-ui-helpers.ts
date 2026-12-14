@@ -263,6 +263,7 @@ export interface HostedMcpPickerRow {
   sourceKind: string | null;
   streams: Array<{
     name: string;
+    detail: string;
     display?: { label?: string | null; detail?: string | null; fields?: Record<string, {label?: unknown; meaning?: unknown}> } | null;
     // A JSON Schema property is an arbitrary value, so it stays `unknown` here
     // (matching the manifest type it is copied from); the picker guards the one
@@ -1037,10 +1038,7 @@ export async function buildHostedMcpConsentChallengeModel(
           streamName: stream.name,
         }),
         selected: false,
-        // The one person-facing line about a type is display.detail. The
-        // stream description is engineers' documentation and is never shown
-        // here; a type with no detail shows no line (empty sentence).
-        sentence: stream.display?.detail?.trim() || "",
+        sentence: stream.detail,
         // Same phrasing the HTML picker's date controls use, from the same
         // helper, so the two surfaces describe the same field identically.
         ...(stream.scope.timeField ? { timePhrase: describeTimeField(stream.scope.timeField), timeMeaning: consentFieldText(stream, stream.scope.timeField).description } : {}),
@@ -1080,6 +1078,8 @@ async function buildConnectorPickerRows(
   // this offered list, on both approval pages.
   const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => ({
+    // Both pickers draw the authored display line. The stream's engineering description stays in the manifest.
+    detail: stream.display?.detail?.trim() || "",
     ...(stream.display ? { display: stream.display } : {}),
     name: stream.name,
     // Omit the key entirely when the declaration has no schema, rather than
@@ -3704,12 +3704,8 @@ export async function renderHostedMcpSourceSelection(
           connectorId: row.connectorId,
           streamName: stream.name,
         });
-        // The one person-facing line about a type is display.detail, as on
-        // the console page. The stream description is engineers'
-        // documentation and is never shown here; no detail, no line.
-        const detail = stream.display?.detail?.trim();
-        const description = detail
-          ? `<span class="hosted-ui-stream-meta"><bdi>${ui.escapeHtml(detail)}</bdi></span>`
+        const description = stream.detail
+          ? `<span class="hosted-ui-stream-meta"><bdi>${ui.escapeHtml(stream.detail)}</bdi></span>`
           : "";
         const nothingCopied = stream.knownEmpty
           ? `<span class="hosted-ui-stream-meta" data-hosted-mcp-nothing-copied>${ui.escapeHtml(approvalNothingCopied)}</span>`
