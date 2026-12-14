@@ -16,6 +16,7 @@ import { bootEnvironment, DEFAULT_DIALS, DialError, parseDial, readDials, withDi
 import { readCalls } from "./world/call-log.ts"
 import { connectorKind, kindId, kindsOf } from "./world/kinds.ts"
 import { artifactDigest, createWorldRegistry, publish, readShippedManifests } from "./world/registry.ts"
+import { applyAutostartCommands, startDesktopService } from "./world/desktop-service.ts"
 import { olderVersion, oneOfEachKind } from "./world/worlds.ts"
 
 const repo = resolve(import.meta.dirname, "../..")
@@ -45,6 +46,36 @@ test("dials: boot dials become the server's own environment", () => {
   assert.equal(missing.PDPP_SEMANTIC_EMBEDDING_BACKEND, "local")
   assert.equal(missing.PDPP_EMBEDDING_DOWNLOAD_ALLOWED, "0")
   assert.equal(bootEnvironment(withDials(DEFAULT_DIALS, ["password=desktop"]), "/w").PDPP_OWNER_PASSWORD_SOURCE, "desktop_generated")
+})
+
+test("desktop service stand-in: reports launch at login off, then answers a change command", () => {
+  assert.equal(DEFAULT_DIALS.desktopService, "absent")
+  assert.deepEqual(parseDial("desktopService=present"), ["desktopService", "present"])
+  const dir = scratch()
+  try {
+    const dataDir = join(dir, "data")
+    const worldDir = join(dataDir, "world")
+    const stop = startDesktopService(dataDir, worldDir)
+    try {
+      const state = JSON.parse(readFileSync(join(dataDir, "autostart-state.json"), "utf8"))
+      assert.equal(state.enabled, false)
+      assert.equal(state.error, null)
+      // The command the server writes when the owner turns launch at login on.
+      const command = { commandId: "ast_practicecommand00001", kind: "set_autostart_enabled", desiredEnabled: true, createdAt: "2026-01-01T00:00:00.000Z" }
+      writeFileSync(join(dataDir, "autostart-commands", `${command.commandId}.json`), JSON.stringify(command))
+      assert.equal(applyAutostartCommands(dataDir, worldDir), 1)
+      assert.equal(JSON.parse(readFileSync(join(dataDir, "autostart-state.json"), "utf8")).enabled, true)
+      const result = JSON.parse(readFileSync(join(dataDir, "autostart-results", `${command.commandId}.json`), "utf8"))
+      assert.equal(result.status, "succeeded")
+      assert.equal(result.enabled, true)
+      // Answered once: a second pass changes nothing.
+      assert.equal(applyAutostartCommands(dataDir, worldDir), 0)
+    } finally {
+      stop()
+    }
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
 })
 
 test("kinds come from manifest fields, not names; every shipped connector has exactly one", () => {

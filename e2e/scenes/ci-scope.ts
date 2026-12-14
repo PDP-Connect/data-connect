@@ -70,7 +70,7 @@ export const ciScope: CiScope = {
   match: [
     /^approval-order-picker-large$/, /^large-account$/, /^home-/, /^before-invite-/, /^approval-picker-archived-entry$/,
     /^invite-(?:pages|home|recovery)$/, /^desktop-password-(?:unset|chosen)$/,
-    /^recover-password$/, /^signin-several$/, /^approval-chatgpt-(?:one-source|no-sources)$/,
+    /^desktop-settings-(?:this-computer|recovery-code)$/, /^recover-password$/, /^signin-several$/, /^approval-chatgpt-(?:one-source|no-sources)$/,
     new RegExp(`^(?:${sweptScenes.join("|")})$`),
   ],
   skip: {},
