@@ -80,6 +80,32 @@ export const desktopWalkScenes = [
     ],
   }),
   defineScene({
+    id: "desktop-settings-this-computer",
+    title: "This computer with launch at login off",
+    dials: { desktopService: "present" },
+    localDesktop: true,
+    steps: [],
+    pages: [{
+      also: ["Launch at login", "Start minimized", "Keep running when the window is closed", "Quit DataConnect"],
+      expect: "Start DataConnect automatically when you sign in to this computer. Off by default.",
+      heading: "This computer",
+      path: "/settings/this-computer",
+    }],
+  }),
+  defineScene({
+    id: "desktop-settings-recovery-code",
+    title: "Recovery code before it is shown",
+    dials: { desktopService: "present" },
+    localDesktop: true,
+    steps: [],
+    pages: [{
+      also: ["Show recovery code", "this code unlocks them again"],
+      expect: "Recovery code",
+      heading: "Recovery code",
+      path: "/settings/recovery-code",
+    }],
+  }),
+  defineScene({
     id: "desktop-password-chosen",
     title: "The desktop console now offers to change the owner's password",
     dials: { password: "desktop-chosen" },

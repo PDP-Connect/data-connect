@@ -29,8 +29,8 @@ export const DIAL_VALUES = {
   search: ["ok", "off", "model-missing"],
   /** Who keeps the owner password: the install's environment, or the desktop app (generated or chosen). */
   password: ["env", "desktop", "desktop-chosen"],
-  /** The desktop app's background service (remote access, start at login, recovery code). No stand-in yet. */
-  desktopService: ["absent"],
+  /** The desktop app's background service (remote access, start at login, recovery code). "present" starts the stand-in in world/desktop-service.ts. */
+  desktopService: ["absent", "present"],
   /** Remote access providers. No stand-in yet: needs the background service. */
   remoteAccess: ["absent"],
   /** Push notification services. No stand-in yet. */
@@ -54,7 +54,7 @@ export const DIAL_APPLIES: Record<DialName, "live" | "boot" | "fixed"> = {
   catalogue: "live",
   credentialStorage: "boot",
   clock: "fixed",
-  desktopService: "fixed",
+  desktopService: "boot",
   disk: "fixed",
   pairedComputer: "fixed",
   password: "boot",
