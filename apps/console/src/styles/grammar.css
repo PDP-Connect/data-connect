@@ -1149,19 +1149,37 @@ button.rr-g-chip:focus-visible {
     white-space: normal;
     text-align: end;
   }
-  /* Give long source addresses the full text column. Short ones keep the time beside them. */
-  .rr-g-row:has(> .rr-g-row__text [data-source-address="long"]):has(> .rr-g-row__trail .rr-g-row__time) {
-    grid-template-columns: minmax(0, 1fr);
+  /* Keep a source address and its time side by side when both fit. Let the
+     time wrap first, and then let an address wider than the row itself wrap. */
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
+    display: flex;
+    flex-wrap: wrap;
   }
-  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address="long"]):has(> .rr-g-row__trail .rr-g-row__time) {
-    grid-template-columns: var(--row-mark) minmax(0, 1fr);
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text {
+    display: block;
+    flex: 1 1 min-content;
   }
-  .rr-g-row:has(> .rr-g-row__text [data-source-address="long"]) > .rr-g-row__trail:has(.rr-g-row__time) {
-    grid-column: -2;
-    justify-content: flex-start;
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text > :is(.rr-g-row__name, .rr-g-row__second) {
+    display: block;
   }
-  .rr-g-row:has(> .rr-g-row__text [data-source-address="long"]) > .rr-g-row__trail .rr-g-row__time {
-    text-align: start;
+  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text {
+    max-width: calc(100% - var(--row-mark) - var(--row-gap));
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__mark {
+    flex: none;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail:has(.rr-g-row__time) {
+    flex: none;
+    margin-inline-start: auto;
+    max-width: 40%;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail .rr-g-row__time {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: end;
+  }
+  .rr-g-row:has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text .rr-source-name__part[data-source-address] {
+    inline-size: max-content;
   }
 }
 

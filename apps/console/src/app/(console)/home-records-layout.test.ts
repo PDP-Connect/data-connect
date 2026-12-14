@@ -50,6 +50,8 @@ test("a long address fits on one line beside a record or sync on a phone", async
     React.createElement(Row, { mark, name: React.createElement(SourceName, { value: source }), second: "Finished", time: "2 minutes ago" }),
     React.createElement(RecordRow, { account: address, entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
     React.createElement(Row, { mark, name: React.createElement(SourceName, { value: address }), second: "Finished", time: "2 minutes ago" }),
+    React.createElement(RecordRow, { account: "Gmail · long-inbox@example.com", entry, language: "en-US", now: Date.parse(at), timeLabel: "Dec 14, 1:19 PM", zone: 0 }),
+    React.createElement(Row, { mark, name: React.createElement(SourceName, { value: `${"long-address-".repeat(8)}@example.com` }), second: "Finished", time: "2 minutes ago" }),
     React.createElement(Row, { mark, name: React.createElement(SourceName, { value: "H-E-B · shop@example.com" }), second: "Finished", time: "2 minutes ago" }),
   ));
   const browser = await launchBrowser();
@@ -62,6 +64,13 @@ test("a long address fits on one line beside a record or sync on a phone", async
         return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
       }));
       assert.deepEqual(lines, [1, 1, 1, 1], "joined and standalone addresses each get one full line");
+      const medium = page.locator(".rr-source-name__part").filter({ hasText: "long-inbox@example.com" });
+      assert.equal(await medium.evaluate(part => {
+        const range = document.createRange();
+        range.selectNodeContents(part);
+        return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
+      }), 1, "a date leaves room for a medium-length address");
+      assert.equal(await page.locator(".rr-g-row").filter({ hasText: "long-address-long-address-" }).evaluate(row => row.scrollWidth > row.clientWidth), false, "an exceptionally long address wraps without overflowing");
       const short = page.locator(".rr-g-row").filter({ hasText: "shop@example.com" });
       const name = await short.locator(".rr-g-row__text").boundingBox();
       const time = await short.locator(".rr-g-row__trail").boundingBox();

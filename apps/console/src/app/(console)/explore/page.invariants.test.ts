@@ -381,7 +381,8 @@ test("Explore burst headers humanize stream keys without changing stream identit
     const heading = dom.window.document.querySelector(".rr-x-burst__head");
     assert.deepEqual(calls, [["raw_record_kind", "connection-2"]], "lookup uses the exact stream and connection identity");
     assert.equal(heading?.textContent, "Messages · work@example.com");
-    assert.equal(heading?.querySelectorAll("wbr").length, 2);
+    assert.equal(heading?.querySelector("[data-source-address]")?.textContent, "work@example.com");
+    assert.equal(heading?.querySelectorAll("wbr").length, 0);
     assert.doesNotMatch(heading?.textContent ?? "", /raw_record_kind/u);
   } finally {
     dom.window.close();
