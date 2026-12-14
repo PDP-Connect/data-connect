@@ -43,7 +43,10 @@ interface RouteRequest {
   readonly readAuthority?: ReadAuthority;
   readonly acceptsLanguages?: () => string[];
   readonly body?: Record<string, unknown> | null;
-  readonly headers?: { readonly accept?: string };
+  readonly headers?: {
+    readonly accept?: string;
+    readonly [CONSOLE_BEARER_PROOF_HEADER]?: string | readonly string[];
+  };
   readonly query?: Readonly<Record<string, unknown>>;
 }
 
@@ -567,7 +570,7 @@ ${ui.renderKeyValueList(detailRows)}
       return;
     }
     const configuredProof = process.env[CONSOLE_BEARER_PROOF_ENV];
-    const proof = req.headers[CONSOLE_BEARER_PROOF_HEADER];
+    const proof = req.headers?.[CONSOLE_BEARER_PROOF_HEADER];
     const internalConsole = typeof configuredProof === "string" && /^[0-9a-f]{64}$/u.test(configuredProof) &&
       typeof proof === "string" && /^[0-9a-f]{64}$/u.test(proof) &&
       timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(configuredProof, "hex"));

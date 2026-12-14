@@ -2194,7 +2194,9 @@ fn console_bearer_proof_key() -> Option<&'static str> {
     static KEY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     KEY.get_or_init(|| {
         let mut bytes = [0_u8; 32];
-        getrandom::fill(&mut bytes).ok().map(|()| hex::encode(bytes))
+        getrandom::fill(&mut bytes)
+            .ok()
+            .map(|()| hex::encode(bytes))
     })
     .as_deref()
 }

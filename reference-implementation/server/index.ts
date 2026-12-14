@@ -5764,8 +5764,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
     getByUserCode: (userCode: string, scope: PersonScope) => ownerDeviceAuthStore.getByUserCode(userCode, scope),
-    issueFirstPartyBearer: (clientId, scope, authorizationFence, internalConsole) =>
-      ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence, internalConsole),
+    issueFirstPartyBearer: (
+      clientId: string,
+      scope: PersonScope,
+      authorizationFence: { credentialRevision?: string | null; sessionIdHash?: string } | undefined,
+      internalConsole: boolean
+    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, scope, authorizationFence, internalConsole),
     oauthError,
     ownerAuthEnabled: ownerAuth.enabled,
     readOwnerAuthorizationFence: (req: unknown) =>
