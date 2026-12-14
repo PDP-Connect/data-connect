@@ -42,17 +42,15 @@ label:has(input:focus-visible) {
     :where(input[type="checkbox"]:not([data-approval-foot="confirmation"] *)) {
       width: var(--checkbox-size, revert-layer);
       height: var(--checkbox-size, revert-layer);
-
-      &:where(:not(:checked, :indeterminate)) {
-        appearance: var(--empty-checkbox-appearance, revert-layer);
-        background: var(--empty-checkbox-background, revert-layer);
-        border: var(--empty-checkbox-border, revert-layer);
-        border-radius: var(--empty-checkbox-radius, revert-layer);
-      }
-
-      &:where(:disabled:not(:checked, :indeterminate)) {
-        border-color: var(--disabled-control-border, revert-layer);
-      }
+    }
+    :where(input[type="checkbox"]:not([data-approval-foot="confirmation"] *, :checked, :indeterminate)) {
+      appearance: var(--empty-checkbox-appearance, revert-layer);
+      background: var(--empty-checkbox-background, revert-layer);
+      border: var(--empty-checkbox-border, revert-layer);
+      border-radius: var(--empty-checkbox-radius, revert-layer);
+    }
+    :where(input[type="checkbox"]:disabled:not([data-approval-foot="confirmation"] *, :checked, :indeterminate)) {
+      border-color: var(--disabled-control-border, revert-layer);
     }
   }
 }
