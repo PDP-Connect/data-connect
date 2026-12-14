@@ -9,7 +9,7 @@ import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
-import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { browserBoundWithStoredCredentials, sourceSetupCardModel, sourceSetupGuidance, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
@@ -173,7 +173,11 @@ export function addSourceOffer(
     }
     case "local_collector_unproven":
     case "provider_auth_proof_gated":
-      if (entry.publicTier === "preview" || entry.publicTier === "development") return block("testing");
+      if (entry.publicTier === "development") {
+        const offer = block("testing");
+        return { card, block: { ...offer.block, message: sourceSetupGuidance(entry) } };
+      }
+      if (entry.publicTier === "preview") return block("testing");
       return block("unsupported");
     case "browser_bound_runbook": return block("unsupported-browser");
     case "api_network_unsupported": return block("unsupported");
@@ -472,6 +476,7 @@ export const ADD_SOURCE_COPY = {
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
   unavailableNote: "Check why each data source is unavailable and follow the setup steps where shown.",
+  viewAccount: "View account",
   viewAccounts: "View accounts",
 } as const;
 

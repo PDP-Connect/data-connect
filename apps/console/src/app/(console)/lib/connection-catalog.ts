@@ -52,9 +52,6 @@ export interface CatalogManifestLike {
       required?: readonly string[] | null;
       type?: string | null;
     } | null;
-    refresh_policy?: {
-      rationale?: string | null;
-    } | null;
     public_listing?: {
       /**
        * Owner-facing reason this connector is not offered as a runnable
@@ -350,8 +347,6 @@ export interface ConnectorCatalogEntry {
   proofGate: string | null;
   /** Server-owned public-listing state. */
   publicTier: CatalogPublicTier;
-  /** Existing capability rationale used for owner context where no setup copy exists. */
-  refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
   definition?: ConnectorDefinition | undefined;
@@ -518,7 +513,6 @@ export function buildConnectorCatalog(
       proofGate: plan.proofGate,
       publicTier: manifest.capabilities?.public_listing?.tier ?? "development",
       readiness: null,
-      refreshPolicyRationale: cleanManifestText(manifest.capabilities?.refresh_policy?.rationale),
       ...(plan.connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
         ? { requiresCredentialStorage: true }
         : {}),
@@ -790,7 +784,6 @@ export function buildOwnerConnectorCatalog(
       proofGate,
       publicTier: template.public_listing?.tier ?? "development",
       readiness: parseConnectorReadiness(template.connector_readiness),
-      refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
       definition: definition && connectorDefinitionKey(definition.connectorId) === exactKey
         ? definition : { connectorId: exactKey, origin: "unknown" },
