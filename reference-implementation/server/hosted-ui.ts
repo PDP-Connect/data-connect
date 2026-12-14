@@ -1466,9 +1466,9 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border: 1.5px solid var(--control-border);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head .hosted-ui-client-monogram {
-  color: oklch(0.55 0.12 var(--pdpp-monogram-hue));
+  color: oklch(var(--monogram-text-lightness, 0.55) 0.12 var(--pdpp-monogram-hue));
   background: oklch(0.55 0.12 var(--pdpp-monogram-hue) / 12%);
-  box-shadow: inset 0 0 0 1px oklch(0.55 0.12 var(--pdpp-monogram-hue) / 42%);
+  box-shadow: inset 0 0 0 1px oklch(var(--monogram-edge-lightness, 0.55) 0.12 var(--pdpp-monogram-hue) / var(--monogram-edge-opacity, 42%));
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-account {
   display: block;
