@@ -180,7 +180,8 @@
   --foreground: oklch(0.93 0.004 80);
   --card: oklch(0.178 0.003 80);
   --card-foreground: oklch(0.93 0.004 80);
-  --popover: oklch(0.26 0.006 80);
+  /* Above the raised surface and dark enough for faint text to reach 4.5:1. */
+  --popover: oklch(0.235 0.006 80);
   --popover-foreground: oklch(0.93 0.004 80);
   --sidebar: oklch(0.155 0.003 80);
   --scrim: oklch(0.15 0.01 60 / 0.5);
