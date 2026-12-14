@@ -18,6 +18,10 @@
 import { escapeHtml } from "../hosted-ui.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
+import type { ConnectorIconLike } from "../../vendor/brand-react/src/connector-icon.tsx";
+import { resolvePackagedConnectorAssetDir } from "../../vendor/brand-react/src/connector-manifests-dir.ts";
+import { LETTER_TILE_KIND, resolveSourceIcon } from "../../vendor/brand-react/src/resolve-connector-icon.ts";
+import { resolveManifestDisplayMark } from "../../vendor/brand-react/src/resolve-manifest-display-mark.ts";
 import { approvalSourceMarkLetter } from "../../vendor/brand-react/src/approval-marks.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countOfWords } from "@pdpp/display/plain-words";
@@ -80,7 +84,7 @@ import {
   approvalSourceWords,
   approvalTypeCountWords,
   approvalTypePreview,
-  dataSourceIcon,
+  approvalAccountRowName,
   compareApprovalSources,
   groupApprovalSources,
 } from "../../vendor/display/src/identity/approval-sources.ts";
@@ -192,7 +196,7 @@ export interface ConsentPickerManifest {
    * on provenance first. The value is checked with `hexColorOrNull` before it leaves
    * the server, because `validateManifestIcon` covers `icon` only.
    */
-  readonly brand?: { readonly background_color?: string | null } | null;
+  readonly brand?: { readonly background_color?: string | null; readonly icon?: string | null } | null;
   readonly connector_id?: string | null;
   readonly display_name?: string | null;
   /** Manifest-declared glyph, already allowlist-checked by `validateManifestIcon` on the read that produced it. */
@@ -258,7 +262,6 @@ export interface HostedMcpPickerRow {
   sourceKind: string | null;
   streams: Array<{
     name: string;
-    description: string | null;
     display?: { label?: string | null; detail?: string | null; fields?: Record<string, {label?: unknown; meaning?: unknown}> } | null;
     // A JSON Schema property is an arbitrary value, so it stays `unknown` here
     // (matching the manifest type it is copied from); the picker guards the one
@@ -865,14 +868,8 @@ export interface HostedMcpConsentChallengeModel {
     readonly connectionId?: string | null;
     /** Display provenance only; grant selection still uses the opaque values below. */
     readonly connectorId: string;
-    /** Manifest-declared brand glyph, passed straight to ConnectorIcon; null renders its Monogram. */
-    readonly icon: {
-      /** The connector's declared brand background (`brand.background_color`); a light glyph needs it to be visible. */
-      readonly backgroundColor: string | null;
-      readonly color: string | null;
-      readonly kind: string | null;
-      readonly svg: string | null;
-    } | null;
+    /** The mark resolved by the same rules as the Data sources list. */
+    readonly icon: ConnectorIconLike | null;
     readonly id: string;
     readonly name: string;
     readonly selectionValue: string;
@@ -1071,6 +1068,10 @@ async function buildConnectorPickerRows(
   const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
   const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorMetaToken);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
+  const { icon } = await resolveManifestDisplayMark(
+    { ...manifest, connector_id: manifest.connector_id || connectorId },
+    resolvePackagedConnectorAssetDir(),
+  );
   // Every type of data the manifest declares that an approval page offers (`isApprovalOfferedKind`, the rule the
   // app's picker also reads). It stays the full grantable catalog for the checkbox rows
   // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a stream that has no data yet, and hiding it
@@ -1078,7 +1079,6 @@ async function buildConnectorPickerRows(
   // this offered list, on both approval pages.
   const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => ({
-    description: typeof stream.description === "string" ? stream.description : null,
     ...(stream.display ? { display: stream.display } : {}),
     name: stream.name,
     // Omit the key entirely when the declaration has no schema, rather than
@@ -1159,12 +1159,7 @@ async function buildConnectorPickerRows(
         connectionName,
         connectorId,
         connectorTypeLabel: words ? words.name : connectorLabel,
-        icon: manifest.icon?.svg ? {
-          backgroundColor: hexColorOrNull(manifest.brand?.background_color),
-          color: manifest.icon.color ?? null,
-          kind: manifest.icon.kind ?? null,
-          svg: manifest.icon.svg,
-        } : null,
+        icon,
         formValue: caps.encodeHostedMcpSelection({ connectionId: connectionId ?? null, connectorId }),
         sourceKey: caps.hostedMcpSourceKey({ connectionId: connectionId ?? null, connectorId }),
         sourceKind,
@@ -1299,7 +1294,10 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
     const serviceName = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
     const connectorLabel = consentSourceName ?? serviceName;
-    const iconSvg = manifest.icon?.svg;
+    const { icon } = await resolveManifestDisplayMark(
+      { ...manifest, connector_id: manifest.connector_id || displayConnectorId },
+      resolvePackagedConnectorAssetDir(),
+    );
     let accountLabel: string | undefined;
     if (connectionId) {
       try {
@@ -1311,7 +1309,7 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
       }
     }
     const name = accountLabel ? `${connectorLabel} · ${accountLabel}` : connectorLabel || null;
-    return iconSvg || accountLabel !== undefined ? { name, accountLabel, ...(iconSvg ? { iconSvg } : {}) } : name;
+    return icon || accountLabel !== undefined ? { name, accountLabel, icon } : name;
   };
 }
 
@@ -1532,7 +1530,7 @@ interface ConsentSummarySource {
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
   evidence?: string;
-  iconSvg?: string | undefined;
+  icon?: ConnectorIconLike | null;
 }
 
 /** The "N data sources" caption under a service with more than one account; one account needs no count. */
@@ -1541,13 +1539,16 @@ function renderApprovalSourceCount(count: number, ui: Pick<ConsentUiRenderer, "e
   return `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(count))}</p>`;
 }
 
-function renderConsentSourceMark(iconSvg: string | null | undefined, name: string): string {
-  const icon = dataSourceIcon({ iconSvg });
-  // The console's ConnectorMark letter tile, matched exactly: server-rendered
-  // HTML cannot reuse that React component. No stand-in glyph anywhere.
-  return icon
-    ? `<img class="hosted-ui-consent-source-mark" alt="" src="data:image/svg+xml;base64,${Buffer.from(icon.svg).toString("base64")}" />`
-    : `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-letter" aria-hidden="true" data-approval-source-letter>${escapeHtml(approvalSourceMarkLetter(name))}</span>`;
+function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, name: string): string {
+  const backdrop = hexColorOrNull(icon?.backgroundColor);
+  const color = hexColorOrNull(icon?.color);
+  if (icon?.kind === "inline_svg" && icon.svg) {
+    // The display resolver has validated the artwork and stripped active SVG content.
+    const style = `${backdrop ? `background-color:${backdrop};` : ""}${color ? `color:${color};` : ""}`;
+    return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-glyph" aria-hidden="true"${style ? ` style="${style}"` : ""}>${icon.svg}</span>`;
+  }
+  const style = icon?.kind === LETTER_TILE_KIND && backdrop ? ` style="background-color:${backdrop}"` : "";
+  return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-letter" aria-hidden="true" data-approval-source-letter${style}>${escapeHtml(approvalSourceMarkLetter(name))}</span>`;
 }
 
 function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean): string {
@@ -1566,11 +1567,11 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
-  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg, line }) => {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, icon, line }) => {
     const servicePrefix = service ? `${service} · ` : "";
     const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
     const source = account && !line ? service || name : name;
-    const mark = renderConsentSourceMark(iconSvg, source);
+    const mark = renderConsentSourceMark(icon, source);
     const types = renderConsentTypeRows(streams, display, ui, live);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
@@ -1857,7 +1858,7 @@ export interface PendingGrant {
   returnHost?: string | null | undefined;
 }
 
-export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; iconSvg?: string } | null;
+export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; icon?: ConnectorIconLike | null } | null;
 
 /** Names one source for the person reading the page; connection names are read for that person only. */
 export type ConsentSourceNameLookup = (
@@ -2687,7 +2688,8 @@ function batchSummarySources(cards: PendingConsentCard[], sourceNames?: ConsentS
   const names = batchAccountNames(cards, sourceNames);
   return cards.map((card, index) => ({
     name: names[index] ?? `Data source ${index + 1}`,
-    iconSvg: typeof sourceNames?.[index] === "object" ? sourceNames[index]?.iconSvg : undefined,
+    icon: (typeof sourceNames?.[index] === "object" ? sourceNames[index]?.icon : undefined)
+      ?? (card.source?.id ? resolveSourceIcon(card.source.id) : null),
     service: card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : null),
     streams: card.resolvedStreams ?? [],
     display: card.consentDisplay,
@@ -3134,7 +3136,7 @@ function singleSourceGroups(
     const resolved = sourceNames?.[index];
     return {
       display,
-      iconSvg: typeof resolved === "object" ? resolved?.iconSvg : undefined,
+      icon: (typeof resolved === "object" ? resolved?.icon : undefined) ?? resolveSourceIcon(sourceId),
       evidence: ` data-source-id="${ui.escapeHtml(sourceId)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`,
       name: names[index] ?? service,
       service,
@@ -3747,7 +3749,7 @@ export async function renderHostedMcpSourceSelection(
           const grouped = serviceAccounts > 1;
           const startsService = grouped && rows[index - 1]?.connectorId !== row.connectorId;
           const serviceHead = startsService
-            ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon?.svg, row.connectorTypeLabel)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
+            ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon, row.connectorTypeLabel)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
             : "";
           const offered = Array.isArray(row.streams) ? row.streams.length : 0;
           const typeCount = countOfWords(0, offered, approvalTypeCountWords.forms, "en-US", approvalTypeCountWords.tail);
@@ -3795,23 +3797,18 @@ export async function renderHostedMcpSourceSelection(
             .toLowerCase()
             // A date's non-breaking space is typed as a plain space.
             .replace(/\s+/g, " ");
-          const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
-          // The row's own name as the row shows it: its account name when grouped, its archived name, else the service.
-          const rowName = grouped && !row.archived && row.connectionName ? row.connectionName : row.connectorTypeLabel;
-          // The review list has no service headings, so a grouped row is named there with its service.
-          const reviewTitle = grouped && !row.archived && row.connectionName ? reviewName : rowName;
           return `${serviceHead}
-          <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-review-name="${ui.escapeHtml(reviewName)}" data-row-name="${ui.escapeHtml(rowName)}" data-review-title="${ui.escapeHtml(reviewTitle)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
+          <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">
               <label class="hosted-ui-option">
                 <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${countBlock ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
                 <span class="hosted-ui-option-body">
                   <span class="hosted-ui-option-title">
                     ${row.archived
-                      ? `${renderConsentSourceMark(row.icon?.svg, row.connectorTypeLabel)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-option-preview"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`
+                      ? `${renderConsentSourceMark(row.icon, row.connectorTypeLabel)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-option-preview"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`
                       : grouped
-                        ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName || row.connectorTypeLabel)}</bdi></span>`
-                        : `${renderConsentSourceMark(row.icon?.svg, row.connectorTypeLabel)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
+                        ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(approvalAccountRowName(row.connectorTypeLabel, row.connectionName))}</bdi></span>`
+                        : `${renderConsentSourceMark(row.icon, row.connectorTypeLabel)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
                   </span>
                   ${previewBlock}
                   ${countBlock}
@@ -3847,23 +3844,6 @@ export async function renderHostedMcpSourceSelection(
           <a class="hosted-ui-button" data-variant="ghost" href="/">${approvalLabels.home}</a>
         </div>`;
 
-  // ─── The approval artifact ────────────────────────────────────────────
-  //
-  // A live, exact statement of what the owner is about to allow, rendered
-  // from the current form state and updated as they select. This is the page
-  // that becomes the approval: the submitted `decision_digest` covers exactly
-  // these terms, and the POST recomputes it from what it actually resolved.
-  //
-  // Everything not owner-variable on this surface (purpose, retention state,
-  // client identity, expiry) is stated above and repeated here only as the
-  // decision's own terms — the summary is the one place they appear together
-  // as a single reviewable artifact.
-  const reviewPanel = rows.length
-    ? `<section class="hosted-ui-review" data-hosted-mcp-review aria-live="polite" aria-label="What you're allowing">
-          <h2 class="pdpp-title">${approvalLabels.types}</h2>
-          <div class="hosted-ui-review-scope" data-hosted-mcp-review-scope></div>
-        </section>`
-    : "";
   // Allow and Don't allow sit together as a pair. Every consent screen in the
   // prior-art corpus has a refusal; this one had 59 buttons and every one of
   // them was affirmative, so the only exit was to close the tab — which
@@ -3998,6 +3978,11 @@ export async function renderHostedMcpSourceSelection(
 
   const pickerBehaviorStyles = rows.length
     ? `<style>
+[data-hosted-mcp-picker-form] button[value="allow"]:disabled {
+  cursor: default;
+  opacity: 0.45;
+  pointer-events: none;
+}
 .hosted-ui-option-summary {
   list-style: none;
   display: grid;
@@ -4181,9 +4166,6 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 }
 .hosted-ui-picker-duration [data-hosted-approval-duration] {
   margin: 4px 0 0;
-}
-[data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)) {
-  display: none;
 }
 [data-hosted-mcp-picker-form]:not(:has([data-hosted-mcp-stream-checkbox]:checked)) [value="allow"] {
   opacity: 0.55;
@@ -4413,7 +4395,6 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   // decision it independently resolves and rejects any mismatch, so this can
   // only ever narrow or fail — it never widens a grant.
   const decisionField = form.querySelector("[data-hosted-mcp-decision-digest]");
-  const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-summary]");
   const reasonLine = form.querySelector("[data-hosted-mcp-picker-reason]");
@@ -4472,17 +4453,6 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const approvalTypeCount = (selected, offered) => countOfWords(selected, offered, typeCountWords.forms, "en-US", typeCountWords.tail);
   const approvalSourceMatches = (shown, offered) => countOfWords(shown, offered, sourceMatchWords.forms, "en-US", sourceMatchWords.tail);
   const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
-  const displayDate = value => formatDate.format(new Date(value));
-  const addRow = (container, text, className) => {
-    const row = document.createElement("div");
-    row.className = className;
-    const value = document.createElement("bdi");
-    value.textContent = text;
-    row.append(value);
-    container.append(row);
-    return row;
-  };
-
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   // What the person has chosen, and the one reason Allow is greyed ("" when it is not). The button, the line above
   // it and the submit check all read this one result; the server still decides what may be approved.
@@ -4557,6 +4527,22 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     } catch {
       return [];
     }
+  };
+
+  const refreshScopeLabel = (scope) => {
+    const label = scope?.querySelector(".hosted-ui-scope-summary bdi");
+    if (!label) return;
+    const fields = Array.from(scope.querySelectorAll('input[name^="narrow_fields_"]'));
+    const selected = fields.filter(field => field.checked).length;
+    const required = readRequiredFields(scope).length;
+    const limits = [];
+    if (fields.length) limits.push(selected === fields.length ? "Everything" : (selected + required) + " of " + (fields.length + required) + " fields");
+    const since = scope.querySelector('input[name^="narrow_since_"]')?.value;
+    const until = scope.querySelector('input[name^="narrow_until_"]')?.value;
+    if (since) limits.push("From " + formatDate.format(new Date(since)));
+    if (until) limits.push("Through " + formatDate.format(new Date(until)));
+    if (!since && !until) limits.push(limits.length ? "all dates" : "All dates");
+    label.textContent = limits.join(" · ");
   };
 
   const readStreamDecision = (streamBox) => {
@@ -4672,36 +4658,6 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     };
     if (decisionField) decisionField.value = "";
     refreshDurationPreview();
-    if (reviewScope) {
-      reviewScope.replaceChildren();
-      for (const selected of decision.sources) {
-        const source = sources.find(row => row.dataset.sourceKey === selected.sourceKey);
-        if (!source) continue;
-        const title = source.dataset.reviewTitle || source.dataset.reviewName || "Data source";
-        const sourceRow = addRow(reviewScope, title, "hosted-ui-consent-source");
-        // A grouped row carries no mark of its own: its service heading does.
-        const mark = source.querySelector(".hosted-ui-consent-source-mark")
-          ?? Array.from(document.querySelectorAll("[data-hosted-mcp-service-head]")).find(head => head.dataset.service === source.dataset.service)?.querySelector(".hosted-ui-consent-source-mark");
-        if (mark) sourceRow.prepend(mark.cloneNode(true));
-        // Declared order, as the opened row lists them; readDecision's sorted order is only for the digest.
-        const chosenByName = new Map(selected.streams.map(stream => [stream.name, stream]));
-        for (const box of streamsFor(source).filter(box => chosenByName.has(box.dataset.streamName))) {
-          const stream = chosenByName.get(box.dataset.streamName);
-          const option = box.closest(".hosted-ui-stream-option");
-          const label = option?.querySelector(".hosted-ui-stream-name")?.textContent || stream.name;
-          const scope = option?.nextElementSibling;
-          const type = addRow(reviewScope, label, "hosted-ui-consent-source");
-          const limits = [];
-          const fields = scope?.querySelectorAll('input[name^="narrow_fields_"]');
-          if (fields && Array.from(fields).some(field => !field.checked)) limits.push(stream.fields.length + " of " + (fields.length + readRequiredFields(scope).length) + " fields");
-          for (const [bound, preposition] of [["since", "From"], ["until", "Through"]]) {
-            const value = scope?.querySelector('input[name^="narrow_' + bound + '_"]')?.value;
-            if (value) limits.push(preposition + " " + displayDate(value));
-          }
-          if (limits.length) addRow(type, limits.join(" · "), "pdpp-caption");
-        }
-      }
-    }
     if (!decisionField) return;
     if (!hasSelection) {
       decisionField.value = "";
@@ -4740,6 +4696,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   }
 
   form.addEventListener("change", (event) => {
+    refreshScopeLabel(event.target.closest?.("[data-hosted-mcp-stream-scope]"));
     // Choosing "Pick a date" with no day yet starts from the same day the app's page starts from.
     if (endDate && !endDate.value && event.target?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" && customChosen()) {
       endDate.value = approvalEndDayPrefill(Date.now(), personZone());
@@ -4897,7 +4854,6 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
               ${hidden}
               ${pickerSections}
 
-              ${reviewPanel}
               ${rows.length ? `${requestDetails}${policyLinks}</div>` : ""}
               ${submit}
             </form>

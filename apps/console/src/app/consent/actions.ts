@@ -102,12 +102,16 @@ async function postChallenge(
 
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as ChallengeError | null;
-    return { ok: false, message: safeFailureMessage(detail) };
+    const message = safeFailureMessage(detail);
+    if (response.status === 404 || detail?.error === "expired_token" || detail?.error === "invalid_grant") {
+      return { ok: false, message, terminal: true };
+    }
+    return { ok: false, message };
   }
 
   const { redirect_url } = (await response.json()) as { redirect_url?: string };
   if (!redirect_url) {
-    return { ok: false, message: GENERIC_FAILURE_MESSAGE };
+    return { ok: false, message: "This request could not be completed.", terminal: true };
   }
   return { ok: true, redirectUrl: redirect_url };
 }

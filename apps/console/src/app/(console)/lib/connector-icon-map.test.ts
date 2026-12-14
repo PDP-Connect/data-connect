@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { buildConnectorIconMap, catalogEntryIcon } from "./connector-icon-map.ts";
-import iconCorpus from "./connector-icons/sanitized-assets.json" with { type: "json" };
+import iconCorpus from "@pdpp/brand-react/connector-icon-corpus" with { type: "json" };
 import { resolveConnectorIcon } from "./resolve-connector-icon.ts";
 import { resolveManifestDisplayMark } from "./resolve-manifest-display-mark.ts";
 

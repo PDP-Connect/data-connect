@@ -938,7 +938,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   .hosted-ui-access-mode-option {
     min-height: 44px;
   }
-  .hosted-ui-stream-option,
   .hosted-ui-access-mode-option {
     align-items: center;
   }
@@ -1380,10 +1379,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-consent-kinds > :is([data-approval-note], [data-approval-source-count]) { margin: 0; }
 .hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
-.hosted-ui-consent-source-mark[src] {
-  padding: 4px;
-  object-fit: contain;
+.hosted-ui-consent-source-glyph {
+  border-radius: 26%;
+  overflow: hidden;
+  box-shadow: var(--shadow-tile);
 }
+.hosted-ui-consent-source-glyph > svg:not([fill]) { fill: currentColor; }
 
 /* Approval-only type roles. Other hosted pages retain their existing size scale. */
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) {

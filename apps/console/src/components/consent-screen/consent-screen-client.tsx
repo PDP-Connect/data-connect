@@ -78,7 +78,7 @@ import {
   groupApprovalSources,
 } from "@pdpp/display";
 import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalTypePreview, dataSourceIcon } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
+import { approvalAccountRowName, approvalTypePreview } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
@@ -538,7 +538,7 @@ function SourceRow({
   const expanded = isOpen || Boolean(searchQuery);
   // An archived entry is always named by its service and the account it had ("GitHub · scene-account"), even among
   // its service's accounts, with its line beside it: what it saved and when. Its checkbox names both.
-  const rowLabel = source.archived ? source.name : grouped ? shownAccount || "Account" : source.name;
+  const rowLabel = approvalAccountRowName(source.name, grouped && !source.archived ? shownAccount : null);
   const archiveLine = source.archived ? shownAccount : "";
 
   return (
@@ -581,7 +581,7 @@ function SourceRow({
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton}
-          aria-label={`${expanded ? "Hide" : "Show"} types of data for ${grouped ? shownAccount || source.name : source.name}`}
+          aria-label={`${expanded ? "Hide" : "Show"} types of data for ${rowLabel}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
@@ -636,14 +636,14 @@ function ReviewSourceRow({
   const [isOpen, setIsOpen] = useState(!collapsible);
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
-  const label = source.archived ? source.name : grouped ? shownAccount || "Account" : source.name;
+  const label = approvalAccountRowName(source.name, grouped && !source.archived ? shownAccount : null);
   // One type of data needs no count: the ticked one below it is the whole list.
   const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={dataSourceIcon({ icon: source.icon })} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
@@ -812,7 +812,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<Extract<ConsentActionResult, { ok: false }> | null>(null);
   // Allow and Deny are plain form posts until the page's scripts run (see consent-form-decision.ts).
   const plainForm = !review && allowFormAction !== undefined;
   // The reason a form post came back here stays until the person tries again.
@@ -1091,7 +1091,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         // Keep the time the page already read (the minute refresh moves it); only the zone changes here.
         setClock((previous) => previous && { ...previous, timeZone: zoneNow });
         setSubmitState("failed");
-        setSubmitError(approvalZoneChanged);
+        setSubmitError({ ok: false, message: approvalZoneChanged });
         return;
       }
     }
@@ -1107,7 +1107,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       if (!result.ok) {
         submitting.current = false;
         setSubmitState("failed");
-        setSubmitError(result.message);
+        setSubmitError(result);
         return;
       }
       // The OAuth flow ends at the CLIENT's origin, so this is a full document
@@ -1121,7 +1121,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     } catch {
       submitting.current = false;
       setSubmitState("failed");
-      setSubmitError(`This request could not be completed. Go back to ${approvalSentenceName(vouchedName, "middle")} and try again.`);
+      setSubmitError({ ok: false, terminal: true, message: "This request could not be completed." });
     }
   }
 
@@ -1141,7 +1141,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const scriptsPending = plainForm && !hydrated;
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
-  const failure = review?.failed ?? submitError ?? (problemOpen ? problem : undefined);
+  const failure = review?.failed ?? submitError?.message ?? (problemOpen ? problem : undefined);
   // Fixed windows start when the server issues the grant, so the deadline is
   // explicitly prospective and refreshed while the page stays open.
   const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
@@ -1186,6 +1186,18 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
 
   if (completed) {
     return <ConsentFinished allowed={completed === "accept"} appName={vouchedName} />;
+  }
+
+  if (submitError?.terminal) {
+    return (
+      <div className={styles.page} ref={pageRef}>
+        <TaskPage
+          title={submitError.message}
+          intro={<span role="alert">Go back to {approvalSentenceName(vouchedName, "middle")} and try again.</span>}
+          submit={<BackToApps />}
+        />
+      </div>
+    );
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.

@@ -543,7 +543,7 @@ async function journey() {
     acceptAction: async (value) => {
       decision = value;
       // Capture at the action boundary without navigating JSDOM away.
-      throw new Error("Decision captured");
+      return { ok: false, message: "Try again." };
     },
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   };
@@ -572,6 +572,20 @@ async function journey() {
     },
   };
 }
+
+test("an interrupted approval shows one way on and removes the decision controls", async () => {
+  const view = render(createElement(ConsentScreen, {
+    model,
+    acceptAction: async () => { throw new Error("The reply was interrupted"); },
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+  await act(async () => { pressAllow(view); });
+  assert.match(view.getByRole("heading", { level: 1 }).textContent, /request could not be completed/);
+  assert.ok(view.getByRole("link", { name: "Apps" }));
+  assert.equal(view.queryByRole("checkbox"), null);
+  assert.equal(view.queryByRole("button", { name: "Allow" }), null);
+});
 
 test("dates stay local to the chosen record kind and resolve against its declaration", async () => {
   const { view, panel, submit } = await journey();
