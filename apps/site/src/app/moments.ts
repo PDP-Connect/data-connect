@@ -119,7 +119,7 @@ export async function stageMoments(): Promise<StageMoment[]> {
 }
 
 /** The approval Sam gave: not a message. */
-export function sliceView(): { title: string; app: string; sources: { connectorId: string; name: string }[]; since: string } {
+export function sliceView(): { title: string; app: string; sources: { connectorId: string; name: string }[]; since: string; types: readonly string[] } {
   const slice = SAM_MOMENTS.find((moment): moment is SamSliceMoment => moment.key === "slice");
   if (!slice) throw new Error("SAM_MOMENTS has no slice moment");
   return {
@@ -127,5 +127,6 @@ export function sliceView(): { title: string; app: string; sources: { connectorI
     since: new Date(`${slice.since}T12:00:00Z`).toLocaleString("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }),
     sources: slice.sources.map((connectorId) => ({ connectorId, name: displayNameOf(connectorId) })),
     title: slice.title,
+    types: slice.types,
   };
 }

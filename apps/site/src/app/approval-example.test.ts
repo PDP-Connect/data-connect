@@ -3,7 +3,7 @@
 
 // The page under "You hold the keys" is the app's own approval page, built from two inputs: the practice person's approval and the
 // source's shipped manifest. These tests hold it to them: a type reads as the manifest names it, the source shows once, who asks and
-// which source are the approval's, and a change to the manifest's wording changes the page.
+// which source are the approval's, the types Sam ticked start ticked and no others, and a change to the manifest's wording changes the page.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -41,6 +41,22 @@ test("who asks and which source are the approval's, and the headline is the one 
   const html = renderToStaticMarkup(createElement(ExampleScreen, { model }));
   const heading = /<h1[^>]*>([\s\S]*?)<\/h1>/u.exec(html)?.[1]?.replace(/<[^>]+>/gu, "");
   assert.equal(heading, approvalExampleHeadline(model));
+});
+
+test("the types the page starts ticked are exactly the ones the practice approval says Sam ticked, and the page counts them", async () => {
+  const model = await approvalExampleModel();
+  const ticked = model.sources.flatMap((source) => source.streams.filter((stream) => stream.selected).map((stream) => stream.name));
+  assert.deepEqual([...ticked].sort(), [...slice.types].sort());
+  // Exactly: the sources have more types than Sam ticked, so "all ticked" or "none ticked" would not pass.
+  assert.ok(model.sources.flatMap((source) => source.streams).length > slice.types.length);
+  Object.assign(globalThis, { React });
+  const { ExampleScreen } = await import("./(example)/approval-example/example-screen.tsx");
+  const counts = /(\d+) of (\d+) types of data/u.exec(renderToStaticMarkup(createElement(ExampleScreen, { model })));
+  assert.deepEqual(counts?.slice(1).map(Number), [slice.types.length, described().streams.length]);
+});
+
+test("a practice approval that ticks a type the source's manifest does not have fails, and names it", async () => {
+  await assert.rejects(approvalExampleModel(shippedManifest, { ...sliceView(), types: [...slice.types, "a_type_no_manifest_has"] }), /a_type_no_manifest_has/u);
 });
 
 test("a change to the manifest's wording for a type changes the page", async () => {

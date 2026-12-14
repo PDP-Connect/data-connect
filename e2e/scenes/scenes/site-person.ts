@@ -524,6 +524,8 @@ export interface SamSliceMoment {
   readonly sources: readonly string[]
   /** The app may read records from this day on. */
   readonly since: string
+  /** The types of data Sam ticked on the approval page, by the manifest's stream name; every other type of those sources was left unticked. */
+  readonly types: readonly string[]
 }
 
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
@@ -669,7 +671,7 @@ function paidMoment(): SamMoment {
   }
 }
 
-const sliceMoment: SamSliceMoment = { app: "Claude", key: "slice", since: "2026-01-01", sources: ["amazon"], title: "Share only the slice you mean to" }
+const sliceMoment: SamSliceMoment = { app: "Claude", key: "slice", since: "2026-01-01", sources: ["amazon"], title: "Share only the slice you mean to", types: ["orders"] }
 
 /** Six assistant messages built from Sam's records, then the approval Sam gave (no message). */
 export const SAM_MOMENTS: readonly (SamMoment | SamSliceMoment)[] = [

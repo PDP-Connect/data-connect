@@ -5,7 +5,8 @@
 // (buildHostedMcpConsentChallengeModel) and the console's own presentation step (withConsentStreamPresentation) make the
 // page's model from two inputs only: the practice person's approval (the `slice` moment, read by sliceView) and the shipped
 // manifest of the source it names. Nothing the page says, no label, sentence, field or count, is written in the site.
-// Runs at build time only.
+// The types Sam ticked are the approval's too: the builder starts every type unticked, so those are set after it, in the
+// model's own `selected` field, the one the page starts its ticks from. Runs at build time only.
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,8 +27,26 @@ import { type Manifest, shippedManifest } from "./sam-rows.ts";
 const SERVER = path.join(process.cwd(), "../../reference-implementation/server");
 const load = <T>(file: string): Promise<T> => import(/* webpackIgnore: true */ pathToFileURL(path.join(SERVER, file)).href) as Promise<T>;
 
-/** The model the app's approval page gets for the practice person's approval: who asks, and the source it names. */
-export async function approvalExampleModel(manifestOf: (connector: string) => Manifest = shippedManifest): Promise<ConsentScreenModel> {
+/**
+ * The model with the types the approval ticked set to start ticked. A type the sources do not have is a mistake in the approval,
+ * so it fails the build; it is never skipped.
+ */
+function withTypesTicked(model: ConsentScreenModel, types: readonly string[]): ConsentScreenModel {
+  const unknown = new Set(types);
+  const sources = model.sources.map((source) => ({
+    ...source,
+    streams: source.streams.map((stream) => {
+      if (!types.includes(stream.name)) return stream;
+      unknown.delete(stream.name);
+      return { ...stream, selected: true };
+    }),
+  }));
+  if (unknown.size) throw new Error(`The practice approval ticks ${[...unknown].map((name) => `"${name}"`).join(", ")}, which no source it names has as a type of data`);
+  return { ...model, sources };
+}
+
+/** The model the app's approval page gets for the practice person's approval: who asks, the source it names, and the types ticked. */
+export async function approvalExampleModel(manifestOf: (connector: string) => Manifest = shippedManifest, slice: ReturnType<typeof sliceView> = sliceView()): Promise<ConsentScreenModel> {
   const [{ canonicalConnectorKey }, { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSourceKey }, ui, { buildHostedMcpConsentChallengeModel }] = await Promise.all([
     load<typeof Key>("connector-key.ts"),
     load<typeof Selection>("hosted-mcp-selection.ts"),
@@ -44,7 +63,6 @@ export async function approvalExampleModel(manifestOf: (connector: string) => Ma
     renderResultState: ui.renderResultState,
     renderSurface: ({ children }: { children: string }) => children,
   } as unknown as Helpers.ConsentUiRenderer;
-  const slice = sliceView();
   const manifests = slice.sources.map((source) => manifestOf(source.connectorId));
   const byId = new Map(manifests.map((manifest) => [manifest.connector_id, manifest]));
   // What the practice person's account holds: one connection of each source the approval names.
@@ -68,7 +86,7 @@ export async function approvalExampleModel(manifestOf: (connector: string) => Ma
     { client_display: { name: slice.app }, client_id: slice.app, registration_mode: "pre_registered_public" } as never,
     null,
   );
-  return withConsentStreamPresentation(model as ConsentScreenModel, manifests as never);
+  return withTypesTicked(withConsentStreamPresentation(model as ConsentScreenModel, manifests as never), slice.types);
 }
 
 /**
