@@ -69,7 +69,9 @@ test("round-6: shared identity marks a title fallback as derived even with body,
 
 test("round-6: declared secondary and actor values stay context even when short or numeric", () => {
   assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", author: "42"}}, {account: "Mail"}), "42 · Mail");
-  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", body: "false", author: "Sender"}}, {account: "Mail"}), "Sender · Messages · Mail");
+  // Sender first; "false" is not a title, so the title already names the kind and
+  // the second line does not repeat "Messages" (as with the numeric sender above).
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", body: "false", author: "Sender"}}, {account: "Mail"}), "Sender · Mail");
   assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", snippet: "123"}, {account: "Mail"}), "Mail · 123");
 });
 

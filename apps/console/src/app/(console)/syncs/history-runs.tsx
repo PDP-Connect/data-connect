@@ -11,7 +11,7 @@ import Link from "next/link"
 import {
   dayLabel,
   historyHref,
-  personHistoryTime,
+  personTime,
   type PersonZone,
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
@@ -126,7 +126,7 @@ export function HistoryRuns({
         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
         name={name}
         second={step ? <StateMark tone="attention">{outcome}</StateMark> : outcome}
-        time={personHistoryTime(row.at, zone, language, now)}
+        time={personTime(row.at, zone, language)}
         label="sync"
       >
         {step ? (
@@ -186,7 +186,7 @@ export function HistoryRuns({
                   mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
                   name={name}
                   second={second}
-                  time={personHistoryTime(row.at, zone, language, now)}
+                  time={personTime(row.at, zone, language)}
                   label="sync-summary"
                 />
               )

@@ -161,10 +161,12 @@ test("under a day heading a row shows the time alone, in the person's clock styl
     React.createElement(RecordRow, { language: "en-US", entry: entry(at), now: NOW, underDayHeading: true, zone: 0 })
   );
   assert.match(us, /6:42\sPM/);
-  assert.doesNotMatch(us, /Nov\s20/);
+  // The title itself names the day ("Thread from Nov 20"); the time cell must not repeat it.
+  assert.equal(us.match(/Nov\s20|20\sNov/g)?.length, 1);
   const gb = renderToStaticMarkup(
     React.createElement(RecordRow, { language: "en-GB", entry: entry(at), now: NOW, underDayHeading: true, zone: 0 })
   );
   assert.match(gb, /18:42/);
-  assert.doesNotMatch(gb, /Nov\s20|PM/);
+  assert.equal(gb.match(/Nov\s20|20\sNov/g)?.length, 1);
+  assert.doesNotMatch(gb, /PM/);
 });
