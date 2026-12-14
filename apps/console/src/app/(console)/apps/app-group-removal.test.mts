@@ -117,6 +117,19 @@ test("full access and approval can be removed independently from the same app", 
   assert.equal(calls.length, 1);
 });
 
+test("removing an approval stays explicit when full access could not be checked", async () => {
+  render(React.createElement(AppPage, { app: group, fullAccessUnknown: true }));
+  assert.match(screen.getByRole("alert").textContent ?? "", /Couldn’t check all full-access apps/);
+  fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
+  const question = screen.getByRole("alertdialog");
+  assert.match(question.textContent ?? "", /Any full access stays in place/);
+  fireEvent.click(within(question).getByRole("button", { name: "Remove approved access" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(calls[0]?.client_ids, group.clientIds);
+  await screen.findByText(/The approval is no longer in place/);
+  assert.doesNotMatch(screen.getByRole("main").textContent ?? "", /No longer has access|To let it read again/);
+});
+
 test("the connections fold after three, and show all on request", async () => {
   render(React.createElement(AppPage, { app: group }));
   const shown = () => screen.queryAllByRole("button", { name: /More actions for Allowed/ }).length;

@@ -11,6 +11,9 @@ mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
+mock.module(new URL("./[grantId]/load-recent-reading.ts", import.meta.url).href, {
+  namedExports: { loadRecentReading: async () => undefined },
+});
 let admin = true;
 let failed = true;
 let more = false;
@@ -30,6 +33,13 @@ mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
       failed ? Promise.reject(new Error("offline")) : Promise.resolve({ data, has_more: more }),
   },
 });
+async function renderAppDetail(grantId: string) {
+  const { default: Page } = await import("./[grantId]/page.tsx");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  const detail = await Page({ params: Promise.resolve({ grantId }), searchParams: Promise.resolve({}) });
+  return renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, detail));
+}
+
 test("unknown key inventory never claims that no app can read data", async () => {
   const { default: Page } = await import("./page.tsx");
   for (const state of ["failed", "paged", "empty"]) {
@@ -76,7 +86,13 @@ function memberWithApproval() {
   apps = [{
     clientIds: [registration.client_id], expiresAt: null, grantIds: ["member-grant"], hrefId: "member-grant",
     lastRead: new Date().toISOString(), name: registration.client_name, place: "this computer", since: null,
-    sourceAccess: [], sources: ["Personal archive"], state: "reading", status: null, stoppedAt: null,
+    sourceAccess: [{
+      source: { kind: "connector", id: "archive", connector_id: "archive", connection_id: "member-archive" },
+      name: "Personal archive", kinds: ["records"], in_force: true, first_issued_at: registration.created_at,
+      expires_at: null, stopped_at: null, stopped_reason: null, last_read_at: null,
+      grant_ids: ["member-grant"], active_grant_ids: ["member-grant"], package_ids: [],
+    }],
+    sources: ["Personal archive"], state: "reading", status: null, stoppedAt: null,
     stoppedReason: null, verified: false, verifiedHost: null,
   }];
 }
@@ -89,6 +105,7 @@ test("a member's scoped approval appears once and opens its details", async () =
   assert.doesNotMatch(html, /Full access|Can read everything|Practice Assistant on this computer/);
   assert.match(html, /Can read your data/);
   assert.equal([...html.matchAll(/href="\/apps\/member-grant"/g)].length, 1);
+  assert.doesNotMatch(await renderAppDetail("member-grant"), /Can read everything/);
 });
 
 test("both kinds of access to a member’s data share one linked row", async () => {
@@ -104,4 +121,29 @@ test("both kinds of access to a member’s data share one linked row", async () 
   assert.match(html, /Script or tool · Can read everything/);
   assert.doesNotMatch(html, /Can read your data|No app can read your data/);
   assert.equal([...html.matchAll(/href="\/apps\/member-grant"/g)].length, 1);
+});
+
+test("an earlier approval for a verified app still shows its full access", async () => {
+  memberWithApproval();
+  const [earlier] = apps;
+  assert.ok(earlier);
+  const identity = { presentationIdentity: "practice assistant|https://verified.example", verified: true, verifiedHost: "verified.example" };
+  const latest = { ...earlier, ...identity, clientIds: ["later-client"], hrefId: "later-grant", grantIds: ["later-grant"], lastRead: "2026-12-08T00:00:00Z", since: "2026-12-02T00:00:00Z" };
+  apps = [{ ...earlier, ...identity, lastRead: null, since: "2026-12-01T00:00:00Z" }, latest];
+  data.push({
+    client_id: "later-client", client_name: latest.name, created_at: latest.since, active_token_count: 1,
+    full_access_tokens: [{ id: "later-revoke-handle", createdAt: latest.since }],
+  });
+  const html = await renderAppDetail(earlier.hrefId);
+  assert.match(html, /Can read everything/);
+  assert.match(html, /Remove approved access/);
+});
+
+test("the app detail shows when it could only check the approval", async () => {
+  memberWithApproval();
+  failed = true;
+  const html = await renderAppDetail("member-grant");
+  assert.match(html, /role="alert"/);
+  assert.match(html, /Remove approved access/);
+  assert.doesNotMatch(html, /Can read everything/);
 });

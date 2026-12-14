@@ -36,12 +36,16 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const id = decodeURIComponent(grantId);
   const app = apps.find((item) => item.grantIds.includes(id) || item.hrefId === id);
   if (!app) notFound();
-  const fullAccess = rows.find((row) => row.approvalId === app.hrefId) ??
-    full.apps.find((entry) => app.clientIds.includes(entry.id));
+  const related = app.presentationIdentity
+    ? apps.filter((item) => item.presentationIdentity === app.presentationIdentity)
+    : [app];
+  const approvalIds = new Set(related.map((item) => item.hrefId));
+  const fullAccess = rows.find((row) => row.approvalId && approvalIds.has(row.approvalId)) ??
+    full.apps.find((entry) => related.some((item) => item.clientIds.includes(entry.id)));
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} recent={recent} />
+    <AppPage app={app} demo={demo} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
   </RecordroomShellWithPalette>;
 }

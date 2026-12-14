@@ -17,7 +17,7 @@ import { loadApps, loadRefusedApp } from "./load-apps.ts";
 import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "./full-access.ts";
-import { CAN_READ_EVERYTHING, FULL_ACCESS, NO_APP_CAN_READ_YET, SCRIPT_OR_TOOL } from "./app-access-words.ts";
+import { CAN_READ_EVERYTHING, FULL_ACCESS, FULL_ACCESS_UNKNOWN, NO_APP_CAN_READ_YET, SCRIPT_OR_TOOL } from "./app-access-words.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
@@ -83,7 +83,7 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {full.incomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
+        {full.incomplete ? <p role="alert"><StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain /></p> : null}
         {forSource ? (
           <AppsForSource apps={forSource.apps.filter((app) => !promoted.has(app.hrefId))} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!full.incomplete} language={language} now={now} sourceName={forSource.name} />
         ) : null}

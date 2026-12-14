@@ -10,6 +10,7 @@ import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
 
 export const FULL_ACCESS = "Full access";
+export const FULL_ACCESS_UNKNOWN = "Couldn’t check all full-access apps.";
 export const CAN_READ_EVERYTHING = "Can read everything";
 export const SCRIPT_OR_TOOL = "Script or tool";
 export const RETURNS_TO_THIS_COMPUTER = "Returns to this computer";
