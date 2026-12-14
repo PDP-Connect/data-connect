@@ -11,6 +11,7 @@ import { approvalLabels } from "@pdpp/display";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
+import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts";
 import { readDashboardOwnerAccountScope } from "../../lib/owner-account-scope.ts";
 import { verifyDashboardSession } from "../../lib/verify-session.ts";
 import {
@@ -382,6 +383,7 @@ function EquivalentsSection({ examples }: { examples: Examples }) {
 export default async function GrantRequestPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
   await verifyDashboardSession("/apps/request");
+  const isAdmin = !(await readIsInvitedPerson("/apps/request"));
   const account = await readDashboardOwnerAccountScope();
   if (!account?.preferencesScope.trim()) {
     throw new Error("The current person could not be verified for this workspace.");
@@ -396,7 +398,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
 
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate>
+      <DeveloperModeGate isAdmin={isAdmin} title="Developer request tool">
         <PageHeader
           actions={<HeaderActions ownerLoginUrl={ownerLoginUrl} />}
           breadcrumbs={navTrail("/apps", { label: "Developer request tool" })}

@@ -12,10 +12,16 @@ import { DeveloperModeGate } from "./developer-mode-gate.tsx";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 test("developer tool is hidden until Developer mode is on and links to its setting", () => {
-  const html = renderToStaticMarkup(React.createElement(DeveloperModeGate, null, React.createElement("span", null, "Developer controls")));
+  const html = renderToStaticMarkup(React.createElement(DeveloperModeGate, { isAdmin: true, title: "Grant packages", children: React.createElement("span", null, "Developer controls") }));
+  const member = renderToStaticMarkup(React.createElement(DeveloperModeGate, { title: "Grant packages", children: React.createElement("span", null, "Developer controls") }));
   // RAISE-RULES 1: the request tool is available only behind Developer mode.
   assert.match(html, /This page is for developers/);
-  assert.match(html, /href="\/settings#early-features"/);
+  assert.match(html, /Grant packages/);
+  assert.match(html, /Data sources still in development/);
+  assert.match(html, /Open Early features/);
+  assert.match(html, /href="\/settings#early-feature-development-sources"/);
+  assert.match(member, /Ask an admin\./);
+  assert.doesNotMatch(member, /Open Early features/);
   assert.doesNotMatch(html, /Developer controls/);
 });
 
@@ -27,7 +33,7 @@ test("request tool actions require confirmation before approval or denial", asyn
   assert.match(page, /lets the app read the requested data/);
   assert.match(page, /will not get access to the requested data/);
   assert.match(actions, /decision_confirmation/);
-  assert.match(page, /<DeveloperModeGate>/);
+  assert.match(page, /<DeveloperModeGate isAdmin=/);
 });
 
 test("developer request errors keep raw details folded", async () => {

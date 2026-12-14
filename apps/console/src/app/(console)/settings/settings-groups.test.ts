@@ -118,16 +118,17 @@ function group(label: string) {
   return page.split(new RegExp(`<RowGroup label="${label}"[^>]*>`))[1]?.split("</RowGroup>")[0] ?? "";
 }
 
-test("Settings places pairing under This server and script access under For developers", () => {
+test("Settings places This computer and Recovery code under This server and script access under For developers", () => {
   assert.equal(page.includes('label="Advanced"'), false);
-  assert.ok(group("This server").includes("<DesktopPairingSetting"));
+  assert.ok(group("This server").includes("ThisComputerRow"));
+  assert.ok(group("This server").includes('href="/settings/recovery-code"'));
   assert.ok(group("This server").includes('href="/settings/data-source-updates"'));
   const developerRows = group("For developers");
   for (const href of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "/settings/for-developers"]) {
     assert.ok(developerRows.includes(`href="${href}"`), href);
   }
   assert.equal(page.includes("<DeveloperModeSetting"), false);
-  assert.match(page, /<EarlyFeatureRows canManage=/);
+  assert.match(page, /canManageServer \? <EarlyFeatureRows canManage=/);
 });
 
 test("For developers lists every page for someone who runs a server, with one line each", () => {

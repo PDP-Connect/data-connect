@@ -25,6 +25,7 @@ import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import { DeveloperModeGate } from "../../developer-mode-gate.tsx";
+import { readIsInvitedPerson } from "../../../settings/admin-page-guard.ts";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -71,6 +72,7 @@ export default async function GrantPackageDetailPage({
   searchParams: Promise<DetailParams>;
 }) {
   const { packageId } = await params;
+  const isAdmin = !(await readIsInvitedPerson("/apps/grant-packages"));
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
@@ -87,7 +89,7 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <DeveloperModeGate>
+          <DeveloperModeGate isAdmin={isAdmin} title="Apps">
             <ThingPage title="Apps">
               <ServerUnreachable />
             </ThingPage>
@@ -150,7 +152,7 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate>
+      <DeveloperModeGate isAdmin={isAdmin} title={appName}>
         <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
 
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}

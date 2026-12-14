@@ -5,16 +5,24 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { DEVELOPER_MODE_HREF } from "../settings/developer-mode-target.ts";
+import { ListPage } from "../components/page-kinds.tsx";
 import { useDevelopmentSources } from "../lib/early-features-context.tsx";
 
-export function DeveloperModeGate({ children }: { children: ReactNode }) {
+/** The switch that opens developer pages, in Early features. */
+export const DEVELOPER_SWITCH_LABEL = "Data sources still in development";
+export const DEVELOPER_SWITCH_HREF = "/settings#early-feature-development-sources";
+
+export function DeveloperModeGate({ children, isAdmin = false, title }: { children: ReactNode; isAdmin?: boolean; title?: string }) {
   const enabled = useDevelopmentSources();
   if (enabled) return children;
   return (
-    <p className="rr-g-text-small text-muted-foreground">
-      This page is for developers. Turn on <Link className="text-primary underline-offset-2 hover:underline" href={DEVELOPER_MODE_HREF}>Early features</Link> to open it.
-    </p>
+    <ListPage title={title ?? "For developers"}>
+      <p>This page is for developers. Turn on Early features to open it.</p>
+      <p>The switch is “{DEVELOPER_SWITCH_LABEL}”.</p>
+      {isAdmin
+        ? <p><Link className="text-primary underline-offset-2 hover:underline" href={DEVELOPER_SWITCH_HREF}>Open Early features</Link></p>
+        : <p>Ask an admin.</p>}
+    </ListPage>
   );
 }
 
