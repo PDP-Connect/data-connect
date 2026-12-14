@@ -1522,6 +1522,14 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   text-align: center;
 }
 
+/* The hero's "Star on GitHub" has the page's own ground behind its hairline. Here the ground is the painting, where the same hairline all but
+   vanishes at night, so the button rests on the same glass the stage's tabs do. Its outline and words are the app's, unchanged. */
+.site-close__inner .pdpp-btn--ghost:not(:hover) {
+  background: var(--site-glass);
+  -webkit-backdrop-filter: var(--site-blur);
+  backdrop-filter: var(--site-blur);
+}
+
 .site-footer {
   max-width: var(--site-width);
   margin: var(--scale-64) auto 0;
