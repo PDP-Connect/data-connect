@@ -23,5 +23,6 @@ test("admin trouble reads remain behind the People page guard; legacy URLs prese
   const legacy = await read("./technical/page.tsx");
   assert.match(legacy, /\["demo", "error", "notice"\]/);
   assert.match(legacy, /\/settings\/troubleshooting\?/);
-  assert.match(await read("./password-and-sign-in/page.tsx"), /technicalPasswordNote\(isManagedDesktopHost\(practice\)\)/);
+  // My sign-in does not open with a sentence that points back at itself.
+  assert.doesNotMatch(await read("./password-and-sign-in/page.tsx"), /set in DataConnect, under Settings/);
 });

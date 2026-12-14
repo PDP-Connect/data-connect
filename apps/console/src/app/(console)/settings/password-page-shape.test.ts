@@ -44,7 +44,7 @@ test("a password set where DataConnect was installed is a sentence, not a Passwo
   const page = await passwordPage("server");
   assert.equal(page.heading, null);
   assert.deepEqual(page.buttons, []);
-  assert.match(page.text, /This password is set where DataConnect was installed\./);
+  assert.match(page.text, /This password was set where DataConnect was installed\./);
 });
 
 test("the desktop's password seen from another device is a sentence, not a Password group", async () => {
