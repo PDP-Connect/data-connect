@@ -56,6 +56,29 @@ export const worldStateScenes = [
     title: "Steam needs reinstalling after its installed file changes",
   }),
   defineScene({
+    id: "server-added-source-about",
+    title: "A member sees who added their data source’s kind in About",
+    steps: [
+      { adminDisplayName: "Practice Admin", adminSignInName: "practice-admin" },
+      { invite: { as: "member", name: "Practice Member" } },
+      { accept: { invite: "member", password: "silver-orchard-example-2026", signInName: "practice-member" } },
+      { actAs: "member" },
+      steam("a", steamRun(2)),
+      {
+        store: "server-added definition",
+        why: "This member can sync a data source whose definition an admin added earlier.",
+        sql: ["INSERT OR REPLACE INTO connector_definition_origins (connector_id, origin) SELECT connector_id, 'added_on_server' FROM connector_instances WHERE connector_instance_id = '{conn:a}'"],
+      },
+    ],
+    pages: [{
+      also: [{ in: "About", text: "An admin added this kind of data source to this server. It is not from DataConnect’s own list." }],
+      expect: "Synced",
+      name: "source",
+      path: "/data-sources/{conn:a}",
+      signedInAs: "member",
+    }],
+  }),
+  defineScene({
     id: "packages-mixed",
     journey: "data-source-updates",
     pages: [{ expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" }],
