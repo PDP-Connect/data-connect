@@ -2,6 +2,7 @@
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { IcDialog, IcDialogBackdrop, IcDialogPopup, IcDialogPortal, IcDialogTitle } from "@pdpp/brand-react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -9,6 +10,7 @@ import { madeDate } from "../deployment/tokens/token-model.ts";
 import { Button } from "../components/button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { FULL_ACCESS, SCRIPT_OR_TOOL } from "./app-access-words.ts";
+import { APP_ACCESS_REMOVAL_FAILED } from "./app-action-words.ts";
 import type { FullAccessToken } from "./full-access.ts";
 import { removeFullAccess } from "./remove-full-access.ts";
 
@@ -43,14 +45,19 @@ export function FullAccessControls({ name, tokens, returnToList = false }: {
         <Row key={token.id} name={SCRIPT_OR_TOOL} second={madeDate(token.createdAt, zone, language)}
           action={<Button tone="outlined" onClick={() => { setFailed(false); setSelected(token.id); }}>Remove</Button>}>
           {selected === token.id ? (
-            <div aria-label={`Remove full access for ${name}`} className="rr-g-stack" role="alertdialog">
-              <p>Remove this full access for {name}?</p>
-              {failed ? <p role="alert">Access could not be removed. Try again.</p> : null}
-              <div className="rr-g-buttons">
-                <Button tone="danger" disabled={busy} onClick={() => void remove(token)}>Remove full access</Button>
-                <Button tone="outlined" disabled={busy} onClick={() => setSelected(null)}>Cancel</Button>
-              </div>
-            </div>
+            <IcDialog open onOpenChange={(open) => { if (!open && !busy) setSelected(null); }}>
+              <IcDialogPortal>
+                <IcDialogBackdrop />
+                <IcDialogPopup presentation="sheet">
+                  <IcDialogTitle>Remove this full access for {name}?</IcDialogTitle>
+                  {failed ? <p role="alert">{APP_ACCESS_REMOVAL_FAILED}</p> : null}
+                  <div className="rr-g-buttons">
+                    <Button tone="danger" disabled={busy} onClick={() => void remove(token)}>Remove full access</Button>
+                    <Button tone="outlined" disabled={busy} onClick={() => setSelected(null)}>Cancel</Button>
+                  </div>
+                </IcDialogPopup>
+              </IcDialogPortal>
+            </IcDialog>
           ) : null}
         </Row>
       ))}

@@ -110,8 +110,9 @@ test("full access and approval can be removed independently from the same app", 
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(fullAccessCalls, []);
   fireEvent.click(within(fullAccessGroup).getByRole("button", { name: "Remove" }));
-  fireEvent.click(screen.getByRole("button", { name: "Remove full access" }));
-  await waitFor(() => assert.ok(!screen.queryByRole("alertdialog")));
+  const fullQuestion = await screen.findByRole("dialog", { name: /Remove this full access/ });
+  fireEvent.click(within(fullQuestion).getByRole("button", { name: "Remove full access" }));
+  await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
   assert.deepEqual(fullAccessCalls, [token]);
   assert.equal(calls.length, 1);
 });

@@ -263,7 +263,7 @@ export function AppPage({
             const name = connection.since
               ? `Allowed ${date(connection.since)}`
               : "Approval";
-            const removeApprovalLabel = fullAccess ? "Remove approval" : `Remove ${app.name}`;
+            const removeApprovalLabel = fullAccess ? `Remove ${app.name}’s approval` : `Remove ${app.name}`;
             return (
               <Row
                 action={
