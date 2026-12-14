@@ -82,9 +82,15 @@ test("the headline does not say everything works while configured search is stil
   const rows = plainServerChecks(getting, model.address, model.probe)
   assert.equal(rows.find(row => row.name === "Search")!.status, "info")
   assert.doesNotMatch(checksHeadline(rows), /Everything is working/)
-  assert.match(checksHeadline(rows), /Search/)
+  assert.equal(checksHeadline(rows), "No checks need action.")
   const off = buildServerPractice("search-off")!
   assert.match(checksHeadline(plainServerChecks(off.inputs, off.address, off.probe)), /Everything is working/)
+  const catchingUp = plainServerChecks({
+    ...off.inputs,
+    vectorIndexHealth: { kind: "catching_up", behind_sources: [], cause: null },
+  }, off.address, off.probe)
+  assert.match(catchingUp.find(row => row.name === "Search")!.sentence, /Search by meaning is off/)
+  assert.equal(checksHeadline(catchingUp), "No checks need action.")
 })
 
 // Round 8 (F9): a check marked as needing attention offers the step; it never leaves the person guessing.
