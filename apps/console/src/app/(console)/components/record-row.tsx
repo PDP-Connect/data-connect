@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 import { readStoredTime } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
@@ -44,16 +45,17 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
     fallbackLabel: timeLabel === undefined ? time : timeLabel,
     language, now, zone, showInstant: !underDayHeading && timeLabel === undefined,
   });
-  // One second line everywhere: exploreRecordSecond names the sender first. A source's own
-  // list shows its declared sender and date instead, so a declared date on another day is
-  // still said, labelled, rather than displaced by the kind and source the page already names.
-  const second = (sourceList ? row.subtitle : undefined) ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
-  const lead = entry.preview?.author ? undefined : recordLead(entry);
+  // A source list keeps a declared sender and date when the page already names the kind and source.
+  const subtitle = sourceList ? row.subtitle : undefined;
+  const sourceName = hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
+  const second = subtitle ?? exploreRecordSecond(entry, { account: sourceName, hideKind });
+  const lead = subtitle === undefined && !entry.preview?.author && !entry.preview?.declaredAuthor ? recordLead(entry) : undefined;
+  const wrapsSourceName = !lead && subtitle === undefined && sourceName?.includes(" · ");
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
-      oneLine
+      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : wrapsSourceName ? <span className="rr-g-record-second rr-g-record-second--source" title={second}><SourceName value={second} /></span> : <span className="rr-g-record-second" title={second}>{second}</span>}
+      oneLine={!wrapsSourceName}
       mark={hideMark || hideSource ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}
       time={

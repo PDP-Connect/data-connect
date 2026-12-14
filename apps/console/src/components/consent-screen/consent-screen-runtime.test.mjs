@@ -1352,7 +1352,7 @@ test("search distinguishes accounts with the same label in its live message", ()
   const search = view.getByRole("searchbox");
   for (let index = 0; index < 2; index++) {
     const label = `Personal · Account ${index + 1}`;
-    assert.ok(view.getByText(label));
+    assert.ok(view.getByRole("checkbox", { name: label }));
     fireEvent.keyDown(search, { key: "ArrowDown" });
     assert.ok(view.getByRole("status").textContent.includes(`Spotify, ${label}.`));
   }
@@ -1413,16 +1413,16 @@ test("colliding account labels stay attached through filtering, reordering and s
   const label = "Personal · Account 2";
   const status = view.getByRole("status").textContent;
   assert.ok(status.includes(`Spotify, ${label}.`));
-  assert.ok(view.getByText(label));
+  assert.ok(view.getByRole("checkbox", { name: label }));
   fireEvent.change(search, { target: { value: "Bravo" } });
   fireEvent.keyDown(search, { key: "ArrowDown" });
-  assert.ok(view.getByText(label));
+  assert.ok(view.getByRole("checkbox", { name: label }));
   assert.equal(view.getByRole("status").textContent, status);
   const reversed = { ...sample, sources: [...sample.sources].reverse() };
   view.rerender(createElement(ConsentScreen, { ...props, model: reversed }));
   fireEvent.change(search, { target: { value: "Bravo " } });
   fireEvent.keyDown(search, { key: "ArrowDown" });
-  assert.ok(view.getByText(label));
+  assert.ok(view.getByRole("checkbox", { name: label }));
   assert.equal(view.getByRole("status").textContent, status);
   fireEvent.keyDown(search, { key: "Enter" });
   fireEvent.change(search, { target: { value: "Alpha" } });

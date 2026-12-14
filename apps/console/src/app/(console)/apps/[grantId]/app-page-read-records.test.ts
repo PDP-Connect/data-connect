@@ -55,7 +55,7 @@ test("app detail shows latest records above the day rows under one heading", asy
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 
-const dayReadLine = /<p>([^<]+) · 1 time · 8 records<\/p>/;
+const dayReadLine = /<p>([^<]+) · 1\u00a0time · 8\u00a0records<\/p>/;
 
 test("app detail uses the shared relative time for recently removed access", async () => {
   const [app] = buildAppPractice("several").apps;

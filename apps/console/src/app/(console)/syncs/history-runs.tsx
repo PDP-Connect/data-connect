@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { personDayWindow } from "@pdpp/display/date-words"
@@ -124,7 +125,7 @@ export function HistoryRuns({
             : dayHref(day, row.connection_id)
         }
         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
-        name={name}
+        name={<SourceName value={name} />}
         second={step ? <StateMark tone="attention">{outcome}</StateMark> : outcome}
         time={personTime(row.at, zone, language)}
         label="sync"
@@ -184,7 +185,7 @@ export function HistoryRuns({
                   key={`summary:${row.connection_id}`}
                   href={dayHref(day, row.connection_id)}
                   mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
-                  name={name}
+                  name={<SourceName value={name} />}
                   second={second}
                   time={personTime(row.at, zone, language)}
                   label="sync-summary"

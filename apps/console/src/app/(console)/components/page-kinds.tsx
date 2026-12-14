@@ -116,10 +116,15 @@ export function TechnicalDisclosure({ label, children, open }: { label: string; 
   );
 }
 
-/** Explicit punctuation break points; the label itself stays unchanged when copied. */
+/**
+ * A name with "·" breaks after "·" only, never inside an address or a word; a name without it (an
+ * account alone under the heading) breaks after "@" and ".". The label stays unchanged when copied.
+ */
 function SourceNameBreaks({ value }: { value: string }) {
-  return value.split(/(?<=[@.])/u).map((part, index) =>
-    <span key={`${index}:${part}`}>{part}{/[@.]$/u.test(part) ? <wbr /> : null}</span>);
+  const at = value.includes("· ") ? /(?<=· )/u : /(?<=[@.])/u;
+  const after = value.includes("· ") ? /· $/u : /[@.]$/u;
+  return value.split(at).map((part, index) =>
+    <span key={`${index}:${part}`}>{part}{after.test(part) ? <wbr /> : null}</span>);
 }
 
 function PageFrame({ kind, title, sourceHeading, recordTitle, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {

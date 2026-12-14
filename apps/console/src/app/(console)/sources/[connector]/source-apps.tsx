@@ -4,10 +4,12 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { historyRange, personDate } from "../../history/day-cut.ts";
-import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
+import Link from "next/link";
+import { buttonClass } from "../../components/button.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
-import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
+import { listAppAccess, listAppLastReads, listOwnerIssuedClients } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
@@ -75,7 +77,19 @@ export function sourceRemovalAppNames(rows: readonly SourceAppRow[] | null): str
 
 export async function SourceApps({ archived = false, connectionId, rows, offset, language }: { archived?: boolean; connectionId: string; rows: Promise<SourceAppRow[] | null>; offset: number; language: string }) {
   const allowed = await rows;
-  return allowed === null ? COULD_NOT_CHECK : <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
+  if (allowed === null) return COULD_NOT_CHECK;
+  if (allowed.length === 0) {
+    const readers = await readServerData(listOwnerIssuedClients(), () => true);
+    if (readers.available && readers.data.data.some(client => client.active_token_count > 0)) {
+      return (
+        <RowGroup label="Apps that can read this">
+          <Row href="/apps" name="Apps with full access" />
+        </RowGroup>
+      );
+    }
+    if (!readers.available || readers.data.has_more) return COULD_NOT_CHECK;
+  }
+  return <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
 }
 
 export function SourceAppsList({ apps, archived = false, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
@@ -84,7 +98,7 @@ export function SourceAppsList({ apps, archived = false, connectionId, lastReads
 
 /**
  * `archived`: the page of an archived entry. Apps approved for it before its data source was removed still read it and
- * are listed. With none, it says "No app can read this." and offers to connect an app: the approval chooser offers an
+ * are listed. With none, the empty state offers to connect an app: the approval chooser offers an
  * archived entry that holds records.
  */
 export function SourceAppRows({ allowed, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; archived: boolean; connectionId: string; offset: number; language: string }) {
@@ -108,10 +122,11 @@ export function SourceAppRows({ allowed, archived, connectionId, offset, languag
             <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
           ) : null}
         </>
-      ) : archived ? (
-        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ} />
       ) : (
-        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
+        <div className="rr-g-stack">
+          <p className="rr-g-second">{archived ? NO_APP_CAN_READ : NO_APP_CAN_READ_YET}</p>
+          <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
+        </div>
       )}
     </RowGroup>
   );

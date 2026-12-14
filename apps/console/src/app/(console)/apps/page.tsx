@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
-import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
+import { RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { unstable_rethrow } from "next/navigation";
@@ -11,6 +11,7 @@ import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-
 import { readPersonLanguage, readPersonZone } from "../history/server-day.ts";
 import { madeDate } from "../deployment/tokens/token-model.ts";
 import { appsReadingConnection, pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { AppsForSource, AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
@@ -56,6 +57,8 @@ export default async function AppsPage({
   // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
   // source id or repeated source parameter leaves the normal page unfiltered.
   const forSource = typeof query.source === "string" && query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
+  const emptyAppBox = !keysIncomplete && keys.length === 0 &&
+    (forSource ? forSource.apps.length === 0 : !apps.some(app => app.state === "reading"));
   const fullAccess: ListGroupData = {
     id: "full-access",
     heading: "Full access",
@@ -74,8 +77,9 @@ export default async function AppsPage({
   return (
     <RecordroomShellWithPalette>
       <ListPage
-        action={(
-          <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect-an-app">
+        id="apps-page"
+        action={emptyAppBox ? null : (
+          <Link className={buttonClass({ tone: "outlined", className: "[#apps-page:has([data-empty-apps-action])_&]:hidden!" })} href="/connect-an-app">
             Connect an app
           </Link>
         )}
@@ -89,13 +93,16 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {!forSource && keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
+        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
         {forSource ? (
-          <AppsForSource apps={forSource.apps} clock={clock} demo={demo} language={language} now={now} sourceName={forSource.name} />
+          <AppsForSource apps={forSource.apps} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!keysIncomplete} language={language} now={now} sourceName={forSource.name} />
         ) : null}
         {!forSource && empty ? (
           <RowGroup>
-            <EmptyRows note="No app can read your data yet." />
+            <div className="rr-g-stack">
+              <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
+              <Link className={buttonClass({ tone: "filled" })} href="/connect-an-app">Connect an app</Link>
+            </div>
           </RowGroup>
         ) : null}
         {!forSource && !empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
@@ -104,6 +111,7 @@ export default async function AppsPage({
             clock={clock}
             language={language}
             fullAccess={fullAccess}
+            fullAccessKnown={!keysIncomplete}
             demo={demo}
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {

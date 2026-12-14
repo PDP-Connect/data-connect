@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildRecordPreview } from "@pdpp/display";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -147,10 +148,15 @@ test("'and N more from' uses the shared account label with any number of account
     React.createElement(NewRecords, { language: "en-US", entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
-  assert.ok(one.includes("and 1 more from Gmail<"), one);
   const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
-  assert.ok(several.includes("and 1 more from Gmail · avery.rivera-with-a-long-account-name@example.com"), several);
-  // The name stays whole in the page; the row trims it on screen with CSS.
+  for (const markup of [one, several]) {
+    const { window } = new JSDOM(markup);
+    try {
+      assert.equal(window.document.querySelector("a.rr-g-row__more")?.textContent, "and 1 more from Gmail · avery.rivera-with-a-long-account-name@example.com");
+    } finally {
+      window.close();
+    }
+  }
 });
 
 test("a long timeline source label keeps its full text available", () => {

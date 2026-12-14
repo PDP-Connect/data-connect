@@ -3,6 +3,7 @@
 
 "use client";
 
+import { SourceName } from "../../../components/source-name.tsx";
 import { formatRelative } from "@pdpp/display";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
@@ -143,7 +144,7 @@ export function SourcesView({
         {filteredRows.some((instance) => instance.listSync?.at) ? <div aria-hidden="true" className="rr-s-last-sync-heading">{LAST_SYNCED_LABEL}</div> : null}
         {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
         {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
-          {groups.running.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+          {groups.running.map((instance) => <SourceRow inSyncingGroup instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
           {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
@@ -237,9 +238,11 @@ function SourceRow({
   continueSetup = false,
   statusShown = true,
   manual = false,
+  inSyncingGroup = false,
 }: {
   continueSetup?: boolean;
   manual?: boolean;
+  inSyncingGroup?: boolean;
   /** False where the group's own label already says the state (the Disconnected group). */
   statusShown?: boolean;
   instance: SourceInstanceView;
@@ -286,11 +289,11 @@ function SourceRow({
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={<SourceName value={instance.rowTitle} />}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
         time={syncAge} />
       {manual && (sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ||
         instance.statusWords.action?.kind === "sync_now" || instance.statusWords.action?.kind === "retry_first_sync") ?

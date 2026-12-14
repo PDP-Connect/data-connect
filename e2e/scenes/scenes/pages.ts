@@ -442,7 +442,7 @@ export const pageScenes = [
     // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["No app can read your data now.", { in: "No longer have access", text: "Scene Assistant" }],
+      also: ["No app can read your data yet.", "Connect an app", { in: "No longer have access", text: "Scene Assistant" }],
       expect: "Scene Assistant",
       path: "/apps",
     }],
