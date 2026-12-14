@@ -36,20 +36,20 @@ label:has(input:focus-visible) {
 .animate-spin { animation: spin var(--duration-spinner) var(--ease-spin) infinite; }
 
 /* Dark empty boxes have an outline. Checked and mixed boxes keep their
-   native marks. Approval pages own the confirmation box in their action bar. */
+   native marks. Page controls can set their own dimensions above this layer. */
 @media (forced-colors: none) {
   @layer base {
-    :where(input[type="checkbox"]:not([data-approval-foot="confirmation"] *)) {
+    :where(input[type="checkbox"]) {
       width: var(--checkbox-size, revert-layer);
       height: var(--checkbox-size, revert-layer);
     }
-    :where(input[type="checkbox"]:not([data-approval-foot="confirmation"] *, :checked, :indeterminate)) {
+    :where(input[type="checkbox"]:not(:checked, :indeterminate)) {
       appearance: var(--empty-checkbox-appearance, revert-layer);
       background: var(--empty-checkbox-background, revert-layer);
       border: var(--empty-checkbox-border, revert-layer);
       border-radius: var(--empty-checkbox-radius, revert-layer);
     }
-    :where(input[type="checkbox"]:disabled:not([data-approval-foot="confirmation"] *, :checked, :indeterminate)) {
+    :where(input[type="checkbox"]:disabled:not(:checked, :indeterminate)) {
       border-color: var(--disabled-control-border, revert-layer);
     }
   }

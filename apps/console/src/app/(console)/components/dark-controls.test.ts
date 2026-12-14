@@ -209,19 +209,15 @@ test("the light switch keeps a light knob on the colored track", async (t) => {
 	assert.ok(knobRgb.r > trackRgb.r && knobRgb.g > trackRgb.g && knobRgb.b > trackRgb.b);
 });
 
-test("dark checkbox styles keep checked boxes the same size and leave approval confirmation alone", async (t) => {
+test("dark checkboxes keep their size when checked, including an explicitly sized box", async (t) => {
 	const browser = await launchBrowser();
 	t.after(() => browser.close());
 	const page = await openShippedPage(
 		browser,
 		'<label><input type="checkbox"> Include this source</label>' +
-			'<label data-approval-foot="confirmation"><input type="checkbox"> Confirm approval</label>' +
 			'<label><input type="checkbox" class="h-3.5 w-3.5"> Show column</label>',
 		{ theme: "dark" },
 	);
-	const confirmation = page.getByRole("checkbox", { name: "Confirm approval" });
-	assert.equal(await confirmation.evaluate((box) => getComputedStyle(box).appearance), "auto");
-
 	for (const name of ["Include this source", "Show column"]) {
 		const checkbox = page.getByRole("checkbox", { name });
 		const empty = await checkbox.boundingBox();
