@@ -95,26 +95,16 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
 
 /** A source name the read really carries: the "this data source" stand-in is not a name. */
 function carriedSourceName(entry: ExplorerFeedEntry): string | null {
-  const name = entry.sourceName ?? entry.connectionDisplayName;
+  const name = entry.connectionDisplayName ?? entry.sourceName;
   return name && name !== NO_NAME_FALLBACK ? name : null;
 }
 
-/** The source and its account, once: an account label that already carries the joined name is not joined again. */
-function joinedAccountName(entry: ExplorerFeedEntry): string {
-  const account = entry.accountLabel?.trim();
-  if (!account) return entry.sourceName ?? "";
-  return entry.sourceName && account !== entry.sourceName && !account.startsWith(`${entry.sourceName} · `)
-    ? `${entry.sourceName} · ${account}` : account;
-}
-
-/** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. Null when no name is known; the line then says only "and N more". */
-function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string | null {
-  if (entry.sourceName) return twice ? joinedAccountName(entry) : entry.sourceName;
-  const known = sources.find((source) => source.id === entry.connectionId);
-  if (!known) return carriedSourceName(entry);
-  // The one presentation line, sole account or not: the same name Home and Data sources show.
-  void twice;
-  return readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
+/** Prefer the same source name as the rest of Home, if the inventory carries this connection. */
+function homeRecordSourceName(sources: HistorySource[], entry: ExplorerFeedEntry): string | null {
+  if (sources.some(source => source.id === entry.connectionId)) {
+    return readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
+  }
+  return carriedSourceName(entry);
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
@@ -135,16 +125,14 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
   /** The person's language, for the day headings and any written date. */
   language: string;
   now: number;
-  /** The data sources, so a line can name a service and add the account only when there are several. */
+  /** Data sources carry the same display names as the rest of Home. */
   sources?: HistorySource[];
   timezoneOffset: number | null;
   timeZone?: string;
 }) {
   const offset = timezoneOffset === null ? null : -timezoneOffset;
   const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
-  // The account is named beside the source only for a source the person has twice.
-  const twice = new Set(sources.filter((source, index) => sources.findIndex(other => other.connector === source.connector) !== index).map(source => source.connector));
-  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? joinedAccountName(entry) || undefined : carriedSourceName(entry);
+  const accountFor = (entry: ExplorerFeedEntry) => homeRecordSourceName(sources, entry);
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
@@ -158,7 +146,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
           <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
         )}
         {run ? (
-          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={carriedSourceName(entry) ?? "Data source"}>
+          <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={accountFor(entry) ?? "Data source"}>
             {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now, language)} detail={member.preview?.author} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (
@@ -166,7 +154,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
         )}
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
-            <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry, twice.has(entry.connectorId)), partial, language)}</span>
+            <span className="rr-g-second">{homeMoreRecords(more, accountFor(entry), partial, language)}</span>
           </a>
         ) : null}
       </Fragment>

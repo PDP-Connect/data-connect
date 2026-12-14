@@ -3,7 +3,7 @@
 export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "@pdpp/display";
 export type { ConnectionNameRow } from "@pdpp/display";
 import type { ConnectionNameRow } from "@pdpp/display";
-import { connectionPresentationNames } from "../../../../../../reference-implementation/vendor/display/src/identity/connection-display-name.ts";
+import { connectionPresentationNames } from "@pdpp/display";
 export { connectionPresentationNames };
 /**
  * THE name of a data source, the same on every page (Home, Data sources, Sync history, an app's

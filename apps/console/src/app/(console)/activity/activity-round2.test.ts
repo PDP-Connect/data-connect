@@ -128,8 +128,8 @@ test("an Activity entry is one line: the app, what it read, and when; the shared
   assert.equal(readSourcesPhrase(row([]),sources as never),null);
   const groups=activityDayGroups({rows:[row(["s1"])],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"});
   assert.equal(groups.length,1);
-  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam · Game room · 3 times`);
-  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"})[0]?.rows[0]?.title,`${base.name} read Steam · Game room · 1 time`);
+  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam · Game room · 3\u00a0times`);
+  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"})[0]?.rows[0]?.title,`${base.name} read Steam · Game room · 1\u00a0time`);
 });
 
 test("Activity takes one day a page, a week for an app filter, and keeps a person's own count", () => {
@@ -175,7 +175,7 @@ test("an empty earlier group leaves pagination available", () => {
   const owner = { ...base, name: "Example app", clientIds: ["example-app"] };
   const row = { app: owner, client_id: "example-app", day: "2026-11-25", reads: 1205, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
   const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "de-DE", apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
-  assert.match(html, /Example app searched across your data sources · 1\.205 times/);
+  assert.match(html, /Example app searched across your data sources · 1\.205\u00a0times/);
   assert.doesNotMatch(html, /\bYou\b/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
   assert.match(html, />Show earlier days<\/button>/);

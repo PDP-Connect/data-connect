@@ -117,6 +117,7 @@ export function connectionPresentationNames(
   rows: readonly ConnectionNameRow[],
   formatDate?: (date: string) => string,
 ): Map<string, SourcePresentationName> {
+  const fallbackLabels = sourceAccountLabels(rows);
   const grouped = new Map<string, SourcePresentationInput[]>();
   const archived = new Map<string, SourcePresentationName>();
   for (const row of rows) {
@@ -126,7 +127,8 @@ export function connectionPresentationNames(
       id: row.connection_id,
       serviceId,
       service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
-      account: row.connection_account_label ?? statedAccountOf(row),
+      account: row.connection_account_label ?? (formatDate && row.connection_added_at && Number.isFinite(Date.parse(row.connection_added_at))
+        ? statedAccountOf(row) : fallbackLabels.get(row.connection_id)),
       connectedAt: row.connection_added_at,
     };
     // An archived entry is never a sibling: it gets no date, and it gives none to a live source of the same service.
