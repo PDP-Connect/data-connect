@@ -28,7 +28,7 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { absent: ["1 data source"], also: homeReadyRows, expect: "Steam", heading: "Today", path: "/" },
+      { also: homeReadyRows, expect: "Steam", heading: "Today", heardOnce: ["paragraph: Steam"], path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
