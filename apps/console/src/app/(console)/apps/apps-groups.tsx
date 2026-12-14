@@ -25,6 +25,8 @@ export function AppsForSource({
   clock,
   language,
   demo,
+  fullAccess,
+  fullAccessKnown,
   now,
   sourceName,
 }: {
@@ -32,25 +34,30 @@ export function AppsForSource({
   clock?: PersonClock | null;
   language: string;
   demo?: string;
+  fullAccess: ListGroupData;
+  fullAccessKnown: boolean;
   now: number;
   sourceName: string;
 }) {
   const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
   const appRows = apps.filter((app) => presentation.has(app.hrefId));
   return (
-    <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
-      {apps.length ? (
-        <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
-      ) : (
-        <ConnectAppEmptyState />
-      )}
-    </RowGroup>
+    <>
+      <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
+        {apps.length ? (
+          <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
+        ) : fullAccessKnown && !fullAccess.rows.length ? (
+          <ConnectAppEmptyState />
+        ) : null}
+      </RowGroup>
+      {fullAccess.rows.length ? <RowGroups groups={[fullAccess]} /> : null}
+    </>
   );
 }
 
 function ConnectAppEmptyState() {
   return (
-    <div className="rr-g-stack">
+    <div className="rr-g-stack" data-empty-apps-action="">
       <p className="rr-g-second">{NO_APP_CAN_READ_YET}</p>
       <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
     </div>

@@ -80,7 +80,7 @@ test("the empty Apps box shows the sentence then a Connect an app button", async
 
 test("the source-filtered Apps page offers a button when the source has no apps", async () => {
   const groups = await readFile(new URL("./apps-groups.tsx", import.meta.url), "utf8");
-  assert.match(groups, /apps\.length \?[\s\S]*?: \(\s*<ConnectAppEmptyState \/>/);
+  assert.match(groups, /apps\.length \?[\s\S]*?fullAccessKnown && !fullAccess\.rows\.length \? \(\s*<ConnectAppEmptyState \/>/);
   assert.match(groups, /\{NO_APP_CAN_READ_YET\}<\/p>\s*<Link[^>]+href="\/connect-an-app">Connect an app<\/Link>/);
 });
 
@@ -88,7 +88,7 @@ test("the source-filtered Apps page offers a button when the source has no apps"
 test("Today uses a quiet Connect an app link while Apps keeps its header button", async () => {
   const home = await readFile(HOME_OVERVIEW, "utf8");
   const apps = await readFile(APPS_PAGE, "utf8");
-  assert.match(apps, /<Link className=\{buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">/);
+  assert.match(apps, /<Link className=\{buttonClass\(\{ tone: "outlined", className: "[^"]+" \}\)\} href="\/connect-an-app">/);
   assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
 });
 

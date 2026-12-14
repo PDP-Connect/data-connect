@@ -9,7 +9,7 @@ import { buttonClass } from "../../components/button.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
-import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
+import { listAppAccess, listAppLastReads, listOwnerIssuedClients } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
@@ -77,7 +77,19 @@ export function sourceRemovalAppNames(rows: readonly SourceAppRow[] | null): str
 
 export async function SourceApps({ archived = false, connectionId, rows, offset, language }: { archived?: boolean; connectionId: string; rows: Promise<SourceAppRow[] | null>; offset: number; language: string }) {
   const allowed = await rows;
-  return allowed === null ? COULD_NOT_CHECK : <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
+  if (allowed === null) return COULD_NOT_CHECK;
+  if (allowed.length === 0) {
+    const readers = await readServerData(listOwnerIssuedClients(), () => true);
+    if (readers.available && readers.data.data.some(client => client.active_token_count > 0)) {
+      return (
+        <RowGroup label="Apps that can read this">
+          <Row href="/apps" name="Apps with full access" />
+        </RowGroup>
+      );
+    }
+    if (!readers.available || readers.data.has_more) return COULD_NOT_CHECK;
+  }
+  return <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
 }
 
 export function SourceAppsList({ apps, archived = false, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {

@@ -32,7 +32,10 @@ test("unknown key inventory never claims that no app can read data", async () =>
   for (const state of ["failed", "paged", "empty"]) {
     failed = state === "failed"; more = state === "paged";
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
-    if (state === "empty") assert.match(html, /No app can read your data yet/);
+    if (state === "empty") {
+      assert.match(html, /No app can read your data yet/);
+      assert.equal([...html.matchAll(/href="\/connect-an-app"/g)].length, 1);
+    }
     else { assert.doesNotMatch(html, /No app can read your data yet/); assert.match(html, /role="alert"/); }
   }
 });

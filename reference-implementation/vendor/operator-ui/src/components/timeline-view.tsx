@@ -92,8 +92,10 @@ function groupTimeline(events: SpineEvent[]): TimelineNode[] {
 export function TimelineView({
   events,
   loadMoreHref,
+  stopWording = false,
 }: {
   events: SpineEvent[];
+  stopWording?: boolean;
   // Forwarded verbatim from TimelineDetailView's own same-shaped optional
   // prop and read only via `loadMoreHref ? ... : null` below, so "absent"
   // and "present but undefined" are already the same "no more pages" one
@@ -106,9 +108,9 @@ export function TimelineView({
       <ol className="relative space-y-1.5">
         {nodes.map((node) => {
           if (node.kind === "progress-group") {
-            return <ProgressGroupRow events={node.events} key={`pg-${node.start}`} startIndex={node.start} />;
+            return <ProgressGroupRow events={node.events} key={`pg-${node.start}`} startIndex={node.start} stopWording={stopWording} />;
           }
-          return <EventRow event={node.event} index={node.index} key={node.event.event_id} />;
+          return <EventRow event={node.event} index={node.index} key={node.event.event_id} stopWording={stopWording} />;
         })}
       </ol>
       {loadMoreHref ? (
@@ -125,9 +127,11 @@ export function TimelineView({
   );
 }
 
-function EventRow({ event, index }: { event: SpineEvent; index: number }) {
-  const stopped = event.event_type === "run.cancelled" ||
-    (isCancelledRunStatus(event.status) && (event.event_type === "run.failed" || event.event_type === "run.completed"));
+function EventRow({ event, index, stopWording }: { event: SpineEvent; index: number; stopWording: boolean }) {
+  const stopped = stopWording && isCancelledRunStatus(event.status);
+  const runStopped = stopWording && (
+    event.event_type === "run.cancelled" || event.event_type === "run.failed" || (stopped && event.event_type === "run.completed")
+  );
   return (
     <li
       className={`rounded-md border border-border/70 border-l-4 bg-muted/15 px-3 py-2 ${eventRowClass(event)}`}
@@ -138,8 +142,8 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
           <span className="pdpp-caption text-muted-foreground tabular-nums">
             {String(index + 1).padStart(2, "0")}
           </span>
-          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={stopped ? undefined : event.event_type}>
-            {stopped ? "Run stopped" : humanizeFieldLabel(event.event_type)}
+          <code className="pdpp-caption font-medium font-sans max-sm:group-data-[sync-timeline]/sync-timeline:wrap-anywhere" title={runStopped ? undefined : event.event_type}>
+            {runStopped ? "Run stopped" : humanizeFieldLabel(event.event_type)}
           </code>
           <span
             className={`pdpp-eyebrow rounded px-1.5 py-0.5 font-medium ${
@@ -148,7 +152,7 @@ function EventRow({ event, index }: { event: SpineEvent; index: number }) {
                 : "bg-muted text-muted-foreground"
             }`}
           >
-            {stopped ? "stopped" : event.status}
+            {stopped || runStopped ? "stopped" : event.status}
           </span>
         </div>
         <span className="pdpp-caption text-muted-foreground max-sm:group-data-[sync-timeline]/sync-timeline:text-right">
@@ -220,7 +224,7 @@ function summarizeStreams(events: SpineEvent[]): StreamBreakdown[] {
   return Array.from(byStream.values()).sort((a, b) => b.count - a.count);
 }
 
-function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startIndex: number }) {
+function ProgressGroupRow({ events, startIndex, stopWording }: { events: SpineEvent[]; startIndex: number; stopWording: boolean }) {
   const [first] = events;
   const last = events.at(-1);
   if (!(first && last)) {
@@ -280,7 +284,7 @@ function ProgressGroupRow({ events, startIndex }: { events: SpineEvent[]; startI
         </summary>
         <ol className="mt-2 space-y-1">
           {events.map((ev, offset) => (
-            <EventRow event={ev} index={startIndex + offset} key={ev.event_id} />
+            <EventRow event={ev} index={startIndex + offset} key={ev.event_id} stopWording={stopWording} />
           ))}
         </ol>
       </details>

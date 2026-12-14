@@ -215,8 +215,13 @@ export default async function RunDetailPage({
       envelopeTerminal,
       inPageTerminalStatus,
     }) ?? mapRunHandleStatusToDisplay(runStatus?.status ?? null);
-  // A sync the person stopped: the technical page tells the same story as its own page.
-  const personStopped = displayTerminalStatus === "cancelled";
+  const stopped = displayTerminalStatus === "cancelled";
+  const terminalEvent = terminalKnownGaps.terminalEvent;
+  const reason = runStatus?.terminal_reason ?? runStatus?.failure?.reason ??
+    terminalEvent?.data.reason ?? terminalEvent?.data.failure_reason;
+  const personStopped = stopped && (typeof reason === "string"
+    ? resolveSyncCause({ reason }, connectorName, { viewerIsRunOwner: true }).stoppedByYou === true
+    : terminalEvent?.actor_type === "owner");
   const failureRows: [string, ReactNode][] = personStopped ? [] : summarizeFailure(failure, runStatus, connectorName);
 
   const detailsContent = (
@@ -259,7 +264,7 @@ export default async function RunDetailPage({
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
   const readAt = new Date().getTime();
   const started = relativeTime(startedAt, { now: readAt, language, zone });
-  const stateSentence = personStopped ? "It was stopped before it finished." : describeRunState(active, currentAssistance, displayTerminalStatus);
+  const stateSentence = stopped ? "It was stopped before it finished." : describeRunState(active, currentAssistance, displayTerminalStatus);
   const cliCommand = `pdpp ref run timeline ${runId}`;
   const noInstallCommand = `npx -y @pdpp/cli ${cliCommand.slice("pdpp ".length)}`;
   const exploreHref = exploreHrefFromEnvelope(dashboardRoutes, envelope);
@@ -305,6 +310,7 @@ export default async function RunDetailPage({
             <div className="group/sync-timeline" data-sync-timeline="">
               <TimelineView
                 events={events}
+                stopWording={stopped}
                 loadMoreHref={envelope.truncated && envelope.next_cursor ? runTimelineHref(runId, envelope.next_cursor) : null}
               />
             </div>

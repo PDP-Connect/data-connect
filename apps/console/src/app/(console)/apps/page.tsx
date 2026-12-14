@@ -57,6 +57,8 @@ export default async function AppsPage({
   // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
   // source id or repeated source parameter leaves the normal page unfiltered.
   const forSource = typeof query.source === "string" && query.source ? appsReadingConnection(apps, sourceNames, query.source) : null;
+  const emptyAppBox = !keysIncomplete && keys.length === 0 &&
+    (forSource ? forSource.apps.length === 0 : !apps.some(app => app.state === "reading"));
   const fullAccess: ListGroupData = {
     id: "full-access",
     heading: "Full access",
@@ -75,8 +77,9 @@ export default async function AppsPage({
   return (
     <RecordroomShellWithPalette>
       <ListPage
-        action={(
-          <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">
+        id="apps-page"
+        action={emptyAppBox ? null : (
+          <Link className={buttonClass({ tone: "outlined", className: "[#apps-page:has([data-empty-apps-action])_&]:hidden" })} href="/connect-an-app">
             Connect an app
           </Link>
         )}
@@ -90,9 +93,9 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {!forSource && keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
+        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
         {forSource ? (
-          <AppsForSource apps={forSource.apps} clock={clock} demo={demo} language={language} now={now} sourceName={forSource.name} />
+          <AppsForSource apps={forSource.apps} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!keysIncomplete} language={language} now={now} sourceName={forSource.name} />
         ) : null}
         {!forSource && empty ? (
           <RowGroup>

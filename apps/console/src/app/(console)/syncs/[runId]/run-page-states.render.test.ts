@@ -434,6 +434,7 @@ test("an owner-stopped sync says stopped and omits gaps and empty collection cou
     events: [
       started,
       progress,
+      event("run.assistance_resolved", { reason: "owner_cancelled" }, { status: "cancelled" }),
       event("run.cancelled", {
         reason: "owner_cancelled",
         collection_facts: { streams: [{ collected: 0, stream: "activities" }] },
@@ -447,6 +448,22 @@ test("an owner-stopped sync says stopped and omits gaps and empty collection cou
   assert.match(visible, /It was stopped before it finished\./);
   assert.match(details, /Run stopped/i);
   assert.doesNotMatch(visible + details, /\bcancelled\b|Known source gaps|could not be copied|Collected before it stopped|Nothing was collected/i);
+});
+
+test("a system-stopped sync keeps its recorded gaps", async () => {
+  const { details } = await renderScenario("system-stopped", {
+    events: [
+      started,
+      event("run.cancelled", {
+        reason: "system_cancelled",
+        known_gaps: [{ kind: "missing_records", reason: "unknown", stream: "activities" }],
+      }, { status: "cancelled" }),
+    ],
+    expect: [],
+    status: { ...statusFor("cancelled"), terminal_reason: "system_cancelled" },
+    terminal: "cancelled",
+  });
+  assert.match(details, /Known source gaps/);
 });
 
 test("sync page, all-zero collection says nothing was collected", async () => {
