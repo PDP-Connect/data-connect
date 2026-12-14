@@ -1006,6 +1006,7 @@ code.rr-g-copy__value {
   min-height: var(--button-regular);
   font-size: var(--text-button);
   font-weight: var(--weight-label);
+  text-decoration: underline;
   white-space: nowrap;
 }
 .rr-g-filters .rr-g-select {
@@ -1017,6 +1018,7 @@ code.rr-g-copy__value {
   .rr-g-filters:has(> .rr-x-datechip__trigger) {
     display: grid;
     grid-template-columns: minmax(0, max-content) max-content max-content;
+    column-gap: var(--gap-tight);
   }
   .rr-g-filters:has(> .rr-x-datechip__trigger) > .rr-g-chip {
     min-width: 0;

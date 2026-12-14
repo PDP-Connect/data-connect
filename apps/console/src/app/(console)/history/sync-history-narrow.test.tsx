@@ -54,6 +54,7 @@ test("Sync history keeps its filter controls on one line at 390px", async () => 
         assert.ok(await control.evaluate(node => node.scrollWidth <= node.clientWidth), "the control fits its contents");
       }
       assert.equal(await date.getAttribute("data-tone"), "link");
+      assert.equal(await date.evaluate(node => getComputedStyle(node).textDecorationLine), "underline");
       assert.equal(await date.getAttribute("aria-expanded"), String(dateOpen));
       if (dateOpen) {
         const field = await page.getByLabel("Go to a date").boundingBox();

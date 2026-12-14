@@ -57,7 +57,7 @@ test("the large-account picker shows the whole title and visible duration border
         const duration = page.getByRole("region", { name: "For how long" })
         const cutoff = duration.getByText(/^If you allow now, access ends /)
         await expect(cutoff).toBeVisible()
-        await expect(cutoff).toHaveText(/^If you allow now, access ends [A-Z][a-z]{2}\u00a0\d{1,2},\u00a0\d{2}:\d{2}\.$/u)
+        await expect(cutoff).toHaveText(/^If you allow now, access ends [A-Z][a-z]{2}\u00a0\d{1,2},\u00a0\d{1,2}:\d{2}\u00a0(?:AM|PM)\.$/u)
         await checkPicker(page)
       } finally {
         await owner.close()
