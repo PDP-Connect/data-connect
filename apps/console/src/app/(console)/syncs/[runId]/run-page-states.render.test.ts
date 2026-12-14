@@ -19,7 +19,7 @@ const RUN_ID = "run_render_1";
 const CONNECTION_ID = "conn_strava_1";
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/strava";
 const OPEN_BROWSER_RE = /Open the browser/;
-const CANCEL_INTERACTION_RE = /Cancel interaction/;
+const CANCEL_INTERACTION_RE = /Cancel/;
 const DONE_RE = /Done/;
 const ANSWER_FORM_RE = /Answer this request/;
 const WHAT_COLLECTED_RE = /What it collected/;
@@ -242,7 +242,7 @@ interface Scenario {
 const scenarios: Record<string, Scenario> = {
   "needs-code": {
     events: [started, progress, otpRequest],
-    expect: [/Waiting for your response\./, /Submit code/, /Cancel interaction/],
+    expect: [/Waiting for your response\./, /Submit code/, /Cancel/],
     status: statusFor("active"),
     terminal: null,
   },

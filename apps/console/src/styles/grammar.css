@@ -120,6 +120,14 @@
   display: inline-flex;
   gap: var(--gap-tight);
 }
+.rr-g-page__trail-back { display: none; }
+@media (max-width: 600px) {
+  /* Phone: the trail is one line, the parent alone with a back chevron. */
+  .rr-g-page__trail { flex-wrap: nowrap; }
+  .rr-g-page__trail > span:not([data-parent]) { display: none; }
+  .rr-g-page__trail-sep { display: none; }
+  .rr-g-page__trail-back { display: inline; }
+}
 .rr-g-page__trail a {
   color: inherit;
   text-underline-offset: var(--underline-offset-tight);
@@ -409,6 +417,10 @@
 :not(.rr-g-page__body) > .rr-g-group + .rr-g-group {
   margin-top: var(--group-gap);
 }
+/* A block that is not a row group but stands among groups keeps the same space above it. */
+.rr-g-group-gap {
+  margin-top: var(--group-gap);
+}
 .rr-g-group__head {
   display: flex;
   flex-wrap: wrap;
@@ -423,6 +435,12 @@
   font-weight: var(--weight-label);
   line-height: var(--leading-second);
   color: var(--muted-foreground);
+}
+/* A heading's action ("Explore", "Connect an app", "Add a data source") is a link, drawn as one. */
+.rr-g-group__label a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: var(--underline-offset-tight);
 }
 .rr-g-group__note {
   margin: 0 0 var(--gap-label);
@@ -667,7 +685,9 @@ button.rr-g-row {
 .rr-g-switch::after {
   content: "";
   position: absolute;
+  top: 50%;
   left: var(--switch-inset);
+  transform: translateY(-50%);
   width: var(--switch-knob);
   height: var(--switch-knob);
   border-radius: var(--pill);
@@ -679,7 +699,7 @@ button.rr-g-row {
   background: var(--control-border);
 }
 .rr-g-switch[aria-checked="true"]::after {
-  transform: translateX(var(--switch-travel));
+  transform: translate(var(--switch-travel), -50%);
 }
 .rr-g-switch:disabled {
   opacity: 0.6;
@@ -1089,10 +1109,11 @@ button.rr-g-chip:focus-visible {
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
   .rr-g-record-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    /* A record title wraps on a phone; it is never cut with an ellipsis. */
+    overflow: visible;
+    text-overflow: clip;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .rr-g-row.rr-g-add-way[data-mark] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(45%);
@@ -1270,4 +1291,13 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   overflow-wrap: break-word;
   text-overflow: clip;
   white-space: normal;
+}
+
+/* Schedules: the cadence menu and Pause sit on one line; on a phone the name and its line
+   take the row's first line at full width and the controls sit under them. */
+.rr-g-row--schedule .rr-g-buttons { flex-wrap: nowrap; }
+@media (max-width: 600px) {
+  .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
+  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; }
+  .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
 }

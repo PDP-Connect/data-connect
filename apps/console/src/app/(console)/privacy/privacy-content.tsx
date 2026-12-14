@@ -5,7 +5,7 @@ import Link from "next/link";
 import { HouseholdDetail, HouseholdPrivacy } from "../components/household-privacy.tsx";
 
 const overview = [
-  "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
+  "DataConnect keeps a copy of the records it syncs.",
   "Apps can read records covered by the access you approve. Removing an approval stops the app from using it to read more records. It does not delete copies an app already has.",
 ] as const;
 
@@ -18,6 +18,7 @@ const sections = [
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
       "A separate server can use a database file or a database service.",
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
+      "Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.",
       "After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain.",
       "The recovery kit restores keys. It does not contain a backup of your records.",
     ],
@@ -73,10 +74,6 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
             </p>
           </>
         )}
-      </section>
-      <section className="rr-g-prose" id="deleting-records">
-        <h2>Disconnecting and deleting data</h2>
-        <p>Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.</p>
       </section>
       <section className="rr-g-prose" id="remote-access">
         <h2>Access from other devices</h2>

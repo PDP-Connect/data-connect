@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalChooseEndDate, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalLabels, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalChooseEndDate, approvalCustomEndLine, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalLabels, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { startOfNextZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -406,7 +406,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const cutoff = new Intl.DateTimeFormat("en-US", {
       day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
     }).format(expiresAt);
-    assert.ok(confirmationText.includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
+    assert.ok(confirmationText.replaceAll("\u00a0", " ").includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
     const seconds = (expiresAt.getTime() - Date.now()) / 1000;
     assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year");
     assert.equal((await post(confirmed, `${url}/confirm`)).status, 404);
@@ -529,7 +529,10 @@ test("with scripts on, Pick a date sends the person's zone: the page says the da
     p.fire(endDate, "change");
     tickConfirmation(p); // The person ticks "This is what I want to share." once the day is picked.
     const confirmBox = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the tick");
-    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, approvalEndOfDay(date, false), "the page names the day, not UTC");
+    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, approvalCustomEndLine, "the line under the field does not repeat the date the field holds");
+    assert.equal(p.form.querySelector("[data-hosted-mcp-end-date-label]")?.textContent, approvalEndDateLabel, "the visible label no longer says UTC");
+    assert.ok((p.form.querySelector("[data-hosted-mcp-end-date-display]")?.textContent ?? "").replaceAll("\u00a0", " ").match(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/u), `with scripts the field shows the day as Mar 12, 2027; got ${JSON.stringify(p.form.querySelector("[data-hosted-mcp-end-date-display]")?.textContent)}`);
+    assert.ok((p.form.querySelector("[data-hosted-mcp-picker-summary]")?.textContent ?? "").includes(approvalEndOfDay(date, false).replace(/^Until /u, "until ").replace(/\.$/u, "")), "the summary above Allow still names the day, unbroken");
 
     // A new zone is a new choice: coming back to the page re-reads it and unticks the confirmation.
     clock.timeZone = "Europe/Paris";
@@ -1258,7 +1261,7 @@ test("server picker keeps the five visible facts after closing and filtering two
     for (const source of accounts) {
       const stream = mustExist(p.streamsIn(source)[0], "a selectable type");
       const label = mustExist(stream.closest("label")?.querySelector(".hosted-ui-stream-name")?.textContent, "type label");
-      names.push(mustExist(source.dataset.reviewName, "account label"));
+      names.push(mustExist(source.dataset.rowName, "account label"));
       types.push(label);
       stream.checked = true;
       p.fire(stream, "change");
@@ -1275,9 +1278,14 @@ test("server picker keeps the five visible facts after closing and filtering two
       control.checked = true;
       p.fire(control, "change");
     };
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
-    assert.equal(allow.disabled, false);
+    const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason above Allow");
+    assert.equal(reason.hidden, false);
+    assert.equal(reason.textContent, approvalConfirmFirst);
+    assert.equal(allow.disabled, true, "Allow stays disabled with two accounts selected and the confirmation unticked");
+    tickConfirmation(p);
+    assert.equal(allow.disabled, false, "confirming the two-account choice enables Allow");
+    assert.equal(reason.hidden, true);
     const before = (selector: string) => {
       const element = mustExist(p.document.querySelector(selector), selector);
       assert.ok(element.compareDocumentPosition(allow) & 4, `${selector} comes before Allow`);
@@ -1291,11 +1299,20 @@ test("server picker keeps the five visible facts after closing and filtering two
     const selected = before("[data-hosted-mcp-review]");
     assert.ok(selected.includes(approvalLabels.types));
     for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
+    // The review has no service headings: each grouped account is named with its service, and carries its mark.
+    const reviewRows = Array.from(p.document.querySelectorAll("[data-hosted-mcp-review] .hosted-ui-consent-source"));
+    for (const name of names) {
+      const row = reviewRows.find(element => (element.textContent ?? "").includes(name) && (element.textContent ?? "").includes("Spotify"));
+      assert.ok(row, `the review names "${name}" with Spotify`);
+      assert.ok(row.querySelector(".hosted-ui-consent-source-mark"), `the review row for "${name}" has the service mark`);
+    }
     assert.doesNotMatch(selected, /GitHub/);
     assert.match(before(".hosted-ui-picker-duration"), /For how long/);
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="90d"]')?.checked);
     select("grant_duration", "never");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="never"]')?.checked);
+    assert.equal(reason.textContent, approvalConfirmFirst);
+    assert.equal(allow.disabled, true, "changing the duration requires a new confirmation");
     select("grant_duration", "24h");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="24h"]')?.checked);
     assert.equal(Array.from(p.form.querySelectorAll('input[name="grant_duration"]:checked')).length, 1, "one list: one choice at a time");

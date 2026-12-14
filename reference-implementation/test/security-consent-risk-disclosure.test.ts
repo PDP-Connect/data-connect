@@ -190,7 +190,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         );
         for (const stream of spotifyManifest.streams) {
           assert.ok(
-            kinds.includes(stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
+            kinds.includes(stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
             `consent HTML SHALL include resolved stream name "${stream.name}"`
           );
         }

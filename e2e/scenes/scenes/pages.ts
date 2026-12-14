@@ -51,7 +51,7 @@ export const pageScenes = [
     journey: "home",
     // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -206,7 +206,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Steam", role: "link" }],
-      expect: "Steam API Key",
+      expect: "Steam Web API key",
       path: "/data-sources/add?source_q=Steam",
       press: gettingReadyCopy.add("Steam"),
     }],
@@ -315,7 +315,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 5,
-    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam profile number or custom name": "76561198000000000", "Steam Web API key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in and accepted, landing on the first sync",
   }),
   defineScene({
@@ -323,7 +323,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 6,
-    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam profile number or custom name": "76561198000000000", "Steam Web API key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in with a key Steam rejects",
   }),
   defineScene({
@@ -337,7 +337,7 @@ export const pageScenes = [
   defineScene({
     id: "add-signin-form-submitted",
     journey: "add-source",
-    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: Sign in", "Use the page above."], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 8,
     steps: [
       { register: ["venmo"] },

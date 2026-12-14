@@ -261,10 +261,10 @@ export const largeAccount = defineScene({
     {
       path: "/data-sources", name: "sources", heading: "Data sources",
       expect: "GitHub can’t sync in this version of DataConnect yet.",
-      // The two scheduled retries don't need a person to act; needs older than a week sit in their own group.
+      // The two scheduled retries don't need a person to act; everything that needs the person is in Needs you, however old.
+      absent: ["Waiting more than a week"],
       also: [
-        "Needs you · 4",
-        "Waiting more than a week",
+        "Needs you",
         "Gmail was not available. DataConnect will try again on its own",
         "H-E-B was not available. DataConnect will try again on its own",
       ],

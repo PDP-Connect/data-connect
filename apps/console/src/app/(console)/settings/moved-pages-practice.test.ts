@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { settingsPracticeNames } from "./settings-practice.ts";
+import { buildSettingsPractice, settingsPracticeNames } from "./settings-practice.ts";
 
 // Every practice state that showed Remote access or My sign-in on Settings shows it on the new page.
 let liveCalls = 0;
@@ -72,9 +72,9 @@ for (const demo of settingsPracticeNames) {
     assert.match(text, /My sign-in/);
     assert.match(text, /Signed-in devices/);
     assert.doesNotMatch(text, /Password and sign-in|Where you.re signed in/);
-    // The count is every signed-in device; the list shows five and offers the rest under "Show all <count>".
-    const total = Number(/(\d+) signed-in devices?/.exec(text)?.[1] ?? (/No signed-in devices/.test(text) ? 0 : Number.NaN));
-    assert.ok(Number.isInteger(total), "the page says how many devices are signed in");
+    // No count line under the heading; the list shows five and offers the rest under "Show all <count>".
+    assert.doesNotMatch(text, /\d+ signed-in devices?/);
+    const total = buildSettingsPractice(demo)?.inventory.sessions.length ?? 0;
     assert.equal((text.match(/Show all \d+/g) ?? []).join(), total > 5 ? `Show all ${total}` : "", "Show all appears exactly when rows are hidden");
     if (demo === "sessions-thirteen") assert.equal(total, 13);
     if (demo === "desktop-fresh") {

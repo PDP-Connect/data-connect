@@ -18,7 +18,7 @@ for (const kind of ['recovery','pairing'] as const) test(`${kind} failure keeps 
   const press = async (label: string) => { const button = [...container.querySelectorAll('button')].find(row => row.textContent?.startsWith(label)); assert.ok(button); await act(async () => button.click()); };
   try {
     if (kind === 'recovery') { const { RecoveryKeySetting } = await import('./recovery-key-setting.tsx'); await act(async () => root.render(createElement(RecoveryKeySetting))); await press('Show recovery code'); const input = container.querySelector('input'); assert.ok(input); await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')?.set?.call(input, 'typed-password-for-test'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })) }); await act(async () => { container.querySelector('form')?.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })) }); }
-    if (kind === 'pairing') { const { DesktopPairingSetting } = await import('./desktop-pairing-setting.tsx'); await act(async () => root.render(createElement(DesktopPairingSetting))); await press('Connect a DataConnect app on another computer'); await press('Create pairing code'); }
+    if (kind === 'pairing') { const { DesktopPairingSetting } = await import('./desktop-pairing-setting.tsx'); await act(async () => root.render(createElement(DesktopPairingSetting))); await press('Connect another device'); await press('Create pairing code'); }
     assert.doesNotMatch(container.textContent ?? '', /internal_failure_code|\/private\/host/);
     assert.equal(container.querySelector('details'), null);
     assert.match(await copySupport(container), /internal_failure_code/);

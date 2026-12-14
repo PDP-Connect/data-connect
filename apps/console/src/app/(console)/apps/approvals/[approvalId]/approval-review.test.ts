@@ -127,7 +127,6 @@ test("the two approval renderers show one saved review in the same order", () =>
     approvalHeldDataLabel,
     approvalLabels.read,
     approvalReviewNote,
-    "1 data source",
     "Top artists",
     approvalLabels.technical,
     // Until the person ticks, both pages say why Allow waits; the line that sums up what Allow does comes after the tick.
@@ -136,6 +135,8 @@ test("the two approval renderers show one saved review in the same order", () =>
     `>${approvalLabels.deny}</button>`,
   ];
   for (const markup of [hosted, console]) {
+    // One data source needs no "1 data source" caption above its list (the summary line still counts it).
+    assert.doesNotMatch(markup, />1 data source</);
     let after = 0;
     for (const block of blocks) {
       const at = markup.indexOf(block, after);
@@ -487,7 +488,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug 11, 2026, 12:10 UTC\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug\s11,\s2026,\s12:10\sUTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);

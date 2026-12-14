@@ -35,7 +35,7 @@ export default async function SourceTechnicalRoute({
 	return (
 		<RecordroomShellWithPalette>
 			<TechnicalPage
-				intro="Ids, logs and measurements for whoever is helping you with a problem."
+				intro="Where nothing has been measured, this page says “not measured”. It never guesses."
 				title={`Technical details for ${model.displayName}`}
 				trail={navTrail("/data-sources", { href: `/data-sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/data-sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" })}
 			>

@@ -69,7 +69,7 @@ export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" |
   return <>
     {/* A failed summary read says so once, in its own notice; the totals warning is only for a summary that did load. */}
     {data.warning && !data.summaryError ? <PageWarning href={data.deploymentHref} /> : null}
-    {data.summaryError ? <ReadFailure href={data.reloadHref} message={data.summaryShown ? HOME_SUMMARY_NOT_UPDATED : HOME_SUMMARY_NOT_LOADED} /> : null}
+    {data.summaryError && data.summaryShown ? <p className="rr-g-second">{HOME_SUMMARY_NOT_UPDATED} <Link className="text-primary underline-offset-4 hover:underline" href={data.reloadHref}>Try again</Link></p> : data.summaryError ? <ReadFailure href={data.reloadHref} message={HOME_SUMMARY_NOT_LOADED} /> : null}
   </>;
 }
 
@@ -199,10 +199,14 @@ function DataSourcesBlock({ data, language }: { data: HomeData; language: string
 
 /** While something needs the person, the sources list would show a second, different problem list; one line points to it. */
 function SourcesSummary({ data, language }: { data: HomeData; language: string }) {
+  // One row stands in for the list only when the list is complete: a partial check keeps its "Checked N" row.
+  const only = data.partialSourceCount === null && data.shownSourceCount === 1 ? [...data.dataSources, ...data.needingSources][0] : undefined;
   return (
     <RowGroup label="Data sources">
       {data.dataSourceError ? (
         <ReadFailure href={data.reloadHref} message="Couldn’t check your data sources." />
+      ) : only ? (
+        <Row href={only.href} mark={<LogoTile iconId={only.source.connector_id} name={only.name} />} name={<SourceName value={only.name} />} />
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
@@ -223,20 +227,20 @@ function leadsWithAssistant(data: HomeData): boolean {
 
 export function AppsBlock({ data }: { data: HomeData }) {
   // Unread apps are not "no apps": until the reads arrive the section says nothing about them.
-  if (data.appsState === "not-read") return <AppsPending appsHref={data.appsHref} />;
+  if (data.appsState === "not-read") return <AppsPending />;
   const lead = leadsWithAssistant(data);
   return (
     <RowGroup label="Apps that can read your data" action={
       <span className="rr-g-buttons">
         {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}
-        {lead ? null : <Link href={data.appsHref}>Connect an app</Link>}
+        {lead || data.appsState === "empty" ? null : <Link href={data.appsHref}>Connect an app</Link>}
       </span>
     }>
       {lead ? (
         // The sentence takes the place of AppsPending's line; the primary call goes under it.
         <div className="rr-g-stack">
           <p className="rr-g-second">No app can read your data yet.</p>
-          <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect your assistant</Link>
+          <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect an app</Link>
         </div>
       ) : null}
       {data.apps.slice(0, HOME_APP_LIMIT).map((app) => (
@@ -257,9 +261,11 @@ export function AppsBlock({ data }: { data: HomeData }) {
         </Link>
       ) : null}
       {data.appsState === "empty" && !lead ? (
-        <Text as="p" className={`${SECOND_LINE} py-3`}>
-          No app can read your data yet.
-        </Text>
+        <div className="rr-g-stack">
+          <p className="rr-g-second">No app can read your data yet.</p>
+          {/* Not the page's lead step (that is Add a data source), so outlined: one filled button per page. */}
+          <Link className={buttonClass({ tone: "outlined" })} href={data.appsHref}>Connect an app</Link>
+        </div>
       ) : null}
       {data.appsState === "incomplete" ? (
         <Text as="p" className={SECOND_LINE}>
@@ -275,10 +281,10 @@ export function AppsBlock({ data }: { data: HomeData }) {
 }
 
 /** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
-export function AppsPending({ appsHref }: { appsHref: string }) {
+export function AppsPending() {
   return (
     <div className="rr-home-apps__pending">
-      <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
+      <RowGroup label="Apps that can read your data">
         <div className="rr-g-stack"><BoundedLoading><p aria-busy="true" className="rr-g-second">Checking app access…</p></BoundedLoading></div>
       </RowGroup>
     </div>

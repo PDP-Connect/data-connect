@@ -142,7 +142,9 @@ test("consent preserves shipped stream display labels, scope details, and field 
         assert.deepEqual(rows[0]?.streams.find((candidate) => candidate.name === declaration.name)?.display, declaration.display);
         assert.equal(stream.label, declaration.display.label.trim());
       }
-      if (declaration.display?.detail) assert.equal(stream.sentence, declaration.display.detail.trim());
+      // The one line about a type is display.detail; no detail, no line —
+      // never the stream description.
+      assert.equal(stream.sentence, declaration.display?.detail?.trim() ?? "");
       for (const field of stream.fields) {
         const description = declaration.schema?.properties?.[field.name]?.description;
         if (description) {
@@ -160,6 +162,17 @@ test("consent preserves shipped stream display labels, scope details, and field 
   assert.ok(describedFields >= 47, "all shipped selectable field descriptions are exercised");
 });
 
+test("a stream with only a description shows no line on either approval page", async () => {
+  const caps = makeCaps();
+  const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
+  for (const stream of model.sources[0]?.streams ?? []) {
+    assert.equal(stream.sentence, "", `${stream.name}: description must not become the line`);
+  }
+  const html = await renderPicker();
+  assert.doesNotMatch(html, /hosted-ui-stream-meta"><bdi>(Your conversations|Saved memories|Settings)</, "server chooser shows no description line");
+  assert.ok(!html.includes("Your conversations") && !html.includes("Saved memories"));
+});
+
 test("consent falls back honestly when display metadata is absent or blank", async () => {
   const caps = makeCaps();
   caps.getConnectorManifest = async () => ({
@@ -168,8 +181,8 @@ test("consent falls back honestly when display metadata is absent or blank", asy
   });
   const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
   const stream = model.sources[0]?.streams[0];
-  assert.equal(stream?.label, "Your conversations");
-  assert.equal(stream?.sentence, "Your conversations");
+  assert.equal(stream?.label, "Messages", "label humanizes the name, never reads the description");
+  assert.equal(stream?.sentence, "", "blank detail shows no line, with no description fallback");
   assert.deepEqual(stream?.fields.find((field) => field.name === "author"), { name: "author", required: false });
 });
 

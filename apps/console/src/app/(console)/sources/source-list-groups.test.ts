@@ -12,10 +12,10 @@ const row = (displayName: string, opts: { at?: string; scheduled?: boolean; over
   listSync: { at: opts.at ?? null, scheduled: opts.scheduled ?? false, overdue: opts.overdue ?? false, olderNeed: false },
 }) as SourceInstanceView;
 
-test("sources keep action priority and put overdue schedules first under either sort", () => {
+test("sources keep action priority and a late scheduled row keeps the chosen order", () => {
   const rows = [
-    row("A on time", { scheduled: true, at: "2026-12-10" }),
-    row("Z overdue", { scheduled: true, overdue: true, at: "2026-11-29" }),
+    row("A on time", { scheduled: true, at: "2026-11-29" }),
+    row("Z overdue", { scheduled: true, overdue: true, at: "2026-12-10" }),
     row("Waiting for me", { running: true, needsYou: true }),
     row("Running", { running: true }),
     row("Recently manual", { at: "2026-12-10" }),
@@ -26,6 +26,6 @@ test("sources keep action priority and put overdue schedules first under either 
     assert.deepEqual(groups.needs.map((source) => source.displayName), ["Waiting for me"]);
     assert.deepEqual(groups.running.map((source) => source.displayName), ["Running"]);
     assert.deepEqual(groups.manual.map((source) => source.displayName), ["Never synced", "Recently manual"]);
-    assert.deepEqual(groups.scheduled.map((source) => source.displayName), ["Z overdue", "A on time"]);
+    assert.deepEqual(groups.scheduled.map((source) => source.displayName), sort === "name" ? ["A on time", "Z overdue"] : ["Z overdue", "A on time"], sort);
   }
 });

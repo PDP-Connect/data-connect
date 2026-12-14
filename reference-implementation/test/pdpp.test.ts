@@ -66,7 +66,7 @@ function fakeAdmitRunConnection(
 
 const REGEXP_1 = /Longview/;
 const REGEXP_2 = /concert-recommendation profile/;
-const REGEXP_3 = /Your most-listened artists/;
+const REGEXP_3 = /Top artists/;
 const REGEXP_6 = /Client identity/;
 const REGEXP_7 = /https:\/\/pdpp\.example\.test/;
 const REGEXP_8 = /Self-described app name/;
