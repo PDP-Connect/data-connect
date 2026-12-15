@@ -543,7 +543,11 @@ function SourceRow({
   // While a search is active, force every visible match open — a collapsed
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
-  const expanded = isOpen || Boolean(searchQuery);
+  // A search forces rows open, but Hide data must still work while filtering:
+  // an explicit toggle overrides the search-forced state until the query changes.
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  useEffect(() => { setOpenOverride(null); }, [searchQuery]);
+  const expanded = openOverride ?? (isOpen || Boolean(searchQuery));
   const archiveLine = source.archived ? source.archiveNote ?? shownAccount : "";
   // An older server sent the full archive name and put its note in the account field.
   const legacyArchive = source.archived && source.archiveNote === undefined;
@@ -594,8 +598,7 @@ function SourceRow({
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton} data-approval-disclosure
           aria-label={`${expanded ? "Hide" : "Show"} types of data for ${rowLabel}`}
-          disabled={Boolean(searchQuery)}
-          aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
+          aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => { setOpenOverride(!expanded); setIsOpen(!expanded); }}>
           <span>{expanded ? "Hide data" : "Choose data"}</span>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
         </Button> : null}
@@ -645,7 +648,9 @@ function ReviewSourceRow({
 }) {
   const { language } = usePersonDate();
   const [isOpen, setIsOpen] = useState(!collapsible);
-  const expanded = isOpen || Boolean(searchQuery);
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  useEffect(() => { setOpenOverride(null); }, [searchQuery]);
+  const expanded = openOverride ?? (isOpen || Boolean(searchQuery));
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = source.presentationName ?? (shownAccount && !source.archived ? `${source.name} · ${shownAccount}` : source.name);
   // One type of data needs no count: the ticked one below it is the whole list.
@@ -665,8 +670,7 @@ function ReviewSourceRow({
         {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
             aria-label={`${expanded ? "Hide" : "Show"} types of data for ${label}`}
-            disabled={Boolean(searchQuery)}
-            aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={() => setIsOpen(open => !open)}>
+            aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={() => { setOpenOverride(!expanded); setIsOpen(!expanded); }}>
             <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
           </Button>
         ) : null}

@@ -4428,11 +4428,13 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Clear stays unscoped, deliberately: clearing a row the filter is hiding
-  // can only ever narrow the grant, and an owner who clicks "Clear"
-  // means all of it, not "all of it except what I searched away".
-  form.querySelector("[data-hosted-mcp-clear-sources]")?.addEventListener("click", () => {
-    for (const source of sources) {
+  // Clear mirrors Select and the console: while a search is typed it clears
+  // only the shown rows ("Clear shown"), preserving ticked rows the search
+  // hides; with no search it clears everything.
+  const clearSources = form.querySelector("[data-hosted-mcp-clear-sources]");
+  clearSources?.addEventListener("click", () => {
+    const filtering = Boolean(form.querySelector("[data-hosted-mcp-filter]")?.value.trim());
+    for (const source of filtering ? visibleSources() : sources) {
       for (const streamBox of streamsFor(source)) {
         streamBox.checked = false;
       }
@@ -4473,6 +4475,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       filterCount.textContent = needle ? approvalSourceMatches(shown, sources.length) : "";
     }
     if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
+    if (clearSources) clearSources.textContent = needle ? "Clear shown" : "Clear";
     refreshDurationPreview();
   });
   // ── The approval artifact: live summary + decision digest ──────────────
