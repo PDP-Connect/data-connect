@@ -254,11 +254,12 @@ test("record previews keep messages that mention tags or code in ordinary text",
   }
 });
 
-test("a preview carries at most one longer title copy, and none when the compact text is whole", () => {
+test("a preview carries exactly one longer title copy, for the winning field, and none when the compact text is whole", () => {
   const long = Array.from({ length: 43 }, () => "garden").join(" ");
   const preview = buildRecordPreview("generic", { title: long, subject: long, description: long });
   const copies = [preview?.rowTitle, preview?.rowTitleFields, preview?.rowBodyFirstLine].filter(copy => copy !== undefined);
-  assert.ok(copies.length <= 1, `expected at most one longer title copy, got ${copies.length}`);
+  assert.equal(copies.length, 1, `expected one longer title copy, got ${copies.length}`);
+  assert.deepEqual(preview?.rowTitleFields, { title: long }, "the copy is for the field that names the row");
   const whole = buildRecordPreview("generic", { title: "Short title", subject: "Also short" });
   assert.equal(whole?.rowTitle, undefined);
   assert.equal(whole?.rowTitleFields, undefined);
