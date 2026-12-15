@@ -105,7 +105,14 @@ function httpsOrigin(value: unknown): URL | null {
  * process left and brings back a route the owner left on.
  */
 export class RemoteAccessRoute {
+  // Handle lifecycle state machine: every created handle is owned until disposal is confirmed.
+  // `route` is the single current owner; `disposing` owns handles being stopped/released (a rejected
+  // disposal stays there, never dropped). Retry is armed only inside the boot window: any settle or
+  // owner action disarms it. Release/shutdown cancels and drains the in-flight retry.
   private route: ManagedRoute | null = null;
+  private disposing = new Map<ManagedRoute, Promise<void>>();
+  private unfollows = new Map<ManagedRoute, () => void>();
+  private inFlightRetry: Promise<void> | null = null;
   private chosen: ChosenWay | null = null;
   private settled: RouteSnapshot | null = null;
   private booted = false;
@@ -202,7 +209,8 @@ export class RemoteAccessRoute {
       const snapshot = await this.open(chosen, this.conflictEpoch);
       if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") {
         this.scheduleConflictRetry(this.route);
-      } else if (snapshot.status === "on" || snapshot.status === "needs-you") {
+      } else {
+        // Boot settled (on/needs-you/starting/down/off for another reason): retry window closed.
         this.cancelConflictRetry();
       }
     } catch (error) {
@@ -216,9 +224,9 @@ export class RemoteAccessRoute {
       }
       // The password is gone or this computer's settings turned remote access off: it must not stay
       // reachable, and the choice is forgotten.
-      else if (code !== null && REFUSALS.has(code)) await this.stopRoute();
+      else if (code !== null && REFUSALS.has(code)) { this.cancelConflictRetry(); await this.stopRoute(); }
       // Anything else (most often the window to share never answered) must not erase the owner's choice.
-      else await this.hold(chosen, code ?? "host_supervisor_unavailable");
+      else { this.cancelConflictRetry(); await this.hold(chosen, code ?? "host_supervisor_unavailable"); }
     }
     return this.snapshot();
   }
@@ -296,7 +304,6 @@ export class RemoteAccessRoute {
 
   /** Subscribe to every new status of the current route. */
   private follow(route: ManagedRoute): void {
-    this.unfollow?.();
     let following = true;
     const unsubscribe = route.on("snapshot", (snapshot) => {
       if (!following || this.route !== route) return;
@@ -322,10 +329,27 @@ export class RemoteAccessRoute {
         this.saving = this.saving.then(() => this.saveChosen(chosen)).catch(() => undefined);
       }
     });
-    this.unfollow = () => {
+    const unfollow = () => {
       following = false;
       unsubscribe();
+      this.unfollows.delete(route);
     };
+    this.unfollows.set(route, unfollow);
+    this.unfollow = unfollow;
+  }
+
+  /** Dispose of a handle we own: tracked in `disposing` until disposal is confirmed; rejection retains it. */
+  private async dispose(route: ManagedRoute, act: () => Promise<unknown>): Promise<boolean> {
+    const attempt = (async () => { await act(); })();
+    this.disposing.set(route, attempt.catch(() => undefined));
+    try {
+      await attempt;
+      this.disposing.delete(route);
+      this.unfollows.get(route)?.();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private cancelConflictRetry(): void {
@@ -356,7 +380,7 @@ export class RemoteAccessRoute {
     this.conflictTimer = setTimeout(() => {
       this.conflictTimer = undefined;
       let next: ManagedRoute | null | undefined;
-      void this.exclusive(async () => {
+      const run = this.exclusive(async () => {
         const stillConflicted = () => {
           if (epoch !== this.conflictEpoch || !this.conflictRetryEnabled || this.route !== failed) return false;
           const snapshot = failed?.snapshot();
@@ -370,19 +394,21 @@ export class RemoteAccessRoute {
           if (!stillConflicted()) return;
           const snapshot = await this.open(chosen, epoch, failed ?? undefined);
           if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") next = this.route;
-          else if (snapshot.status === "on" || snapshot.status === "needs-you") this.cancelConflictRetry();
+          else this.cancelConflictRetry();
         } catch (error) {
           if (epoch !== this.conflictEpoch) return;
           const code = codeOf(error);
           if (code === "route_conflict") next = failed;
-          else if (code !== null && REFUSALS.has(code)) await this.stopRoute();
-          else this.conflictRetryEnabled = false;
+          else if (code !== null && REFUSALS.has(code)) { this.cancelConflictRetry(); await this.stopRoute(); }
+          else this.cancelConflictRetry();
         }
       }, false).catch(() => {}).finally(() => {
         if (epoch !== this.conflictEpoch) return;
         this.conflictRetryPending = false;
         if (next !== undefined) this.scheduleConflictRetry(next);
       });
+      this.inFlightRetry = run;
+      void run.finally(() => { if (this.inFlightRetry === run) this.inFlightRetry = null; });
     }, delay);
     this.conflictTimer.unref?.();
   }
@@ -474,15 +500,17 @@ export class RemoteAccessRoute {
       protection: "sign-in-required",
     });
     if (retryEpoch !== undefined && retryEpoch !== this.conflictEpoch) {
-      if (route.snapshot().error?.code !== "route_conflict") await route.stop();
+      // Owned until disposal is confirmed, conflicted or not; a stop() rejection keeps it tracked.
+      await this.dispose(route, () => route.stop());
       throw new ReachabilityError("busy");
     }
     this.route = route;
     this.held = null;
     this.follow(route);
     if (superseded && superseded !== route) {
-      // Release only the old handle; retain the owner’s saved way.
-      await superseded.release({ deadlineMs: REMOTE_ACCESS_RELEASE_DEADLINE_MS });
+      // Release only the old handle; retain the owner’s saved way. A rejection neither kills the
+      // retry chain nor loses the reference: it stays in `disposing`, unfollowed only after settle.
+      await this.dispose(superseded, () => superseded.release({ deadlineMs: REMOTE_ACCESS_RELEASE_DEADLINE_MS }));
     }
     return route.snapshot();
   }
@@ -498,6 +526,7 @@ export class RemoteAccessRoute {
 
   /** The owner's answer to the step shown now. The gates are checked again first. */
   async answer(input: Record<string, unknown>): Promise<RouteSnapshot> {
+    this.cancelConflictRetry();
     return this.exclusive(async () => {
       const route = this.route;
       if (!route) throw new ReachabilityError("route_not_found");
@@ -549,8 +578,6 @@ export class RemoteAccessRoute {
   private async stopRoute(): Promise<RouteSnapshot> {
     this.cancelConflictRetry();
     const route = this.route;
-    this.unfollow?.();
-    this.unfollow = null;
     await this.saving;
     await rm(this.options.wayFile, { force: true });
     this.chosen = null;
@@ -564,7 +591,15 @@ export class RemoteAccessRoute {
       return this.settled;
     }
     try {
-      return await route.stop();
+      const snapshot = await route.stop();
+      this.disposing.delete(route);
+      this.unfollows.get(route)?.();
+      this.unfollow = null;
+      return snapshot;
+    } catch (error) {
+      // Still owned: tracked in `disposing` until a later disposal is confirmed.
+      this.disposing.set(route, Promise.resolve());
+      throw error;
     } finally {
       this.settled = route.snapshot();
       this.route = null;
@@ -580,6 +615,12 @@ export class RemoteAccessRoute {
   async release(deadlineMs: number): Promise<RouteSnapshot | null> {
     this.released = true;
     this.cancelConflictRetry();
+    // Drain the in-flight retry (its saveChosen/superseded release included) and pending disposals,
+    // bounded so shutdown never hangs: nothing completes after release returns within the deadline.
+    const drain = Promise.allSettled([this.inFlightRetry ?? Promise.resolve(), ...this.disposing.values()]);
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([drain, new Promise<void>((resolve) => { drainTimer = setTimeout(resolve, deadlineMs + 1_000); drainTimer.unref?.(); })]);
+    clearTimeout(drainTimer);
     const route = this.route;
     if (!route) return this.settled;
     let timer: ReturnType<typeof setTimeout> | undefined;
