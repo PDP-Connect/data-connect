@@ -495,7 +495,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT).map((row) => {
     // Keep action, waiting and problem words. Only rewrite a standalone age.
-    if (!/^(?:Synced|Last synced) [^·.]+$/u.test(row.status.words)) return row;
+    // Row words carry no full stop, and some dates have periods ("15. Nov. 2026").
+    if (!/^(?:Synced|Last synced) [^·]+$/u.test(row.status.words)) return row;
     const age = sourceLastSyncAge(lastSuccessfulSync(row.source), input.now.getTime(), person);
     return age ? { ...row, status: { ...row.status, words: age.text } } : row;
   });

@@ -578,6 +578,15 @@ test("Home Data sources uses the Data sources row's last-sync age at three ages"
   }
 });
 
+test("Home Data sources uses the Data sources age for an older date in a language whose dates have periods", () => {
+  const at = new Date(NOW.getTime() - 40 * 86_400_000).toISOString();
+  const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+  const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "de-DE" });
+  const [row] = data.dataSources;
+  assert.ok(row);
+  assert.equal(row.status.words, sourceLastSyncAge(at, NOW.getTime(), { language: "de-DE", zone: 0 })?.text);
+});
+
 test("the row-22 never-synced state does not create an alarm on Home", () => {
   const neverSynced = statusSource(22, "Fitbit");
   // DIRECTION.md, Home: an ordinary never-synced source does not claim an owner action.
