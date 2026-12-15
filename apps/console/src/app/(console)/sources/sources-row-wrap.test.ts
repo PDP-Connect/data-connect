@@ -44,16 +44,19 @@ test("a wrapped Needs you row starts its mark and centers the phone menu beside 
   assert.match(phone, /\.rr-g-need-row > \.rr-s-menu-trigger\s*\{[^}]*top:\s*calc\(var\(--row-pad\) \+ var\(--row-mark\) \/ 2\)[^}]*translate:\s*0 -50%/);
 });
 
-test("phone source rows keep words whole and record titles wrap without an ellipsis", async () => {
+test("phone source rows keep words whole and record titles wrap to at most three lines", async () => {
   const css = await readFile(fileURLToPath(new URL("./sources-view.css", import.meta.url)), "utf8");
   for (const selector of ["name", "kind"]) {
     const body = css.match(new RegExp(`^\\.rr-s-row__${selector}\\s*\\{([^}]*)\\}`, "m"))?.[1];
     assert.match(body ?? "", /overflow-wrap:\s*break-word/);
   }
   const grammar = await readFile(fileURLToPath(new URL("../../../styles/grammar.css", import.meta.url)), "utf8");
+  // Ruling T8: a phone title wraps, and is cut by lines (at most three), never by letters.
   const phoneTitle = grammar.match(/@media \(max-width: 600px\)\s*\{\s*\.rr-g-record-name\s*\{([^}]*)\}/)?.[1];
-  assert.doesNotMatch(phoneTitle ?? "", /line-clamp|text-overflow:\s*ellipsis/);
-  assert.match(phoneTitle ?? "", /white-space:\s*normal/);
+  assert.match(phoneTitle ?? "", /-webkit-line-clamp:\s*3;/);
+  assert.doesNotMatch(phoneTitle ?? "", /text-overflow:\s*ellipsis|white-space:\s*nowrap/);
+  const baseTitle = grammar.match(/^\.rr-g-record-name\s*\{([^}]*)\}/m)?.[1];
+  assert.match(baseTitle ?? "", /white-space:\s*normal/);
 });
 
 

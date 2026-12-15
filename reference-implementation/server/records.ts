@@ -133,6 +133,7 @@ import {
   normalizeExpandRequest,
   normalizePrimaryKey,
   parseIntegerValue,
+  rejectExpandWithChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -5430,7 +5431,6 @@ interface ValidatedQueryContext {
 
 function validateQueryCursors(
   requestParams: RequestParams,
-  expansions: ReturnType<typeof normalizeExpandRequest>,
   compiledFilters: readonly CompiledFilter[]
 ): { changesSince: ChangesSinceCursor | null; paginationCursor: PaginationCursor | null } {
   const changesSince =
@@ -5446,9 +5446,6 @@ function validateQueryCursors(
   if (changesSince !== null || paginationCursor?.session === "changes") {
     rejectListOnlyParamsForChangesFeed(requestParams);
     rejectFiltersWithChangesFeed(compiledFilters);
-  }
-  if ((changesSince !== null || paginationCursor?.session === "changes") && expansions.length) {
-    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
   }
   return { changesSince, paginationCursor };
 }
@@ -5489,13 +5486,18 @@ async function validateQueryRecordsRequest(
 
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, mStream);
   const effective = buildEffectiveReadScope(streamGrant, requestParams, requiredFields);
+  rejectExpandWithChangesFeed(
+    requestParams,
+    !!requestParams.changes_since ||
+      (typeof requestParams.cursor === "string" && parsePageCursor(requestParams.cursor)?.session === "changes")
+  );
   const expansions = normalizeExpandRequest(requestParams, stream, grant, mStream, order);
   const { limit, clamped: limitClamped, requested: requestedLimit } = clampRecordsPageLimit(requestParams.limit);
   if (limitClamped && requestedLimit !== null) {
     requestWarnings.push(buildLimitClampedWarning(requestedLimit));
   }
 
-  const { changesSince, paginationCursor } = validateQueryCursors(requestParams, expansions, compiledFilters);
+  const { changesSince, paginationCursor } = validateQueryCursors(requestParams, compiledFilters);
 
   return {
     changesSince,
@@ -8311,10 +8313,7 @@ function rejectUnsupportedChangesParams(requestParams: RequestParams): void {
   // `order` is a Core list parameter and applies to change sessions too (Core
   // §8). The owner-only list extras stay rejected, as on one connection.
   rejectListOnlyParamsForChangesFeed({ ...requestParams, order: undefined });
-  const expand = requestParams.expand;
-  if ((Array.isArray(expand) && expand.length > 0) || (typeof expand === "string" && expand.length > 0)) {
-    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
-  }
+  rejectExpandWithChangesFeed(requestParams, true);
 }
 
 function fanInListAccumulator(requestedCount: string | null, requestedWindow: string | null): FanInListAccumulator {

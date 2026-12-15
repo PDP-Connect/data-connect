@@ -1,0 +1,25 @@
+{
+  "scene": "site-person",
+  "app_commit": "d1530c3af393d26bac5b2ebf7fea7c4728e7f973",
+  "taken": "2026-12-15",
+  "phone": {
+    "width": 390,
+    "height": 844,
+    "scale": 2,
+    "taken": "2026-12-15"
+  },
+  "share": {
+    "offered": [
+      "amazon",
+      "apple_contacts",
+      "chatgpt",
+      "gmail",
+      "groupme",
+      "jellyfin",
+      "reddit",
+      "steam",
+      "ynab"
+    ],
+    "taken": "2026-12-14"
+  }
+}

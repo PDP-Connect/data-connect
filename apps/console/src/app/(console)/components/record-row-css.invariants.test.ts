@@ -5,6 +5,19 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+test("shared record names clip to one desktop line or three phone lines", async () => {
+  const css = await readFile(new URL("../../../styles/grammar.css", import.meta.url), "utf8");
+  const base = css.match(/^\.rr-g-record-name \{([^}]+)\}\s*@media \(max-width: 600px\)/m)?.[1] ?? "";
+  const phone = css.match(/\.rr-g-record-name \{[^}]+\}\s*@media \(max-width: 600px\)\s*\{\s*\.rr-g-record-name \{([^}]+)\}/)?.[1] ?? "";
+  assert.match(base, /display:\s*-webkit-box;/);
+  assert.match(base, /-webkit-box-orient:\s*vertical;/);
+  assert.match(base, /-webkit-line-clamp:\s*1;/);
+  assert.match(base, /overflow:\s*hidden;/);
+  assert.match(base, /overflow-wrap:\s*anywhere;/);
+  assert.match(phone, /-webkit-line-clamp:\s*3;/);
+  assert.doesNotMatch(phone, /overflow:\s*visible|text-overflow:\s*clip/);
+});
+
 test("narrow record rows without a time trail bound the money column and allow its contents to wrap", async () => {
   const css = await readFile(new URL("../../../styles/grammar.css", import.meta.url), "utf8");
   const narrowRecords = css.match(/\.rr-g-record-name \{[^}]*\}\s*@media \(max-width: 600px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
