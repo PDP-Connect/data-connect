@@ -1635,6 +1635,30 @@ test("a stopped group keeps its Oldest date and puts a never-synced source last"
   assert.ok(group.syncNote?.startsWith("Oldest: "), `group keeps its date, got ${group.syncNote}`);
 });
 
+test("missing, empty and invalid sync dates sort with never-synced sources", () => {
+  const row = (name: string, at: string | null) => {
+    const source = statusSource(8, name, {
+      connection_id: `time-${name}`,
+      connection_health: health({ last_success_at: at }),
+      last_device_sync_at: at, last_successful_run: null, last_run: null,
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: at, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  const rows = [row("Zulu", null), row("Recent", "2026-11-02T12:00:00Z"), row("Alpha", "not-a-date"),
+    row("Empty", ""), row("Early", "2026-10-01T12:00:00Z")];
+  for (const ordered of [rows, [...rows].reverse(), [...rows.slice(2), ...rows.slice(0, 2)]]) {
+    const [waiting] = sourceNeedGroup("waiting", ordered, NOW, PERSON);
+    assert.ok(waiting?.kind === "group");
+    assert.deepEqual(waiting.items.map((item) => item.name), ["Alpha", "Empty", "Zulu", "Early", "Recent"]);
+    assert.equal(waiting.syncNote, null);
+    const [stopped] = sourceNeedGroup("stopped", ordered, NOW, PERSON);
+    assert.ok(stopped?.kind === "group");
+    assert.deepEqual(stopped.items.map((item) => item.name), ["Early", "Recent", "Alpha", "Empty", "Zulu"]);
+    assert.ok(stopped.syncNote?.startsWith("Oldest: "));
+  }
+});
+
 test("Home and the Data sources row name the same last synced date", () => {
   const earlierSuccess = "2026-11-01T12:00:00Z";
   const failedAt = "2026-11-23T12:00:00Z";

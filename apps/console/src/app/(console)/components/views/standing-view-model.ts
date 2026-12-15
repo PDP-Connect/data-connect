@@ -375,7 +375,10 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
 }
 
 export function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
-  const ageAt = (row: PreparedSource) => lastSuccessfulSync(row.source);
+  const ageAt = (row: PreparedSource) => {
+    const success = lastSuccessfulSync(row.source);
+    return success && Number.isFinite(Date.parse(success)) ? success : null;
+  };
   // Only waiting/collector put a never-synced source first (it supplies no date, so the group
   // shows none); sign-in/install/stopped keep it last. Order and date come from the last
   // successful sync only: ties break by name, then id, never by a failed or asking run's time.
