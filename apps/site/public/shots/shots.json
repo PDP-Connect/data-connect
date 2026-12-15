@@ -1,10 +1,25 @@
 {
   "scene": "site-person",
-  "app_commit": "f9a70dae23960f1e97f8b00961910218805ff252",
-  "taken": "2026-12-12",
-  "phone": { "width": 390, "height": 844, "scale": 2, "taken": "2026-12-14" },
+  "app_commit": "4feebfc8115e3b8cb002e9efdf46469e79284402",
+  "taken": "2026-12-15",
+  "phone": {
+    "width": 390,
+    "height": 844,
+    "scale": 2,
+    "taken": "2026-12-15"
+  },
   "share": {
-    "offered": ["amazon", "apple_contacts", "chatgpt", "gmail", "groupme", "jellyfin", "reddit", "steam", "ynab"],
+    "offered": [
+      "amazon",
+      "apple_contacts",
+      "chatgpt",
+      "gmail",
+      "groupme",
+      "jellyfin",
+      "reddit",
+      "steam",
+      "ynab"
+    ],
     "taken": "2026-12-14"
   }
 }

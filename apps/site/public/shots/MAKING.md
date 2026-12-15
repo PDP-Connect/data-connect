@@ -1,6 +1,6 @@
 # How the app pictures were made
 
-Date: 2026-12-12 (the laptop pictures), 2026-12-14 (the phone pictures). The pictures are three pages of the app (Today, Explore, Data sources), each in light and dark, once for a laptop (`today-light.webp`) and once for a phone (`today-phone-light.webp`), on the practice scene `site-person`: Sam Reyes, the site's one example person, with 9 invented data sources (Amazon, Apple Contacts, ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam, YNAB) and about 2,100 records. No real person's data.
+Date: 2026-12-15 (all twelve, retaken together after the app's fixes to these three pages; first taken 2026-12-12 and 2026-12-14). The pictures are three pages of the app (Today, Explore, Data sources), each in light and dark, once for a laptop (`today-light.webp`) and once for a phone (`today-phone-light.webp`), on the practice scene `site-person`: Sam Reyes, the site's one example person, with 9 invented data sources (Amazon, Apple Contacts, ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam, YNAB) and about 2,100 records. No real person's data.
 
 Start from a checkout with the scene committed and nothing else changed, in the repository root. Run one build at a time: a package build deletes a `dist` folder other suites read. The scene starts its own stack on ports 18700-18749 and its own data directory under `TEST_TMPDIR`; it opens no other instance and no browser profile of yours.
 
@@ -42,7 +42,7 @@ Use the pictures named `…--phone-<theme>.png` (the window as the phone shows i
 
 `shots.json` says which commit of the app the pictures show; `src/app/shots.test.ts` fails when that commit is not in the branch's history or a picture the page shows is missing.
 
-Look at all twelve before you commit them: every data source "Synced", no error or warning banner, no source named "Needs you", no placeholder name, dates near Friday 2026-11-20.
+Look at all twelve before you commit them: on Data sources every row gives its age once under "Last synced" (on a phone, "Last synced just now") and no row says "Synced"; on Explore the list of data sources has "Exclude" at the end of each row; no error or warning banner, no source named "Needs you", no placeholder name, dates near Friday 2026-11-20.
 
 Known gaps:
 - The scene also declares the Apps and Activity pages, which are not shown. Activity is checked at `/activity?days=7`, because its first page holds only today's approvals and the reads are on the days before.
