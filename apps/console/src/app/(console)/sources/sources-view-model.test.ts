@@ -1124,6 +1124,12 @@ test("an unnamed source has its added date beside a named account of the same se
     ["Chase · Household", null],
   ]);
   assert.equal(toSourcesView([unnamed])[0]?.rowLabel, null);
+  const [paged] = toSourcesView([{ ...unnamed, connection_has_sibling: true }], {
+    now: new Date("2026-12-14T12:00:00Z"),
+    zone: "America/Chicago",
+  });
+  assert.equal(paged?.displayName, "Chase, added Nov\u00a028");
+  assert.equal(paged?.rowLabel, "added Nov\u00a028");
 });
 
 test("toSourcesView prefers a recorded sign-in over a saved name or date", () => {

@@ -430,6 +430,21 @@ test("a row on a paged view is named from its own connection, never a sibling of
   }
 });
 
+test("Explore names an unnamed account by its added date even when its sibling is on another page", async () => {
+  const unnamed = { ...gmailSource, connection_added_at: "2026-11-29T12:00:00Z", connection_has_sibling: true };
+  const named = { ...gmailSource, connection_id: "gmail-2", connector_instance_id: "gmail-2", display_name: "Gmail · Household" };
+  for (const rows of [[unnamed, named], [unnamed]]) {
+    const world = {
+      listConnectorSummaries: async () => ({ data: rows, object: "list", has_more: rows.length === 1, next_cursor: rows.length === 1 ? "page-2" : null }),
+      listConnectorManifests: async () => [],
+      listExploreTimeline: async () => ({ data: [], has_more: false, next_cursor: null, object: "list", snapshot_at: "2026-12-05T12:00:00Z" }),
+    } as never;
+    const { connections } = await assembleExplorerData({}, world, "https://rs.test");
+    assert.match(connections.find(row => row.connectionId === unnamed.connection_id)?.displayName ?? "", /^Gmail, added Nov\s29(?:,\s2026)?$/u);
+    if (rows.includes(named)) assert.equal(connections.find(row => row.connectionId === named.connection_id)?.displayName, "Gmail · Household");
+  }
+});
+
 test("one chosen connection hides the source only where every row's connection is known: an older search hit without one keeps it", async () => {
   const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
   const sources = [steam("steam-a"), steam("steam-b")];

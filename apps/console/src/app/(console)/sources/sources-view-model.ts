@@ -36,7 +36,6 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
 import { personDate, type PersonZone } from "../history/day-cut.ts";
-import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -51,7 +50,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { archivedEntryName, sourceAccountLabels, sourceConnectionDisplayName, sourcePresentationLines } from "../lib/connection-display-name.ts";
+import { archivedEntryName, connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -979,20 +978,14 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  const lines = sourcePresentationLines(summaries);
-  const views = summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: lines.get(summary.connection_id),
-  }));
-  const accountsByConnector = new Map<string, number>();
-  for (const view of views) {
-    if (!isActiveSourceListRow(view)) continue;
-    accountsByConnector.set(view.connectorId, (accountsByConnector.get(view.connectorId) ?? 0) + 1);
-  }
-  return views.map((view, index) => {
-    if (!isActiveSourceListRow(view) || view.displayName !== view.kind || (accountsByConnector.get(view.connectorId) ?? 0) < 2) return view;
-    const addedAt = summaries[index]?.connection_added_at;
-    const added = addedAt ? personDate(addedAt, options.zone ?? options.offset ?? 0, options.language ?? "en-US", now.getTime()) : TIME_NOT_AVAILABLE;
-    return { ...view, rowLabel: added === TIME_NOT_AVAILABLE ? "Unnamed account" : `added ${added}` };
+  const names = connectionPresentationNames(summaries, date =>
+    personDate(date, options.zone ?? options.offset ?? 0, options.language ?? "en-US", now.getTime()));
+  return summaries.map(summary => {
+    const name = names.get(summary.connection_id);
+    const view = toSourceInstanceView(summary, {
+      ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: name?.line,
+    });
+    return name?.listLabel ? { ...view, rowTitle: name.title, rowLabel: name.listLabel } : view;
   });
 }
 

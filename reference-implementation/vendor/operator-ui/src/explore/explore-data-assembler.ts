@@ -23,6 +23,7 @@ import {
   parseTimestampValue,
   streamSingularLabel,
   type StreamManifestEntry,
+  type SourcePresentationName,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
 /**
@@ -217,11 +218,12 @@ function parseCursorTrail(value: string | string[] | undefined): string[] {
  * `ConnectorSummary`/`RefConnectorSummary` row for the same connection: both
  * carry identical values for every field this function reads.
  */
-function toConnectionFacet(summary: RefConnectorIdentitySummary, displayName: string): ExplorerConnectionFacet {
+function toConnectionFacet(summary: RefConnectorIdentitySummary, name: SourcePresentationName | undefined): ExplorerConnectionFacet {
   return {
     connectionId: summary.connection_id,
     connectorId: summary.connector_id,
-    displayName,
+    displayName: name?.line ?? "Data source",
+    ...(name?.listLabel ? { sourceAccount: { name: name.title, account: name.listLabel } } : {}),
     // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
     streams: [...(summary.streams ?? [])].sort(),
   };
@@ -3139,13 +3141,15 @@ async function nameEntriesFromFirstChild(
  * records kept, has one standalone name ("Steam (removed)", "Steam · scene-account (removed)") as its source and no
  * account, so a line that joins the two shows that name once, whole.
  */
-function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries: readonly TimelineSource[]): ExplorerFeedEntry[] {
+function withConnectionIdentity(
+  entries: readonly ExplorerFeedEntry[], summaries: readonly TimelineSource[], formatSourceDate?: (date: string) => string,
+): ExplorerFeedEntry[] {
   const byId = new Map<string, TimelineSource>();
   for (const summary of summaries) {
     byId.set(summary.connection_id, summary);
     if (summary.connector_instance_id) byId.set(summary.connector_instance_id, summary);
   }
-  const names = connectionPresentationNames(summaries);
+  const names = connectionPresentationNames(summaries, formatSourceDate);
   return entries.map((entry) => {
     if (!entry.connectionId) return entry;
     const summary = byId.get(entry.connectionId);
@@ -3627,7 +3631,8 @@ interface ExploreConnectionsFacetResult {
 async function loadExploreConnectionsFacet(
   params: ExplorerSearchParams,
   selectedConnectionIds: readonly string[],
-  dataSource: DashboardDataSource
+  dataSource: DashboardDataSource,
+  formatSourceDate?: (date: string) => string,
 ): Promise<ExploreConnectionsFacetResult> {
   const requestedFacetCursor =
     typeof params.connections_page_cursor === "string" ? params.connections_page_cursor : undefined;
@@ -3668,10 +3673,10 @@ async function loadExploreConnectionsFacet(
     summariesById.set(s.connection_id, s);
   }
 
-  const names = connectionPresentationNames([...summariesById.values()]);
+  const names = connectionPresentationNames([...summariesById.values()], formatSourceDate);
   return {
     connections: labelledPage.map(summary => toConnectionFacet(
-      summary, names.get(summary.connection_id)?.line ?? "Data source"
+      summary, names.get(summary.connection_id)
     )).sort((a, b) => compareNames(a.displayName, b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
@@ -3687,7 +3692,8 @@ async function loadExploreConnectionsFacet(
 export async function assembleExplorerData(
   params: ExplorerSearchParams,
   dataSource: DashboardDataSource,
-  rsBaseUrl: string
+  rsBaseUrl: string,
+  formatSourceDate?: (date: string) => string,
 ): Promise<RecordsExplorerData> {
   const query = (params.q ?? "").trim();
   const selectedConnectionIds = uniqueStrings(asStringArray(params.connection));
@@ -3715,7 +3721,7 @@ export async function assembleExplorerData(
     },
     manifestMetadata,
   ] = await Promise.all([
-    loadExploreConnectionsFacet(params, selectedConnectionIds, dataSource),
+    loadExploreConnectionsFacet(params, selectedConnectionIds, dataSource, formatSourceDate),
     buildManifestMetadata(dataSource),
   ]);
 
@@ -3896,7 +3902,7 @@ export async function assembleExplorerData(
     excludeConnectionIds,
     excludeStreams,
     feed: await nameEntriesFromFirstChild(
-      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities),
+      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities, formatSourceDate),
       manifestMetadata,
       dataSource,
     ),
@@ -3927,7 +3933,7 @@ export async function assembleExplorerData(
     // Server's separate Upcoming (future-dated) projection + true count. Empty for
     // non-recent lenses. The canvas renders the collapsed "Upcoming" section from
     // this; it does NOT re-derive the past/future boundary.
-    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities),
+    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities, formatSourceDate),
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal ?? 0,

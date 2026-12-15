@@ -1,18 +1,23 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personDate, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+
 export interface SourcePresentationInput {
   id: string;
   serviceId: string;
   service: string;
   account?: string | null | undefined;
   connectedAt?: string | null | undefined;
+  hasSibling?: boolean | undefined;
 }
 
 export interface SourcePresentationName {
   line: string;
   title: string;
   under: string | null;
+  /** A fallback caption, drawn below the service in a list with room. */
+  listLabel?: string;
 }
 
 /** The parts of a joined account label: "Cedar Studio - scene-account" and its middle-dot form name the same two parts. */
@@ -42,11 +47,11 @@ export function shortestAccountLabel(account: string, siblingAccounts: readonly 
   return parts.join(" · ");
 }
 
-/** Name a source without manufacturing an account from the device, internal id, or date. */
+/** Use an account name first, or an added date when the service name alone is ambiguous. */
 export function sourcePresentationName(
   source: SourcePresentationInput,
   siblings: readonly SourcePresentationInput[] = [],
-  formatDate: (date: string) => string = () => "",
+  formatDate: (date: string) => string = date => personDate(date, 0, "en-US", Date.now()),
 ): SourcePresentationName {
   const title = source.service.trim() || "Data source";
   const stated = source.account?.trim() || null;
@@ -56,12 +61,14 @@ export function sourcePresentationName(
       .map(other => other.account?.trim() ?? "")
       .filter(Boolean))
     : null;
-  const needsDate = !account && siblings.some(other =>
-    other.id !== source.id && other.serviceId === source.serviceId && !other.account?.trim());
-  const date = needsDate && source.connectedAt && Number.isFinite(Date.parse(source.connectedAt))
+  if (account) return { line: `${title} · ${account}`, title, under: account };
+  const hasSibling = source.hasSibling ?? siblings.some(other =>
+    other.id !== source.id && other.serviceId === source.serviceId);
+  if (!hasSibling) return { line: title, title, under: null };
+  const date = source.connectedAt && Number.isFinite(Date.parse(source.connectedAt))
     ? formatDate(source.connectedAt).trim() : "";
-  const under = account ?? (date ? `added ${date}` : null);
-  return { line: under ? `${title} · ${under}` : title, title, under };
+  const label = date && date !== TIME_NOT_AVAILABLE ? `added ${date}` : "Unnamed account";
+  return { line: `${title}, ${label}`, title, under: label, listLabel: label };
 }
 
 export type SourceInventoryLiveness = "live" | "not_live" | "unknown";
