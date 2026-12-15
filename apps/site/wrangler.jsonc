@@ -18,7 +18,7 @@
     "not_found_handling": "404-page"
   },
   "vars": {
-    "SITE_GATE": "password"
+    "SITE_GATE": "open-preview"
   },
   "routes": [
     { "pattern": "dataconnectapp.com", "custom_domain": true },
