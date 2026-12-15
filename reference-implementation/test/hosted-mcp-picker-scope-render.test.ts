@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isApprovalOfferedKind } from "@pdpp/display";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { HOSTED_UI_CSS } from "../server/hosted-ui.ts";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -261,7 +262,7 @@ test("a stream that supports neither axis renders no scope control at all", asyn
 
 test("a closed disclosure says everything is included, without counting fields", async () => {
   const html = await renderPicker();
-  const summaries = [...html.matchAll(/<summary class="hosted-ui-scope-summary"><span aria-hidden="true" data-approval-chevron><\/span><bdi>([^<]*)<\/bdi><\/summary>/g)].map((m) => m[1]);
+  const summaries = [...html.matchAll(/<summary class="hosted-ui-scope-summary"><svg class="hosted-ui-disclosure-chevron" data-approval-chevron[^>]*>.*?<\/svg><bdi>([^<]*)<\/bdi><\/summary>/g)].map((m) => m[1]);
 
   // messages narrows fields and dates; memories narrows fields only.
   assert.ok(summaries.includes("Everything · all dates"), summaries.join(" | "));
@@ -284,8 +285,9 @@ test("the scope disclosure uses the page chevron, not the browser triangle, and 
   const html = await renderPicker();
   assert.match(html, /\.hosted-ui-scope-summary \{[^}]*list-style: none;/);
   assert.match(html, /\.hosted-ui-scope-summary::-webkit-details-marker \{[^}]*display: none;/);
-  assert.match(html, /\[data-approval-foot="technical"\] > summary \{[^}]*color: var\(--muted-foreground\);[^}]*text-decoration: underline;/);
-  assert.doesNotMatch(html, /\[data-approval-foot="technical"\] > summary \{[^}]*color: var\(--primary\);/);
+  // Technical details is styled once, in the stylesheet every server approval page shares.
+  assert.match(HOSTED_UI_CSS, /\[data-approval-foot="technical"\] > summary,\n\.hosted-ui-console-page \[data-approval-foot="technical"\] > summary \{[^}]*color: var\(--muted-foreground\);[^}]*text-decoration: underline;/);
+  assert.doesNotMatch(html + HOSTED_UI_CSS, /\[data-approval-foot="technical"\] > summary \{[^}]*color: var\(--primary\);/);
 });
 
 test("the owner never reads protocol vocabulary on the scope controls", async () => {

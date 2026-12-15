@@ -272,11 +272,8 @@ test("both approval pages say nothing about types whose count could not be read"
 // sources a search hides, with Show all, above the list.
 test("the scope fold draws the page chevron and Technical details is the quiet link on every server page", async () => {
   const pages = await bothPages(accountsOf(2));
-  assert.match(
-    pages.markup.hosted,
-    /<svg class="hosted-ui-disclosure-chevron" data-approval-chevron[^>]*><path d="M3 1 L7 5 L3 9"/,
-    "the fold chevron is the source-row mark, drawn",
-  );
+  // This page's streams have no scope fold; the drawn chevron on "Everything · all dates" is pinned on rendered
+  // markup by reference-implementation/test/hosted-mcp-picker-scope-render.test.ts.
   assert.doesNotMatch(
     pages.markup.hosted,
     /\[data-approval-foot="technical"\] > summary \{/,
