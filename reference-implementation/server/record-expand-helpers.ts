@@ -277,6 +277,26 @@ export function assertExpansionInstanceAuthorized(childGrant: EffectiveFilterGra
  * MUST be allowed to propagate so the route handler returns the
  * structured PDPP error envelope.
  */
+/**
+ * Core "List records": a `changes_since` request with `expand[]` or `expand_limit[...]` is rejected with 400
+ * `invalid_request` for every token kind, and so is the continuation of a change session. The rule is presence
+ * only, so it runs before any expansion is resolved against a grant or a declaration and gives the same code on
+ * every path (`invalid_expand` stays for an undeclared relation outside a change feed).
+ */
+export function rejectExpandWithChangesFeed(
+  requestParams: { expand?: unknown; expand_limit?: unknown },
+  inChangesFeed: boolean
+): void {
+  if (!inChangesFeed) {
+    return;
+  }
+  const { expand, expand_limit: expandLimit } = requestParams;
+  const hasExpand = Array.isArray(expand) ? expand.length > 0 : typeof expand === "string" ? expand.length > 0 : expand != null;
+  if (hasExpand || (expandLimit !== null && expandLimit !== undefined)) {
+    throw invalidQueryError("expand and expand_limit are not supported with changes_since", "invalid_request");
+  }
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export function normalizeExpandRequest(
   requestParams: RequestParams,
