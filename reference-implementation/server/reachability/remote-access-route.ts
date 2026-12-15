@@ -27,6 +27,10 @@ import { type AddressMemory, offOnlyWhenKnown, provenOn, type StayOnStatus, stay
 /** How long a shutdown waits for the library to hand the route back, inside the supervisor's 5 s grace. */
 export const REMOTE_ACCESS_RELEASE_DEADLINE_MS = 3000;
 
+/** How long a retry waits for the superseded handle to let go before trying again later, so an owner
+ * Turn off queued behind it still wins promptly and no second handle starts meanwhile. */
+const SUPERSEDED_DISPOSAL_BOUND_MS = 1000;
+
 /** The app name the library keeps this route under. One DataConnect install is one app. */
 export const REMOTE_ACCESS_APP = "dataconnect";
 /** The app's name in the words the relay library writes for a person, such as a way's confirmation. */
@@ -360,6 +364,24 @@ export class RemoteAccessRoute {
     if (results.includes(false) && first) throw first.error;
   }
 
+  /** Dispose, but wait only a bounded time: an unconfirmed disposal stays owned in `disposing`
+   * (a hanging attempt is re-awaited, not duplicated; a rejected one is re-run next time). */
+  private async boundedDispose(route: ManagedRoute, act: () => Promise<unknown>): Promise<boolean> {
+    const existing = this.disposing.get(route);
+    const attempt = existing && !existing.failed
+      ? existing.attempt.then(() => !existing.failed)
+      : this.dispose(route, act);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([attempt, new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), SUPERSEDED_DISPOSAL_BOUND_MS);
+        timer.unref?.();
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private cancelConflictRetry(): void {
     this.conflictEpoch++;
     this.conflictRetryEnabled = false;
@@ -446,9 +468,10 @@ export class RemoteAccessRoute {
     if (typeof way !== "string" || !way || !isReach(need)) throw new ReachabilityError("invalid_input");
     if (this.released) throw new ReachabilityError("host_runtime_unavailable");
     if (!this.booted) throw new ReachabilityError("busy");
-    this.cancelConflictRetry();
     return this.exclusive(async () => {
       await this.options.gate.prepare();
+      // Only an accepted owner action disarms the boot conflict retry; a refused one leaves it armed.
+      this.cancelConflictRetry();
       const current = this.route?.snapshot();
       if (current?.intent === "on" && this.chosen?.way === way && current.status !== "off") {
         if (!haltedRoute(current)) return current;
@@ -466,12 +489,12 @@ export class RemoteAccessRoute {
     }
     if (this.released) throw new ReachabilityError("host_runtime_unavailable");
     if (!this.booted) throw new ReachabilityError("busy");
-    this.cancelConflictRetry();
     return this.exclusive(async () => {
       await this.options.gate.prepare();
       const current = this.route?.snapshot();
       const chosen = this.chosen;
       if (!current || !chosen) throw new ReachabilityError("route_not_found");
+      this.cancelConflictRetry();
       if (current.revision !== revision || !haltedRoute(current)) return current;
       return this.reopen(chosen);
     });
@@ -485,6 +508,21 @@ export class RemoteAccessRoute {
   private async open(chosen: ChosenWay, retryEpoch?: number, superseded?: ManagedRoute): Promise<RouteSnapshot> {
     const port = portOf(await this.options.gate.currentTarget());
     this.refuseOpening(retryEpoch);
+    if (superseded) {
+      // Never two live handles: the superseded one must let go before a new one starts. The wait is
+      // bounded so a queued Turn off still wins; unconfirmed, the retry re-arms and tries disposal
+      // again instead of publishing a second route. Release only the old handle; keep the saved way.
+      const disposed = await this.boundedDispose(superseded, () =>
+        superseded.release({ deadlineMs: REMOTE_ACCESS_RELEASE_DEADLINE_MS }));
+      if (!disposed) throw new ReachabilityError("route_conflict");
+      if (this.route === superseded) this.route = null;
+      this.refuseOpening(retryEpoch);
+    }
+    // A disposal that rejected earlier gets another (bounded) attempt before any new handle starts;
+    // while one is still unconfirmed, starting would leave two live handles.
+    await Promise.race([this.retryDisposals().catch(() => undefined), pause(SUPERSEDED_DISPOSAL_BOUND_MS)]);
+    if (this.disposing.size > 0) throw new ReachabilityError("route_conflict");
+    this.refuseOpening(retryEpoch);
     await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
     this.refuseOpening(retryEpoch);
     this.chosen = chosen;
@@ -496,8 +534,6 @@ export class RemoteAccessRoute {
     this.suppliedOrigin = saved?.origin ?? null;
     if (saved) this.acknowledged.add(saved.host);
     this.refuseOpening(retryEpoch);
-    // A disposal that rejected earlier gets another attempt before any new handle starts.
-    await this.retryDisposals().catch(() => undefined);
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       appName: REMOTE_ACCESS_APP_NAME,
@@ -517,11 +553,6 @@ export class RemoteAccessRoute {
     this.route = route;
     this.held = null;
     this.follow(route);
-    if (superseded && superseded !== route) {
-      // Release only the old handle; retain the owner’s saved way. A rejection neither kills the
-      // retry chain nor loses the reference: it stays in `disposing`, unfollowed only after settle.
-      await this.dispose(superseded, () => superseded.release({ deadlineMs: REMOTE_ACCESS_RELEASE_DEADLINE_MS }));
-    }
     return route.snapshot();
   }
 
@@ -536,12 +567,12 @@ export class RemoteAccessRoute {
 
   /** The owner's answer to the step shown now. The gates are checked again first. */
   async answer(input: Record<string, unknown>): Promise<RouteSnapshot> {
-    this.cancelConflictRetry();
     return this.exclusive(async () => {
       const route = this.route;
       if (!route) throw new ReachabilityError("route_not_found");
       await this.options.gate.prepare();
       await this.options.gate.currentTarget();
+      this.cancelConflictRetry();
       const step = route.snapshot().step;
       const url =
         step?.kind === "value" && step.format === "https-origin" && step.id === input.stepId &&

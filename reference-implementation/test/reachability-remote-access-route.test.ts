@@ -263,6 +263,110 @@ test("a persistent boot conflict honours the bounded retry budget", async t => {
   }
 });
 
+
+/** A boot conflict under mock timers: first handle conflicted, the retry's handle needs the owner. */
+async function bootConflict(t: TestContext, gate: Partial<RouteGate> = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let starts = 0;
+  const world = routeOver(t, {
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: () => (++starts === 1 ? conflictSnapshot() : { status: "needs-you" as const }),
+  }, gate);
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  await world.route.boot();
+  assert.equal(world.routes.length, 1);
+  return world;
+}
+const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve)); };
+
+test("a conflict retry never leaves two live handles: superseded disposal precedes start", async (t) => {
+  const world = await bootConflict(t);
+  let letGo!: () => void;
+  world.routes[0]!.route.release = () => new Promise((resolve) => { letGo = () => resolve(world.routes[0]!.route.snapshot()); });
+  try {
+    t.mock.timers.tick(250);
+    await flush();
+    assert.equal(world.routes.length, 1, "no new handle starts while the superseded one is still letting go");
+    letGo();
+    await flush();
+    assert.equal(world.routes.length, 2, "the retry starts once disposal confirms");
+    assert.equal(world.route.snapshot()?.status, "needs-you");
+  } finally {
+    await world.route.release(100);
+  }
+});
+
+test("Turn off queued behind a hanging superseded release still wins within the bound", async (t) => {
+  const world = await bootConflict(t);
+  world.routes[0]!.route.release = () => new Promise<never>(() => {});
+  try {
+    t.mock.timers.tick(250);
+    await flush();
+    const stopping = world.route.stop();
+    await flush();
+    assert.equal(world.routes.length, 1, "the retry published no second handle");
+    t.mock.timers.tick(1000);
+    await flush();
+    const off = await stopping;
+    assert.equal(off.status, "off");
+    assert.equal(world.routes.length, 1);
+    assert.equal(existsSync(world.file), false, "Turn off forgets the saved way");
+    assert.equal(world.route.snapshot()?.status, "off");
+  } finally {
+    await world.route.release(100);
+  }
+});
+
+test("a rejected superseded disposal starts no new handle and is retried on the next attempt", async (t) => {
+  const world = await bootConflict(t);
+  let releases = 0;
+  world.routes[0]!.route.release = async () => {
+    if (++releases === 1) throw Object.assign(new Error("still settling"), { code: "cleanup_debt" });
+    return world.routes[0]!.route.snapshot();
+  };
+  try {
+    t.mock.timers.tick(250);
+    await flush();
+    assert.equal(releases, 1);
+    assert.equal(world.routes.length, 1, "a rejected disposal starts no second handle");
+    t.mock.timers.tick(500);
+    await flush();
+    assert.equal(releases, 2, "the next attempt retries the retained disposal");
+    assert.equal(world.routes.length, 2);
+    assert.equal(world.route.snapshot()?.status, "needs-you");
+  } finally {
+    await world.route.release(100);
+  }
+});
+
+test("a refused owner action does not disarm the boot conflict retry", async (t) => {
+  let refuse = false;
+  const world = await bootConflict(t, { prepare: async () => (refuse ? refused() : undefined) });
+  try {
+    refuse = true;
+    await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "owner_password_required" });
+    refuse = false;
+    t.mock.timers.tick(250);
+    await flush();
+    assert.equal(world.routes.length, 2, "boot recovery still retries after the refused action");
+    assert.equal(world.route.snapshot()?.status, "needs-you");
+  } finally {
+    await world.route.release(100);
+  }
+
+  const accepted = await bootConflict(t);
+  try {
+    await accepted.route.start({ need: "internet", way: WAY });
+    assert.equal(accepted.routes.length, 2, "the accepted action opens its own handle");
+    t.mock.timers.tick(5000);
+    await flush();
+    assert.equal(accepted.routes.length, 2, "an accepted owner action cancels the boot retry");
+  } finally {
+    await accepted.route.release(100);
+  }
+});
+
 test("left on, but it cannot come back through the gates: it is taken down instead", async (t) => {
   for (const [label, setup] of [
     ["no saved way", () => undefined],
