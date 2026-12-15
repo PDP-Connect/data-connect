@@ -363,6 +363,8 @@ export interface MountAsAuthorizeContext {
     redirectUri: string;
     state: string | null;
   }) => Promise<void>;
+  /** Uses a pushed request's request_uri once; returns the consent address, or null when it cannot be used. */
+  claimPushedAuthorizationRequest?: (args: { baseUrl?: string; clientId: string; requestUri: string }) => Promise<string | null>;
 }
 
 // ─── Per-source entry builder (extracted to reduce POST handler complexity) ──
@@ -1798,6 +1800,22 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   //      build authorization_details synthetically and take path 2.
   app.get("/oauth/authorize", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
+      // RFC 9126 Section 4: a request that names a pushed request carries the client_id and the request_uri; the rest
+      // of the request is what the client pushed. The request_uri works once, for the client that pushed it, until it
+      // expires. Every other outcome is the same refusal.
+      if (typeof req.query?.request_uri === "string") {
+        const pushedClientId = requireAuthorizeString(req.query, "client_id");
+        const explicitBase = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
+        const consentUrl = await ctx.claimPushedAuthorizationRequest?.({
+          baseUrl: ctx.resolvePublicUrl(req, explicitBase),
+          clientId: pushedClientId,
+          requestUri: req.query.request_uri,
+        });
+        if (!consentUrl) {
+          return ctx.oauthError(res, 400, "invalid_request", "request_uri is not valid for this client");
+        }
+        return res.redirect(302, consentUrl);
+      }
       const clientId = requireAuthorizeString(req.query, "client_id");
       const redirectUri = requireAuthorizeString(req.query, "redirect_uri");
       const responseType = requireAuthorizeString(req.query, "response_type");
