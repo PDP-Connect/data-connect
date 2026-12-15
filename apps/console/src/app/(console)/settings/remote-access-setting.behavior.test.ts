@@ -624,6 +624,21 @@ test("Troubleshooting waits for the saved remote access address check and keeps 
   }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
 });
 
+test("Troubleshooting waits while an earlier remote address is being removed", async () => {
+  const statuses: string[] = [];
+  const interrupted = snapshot({
+    intent: "on", status: "down",
+    down: { cause: "network", retrying: true, since: null, words: "The previous address stopped working." },
+    cleanup: { state: "unconfirmed", next: { retrying: true, words: "Checking again." } },
+  });
+  await withScreen({
+    "/state": stateOf(interrupted, { exposure: "published", stayOn: { state: "returning", routeId: null } }),
+  }, async ({ text }) => {
+    assert.deepEqual(statuses, ["checking"]);
+    assert.match(text(), /Checking remote access/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
 test("a start the server refuses shows its words and the page stays Off", async () => {
   await withScreen({ "/state": stateOf(null), "/start": fail("owner_password_required") }, async ({ text }) => {
     const turnOn = [...document.querySelectorAll("button")].find((node) => node.textContent === "Turn on")!;

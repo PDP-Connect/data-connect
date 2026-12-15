@@ -293,11 +293,12 @@ export function RemoteAccessSetting({
 
   const stayOn = stayOnForDisplay(answer);
   const route = answer?.route;
-  const changingAddress = route && route.cleanup.state !== "unconfirmed" &&
+  const cleanupUnconfirmed = route?.cleanup.state === "unconfirmed";
+  const changingAddress = cleanupUnconfirmed ? route.cleanup.next?.retrying === true : route &&
     (route.status === "starting" || route.status === "stopping" || (route.status === "down" && route.down?.retrying));
   const checking = gettingReady || !answer || answer.exposurePending || stayOn?.state === "checking" || changingAddress;
-  const exposure = answer?.exposure ?? answer?.route?.exposure;
-  const exposureUnconfirmed = exposure === "unknown" || stayOn?.state === "cleanup-unconfirmed";
+  const exposure = answer?.exposure ?? route?.exposure;
+  const exposureUnconfirmed = cleanupUnconfirmed || exposure === "unknown" || stayOn?.state === "cleanup-unconfirmed";
   const checkFailed = readError || noAnswer || detailsUnavailable || (!checking && exposureUnconfirmed);
   const checkStatus = checkFailed ? "unavailable" : checking ? "checking" : "complete";
   useEffect(() => {

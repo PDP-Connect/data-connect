@@ -17,7 +17,7 @@ export function TroubleshootingChecks({ appVersion, children, desktop, inputs, r
   inputs: ServerInputs;
   restart: DesktopRestartOffer;
 }) {
-  const [remoteAccessCheck, setRemoteAccessCheck] = useState<RemoteAccessCheckStatus>("checking");
+  const [remoteAccessCheck, setRemoteAccessCheck] = useState<RemoteAccessCheckStatus>();
   return (
     <>
       <RowGroup label="Remote access">
