@@ -63,7 +63,7 @@ export const sourceRemovalCopy = {
 	disconnect: (name: string, appNames: readonly string[] | null, language = "en-US") => {
 		const kept = `Stops syncing and signs DataConnect out of ${name}. ${recordsKept(language)} `;
 		if (appNames === null) return `${kept}Apps that can read them still can.`;
-		if (appNames.length === 0) return `${kept}No app can read them.`;
+		if (appNames.length === 0) return `${kept}Apps can no longer read them from DataConnect.`;
 		const readers = appNames.length <= 2 ? appNames.join(" and ") : `${formatCount(appNames.length, language)} apps`;
 		return <>{kept}{readers} can still read them. You can end that under <Link className="text-primary hover:underline" href="/apps">Apps</Link>.</>;
 	},

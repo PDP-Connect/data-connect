@@ -223,7 +223,7 @@ const WAY_TITLE = {
   browser: "From your signed-in browser",
   file: "From an export file",
   export: "Request a full export",
-  token: "With an access token",
+  token: "With a key",
 } as const;
 const COLLISION_WAY_ORDER: readonly string[] = [WAY_TITLE.browser, WAY_TITLE.file, WAY_TITLE.export, WAY_TITLE.token];
 
@@ -237,7 +237,7 @@ function describeWay(entry: ConnectorCatalogEntry, group: SetupGroup): AddSource
     return { title: WAY_TITLE.file, summary: "Choose a file you already exported from the service." };
   }
   if (group === "key" && entry.singlePastedKey) {
-    return { title: WAY_TITLE.token, summary: "Copy the records your token allows." };
+    return { title: WAY_TITLE.token, summary: "Copy the records your key allows." };
   }
   return undefined;
 }
