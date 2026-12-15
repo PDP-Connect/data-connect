@@ -64,7 +64,7 @@ const MANIFEST = {
       description: "Your conversations",
       name: "messages",
       schema: {
-        properties: { author: {}, content: {}, conversation_id: {}, create_time: {}, id: {} },
+        properties: { author: {}, content: {}, conversation_id: {}, create_time: { type: "string", format: "date-time" }, id: {} },
         required: ["id", "conversation_id"],
       },
       selection: { fields: true },

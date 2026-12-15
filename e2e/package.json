@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "scenes": "node --import tsx scenes/cli.ts",
+    "compare:approval": "node --import tsx scenes/compare-approval-styles.ts",
     "verify-console-change": "node --import tsx scenes/verify-console.ts",
     "test:e2e": "node harness.mjs",
     "test:harness": "node --test harness.test.mjs",

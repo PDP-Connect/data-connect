@@ -1183,11 +1183,14 @@ test("reference revision header is distinct reference metadata across AS, RS, an
     assert.equal(refSurface.status, 200);
     expectReferenceRevisionHeader(refSurface, referenceRevision);
     assert.equal(refSurface.headers.get("PDPP-Version"), null);
+    await refSurface.arrayBuffer();
 
     const hostedAsset = await fetch(`${asUrl}/__pdpp/hosted-ui.css`);
     assert.equal(hostedAsset.status, 200);
     expectReferenceRevisionHeader(hostedAsset, referenceRevision);
     assert.equal(hostedAsset.headers.get("PDPP-Version"), null);
+    // Finish reading the stylesheet before teardown closes its connection.
+    await hostedAsset.arrayBuffer();
   } finally {
     await closeServer(server);
   }
