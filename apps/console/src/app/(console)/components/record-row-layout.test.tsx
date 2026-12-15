@@ -58,7 +58,7 @@ test("on a phone every record row gives its words the full width and puts the ti
             trailOverflow: trail.scrollWidth - trail.clientWidth,
           };
         });
-        assert.ok(layout.textRight <= 1, "the words reach the row's right edge");
+        assert.ok(Math.abs(layout.textRight) <= 1, "the words reach the row's right edge and no further");
         assert.ok(Math.abs(layout.textLeft) <= 1, "the words start right after the mark");
         assert.ok(layout.timeUnderText, "the time sits under the words");
         assert.ok(layout.trailOverflow <= 1, "the complete trail fits by wrapping");
