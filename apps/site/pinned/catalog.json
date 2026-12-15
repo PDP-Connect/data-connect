@@ -306,16 +306,16 @@
       "tier": "preview"
     }
   ],
-  "generated_at": "2026-12-14T21:26:49.870Z",
+  "generated_at": "2026-12-15T16:54:50.076Z",
   "pinned_from": {
-    "commit": "7ffd3b9da7518c4e412f6d408870949d0683ee92",
+    "commit": "ddab6cba71f7b3fa97aed8516c0958f0f0185c96",
     "pull_request": 822,
     "repository": "https://github.com/PDP-Connect/data-connectors",
     "base": {
       "generated_at": "2026-12-08T16:35:47.000Z",
       "source_commit": "23d167dbdd141666b519244596c6a9803ec3bd8a"
     },
-    "written_at": "2026-12-14T21:26:49.870Z"
+    "written_at": "2026-12-15T16:54:50.076Z"
   },
-  "source_commit": "7ffd3b9da7518c4e412f6d408870949d0683ee92"
+  "source_commit": "ddab6cba71f7b3fa97aed8516c0958f0f0185c96"
 }
