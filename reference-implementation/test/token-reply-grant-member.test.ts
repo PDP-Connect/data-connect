@@ -115,15 +115,22 @@ test("a refresh reply carries the same grant element, with the app's own handles
       refresh_token: mustExist(first.body.refresh_token as string | undefined, "a refresh token"),
     });
     assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+    type ReplyElement = {
+      grant?: { grant_id: string; streams: { instance_ids?: string[] }[]; subject: { id: string } };
+      type: string;
+    };
     const details = mustExist(
-      refreshed.body.authorization_details as Record<string, any>[] | undefined,
+      refreshed.body.authorization_details as ReplyElement[] | undefined,
       "authorization_details on the refresh reply"
     );
     assert.equal(details.length, 1);
     const element = mustExist(details[0], "one element per covered grant");
     assert.equal(element.type, "https://pdpp.dev/data-access");
     const grant = mustExist(element.grant, "authorization_details[0].grant");
-    const firstGrant = (first.body.authorization_details as Record<string, any>[])[0]?.grant;
+    const firstGrant = mustExist(
+      (first.body.authorization_details as ReplyElement[])[0]?.grant,
+      "the first reply's grant"
+    );
     assert.equal(grant.grant_id, refreshed.body.grant_id);
     // Same pairwise names as the first reply.
     assert.equal(grant.subject.id, firstGrant.subject.id);
