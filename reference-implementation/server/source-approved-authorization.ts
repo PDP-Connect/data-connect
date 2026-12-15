@@ -45,7 +45,7 @@ export interface ApprovedAuthorizationStream {
   instance_ids: string[];
   name: string;
   resources?: string[];
-  time_constraint?: { field: string; since?: string; until?: string };
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
 
 export interface ApprovedAuthorization {
@@ -56,6 +56,8 @@ export interface ApprovedAuthorization {
 
 export interface GrantedAuthorizationDetail {
   access_mode: "continuous" | "single_use";
+  /** The whole grant, present in a token reply's element (Core "Client-visible authorization result"). */
+  grant?: Record<string, unknown>;
   purpose_code: string;
   purpose_description?: string;
   retention?: { max_duration: string; on_expiry: "anonymize" | "delete" };
@@ -67,6 +69,7 @@ export interface GrantedAuthorizationDetail {
 
 const RAR_DETAIL_KEYS = new Set([
   "access_mode",
+  "grant",
   "purpose_code",
   "purpose_description",
   "retention",
@@ -76,7 +79,7 @@ const RAR_DETAIL_KEYS = new Set([
   "type",
 ]);
 const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "resources", "time_constraint"]);
-const TIME_CONSTRAINT_KEYS = new Set(["field", "since", "until"]);
+const TIME_CONSTRAINT_KEYS = new Set(["field", "since", "type", "until"]);
 
 function fail(code: ApprovedAuthorizationFailureCode, message: string): never {
   throw new ApprovedAuthorizationError(code, message);
@@ -192,11 +195,20 @@ function requireTimeConstraint(
       fail("auth.time_constraint_invalid", "time_constraint bounds must be ISO-8601 instants");
     }
   }
-  if (isNonEmptyString(since) && isNonEmptyString(until) && Date.parse(since) > Date.parse(until)) {
-    fail("auth.time_constraint_invalid", "time_constraint.since must not follow until");
+  if (isNonEmptyString(since) && isNonEmptyString(until) && Date.parse(since) >= Date.parse(until)) {
+    fail("auth.time_constraint_invalid", "time_constraint.since must be before until");
+  }
+  // Core: the AS sets `type` at issuance from the field's format in the retained declaration.
+  const fieldFormat = (declarationStream.schema.properties as Record<string, { format?: string }> | undefined)?.[
+    value.field
+  ]?.format;
+  const type = fieldFormat === "date" ? "date" : "date-time";
+  if (value.type !== undefined && value.type !== type) {
+    fail("auth.time_constraint_invalid", "time_constraint.type does not match the field's format");
   }
   return {
     field: value.field,
+    type,
     ...(isNonEmptyString(since) ? { since } : {}),
     ...(isNonEmptyString(until) ? { until } : {}),
   };
@@ -299,6 +311,10 @@ function requireGrantedPolicy(value: JsonObject): void {
   if (value.type !== "https://pdpp.dev/data-access" || !isNonEmptyString(value.purpose_code)) {
     sourceFail("Granted authorization detail has invalid type or purpose_code");
   }
+  // Core "Client-visible authorization result": a token reply's element carries the whole grant beside the flat members.
+  if (value.grant !== undefined && !isObject(value.grant)) {
+    sourceFail("Granted authorization detail has an invalid grant");
+  }
   if (value.purpose_description !== undefined && !isNonEmptyString(value.purpose_description)) {
     sourceFail("Granted authorization detail has an invalid purpose_description");
   }
@@ -336,7 +352,10 @@ export function parseGrantedAuthorizationDetail(
   const declaration = retainedDeclaration(retainedDeclarationInput);
   const authorization = requireAuthorizationRights(detail, declaration);
   requireSourceMetadataMatch(detail, declaration);
-  return { authorization, detail: structuredClone(detail) as unknown as GrantedAuthorizationDetail };
+  // `grant` belongs to the replies the AS gives a client; a detail read from elsewhere never carries one through.
+  const parsed = structuredClone(detail);
+  delete parsed.grant;
+  return { authorization, detail: parsed as unknown as GrantedAuthorizationDetail };
 }
 
 export function buildGrantedAuthorizationDetail(value: unknown): GrantedAuthorizationDetail {

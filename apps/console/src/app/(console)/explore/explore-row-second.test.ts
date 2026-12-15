@@ -3,15 +3,13 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { exploreAccountLabel, exploreRecordSecond, exploreRecordTitle } from "./explore-presentation.ts";
+import { exploreSourceName, exploreRecordSecond, exploreRecordTitle } from "./explore-presentation.ts";
 
 const plain = { connectionDisplayName: null, preview: undefined, recordLabel: undefined, stream: "owned_games" } as const;
 
-test("Explore keeps the shared source name", () => {
-  assert.equal(exploreAccountLabel("Gmail - ada@example.com", "gmail"), "Gmail · ada@example.com");
-  assert.equal(exploreAccountLabel("Gmail", "gmail"), undefined);
-  assert.equal(exploreAccountLabel(null, "gmail"), undefined);
-  assert.equal(exploreAccountLabel("Work mail", "gmail"), "Work mail");
+test("Explore uses the shared source name when its connection is known", () => {
+  assert.equal(exploreSourceName({ connectionDisplayName: "Gmail · ada@example.com", sourceName: "Gmail" }), "Gmail · ada@example.com");
+  assert.equal(exploreSourceName({ connectionDisplayName: null, sourceName: "Gmail" }), "Gmail");
 });
 
 test("a row names its account only when the caller passes one", () => {

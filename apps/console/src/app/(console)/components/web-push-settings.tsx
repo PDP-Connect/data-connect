@@ -634,7 +634,7 @@ let syncOfferMadeBeforeLoad: boolean | undefined;
 function readSyncOfferMadeBeforeLoad(): boolean {
   if (syncOfferMadeBeforeLoad === undefined) {
     try {
-      syncOfferMadeBeforeLoad = localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null;
+      syncOfferMadeBeforeLoad = window.localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null;
     } catch {
       // If remembering the choice is unavailable, do not offer it at all.
       syncOfferMadeBeforeLoad = true;
@@ -916,8 +916,7 @@ export function WebPushSettings({
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
 
   const syncOfferMade = useSyncExternalStore(subscribeBrowser, readSyncOfferMadeBeforeLoad, syncOfferMadeOnServer);
-  // Practice previews the offer regardless of this browser's eligibility.
-  const offerShown = offerOnWait && (practice === "offer" || canOfferSyncNotifications({
+  const offerShown = offerOnWait && canOfferSyncNotifications({
     checked: swState === "registered" || swState === "absent",
     canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
     subscribed: endpoint !== null,
@@ -925,12 +924,12 @@ export function WebPushSettings({
     // keep the offer so "Finish setting up notifications" shows.
     permission: permission === "granted" ? "default" : permission,
     offered: syncOfferMade,
-  }));
+  });
   const rememberOffer = offerShown && !practice;
   useEffect(() => {
     if (!rememberOffer) return;
     try {
-      localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
+      window.localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
     } catch {
       // Storage refused the write; the offer may show again on a later visit.
     }
@@ -938,9 +937,9 @@ export function WebPushSettings({
 
   if (offerOnWait) {
     if (!offerShown) return null;
-    return <div className="rr-g-stack">
-      <p>{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
-      <Button tone="outlined" disabled={busy || Boolean(practice)} onClick={enable} type="button">Turn on notifications</Button>
+    return <div className="rr-g-stack rr-g-need-offer">
+      <p className="rr-g-second">{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
+      <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
       {!practice && !busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
     </div>;
   }

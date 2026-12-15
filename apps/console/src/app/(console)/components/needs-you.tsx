@@ -51,10 +51,11 @@ export function NeedListRow({ children, sourceId, menu = false }: {
 }
 
 /** One filled action, and at most one group open. Expanded rows keep their own actions. */
-export function NeedsYou({ entries, label, id, children, allowPrimary = true }: {
+export function NeedsYou({ entries, label, id, beforeEntries, children, allowPrimary = true }: {
   entries: readonly NeedEntry[];
   label: string;
   id?: string;
+  beforeEntries?: ReactNode;
   children?: ReactNode;
   /** Multiple visible subsets still have only one primary action on the page. */
   allowPrimary?: boolean;
@@ -65,6 +66,7 @@ export function NeedsYou({ entries, label, id, children, allowPrimary = true }: 
   return (
     <div className="rr-g-needs">
       <RowGroup id={id} label={label}>
+        {beforeEntries}
         {entries.length > 0 ? (
           <ul className="rr-g-needs-list">
             {entries.map((entry, index) => {

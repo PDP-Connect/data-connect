@@ -93,10 +93,14 @@ test("copy again requires confirmation; Cancel makes no request", async () => {
 		assert.deepEqual(calls, ["cin_test"]);
 	});
 });
-test("disconnect asks and posts the same fields", async () => {
+test("the removal form replaces its row and keeps its fields and keyboard focus", async () => {
 	await mounted(async (container) => {
 		assert.equal(container.querySelector("form"), null);
 		await click(container, "Remove Northwind, work");
+		const dialog = container.querySelector('[role="alertdialog"]');
+		assert.ok(dialog);
+		assert.equal(dom.window.document.activeElement, dialog);
+		assert.ok(![...container.querySelectorAll("button .rr-g-row__name")].some(name => name.textContent === "Remove Northwind, work"));
 		const form = container.querySelector("form");
 		assert.ok(form);
 		assert.match(form.textContent ?? "", /Your records are kept\. Apps that can read them still can\./);
@@ -105,6 +109,7 @@ test("disconnect asks and posts the same fields", async () => {
 		assert.equal(fields.get("confirm_revoke"), "yes");
 		await click(container, "Cancel");
 		assert.equal(container.querySelector("form"), null);
+		assert.equal(dom.window.document.activeElement?.querySelector(".rr-g-row__name")?.textContent, "Remove Northwind, work");
 	});
 });
 function keptRecordsDescription(container: HTMLElement): HTMLElement {

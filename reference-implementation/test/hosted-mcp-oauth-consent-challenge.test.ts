@@ -197,7 +197,7 @@ async function issuedStreamTimeConstraint(
   const streams = (grant.streams ?? []) as Record<string, unknown>[];
   const stream = streams.find((entry) => entry.name === streamName);
   assert.ok(stream, `the issued grant must carry stream ${streamName}: ${JSON.stringify(streams)}`);
-  return (stream.time_constraint as { field?: string; since?: string; until?: string } | null) ?? null;
+  return (stream.time_constraint as { field?: string; since?: string; type?: string; until?: string } | null) ?? null;
 }
 
 /** The persisted field allowlist for one child-grant stream, or null for all fields. */
@@ -873,6 +873,7 @@ test("all-stream consent preserves field and date restrictions in persisted gran
       assert.deepEqual(await issuedStreamTimeConstraint(packageId, stream.name), {
         field: declaration.consent_time_field,
         since: "2025-03-01T00:00:00.000Z",
+        type: "date-time",
         until: "2025-04-01T00:00:00.000Z",
       });
     });

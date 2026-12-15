@@ -381,7 +381,7 @@ for (const scenario of [
         if (scenario.open) {
           assert.match(
             fold.querySelector('[role="alert"]')?.textContent ?? "",
-            /The provider settings changed/
+            /The sign-in service settings changed/
           );
         }
       }
@@ -463,7 +463,7 @@ test("an enabled service opens its fold when a passed test returns, with the res
 
 for (const [result, reason] of [
   ["provider_discovery_failed", discoveryFailure],
-  ["stale_provider_config", /The provider settings changed since this page opened\. Open them again, then test\./],
+  ["stale_provider_config", /The sign-in service settings changed since this page opened\. Open them again, then test\./],
 ] as const) {
   test(`an enabled service opens its fold and explains a returned ${result} test`, async () => {
     await withSettings(
@@ -567,7 +567,7 @@ async function toggleFold(container: HTMLElement) {
 }
 
 test("an enabled service's fold stays open when an edit is undone", async () => {
-  const warning = /Changing the provider address or Client ID can affect how people sign in/;
+  const warning = /Changing the sign-in service address or Client ID can affect how people sign in/;
   await withSettings(
     () => Response.json({ active, callback, csrfToken: "csrf", draft: null }),
     async (container, dom) => {
@@ -647,7 +647,7 @@ for (const toggleOrder of ["before refusal", "before refusal commits", "after re
         }
         await settle();
         assert.equal(fold.open, true);
-        assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", /Check the provider address/);
+        assert.match(fold.querySelector('[role="alert"]')?.textContent ?? "", /Check the sign-in service address/);
         await toggleFold(container);
         assert.equal(fold.open, false, "a new user toggle can close the refusal");
       }
@@ -738,7 +738,7 @@ for (const enable of [false, true]) {
             assert.equal(reads, 1);
             assert.match(
               container.querySelector('[role="alert"]')?.textContent ?? "",
-              enable ? dependencyRefusal : /Check the provider address/
+              enable ? dependencyRefusal : /Check the sign-in service address/
             );
             assert.ok(container.querySelector("form"));
           } else {
@@ -881,7 +881,7 @@ test("turning the provider off names anyone left with no way in and keeps the bu
       assert.match(container.textContent ?? "", dependentPerson);
       assert.match(container.textContent ?? "", /each of these people needs to add a password or be removed/);
       const where = [...container.querySelectorAll("a")].find((link) => link.textContent === "My sign-in");
-      assert.equal(where?.getAttribute("href"), "/settings/sign-in#owner-password", "the page says where a password is added");
+      assert.equal(where?.getAttribute("href"), "/settings/password-and-sign-in#owner-password", "the page says where a password is added");
       assert.equal(container.querySelector("#provider-off-password"), null, "nothing to confirm while it cannot go ahead");
       assert.equal(button(container, "Turn off Pocket ID").disabled, true);
       await act(async () => button(container, "Turn off Pocket ID").click());
@@ -963,7 +963,7 @@ test("a first load that never answers ends in an error with Try again, and Try a
       assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t load the sign-in settings/);
       await act(async () => button(container, "Try again").click());
       assert.equal(container.querySelector('[role="alert"]'), null);
-      assert.match(container.textContent ?? "", /Return address|Provider address|Set up/i);
+      assert.match(container.textContent ?? "", /Return address|Sign-in service address|Set up/i);
     },
     "",
     true,
@@ -1121,7 +1121,7 @@ test("a draft save the server refuses shows the refusal and leaves the form to f
         : Response.json({ ...setupPage, draft: null, active }),
     async (container) => {
       await startTest(container);
-      assert.match(container.textContent ?? "", /Check the provider address, Client ID and name on the button/);
+      assert.match(container.textContent ?? "", /Check the sign-in service address, Client ID and name on the button/);
       assert.ok(button(container, "Test sign-in"), "the form is still there");
     }
   );
@@ -1228,7 +1228,7 @@ test("while the service is on, the return address and the whole form are inside 
       assert.match(fold.textContent ?? "", /Return address/);
       assert.equal(container.querySelector("h2"), null, "no second heading over the form");
       const outside = (container.textContent ?? "").replace(fold.textContent ?? "", "");
-      assert.doesNotMatch(outside, /Return address|Provider address|Client ID/);
+      assert.doesNotMatch(outside, /Return address|Sign-in service address|Client ID/);
     }
   );
 });
@@ -1277,19 +1277,21 @@ test("a greyed Turn on names the empty boxes, then asks for the test, then goes 
   await withSettings(
     () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
     async (container, dom) => {
-      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the three boxes above first.");
+      assert.equal(whyDisabled(container, dom, "Test sign-in"), "Fill in the address, the client ID and the name first.");
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the address, the client ID and the name first.");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "Pocket ID");
-      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in Provider address and Client ID first.");
+      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in the sign-in service address and the client ID first.");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "https://id.example.test");
-      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in Client ID first.");
+      assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in the client ID first.");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "  ");
-      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in Client ID and Name on the button first.");
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the client ID and the name on the button first.");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "");
-      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the three boxes above first.");
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the address, the client ID and the name first.");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "https://id.example.test");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-client-id")!, "dataconnect");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "Pocket ID");
+      assert.equal(button(container, "Test sign-in").disabled, false);
       assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Run Test sign-in first.");
     }
   );
