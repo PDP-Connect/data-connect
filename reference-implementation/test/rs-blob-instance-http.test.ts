@@ -217,3 +217,27 @@ test("owner reads without an instance are unchanged: the bare link still serves 
 	assert.equal(unknownInstance.status, 404, unknownInstance.text);
 	assert.equal((unknownInstance.body.error as { code: string }).code, "blob_not_found");
 });
+
+// Core: "The resource server MUST reject a blob request without it with 400 `invalid_request`." An app that saved a
+// link from before the link named the instance reads the record again and gets one that does.
+test("an app's old saved file link, with no instance, is refused with 400 and says how to recover; the link from a fresh read works", async (t) => {
+	const fx = await oneInstanceFixture(t);
+	const saved = await fx.client(`/v1/blobs/${BLOB_ID}`);
+	assert.equal(saved.status, 400, saved.text);
+	const error = saved.body.error as { code: string; message: string; param: string };
+	assert.equal(error.code, "invalid_request");
+	assert.equal(error.param, "instance_id");
+	assert.match(error.message, /read the record again/i);
+	assert.match(error.message, /fetch_url/);
+	assert.deepEqual(findStoredIdLeaks(saved, STORED_IDS), [], saved.text);
+	const fresh = await fx.client(fetchUrlOf(await fx.client("/v1/streams/attachments/records")));
+	assert.equal(fresh.status, 200, fresh.text);
+	assert.equal(fresh.text, BYTES.toString());
+});
+
+test("the missing-instance refusal comes before any lookup: an unknown blob without an instance is 400, not 404", async (t) => {
+	const fx = await oneInstanceFixture(t);
+	const unknown = await fx.client(`/v1/blobs/blob_sha256_${"0".repeat(64)}`);
+	assert.equal(unknown.status, 400, unknown.text);
+	assert.equal((unknown.body.error as { code: string }).code, "invalid_request");
+});
