@@ -326,6 +326,65 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
   }
 });
 
+function nativeDisclosures(html: string, stageName: string): void {
+  const { document } = parseHTML(html);
+  const disclosures = [...document.querySelectorAll("details")];
+  assert.ok(disclosures.length > 0, `${stageName}: actual page has native disclosures`);
+  for (const disclosure of disclosures) {
+    const control = disclosure.firstElementChild;
+    assert.equal(control?.localName, "summary", stageName);
+    assert.ok(control?.textContent?.trim(), stageName);
+    assert.ok(!control?.hasAttribute("onclick"), stageName);
+    assert.ok([...disclosure.children].slice(1).some((child) => child.textContent?.trim()), stageName);
+  }
+}
+
+test("a staged batch keeps the reviewed request, client and sources, and refuses another request's review", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selection("FIRST REQUEST SOURCE"), selection("SELECTED REQUEST SOURCE")]);
+    const otherUri = await stage(asUrl, [selection("OTHER REQUEST FIRST"), selection("OTHER REQUEST SECOND")]);
+    const first = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+    assert.equal(first.status, 200);
+    nativeDisclosures(await first.text(), "initial hosted consent");
+    const response = await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ approved_source_indexes: [1], request_uri: requestUri, subject_id: "owner_local" }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(response.status, 200);
+    const reviewed = await response.json() as { request_uri: string; approval_review_revision: string; approval_review: ReviewArtifact };
+    assert.equal(reviewed.request_uri, requestUri);
+    assert.equal(reviewed.approval_review.client.client_id, CLIENT_ID);
+    assert.deepEqual(reviewed.approval_review.approved_source_indexes, [1]);
+    assert.deepEqual(reviewed.approval_review.sources?.map(({ source, purpose_description }) => [source.id, purpose_description]), [
+      [SOURCE_ID, "SELECTED REQUEST SOURCE"],
+    ]);
+    const consent = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(reviewed.request_uri)}`);
+    assert.equal(consent.status, 200);
+    const html = await consent.text();
+    nativeDisclosures(html, "final hosted consent");
+    const { document } = parseHTML(html);
+    const final = document.querySelector('form[action="/consent/approve"]');
+    assert.ok(final);
+    assert.equal(final.querySelector('input[name="request_uri"]')?.getAttribute("value"), requestUri);
+    assert.equal(final.querySelector('input[name="approval_review_revision"]')?.getAttribute("value"), reviewed.approval_review_revision);
+    assert.deepEqual([...document.querySelectorAll(".hosted-ui-consent-kinds [data-approval-source]")].map((row) => row.getAttribute("data-approval-source")), ["1"]);
+    assert.match(html, /SELECTED REQUEST SOURCE/);
+    assert.doesNotMatch(html, /FIRST REQUEST SOURCE|OTHER REQUEST FIRST|OTHER REQUEST SECOND/);
+
+    await finalizeJsonReview(asUrl, otherUri, { approved_source_indexes: [0] });
+    const mismatch = await fetch(`${asUrl}/consent/approve`, {
+      body: JSON.stringify({ approval_review_revision: reviewed.approval_review_revision, confirm_reviewed_decision: "1", request_uri: otherUri }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(mismatch.status, 400, await mismatch.text());
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("resumed batch HTML renders only approved frozen sources, order, and narrowing", async () => {
   const { asUrl, server } = await setup();
   try {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { before, mock, test } from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -120,6 +121,78 @@ test("an http or https address that is not exactly the consent page for the stag
     // The owner still sees what was offered, as text.
     assert.ok(outsideAnchors(html).includes(marker), `${url} is not shown`);
   }
+});
+
+test("staged request disclosures use native keyboard-operable controls without scripts", async () => {
+  const html = await render(buildPendingConsentAuthorizationUrl(REQUEST, { baseUrl: "https://vault.example.com" }));
+  const dom = new JSDOM(html);
+  try {
+    const disclosures = [...dom.window.document.querySelectorAll("details")];
+    assert.ok(disclosures.length >= 2);
+    for (const disclosure of disclosures) {
+      const control = disclosure.firstElementChild;
+      assert.equal(control?.localName, "summary");
+      assert.ok(control?.textContent?.trim());
+      assert.equal(control?.hasAttribute("onclick"), false);
+      assert.ok([...disclosure.children].slice(1).some((child) => child.textContent?.trim()));
+    }
+    const decisions = disclosures.filter((disclosure) => disclosure.querySelector('input[name="expected_request_uri"]'));
+    assert.equal(decisions.length, 2);
+    for (const decision of decisions) {
+      assert.equal(decision.querySelector('input[name="expected_request_uri"]')?.getAttribute("value"), REQUEST);
+    }
+  } finally { dom.window.close(); }
+});
+
+test("the console batch review hands off exactly the reviewed approval ID without scripts", async () => {
+  const { ApprovalReview } = await import("../approvals/[approvalId]/approval-review.tsx");
+  const approvalId = "apr_staged_batch";
+  const noop = async () => undefined;
+  const html = renderToStaticMarkup(React.createElement(ApprovalReview, {
+    approveAction: noop,
+    denyAction: noop,
+    confirm: false,
+    person: { language: "en-US", zone: 0 },
+    detail: {
+      approval_id: approvalId,
+      object: "approval_review",
+      kind: "consent",
+      batch: true,
+      request_uri: REQUEST,
+      approval_review_revision: "reference.batch-approval-review.v1:sha256:fixture",
+      approval_review: {
+        version: "reference.batch-approval-review.v1",
+        access_mode: null,
+        approved_source_indexes: [0],
+        client: { client_id: "staged-app", client_display: { name: "Staged app" }, registration_mode: "pre_registered_public" },
+        expires_at: "2026-12-01T00:05:00.000Z",
+        parent_package_id: "staged-package",
+        source_narrowing: { "0": { streams: ["messages"] } },
+        sources: [{
+          index: 0, access_mode: "continuous", client_claims: null,
+          purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: "Read the approved source.",
+          resolved_streams: [{ fields: ["id"], instance_ids: ["fixture-mail"], name: "messages" }],
+          retention: { max_duration: "P30D" }, selection_preset: "mail",
+          source: { id: "gmail", kind: "connector" },
+          source_declaration: { digest: "sha256:fixture", version: "reference.source-declaration.v1" },
+        }],
+        subject: { id: "owner_local" },
+      },
+    },
+    now: Date.parse("2026-12-01T00:00:00.000Z"),
+  }));
+  const dom = new JSDOM(html);
+  try {
+    const anchor = [...dom.window.document.querySelectorAll("a")].find((link) => link.textContent?.trim() === "Review what to share");
+    assert.ok(anchor);
+    const href = new URL(anchor.getAttribute("href") ?? "", "https://console.example.test");
+    assert.equal(href.pathname, "/consent");
+    assert.deepEqual([...href.searchParams], [["approval_id", approvalId]]);
+    for (const disclosure of dom.window.document.querySelectorAll("details")) {
+      assert.equal(disclosure.firstElementChild?.localName, "summary");
+      assert.ok(disclosure.firstElementChild?.textContent?.trim());
+    }
+  } finally { dom.window.close(); }
 });
 
 test("with no address offered there is no link", async () => {
