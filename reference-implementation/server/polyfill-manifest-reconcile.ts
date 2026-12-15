@@ -308,13 +308,69 @@ async function loadShippedManifest(
   }
 }
 
+/**
+ * Two processes reconciling the same connector/instance at once contend on
+ * the per-instance Postgres advisory lock, which each sub-transaction waits
+ * on for only `connectorInstanceLockWaitMs()` (default 2s) before failing
+ * with 55P03, surfaced as `connector_instance_busy`/`storage_lock_timeout`.
+ * The delete phase spans several transactions, so under load a peer can
+ * legitimately exhaust that wait even though the holder is making progress
+ * and will finish. Every step wrapped below is idempotent (delete of an
+ * already-deleted set, checkpoint advance to a fixed generation, manifest
+ * re-registration), so a bounded retry on contention codes converges
+ * instead of reporting errors:1 for a healthy concurrent reconcile.
+ * Deadlock (40P01) and serialization failure (40001) are likewise safe to
+ * retry: the failed transaction rolled back in full.
+ */
+const CONTENTION_CODES = new Set([
+  "connector_instance_busy",
+  "storage_lock_timeout",
+  "55P03",
+  "40P01",
+  "40001",
+]);
+const CONTENTION_MAX_ATTEMPTS = 8;
+
+function isContentionError(err: unknown, extraCodes?: ReadonlySet<string>): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (CONTENTION_CODES.has(code) || (extraCodes?.has(code) ?? false));
+}
+
+async function withContentionRetry<T>(
+  step: () => Promise<T>,
+  log: ReconcileLog,
+  what: string,
+  extraCodes?: ReadonlySet<string>
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Retry attempts are intentionally sequential.
+      return await step();
+    } catch (err) {
+      if (attempt >= CONTENTION_MAX_ATTEMPTS || !isContentionError(err, extraCodes)) {
+        throw err;
+      }
+      const delayMs = Math.min(100 * 2 ** (attempt - 1), 2000);
+      log(
+        `[manifest-reconcile] ${what} hit concurrent-writer contention (${errorMessage(err)}); retrying in ${delayMs}ms (attempt ${attempt + 1}/${CONTENTION_MAX_ATTEMPTS})`
+      );
+      // biome-ignore lint/performance/noAwaitInLoops: Backoff between retry attempts is intentionally sequential.
+      await new Promise((done) => setTimeout(done, delayMs));
+    }
+  }
+}
+
 async function invalidatePriorRecords(
   connectorId: string,
   log: ReconcileLog,
   instanceIdFilter?: ReadonlySet<string>
 ): Promise<{ ok: true; invalidatedConnectors: number; invalidatedRecords: number } | { ok: false }> {
   try {
-    const invalidation = await deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter);
+    const invalidation = await withContentionRetry(
+      () => deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter),
+      log,
+      `invalidation for ${connectorId}`
+    );
     if (invalidation.deletedCount > 0) {
       log(
         `[manifest-reconcile] invalidated ${connectorId}: ${invalidation.deletedCount} record(s) across streams [${invalidation.streams.join(", ")}] before applying new manifest`
@@ -335,7 +391,13 @@ async function applyShippedManifest(
   log: ReconcileLog
 ): Promise<{ ok: boolean }> {
   try {
-    await registerConnectorTyped(shipped, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true });
+    await withContentionRetry(
+      () =>
+        registerConnectorTyped(shipped, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }),
+      log,
+      `registration for ${connectorId}`,
+      new Set(["23505"])
+    );
     log(`[manifest-reconcile] updated ${connectorId} from ${entryName}`);
     return { ok: true };
   } catch (err) {
@@ -458,7 +520,11 @@ async function reconcileRecordIdentityGeneration(
   }
   let instances: Array<{ connectorInstanceId: string; generation: number }>;
   try {
-    instances = await listRecordIdentityGenerationsByConnector(connectorId);
+    instances = await withContentionRetry(
+      () => listRecordIdentityGenerationsByConnector(connectorId),
+      log,
+      `record-identity-generation lookup for ${connectorId}`
+    );
   } catch (err) {
     log(`[manifest-reconcile] record-identity-generation lookup failed for ${connectorId}: ${errorMessage(err)}`);
     return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: false };
@@ -479,7 +545,11 @@ async function reconcileRecordIdentityGeneration(
   for (const connectorInstanceId of behindInstanceIds) {
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Sequential to keep each instance's checkpoint write clearly attributable if one fails.
-      await setRecordIdentityGeneration(connectorInstanceId, shippedGeneration);
+      await withContentionRetry(
+        () => setRecordIdentityGeneration(connectorInstanceId, shippedGeneration),
+        log,
+        `checkpoint advance for instance ${connectorInstanceId}`
+      );
     } catch (err) {
       log(
         `[manifest-reconcile] failed to advance record_identity_generation for instance ${connectorInstanceId}: ${errorMessage(err)}`
