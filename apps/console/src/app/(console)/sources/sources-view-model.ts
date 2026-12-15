@@ -35,7 +35,8 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import { personDateWithYear, type PersonZone } from "../history/day-cut.ts";
+import { personDate, type PersonZone } from "../history/day-cut.ts";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -990,8 +991,8 @@ export function toSourcesView(
   return views.map((view, index) => {
     if (!isActiveSourceListRow(view) || view.displayName !== view.kind || (accountsByConnector.get(view.connectorId) ?? 0) < 2) return view;
     const addedAt = summaries[index]?.connection_added_at;
-    const added = addedAt && Number.isFinite(Date.parse(addedAt)) ? new Date(addedAt).toISOString().slice(0, 10) : null;
-    return { ...view, rowLabel: added ? `added ${personDateWithYear(added, options.language ?? "en-US", false)}` : "Unnamed account" };
+    const added = addedAt ? personDate(addedAt, options.zone ?? options.offset ?? 0, options.language ?? "en-US", now.getTime()) : TIME_NOT_AVAILABLE;
+    return { ...view, rowLabel: added === TIME_NOT_AVAILABLE ? "Unnamed account" : `added ${added}` };
   });
 }
 

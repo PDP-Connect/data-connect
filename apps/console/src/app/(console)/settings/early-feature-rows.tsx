@@ -10,9 +10,9 @@ import { saveEarlyFeatureAction } from "./early-feature-actions.ts";
 
 const COPY = {
   chat: { title: "Chat", uses: "Ask questions about the records you have copied.", limits: "Chat can miss context or give the wrong answer." },
-  developmentSources: { id: "early-feature-development-sources", title: "Data sources still in development", uses: "Try additional sources from Add a data source.", limits: "Their setup or sync may stop working." },
-  deviceSources: { id: DEVICE_SOURCES_SWITCH.id, title: DEVICE_SOURCES_SWITCH.label, uses: "Copy data from a phone or computer this server cannot reach.", limits: "Setting one up still means typing commands." },
-} satisfies Record<EarlyFeature, { id?: string; title: string; uses: string; limits: string }>;
+  developmentSources: { title: "Data sources still in development", uses: "Try additional sources from Add a data source.", limits: "Their setup or sync may stop working." },
+  deviceSources: { title: DEVICE_SOURCES_SWITCH.label, uses: "Copy data from a phone or computer this server cannot reach.", limits: "Setting one up still means typing commands." },
+} satisfies Record<EarlyFeature, { title: string; uses: string; limits: string }>;
 
 export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; saved: EarlyFeatureFlags | null }) {
   // The switches show what this page last saved, otherwise what the server sent.
@@ -33,7 +33,7 @@ export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; sav
     note={canManage ? "Turning a feature off hides it. It does not delete anything." : "Only a server admin can change these settings. Turning a feature off does not delete anything."}>
     {EARLY_FEATURE_KEYS.map(feature => {
       const item = COPY[feature];
-      return <Row id={"id" in item ? item.id : undefined} key={feature} name={item.title} second={`${item.uses} ${item.limits}`} control={
+      return <Row id={feature === "developmentSources" ? "early-feature-development-sources" : feature === "deviceSources" ? DEVICE_SOURCES_SWITCH.id : undefined} key={feature} name={item.title} second={`${item.uses} ${item.limits}`} control={
         !flags ? "Could not check" : canManage
           ? <Switch checked={flags[feature]} disabled={pending} label={item.title} onChange={enabled => change(feature, enabled)} />
           : flags[feature] ? "On" : "Off"

@@ -140,7 +140,7 @@ export function SourcesView({
           />
         ) : null}
 
-        {groups.needs.length > 0 ? <NeedsYou beforeEntries={<LastSyncHeading instances={groups.needs} />} entries={needsEntries} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
+        {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} beforeEntries={<LastSyncHeading instances={groups.needs} />} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
         {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
           <LastSyncHeading instances={groups.running} inList />
           {groups.running.map((instance) => <SourceRow inSyncingGroup instance={instance} key={instance.id} {...rowProps} />)}

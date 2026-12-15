@@ -1979,12 +1979,14 @@ function ConnectionIdentityLine({
  * pause with revoke, so the owner can tell the two apart before acting.
  */
 function PauseConnectionSection({ connectionId, language }: { connectionId: string | null; language: string }) {
-  // GRAMMAR.md 4: an action on a Thing is a row; this one submits its form.
+  // Keep the group’s normal row padding when this row submits a form.
   return (
-    <form action={pauseConnectionAction}>
-      {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-      <Row label="pause" name="Pause syncing" second={`Stops checking for now. ${recordsKept(language)}`} submit testId="detail-action-pause-connection" />
-    </form>
+    <div>
+      <form action={pauseConnectionAction}>
+        {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
+        <Row label="pause" name="Pause syncing" second={`Stops checking for now. ${recordsKept(language)}`} submit testId="detail-action-pause-connection" />
+      </form>
+    </div>
   );
 }
 

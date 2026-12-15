@@ -561,6 +561,8 @@ test("a first sync that failed or awaits a code does not offer to copy everythin
       ...base,
       source: {
         ...base.source,
+        source_kind: "account",
+        last_device_sync_at: null,
         last_successful_run: null,
         connection_health: { ...base.source.connection_health, last_success_at: null },
         stream_records: [],

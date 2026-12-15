@@ -1119,7 +1119,7 @@ test("an unnamed source has its added date beside a named account of the same se
   const unnamed = summary({ ...shared, connection_id: "cin_unnamed", display_name: "Chase", connection_added_at: "2026-11-28T12:00:00Z" });
   const named = summary({ ...shared, connection_id: "cin_named", display_name: "Chase - Household" });
 
-  assert.deepEqual(toSourcesView([unnamed, named]).map(({ rowTitle, rowLabel }) => [rowTitle, rowLabel]), [
+  assert.deepEqual(toSourcesView([unnamed, named], { now: new Date("2026-12-14T12:00:00Z") }).map(({ rowTitle, rowLabel }) => [rowTitle, rowLabel]), [
     ["Chase", "added Nov\u00a028"],
     ["Chase · Household", null],
   ]);
