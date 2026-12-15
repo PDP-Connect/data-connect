@@ -46,6 +46,8 @@ interface RsClientOptions {
   fetch?: typeof fetch;
   providerUrl: string;
   userAgent?: string;
+  /** The connection id every reply object that names an instance carries as `connection_id` (default: the instance handle). */
+  connectionIdOverride?: string;
 }
 
 const TRAILING_SLASH_PATTERN = /\/$/;
@@ -59,8 +61,9 @@ export class RsClient {
   accessToken: string;
   fetch: typeof fetch;
   userAgent: string;
+  connectionIdOverride: string | undefined;
 
-  constructor({ providerUrl, accessToken, fetch: fetchImpl = globalThis.fetch, userAgent }: RsClientOptions) {
+  constructor({ providerUrl, accessToken, fetch: fetchImpl = globalThis.fetch, userAgent, connectionIdOverride }: RsClientOptions) {
     if (typeof fetchImpl !== "function") {
       throw new TypeError("RsClient requires a fetch implementation");
     }
@@ -74,6 +77,7 @@ export class RsClient {
     this.accessToken = accessToken;
     this.fetch = fetchImpl;
     this.userAgent = userAgent ?? "@pdpp/mcp-server";
+    this.connectionIdOverride = connectionIdOverride;
   }
 
   async getJson<Body = unknown>(path: string, { query, headers }: RequestOptions = {}): Promise<RsResponse<Body>> {
@@ -87,7 +91,7 @@ export class RsClient {
         ...(headers ?? {}),
       },
     });
-    return parseRsResponse<Body>(response, { expectJson: true });
+    return parseRsResponse<Body>(response, { connectionIdOverride: this.connectionIdOverride, expectJson: true });
   }
 
   async getRaw(path: string, { query, headers }: RequestOptions = {}): Promise<RsResponse<Buffer>> {
@@ -100,7 +104,7 @@ export class RsClient {
         ...(headers ?? {}),
       },
     });
-    return parseRsResponse<Buffer>(response, { expectJson: false });
+    return parseRsResponse<Buffer>(response, { connectionIdOverride: this.connectionIdOverride, expectJson: false });
   }
 
   postJson<Body = unknown>(path: string, options: SendJsonOptions = {}): Promise<RsResponse<Body>> {
@@ -139,7 +143,7 @@ export class RsClient {
       init.body = typeof body === "string" ? body : JSON.stringify(body);
     }
     const response = await this.fetch(url, init);
-    return parseRsResponse<Body>(response, { expectJson: true });
+    return parseRsResponse<Body>(response, { connectionIdOverride: this.connectionIdOverride, expectJson: true });
   }
 
   buildUrl(path: string, query?: QueryParams): string {
@@ -174,9 +178,32 @@ function appendQuery(url: URL, key: string, value: QueryValue): void {
   url.searchParams.append(key, String(value));
 }
 
+/**
+ * The resource server names an instance `instance_id`, the app's own handle (Core); this tool surface calls the same
+ * value `connection_id` and sends it back as the `connection_id` selector, which the server accepts. Each object that
+ * carries an `instance_id` and no `connection_id` is given one with the same value, so every reader below keeps working.
+ */
+function withConnectionIdAlias(value: unknown, override?: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => withConnectionIdAlias(item, override));
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(source)) {
+    out[key] = withConnectionIdAlias(item, override);
+  }
+  if (typeof source.instance_id === "string" && source.connection_id === undefined) {
+    out.connection_id = override ?? source.instance_id;
+  }
+  return out;
+}
+
 async function parseRsResponse<Body>(
   response: Response,
-  { expectJson }: { expectJson: boolean }
+  { expectJson, connectionIdOverride }: { expectJson: boolean; connectionIdOverride?: string | undefined }
 ): Promise<RsResponse<Body>> {
   const { status } = response;
   const contentType = response.headers?.get?.("content-type") ?? "";
@@ -188,7 +215,7 @@ async function parseRsResponse<Body>(
         return { ok: true, status, body: null as Body, requestId, contentType };
       }
       const body = contentType.includes("application/json")
-        ? ((await response.json()) as Body)
+        ? (withConnectionIdAlias(await response.json(), connectionIdOverride) as Body)
         : ((await response.text()) as Body);
       return { ok: true, status, body, requestId, contentType };
     }

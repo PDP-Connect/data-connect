@@ -60,9 +60,32 @@ export function assertNoStoredIds(body: unknown, storedIds: readonly string[]): 
 	}
 }
 
-/** The read map of a client token for one stream; throws `grant_invalid` when the token's bindings do not cover its grant. */
+const UNBOUND_MAPS = new WeakSet<PairwiseReadMap>();
+
+/** A token that carries no instance bindings at all (its source declares none, so no handle can exist for it). */
+export function isUnboundMap(map: PairwiseReadMap): boolean {
+	return UNBOUND_MAPS.has(map);
+}
+
+/**
+ * The read map of a client token for one stream. Bindings that do not cover the grant throw `grant_invalid`: nothing
+ * is read. A token with no bindings at all (the source declares none, so no handle exists) gets an empty, unbound
+ * map: its replies name no instance, and carry no stored id either.
+ */
 export function clientListReadMap(token: PairwiseReadToken, streamName: string): PairwiseReadMap {
 	const sourceId = token.grant?.source?.id;
+	const bindings = token.pdpp_instance_bindings;
+	if ((bindings === undefined || (Array.isArray(bindings) && bindings.length === 0)) && storedIdsOf(token).length === 0) {
+		const unbound: PairwiseReadMap = {
+			bindings: [],
+			byHandle: new Map(),
+			byInternalId: new Map(),
+			sourceId: typeof sourceId === "string" ? sourceId : "",
+			stream: streamName,
+		};
+		UNBOUND_MAPS.add(unbound);
+		return unbound;
+	}
 	return pairwiseClientReadMap(token, typeof sourceId === "string" ? sourceId : "", streamName);
 }
 
@@ -78,6 +101,7 @@ export function translateClientSelector(
 	readMap: PairwiseReadMap,
 	sentQuery: Readonly<Record<string, unknown>> = query,
 ): Record<string, unknown> {
+	if (isUnboundMap(readMap)) return { ...query };
 	const notInGrant = (param: string) =>
 		identityError("grant_instance_not_allowed", "The requested instance is not in the grant for this stream", param);
 	// The deprecated stored-id alias keeps working as it did; it is checked against the caller's own scope.
@@ -120,6 +144,7 @@ export function clientReadScope(token: PairwiseReadToken): ClientReadScope {
 		for (const [id, handle] of map.byInternalId) byInternalId.set(id, handle);
 	}
 	const first = [...maps.values()][0];
+	const unbound = maps.size > 0 && [...maps.values()].every(isUnboundMap);
 	const all: PairwiseReadMap = {
 		bindings: first?.bindings ?? [],
 		byHandle,
@@ -127,6 +152,7 @@ export function clientReadScope(token: PairwiseReadToken): ClientReadScope {
 		sourceId: first?.sourceId ?? "",
 		stream: "*",
 	};
+	if (unbound) UNBOUND_MAPS.add(all);
 	return { all, mapFor: (stream) => maps.get(stream), storedIds: storedIdsOf(token) };
 }
 
@@ -141,7 +167,7 @@ export function projectClientStreamSummary(row: unknown, scope: ClientReadScope)
 		throw identityError("grant_invalid", "Stored stream summary has inconsistent instance identity");
 	}
 	const handle = typeof stored[0] === "string" ? scope.mapFor(String(summary.name))?.byInternalId.get(stored[0]) : undefined;
-	if (stored.length > 0 && !handle) {
+	if (stored.length > 0 && !handle && !isUnboundMap(scope.all)) {
 		throw identityError("grant_invalid", "Stored stream summary is outside the authenticated instance set");
 	}
 	const out: Record<string, unknown> = {};
@@ -172,7 +198,15 @@ export function projectClientPlainEnvelope(
 }
 
 /** One list row (a record, or a change-feed entry) as the app sees it. */
+const IDENTITY_MEMBERS = ["connection_id", "connector_instance_id", "instance_id"] as const;
+
+function withoutIdentity(row: unknown): unknown {
+	if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+	return Object.fromEntries(Object.entries(row as Record<string, unknown>).filter(([key]) => !(IDENTITY_MEMBERS as readonly string[]).includes(key)));
+}
+
 export function projectClientRow(row: unknown, readMap: PairwiseReadMap): unknown {
+	if (isUnboundMap(readMap)) return withoutIdentity(row);
 	if (row && typeof row === "object" && !Array.isArray(row)) {
 		const record = row as Record<string, unknown>;
 		const hasStoredMember = "connection_id" in record || "connector_instance_id" in record;
@@ -213,7 +247,7 @@ export function projectClientLinks(
 				.flatMap((key) => url.searchParams.getAll(key))
 				.map((value) => readMap.byInternalId.get(value) ?? value);
 			for (const key of [...STORED_MEMBER_KEYS, "instance_id"]) url.searchParams.delete(key);
-			if (selected[0] !== undefined) url.searchParams.set("instance_id", selected[0]);
+			if (selected[0] !== undefined && !isUnboundMap(readMap)) url.searchParams.set("instance_id", selected[0]);
 			url.hash = "";
 			if (holdsAnyStoredId(decodeURIComponent(url.pathname), storedIds)) continue;
 			if ([...url.searchParams].some(([key, value]) => holdsAnyStoredId(key, storedIds) || holdsAnyStoredId(value, storedIds))) continue;
@@ -235,6 +269,7 @@ function projectWarning(warning: unknown, readMap: PairwiseReadMap, storedIds: r
 		const stored = typeof d.connection_id === "string" ? d.connection_id : undefined;
 		for (const key of STORED_MEMBER_KEYS) delete d[key];
 		if (stored && readMap.byInternalId.has(stored)) d.instance_id = readMap.byInternalId.get(stored);
+		if (stored && isUnboundMap(readMap) && typeof copy.message === "string") copy.message = copy.message.split(stored).join("the instance");
 		if (typeof copy.message === "string" && stored && copy.message.includes(stored)) {
 			copy.message = copy.message.split(stored).join(readMap.byInternalId.get(stored) ?? "the instance");
 		}
@@ -290,4 +325,131 @@ export function safeClientListError(error: unknown, storedIds: readonly string[]
 	return Object.assign(new Error(CODE_TEXT[code] ?? "The request could not be completed"), {
 		code: CODE_TEXT[code] ? code : "api_error",
 	});
+}
+
+/** Stream metadata: `instance_ids` (stored) become the app's handles; links and meta as for any envelope. */
+export function projectClientStreamMetadata(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
+	const streamMap = typeof body.name === "string" ? scope.mapFor(body.name) : undefined;
+	const out: Record<string, unknown> = { ...body };
+	if (Array.isArray(body.instance_ids) && isUnboundMap(scope.all)) {
+		delete out.instance_ids;
+	} else if (Array.isArray(body.instance_ids)) {
+		out.instance_ids = body.instance_ids.map((id) => {
+			const handle = typeof id === "string" ? (streamMap ?? scope.all).byInternalId.get(id) : undefined;
+			if (!handle) throw identityError("grant_invalid", "Stream metadata names an instance outside the grant");
+			return handle;
+		});
+	}
+	return projectClientPlainEnvelope(out, scope);
+}
+
+/**
+ * Inside a hit, below its top level (evidence excerpts and their read recipes): a stored member becomes the app's
+ * handle and a path-only URL string is rewritten like a link. A value that names a stored id any other way is left
+ * for the final reply guard to refuse.
+ */
+function projectNestedHitValue(value: unknown, scope: ClientReadScope): unknown {
+	if (Array.isArray(value)) return value.map((item) => projectNestedHitValue(item, scope));
+	if (typeof value === "string") {
+		if (!value.startsWith("/v1/")) return value;
+		return projectClientLinks({ u: value }, scope.all, scope.storedIds)?.u ?? undefined;
+	}
+	if (!value || typeof value !== "object") return value;
+	const source = value as Record<string, unknown>;
+	const out: Record<string, unknown> = {};
+	let stored: string | undefined;
+	for (const [key, item] of Object.entries(source)) {
+		if (key === "connection_id" || key === "connector_instance_id") {
+			if (typeof item === "string") stored = item;
+			continue;
+		}
+		const projected = projectNestedHitValue(item, scope);
+		if (projected !== undefined) out[key] = projected;
+	}
+	if (stored !== undefined && !isUnboundMap(scope.all)) {
+		const handle = scope.all.byInternalId.get(stored);
+		if (!handle) throw identityError("grant_invalid", "Search hit is outside the authenticated instance set");
+		out.instance_id = handle;
+	}
+	return out;
+}
+
+/** A search hit: the stored members become the app's handle; a hit link is rewritten like any other link. */
+export function projectClientSearchHit(hit: unknown, scope: ClientReadScope): unknown {
+	if (!hit || typeof hit !== "object" || Array.isArray(hit)) return hit;
+	const record = hit as Record<string, unknown>;
+	const stored = [record.connection_id, record.connector_instance_id].filter((value) => typeof value === "string");
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(record)) {
+		if (key === "connection_id" || key === "connector_instance_id") continue;
+		out[key] = key === "links" ? projectClientLinks(value, scope.all, scope.storedIds) : projectNestedHitValue(value, scope);
+	}
+	if (stored.length > 0 && !isUnboundMap(scope.all)) {
+		const handle = scope.all.byInternalId.get(stored[0] as string);
+		if (!handle || stored.some((value) => value !== stored[0])) {
+			throw identityError("grant_invalid", "Search hit is outside the authenticated instance set");
+		}
+		out.instance_id = handle;
+	}
+	return out;
+}
+
+/** An error reply that holds a stored id is reduced to fixed text; any other reply is returned as it was. */
+export function sanitizeErrorBody(body: unknown, storedIds: readonly string[]): unknown {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+	const error = (body as Record<string, unknown>).error;
+	if (!error || typeof error !== "object") return body;
+	const text = JSON.stringify(error);
+	if (!holdsAnyStoredId(text, storedIds) && !/\bcin_[A-Za-z0-9_-]+/.test(text)) return body;
+	const source = error as Record<string, unknown>;
+	return {
+		...(body as Record<string, unknown>),
+		error: {
+			code: source.code,
+			message: "The request could not be completed",
+			type: source.type,
+			...(typeof source.param === "string" && /^[a-z_]{1,64}$/.test(source.param) ? { param: source.param } : {}),
+			...(typeof source.request_id === "string" ? { request_id: source.request_id } : {}),
+		},
+	};
+}
+
+/**
+ * `GET /v1/schema`: every `instance_ids` list and every `granted_connections` entry, wherever it sits in the
+ * document, names the app's handles. A connection entry keeps its other members (display name, connector key).
+ */
+export function projectClientSchema(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
+	const unbound = isUnboundMap(scope.all);
+	const handleOf = (id: unknown): string => {
+		const handle = typeof id === "string" ? scope.all.byInternalId.get(id) : undefined;
+		if (!handle) throw identityError("grant_invalid", "Schema names an instance outside the grant");
+		return handle;
+	};
+	const walk = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.map(walk);
+		if (!value || typeof value !== "object") return value;
+		const out: Record<string, unknown> = {};
+		for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+			if (key === "instance_ids" && Array.isArray(item)) {
+				if (!unbound) out[key] = item.map(handleOf);
+			} else if (key === "granted_connections" && Array.isArray(item)) {
+				out[key] = item.map((entry) => {
+					if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+					const connection: Record<string, unknown> = {};
+					for (const [member, memberValue] of Object.entries(entry as Record<string, unknown>)) {
+						if (member === "connector_instance_id") continue;
+						if (member === "connection_id") {
+							if (!unbound) connection.instance_id = handleOf(memberValue);
+						}
+						else connection[member] = walk(memberValue);
+					}
+					return connection;
+				});
+			} else {
+				out[key] = walk(item);
+			}
+		}
+		return out;
+	};
+	return projectClientPlainEnvelope(walk(body) as Record<string, unknown>, scope);
 }

@@ -136,3 +136,77 @@ test("the stream list names each instance by handle, takes the handle as a selec
 		assert.deepEqual([...new Set(rowsOf(one).map((row) => row.instance_id))], [CLIENT_A], selector);
 	}
 });
+
+// Every app-facing read of the list family, scanned whole: body and headers, raw, percent-decoded and base64-decoded.
+test("no app-facing read of the list family shows a stored id", async (t) => {
+	const fx = await makeFixture(t);
+	const failures: string[] = [];
+	for (const path of [
+		"/v1/streams/top_artists",
+		"/v1/schema",
+		"/v1/schema?view=compact",
+		`/v1/schema?stream=top_artists&connection_id=${INTERNAL_A}`,
+		`/v1/schema?stream=top_artists&instance_id=${CLIENT_A}`,
+		"/v1/streams/top_artists/aggregate?metric=count",
+		`/v1/streams/top_artists/aggregate?metric=count&instance_id=${CLIENT_A}`,
+		`/v1/streams/top_artists?instance_id=${CLIENT_A}`,
+		"/v1/connectors",
+		"/v1/search?q=application",
+		"/v1/search/semantic?q=application",
+		"/v1/search/hybrid?q=application",
+		`/v1/search?q=application&instance_id=${CLIENT_A}`,
+		`/v1/search?q=application&connection_id=${INTERNAL_A}`,
+		"/v1/streams/top_artists/records?connection_id=cin_never_existed",
+		"/v1/streams/top_artists/records?limit=not-a-number",
+		"/v1/streams/top_artists/records?expand[]=children",
+		"/v1/streams/not_a_stream/records",
+		"/v1/streams/not_a_stream",
+		"/v1/streams?connection_id=cin_never_existed",
+	]) {
+		const reply = await fx.client(path);
+		for (const leak of findStoredIdLeaks(reply, STORED_IDS)) failures.push(`${path} -> ${reply.status}: ${leak}`);
+	}
+	assert.deepEqual(failures, []);
+});
+
+test("a token whose bindings do not cover its grant is refused, never answered with stored ids", async (t) => {
+	const fx = await makeFixture(t);
+	const info = fx.introspection.get("pairwise-detail-client-token") as Record<string, unknown>;
+	info.pdpp_instance_bindings = [];
+	for (const path of ["/v1/streams/top_artists/records", "/v1/streams", "/v1/schema", "/v1/streams/top_artists"]) {
+		const reply = await fx.client(path);
+		assert.equal(reply.status, 403, `${path}: ${reply.text}`);
+		assertNoLeak(path, reply);
+	}
+});
+
+test("a search hit and its links name the instance by handle and drop the stored members", async () => {
+	const { clientReadScope, projectClientPlainEnvelope, projectClientSearchHit } = await import("../server/pairwise-rs-list.ts");
+	const bindings = [
+		{ instance_id: CLIENT_A, rs_instance: INTERNAL_A, source_id: "https://sources.example/records/pairwise-detail-fixture", stream: "top_artists" },
+	];
+	const scope = clientReadScope({
+		client_id: "c",
+		grant: {
+			source: { id: "https://sources.example/records/pairwise-detail-fixture" },
+			streams: [{ instance_ids: [INTERNAL_A], name: "top_artists" }],
+		},
+		pdpp_instance_bindings: bindings,
+		subject_id: "s",
+	});
+	const hit = {
+		connection_id: INTERNAL_A,
+		connector_instance_id: INTERNAL_A,
+		links: { record: `/v1/streams/top_artists/records/r1?connection_id=${INTERNAL_A}` },
+		object: "search_result",
+		record_key: "r1",
+	};
+	const envelope = projectClientPlainEnvelope({ data: [hit], links: { self: `/v1/search?q=x&connection_id=${INTERNAL_A}` } }, scope, (row) =>
+		projectClientSearchHit(row, scope),
+	);
+	const text = JSON.stringify(envelope);
+	assert.deepEqual(findStoredIdLeaks({ headers: "", text }, [INTERNAL_A]), []);
+	const [row] = envelope.data as Record<string, unknown>[];
+	assert.equal(row?.instance_id, CLIENT_A);
+	assert.match(String((row?.links as Record<string, string>).record), new RegExp(`instance_id=${CLIENT_A}`));
+});

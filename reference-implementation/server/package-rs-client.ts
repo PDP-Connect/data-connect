@@ -196,6 +196,8 @@ export function createPackageRsClient({
       fetch,
       providerUrl,
       ...(userAgent === undefined ? {} : { userAgent }),
+      // A package names its sources by the connection ids it already holds; a child's reply keeps that name.
+      ...(member.connection_id ? { connectionIdOverride: member.connection_id } : {}),
     }),
     member,
   }));

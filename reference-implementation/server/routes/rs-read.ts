@@ -85,7 +85,11 @@ import {
   clientReadScope,
   projectClientListEnvelope,
   projectClientPlainEnvelope,
+  projectClientSchema,
+  projectClientSearchHit,
+  projectClientStreamMetadata,
   projectClientStreamSummary,
+  sanitizeErrorBody,
   safeClientListError,
   storedIdsOf,
   translateClientSelector,
@@ -760,6 +764,59 @@ function withClientSelector(incoming: RouteRequest, res: RouteResponse, readMap:
   return Object.create(incoming, {
     query: { value: translateClientSelector(incoming.query, readMap, sent), enumerable: true },
   }) as RouteRequest;
+}
+
+/** A search envelope: hits and links projected, then scanned. */
+function projectSearchEnvelope(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
+  return projectClientPlainEnvelope(body, scope, (hit) => projectClientSearchHit(hit, scope));
+}
+
+/**
+ * Run `handler` for a client token with its instance selector resolved against the app's own map, and every JSON
+ * reply projected before it is sent: `project` rewrites the success body, and an error body that names a stored id
+ * is reduced to fixed text. A token whose bindings cannot be read is refused when a reply would be sent, not before,
+ * so the request's own errors keep their place. Owner tokens run `handler` untouched.
+ */
+function clientProjected(
+  opts: {
+    readonly project: (body: Record<string, unknown>, scope: ClientReadScope) => Record<string, unknown>;
+    readonly stream?: boolean;
+  },
+  handler: RouteHandler
+): RouteHandler {
+  return async (incoming: RouteRequest, res: RouteResponse) => {
+    if (incoming.tokenInfo?.pdpp_token_kind !== "client") {
+      return handler(incoming, res);
+    }
+    const storedIds = storedIdsOf(incoming.tokenInfo as never);
+    let scope: ClientReadScope | null = null;
+    let invalid: unknown = null;
+    let req = incoming;
+    try {
+      scope = clientReadScope(incoming.tokenInfo as never);
+      const streamMap = opts.stream ? scope.mapFor(incoming.params.stream as string) : undefined;
+      if (!opts.stream || streamMap) {
+        req = withClientSelector(incoming, res, streamMap ?? scope.all);
+      }
+    } catch (error) {
+      invalid = error;
+      scope = null;
+    }
+    const projecting = Object.create(res, {
+      json: {
+        value: (body: unknown) => {
+          if (body && typeof body === "object" && "error" in body) {
+            return res.json(sanitizeErrorBody(body, storedIds));
+          }
+          if (invalid) {
+            throw invalid;
+          }
+          return res.json(scope ? opts.project(body as Record<string, unknown>, scope) : body);
+        },
+      },
+    }) as RouteResponse;
+    return handler(req, projecting);
+  };
 }
 
 /** A client token's view of one stream for a list-family read: its read map and the stored ids it must never see. */
@@ -1518,7 +1575,7 @@ function buildSchemaQueryData(selectors: SchemaRequestSelectors): Record<string,
 
 // GET /v1/schema — one-shot capability/schema discovery for the bearer
 export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
-  app.get("/v1/schema", { contract: "getSchema" }, ctx.requireToken, ctx.requireCoreEndpointToken, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected({ project: projectClientSchema }, async (req: RouteRequest, res: RouteResponse) => {
     let queryContext: QueryContext | null = null;
     try {
       const { tokenInfo } = req;
@@ -1613,7 +1670,7 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
       }
       return ctx.handleError(res, err);
     }
-  });
+  }));
 }
 
 // The owner/client branch of `/v1/streams` builds the operation input and
@@ -2029,10 +2086,12 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
     "/v1/streams/:stream",
     { contract: "getStreamMetadata" },
     ctx.negotiateCoreVersion,
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
-    async (req: RouteRequest, res: RouteResponse) => {
+    settleListSelector(ctx),
+    clientProjected({ project: projectClientStreamMetadata, stream: true }, async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
@@ -2153,7 +2212,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
         }
         return ctx.handleError(res, err);
       }
-    }
+    })
   );
 }
 
@@ -2212,9 +2271,11 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
   app.get(
     "/v1/streams/:stream/aggregate",
     { contract: "aggregateStream" },
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
-    async (req: RouteRequest, res: RouteResponse) => {
+    settleListSelector(ctx),
+    clientProjected({ project: (body, scope) => projectClientPlainEnvelope(body, scope), stream: true }, async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
@@ -2317,7 +2378,7 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
         }
         return ctx.handleError(res, err);
       }
-    }
+    })
   );
 }
 
@@ -3070,13 +3131,15 @@ export function mountRsSearchLexical(app: AppLike, ctx: MountRsReadContext): voi
   app.get(
     "/v1/search",
     { contract: "searchRecordsLexical" },
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
-    (req: RouteRequest, res: RouteResponse) =>
+    settleListSelector(ctx),
+    clientProjected({ project: projectSearchEnvelope }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search",
         runSearch: (args) => ctx.runLexicalSearch(args),
-      })
+      }))
   );
 }
 
@@ -3096,13 +3159,15 @@ export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): vo
   app.get(
     "/v1/search/semantic",
     { contract: "searchRecordsSemantic" },
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
-    (req: RouteRequest, res: RouteResponse) =>
+    settleListSelector(ctx),
+    clientProjected({ project: projectSearchEnvelope }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_semantic",
         runSearch: (args) => ctx.runSemanticSearch(args),
-      })
+      }))
   );
 }
 
@@ -3124,13 +3189,15 @@ export function mountRsSearchHybrid(app: AppLike, ctx: MountRsReadContext): void
   app.get(
     "/v1/search/hybrid",
     { contract: "searchRecordsHybrid" },
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
-    (req: RouteRequest, res: RouteResponse) =>
+    settleListSelector(ctx),
+    clientProjected({ project: projectSearchEnvelope }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_hybrid",
         runSearch: (args) => ctx.runHybridSearch(args),
-      })
+      }))
   );
 }
 
