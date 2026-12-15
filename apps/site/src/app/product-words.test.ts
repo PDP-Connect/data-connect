@@ -26,7 +26,7 @@ const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|ta
  */
 const KEPT: Readonly<Record<string, string>> = {
   // The developer card: a data source is a connector, and the card links to the connectors repository.
-  "Every data source is a small open-source connector. If a service shows you your data, one can be written for it.": "developer card",
+  "Every data source is a small open source connector. If a service shows you your data, one can be written for it.": "developer card",
   "Build a connector": "developer card",
   // The footer's link to the connectors repository is named for the repository.
   Connectors: "footer link to the data-connectors repository",

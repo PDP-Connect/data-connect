@@ -135,6 +135,8 @@
   --site-chip-dev-line: var(--border-strong);
   --site-chip-dev-mark: 0.55;
   --site-chip-dev-saturation: 0.3;
+  /* The footer's LF Decentralized Trust logo: its width; the height follows the artwork. */
+  --site-lfdt-width: 280px;
   --site-swatch-width: 18px;
   --site-swatch-height: 12px;
   --site-fill-time: 1.1s;

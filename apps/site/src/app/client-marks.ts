@@ -17,7 +17,7 @@ export const CLIENT_MARKS = {
   "Codex": { connectorId: "codex" },
   "Antigravity": { icon: icons.AntigravityIcon },
   "Gemini": { icon: icons.GeminiIcon },
-  "Le Chat": { icon: icons.LeChatIcon },
+  "Mistral Vibe": { icon: icons.MistralVibeIcon },
   "Cursor": { icon: icons.CursorIcon },
   "Gemini CLI": { icon: icons.GeminiIcon },
   "LM Studio": { icon: icons.LMStudioIcon },

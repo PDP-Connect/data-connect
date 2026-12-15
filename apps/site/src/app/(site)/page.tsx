@@ -57,6 +57,10 @@ const APP_VIEWS = [
 
 /** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (public/shots/MAKING.md). */
 const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688, width: 780 } } as const;
+// LF Decentralized Trust's own horizontal logo, as supplied (public/lfdt/MAKING.md), in colour by day and white by night; its drawn size is the stylesheet's.
+const LFDT_LOGO = { height: 39, width: 699 } as const;
+// The legal text carries the year the page was built; LF Decentralized Trust asks for it to be kept current.
+const BUILD_YEAR = new Date().getFullYear();
 
 /** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */
 const EXAMPLE_ADDRESS = "https://your-address/mcp";
@@ -277,7 +281,7 @@ export default async function Page() {
             </li>
             <li className="site-area site-area--more">
               <h3 className="site-area__title">Yours next</h3>
-              <p className="site-area__line">Every data source is a small open-source connector. If a service shows you your data, one can be written for it.</p>
+              <p className="site-area__line">Every data source is a small open source connector. If a service shows you your data, one can be written for it.</p>
               <a className="site-more" href={CONNECTORS_REPO}>
                 Build a connector
               </a>
@@ -496,7 +500,10 @@ export default async function Page() {
               </div>
               <ul className="site-facts">
                 <Fact title="It stays with you">Your records live on your computer or your server. There is no DataConnect cloud to trust or to breach.</Fact>
-                <Fact title="You approve each app">Choose the data source, the kind of data and the dates. What you leave unticked stays private.</Fact>
+                <Fact title="You approve each app">
+                  Choose the data source, the kind of data and the dates. What you leave unticked stays private. What you share, the app handles under its own
+                  privacy terms.
+                </Fact>
                 <Fact title="Nothing is hidden">Every read is listed. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
                 <Fact title="Open, all the way down">
                   Apache-2.0 code on GitHub, built on PDPP, an open standard for personal data.{" "}
@@ -556,14 +563,37 @@ export default async function Page() {
             </a>
           </nav>
         </div>
-        <p className="site-footer__legal">
-          DataConnect is a project of LF Decentralized Trust Labs, a Series of LF Projects, LLC. For terms of use, trademark policy and other project policies,
-          see{" "}
-          <a className="site-inline" href="https://lfprojects.org">
-            lfprojects.org
+        {/* What LF Decentralized Trust asks of a lab's site (its Project & Lab Website Guidelines): its logo in the footer, unaltered, by the
+            legal text; the line that says whose lab this is; and the legal text in its exact words, with this year's date. */}
+        <div className="site-footer__legal">
+          <a className="site-footer__lfdt" href="https://www.lfdecentralizedtrust.org">
+            {(["light", "dark"] as const).map((theme) => (
+              <img
+                alt="LF Decentralized Trust"
+                className="site-footer__lfdt-logo"
+                data-for={theme}
+                height={LFDT_LOGO.height}
+                key={theme}
+                loading="lazy"
+                src={theme === "light" ? "/lfdt/lfdt-horizontal-color.svg" : "/lfdt/lfdt-horizontal-white.svg"}
+                width={LFDT_LOGO.width}
+              />
+            ))}
           </a>
-          .
-        </p>
+          <p>DataConnect is part of PDP-Connect, an LF Decentralized Trust Lab.</p>
+          <p>
+            © {BUILD_YEAR} The Linux Foundation. All rights reserved. The Linux Foundation has registered trademarks and uses trademarks. For a list of trademarks
+            of The Linux Foundation, please see our{" "}
+            <a className="site-inline" href="https://www.linuxfoundation.org/trademark-usage">
+              Trademark Usage page
+            </a>
+            .
+          </p>
+          <p>
+            Other names and logos on this page identify the services DataConnect works with and belong to their owners. DataConnect is independent of those
+            services and is not endorsed by them.
+          </p>
+        </div>
       </footer>
     </div>
   );

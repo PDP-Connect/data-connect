@@ -146,6 +146,8 @@
 
 html[data-theme="dark"] .site-theme__glyph[data-for="light"],
 html:not([data-theme="dark"]) .site-theme__glyph[data-for="dark"],
+html[data-theme="dark"] .site-footer__lfdt-logo[data-for="light"],
+html:not([data-theme="dark"]) .site-footer__lfdt-logo[data-for="dark"],
 html[data-theme="dark"] .site-window__shot[data-shot="light"],
 html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   display: none;
@@ -1576,10 +1578,31 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 }
 
 .site-footer__legal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-8);
   margin-top: var(--scale-24);
   padding-top: var(--scale-24);
   border-top: var(--site-frame-border);
   font-size: var(--text-small);
+}
+
+.site-footer__legal p {
+  max-width: var(--site-measure-wide);
+}
+
+/* LF Decentralized Trust's logo, as supplied, with room around it: its own line, above the text. */
+.site-footer__lfdt {
+  display: block;
+  width: fit-content;
+  max-width: var(--site-full);
+  padding: var(--scale-8) 0 var(--scale-12);
+}
+
+.site-footer__lfdt-logo {
+  display: block;
+  width: min(var(--site-full), var(--site-lfdt-width));
+  height: auto;
 }
 
 /* ---------------------------------------------------------------- 560 and up */
