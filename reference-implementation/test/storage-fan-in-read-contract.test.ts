@@ -1072,6 +1072,22 @@ test("queryRecordsAcrossBindings serves changes_since across bindings with a per
   });
 });
 
+test("queryRecordsAcrossBindings refuses expand and expand_limit beside changes_since with invalid_request", async () => {
+  await withDualConnectionDb(async () => {
+    const { bindings } = await resolveFanInBindings({
+      connectorId: CONNECTOR_ID,
+      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+    });
+    for (const extra of [{ expand: ["anything"] }, { expand: "anything" }, { expand_limit: { anything: "1" } }]) {
+      await assert.rejects(
+        queryRecordsAcrossBindings(bindings, STREAM, grant, { changes_since: "beginning", ...extra }, baseManifest),
+        { code: "invalid_request" },
+        JSON.stringify(extra)
+      );
+    }
+  });
+});
+
 test("queryRecordsAcrossBindings honors changes_since on the single-binding fast path", async () => {
   await withSingleConnectionDb(async () => {
     const { bindings } = await resolveFanInBindings({
