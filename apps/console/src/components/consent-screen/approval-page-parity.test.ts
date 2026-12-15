@@ -238,6 +238,12 @@ test("both approval pages note a type with nothing copied, keep it selectable an
     const boxes = markup.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
     assert.ok(boxes.length >= STREAMS.length * 2, `${name}: every type has a checkbox`);
     assert.equal(boxes.some((box) => /\sdisabled/.test(box)), false, `${name}: a type with nothing copied is not disabled`);
+    const emptyNotes = [...markup.matchAll(/<span[^>]*id="([^"]+-empty)"[^>]*>/g)].map(match => match[1]);
+    const checkboxDescriptions = boxes.map(box => box.match(/aria-describedby="([^"]+)"/)?.[1]?.split(" ") ?? []);
+    assert.equal(emptyNotes.length, 2);
+    for (const id of emptyNotes) {
+      assert.ok(checkboxDescriptions.some(ids => ids.includes(id)), `${name}: the checkbox announces its empty status`);
+    }
   }
 });
 

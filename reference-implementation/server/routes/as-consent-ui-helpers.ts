@@ -82,6 +82,7 @@ import { approvalFoot, approvalReturnsTo, approvalSections } from "../../vendor/
 import {
   approvalNothingCopied,
   approvalSourceCount,
+  approvalServiceGroupKey,
   approvalSourceMatchWords,
   approvalSourceSearchFrom,
   approvalSourceWords,
@@ -210,6 +211,7 @@ export interface ConsentPickerManifest {
   } | null;
   readonly manifest_uri?: string | null;
   readonly name?: string | null;
+  readonly source?: { readonly display?: { readonly name?: string | null } | null } | null;
   readonly source_declaration?: {
     readonly source?: { readonly id?: string | null; readonly kind?: string | null } | null;
   } | null;
@@ -1071,7 +1073,8 @@ async function buildConnectorPickerRows(
     return [];
   }
   const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
-  const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorMetaToken);
+  const connectorLabel = ownerFacingConnectorLabel(manifest.source?.display?.name || manifest.display_name || manifest.name, connectorMetaToken);
+  const archivedLabel = archivedSourceName(manifest);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
   const { icon } = await resolveManifestDisplayMark(
     { ...manifest, connector_id: manifest.connector_id || connectorId },
@@ -1166,7 +1169,7 @@ async function buildConnectorPickerRows(
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
-        connectorTypeLabel: connectorLabel,
+        connectorTypeLabel: isArchived ? archivedLabel : connectorLabel,
         icon,
         formValue: caps.encodeHostedMcpSelection({ connectionId: connectionId ?? null, connectorId }),
         sourceKey: caps.hostedMcpSourceKey({ connectionId: connectionId ?? null, connectorId }),
@@ -1398,7 +1401,7 @@ export async function listHostedMcpPickerRows(
     { accountName: b.connectionName, serviceName: b.connectorTypeLabel },
   ));
   // One service's accounts sit together, as the console groups them.
-  return groupApprovalSources(rows, row => row.connectorId).flat();
+  return groupApprovalSources(rows, row => approvalServiceGroupKey(row.connectorId, row.connectorTypeLabel)).flat();
 }
 
 // Consent page renderers.
@@ -3719,11 +3722,12 @@ export async function renderHostedMcpSourceSelection(
           ? `<button type="button" data-approval-stream-more aria-controls="${id}-description" aria-expanded="false" hidden>More</button>`
           : "";
         const nothingCopied = stream.knownEmpty
-          ? `<span class="hosted-ui-stream-meta" data-hosted-mcp-nothing-copied>${ui.escapeHtml(approvalNothingCopied)}</span>`
+          ? `<span class="hosted-ui-stream-meta" id="${id}-empty" data-hosted-mcp-nothing-copied>${ui.escapeHtml(approvalNothingCopied)}</span>`
           : "";
+        const describedBy = [description ? `${id}-description` : "", nothingCopied ? `${id}-empty` : ""].filter(Boolean).join(" ");
         return `
             <div class="hosted-ui-stream-option" data-approval-stream-row>
-              <input type="checkbox" id="${id}" aria-labelledby="${id}-name"${description ? ` aria-describedby="${id}-description"` : ""} name="stream" value="${ui.escapeHtml(streamFormValue)}" data-hosted-mcp-stream-checkbox data-source-key="${ui.escapeHtml(row.sourceKey)}" data-stream-name="${ui.escapeHtml(stream.name)}" />
+              <input type="checkbox" id="${id}" aria-labelledby="${id}-name"${describedBy ? ` aria-describedby="${describedBy}"` : ""} name="stream" value="${ui.escapeHtml(streamFormValue)}" data-hosted-mcp-stream-checkbox data-source-key="${ui.escapeHtml(row.sourceKey)}" data-stream-name="${ui.escapeHtml(stream.name)}" />
               <div data-approval-stream-head>
                 <label for="${id}" data-approval-stream-name>
                   <span class="hosted-ui-stream-name" id="${id}-name"><bdi>${ui.escapeHtml(approvalTypeLabel(stream.name, stream.display?.label))}</bdi></span>
@@ -3752,17 +3756,21 @@ export async function renderHostedMcpSourceSelection(
       : null;
 
   const accountsPerService = new Map<string, number>();
+  const serviceKey = (row: HostedMcpPickerRow) => approvalServiceGroupKey(row.connectorId, row.connectorTypeLabel);
   for (const row of rows) {
-    accountsPerService.set(row.connectorId, (accountsPerService.get(row.connectorId) ?? 0) + 1);
+    const key = serviceKey(row);
+    accountsPerService.set(key, (accountsPerService.get(key) ?? 0) + 1);
   }
   const options = rows.length
     ? rows
         .map((row, index) => {
           const summaryId = `hosted-mcp-source-summary-${index}`;
-          const serviceAccounts = accountsPerService.get(row.connectorId) ?? 1;
+          const key = serviceKey(row);
+          const serviceAccounts = accountsPerService.get(key) ?? 1;
           // A service with several data sources is named once, above them; each row then names its account.
           const grouped = serviceAccounts > 1;
-          const startsService = grouped && rows[index - 1]?.connectorId !== row.connectorId;
+          const previous = rows[index - 1];
+          const startsService = grouped && (!previous || serviceKey(previous) !== key);
           const serviceHead = startsService
             ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-approval-service data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon, row.connectorTypeLabel)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
             : "";
@@ -4425,7 +4433,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     // A service head stays only while one of its data sources does.
     for (const head of form.querySelectorAll("[data-hosted-mcp-service-head]")) {
       let any = false;
-      for (let next = head.nextElementSibling; next && next.dataset.service === head.dataset.service && next.hasAttribute("data-hosted-mcp-source"); next = next.nextElementSibling) {
+      for (let next = head.nextElementSibling; next && next.dataset.service === head.dataset.service && next.dataset.grouped === "true" && next.hasAttribute("data-hosted-mcp-source"); next = next.nextElementSibling) {
         if (!next.hidden) any = true;
       }
       head.hidden = !any;

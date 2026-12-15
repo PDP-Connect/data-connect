@@ -80,7 +80,7 @@ import {
   groupApprovalSources,
 } from "@pdpp/display";
 import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalAccountRowName, approvalTypePreview } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
+import { approvalAccountRowName, approvalServiceGroupKey, approvalTypePreview } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
@@ -299,6 +299,8 @@ function StreamRow({
   const tickId = `consent-${stream.id}-tick`;
   const labelId = `consent-${stream.id}-label`;
   const descriptionId = `consent-${stream.id}-description`;
+  const emptyId = `consent-${stream.id}-empty`;
+  const describedBy = [stream.sentence ? descriptionId : "", stream.nothingCopied ? emptyId : ""].filter(Boolean).join(" ");
   const sinceInputId = `consent-${stream.id}-since`;
   const untilInputId = `consent-${stream.id}-until`;
   const { language } = usePersonDate();
@@ -337,7 +339,7 @@ function StreamRow({
       <input
         id={tickId}
         aria-labelledby={labelId}
-        aria-describedby={stream.sentence ? descriptionId : undefined}
+        aria-describedby={describedBy || undefined}
         checked={selected}
         form={formId}
         name={formId ? PICK_FIELD.stream : undefined}
@@ -351,7 +353,7 @@ function StreamRow({
           <label className={styles.kindLabel} data-approval-stream-name htmlFor={tickId}>
             <span id={labelId}><bdi>{stream.label}</bdi></span>
             {stream.sentence ? <bdi className={styles.kindDescription} data-approval-stream-description data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi> : null}
-            {stream.nothingCopied ? <span className={styles.kindDescription} data-nothing-copied>{approvalNothingCopied}</span> : null}
+            {stream.nothingCopied ? <span className={styles.kindDescription} id={emptyId} data-nothing-copied>{approvalNothingCopied}</span> : null}
           </label>
           {descriptionClamped || descriptionExpanded ? <Button tone="link"
             aria-controls={descriptionId}
@@ -542,8 +544,10 @@ function SourceRow({
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
   const archiveLine = source.archived ? source.archiveNote ?? shownAccount : "";
-  const account = source.archived && source.archiveNote === undefined ? "" : shownAccount;
-  const rowLabel = approvalAccountRowName(source.name, grouped, account);
+  // An older server sent the full archive name and put its note in the account field.
+  const legacyArchive = source.archived && source.archiveNote === undefined;
+  const account = legacyArchive ? "" : shownAccount;
+  const rowLabel = legacyArchive ? source.name : approvalAccountRowName(source.name, grouped, account);
   const accountId = !grouped && account ? `account-${source.id}` : undefined;
 
   return (
@@ -1299,8 +1303,9 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       </div> : null}
     </RowGroup>
   ) : null;
-  const services = groupApprovalSources(model.sources, source => source.connectorId || source.name)
-    .map(accounts => [accounts[0]!.connectorId || accounts[0]!.name, accounts] as const);
+  const serviceKey = (source: ConsentSourceModel) => approvalServiceGroupKey(source.connectorId ?? "", source.name);
+  const services = groupApprovalSources(model.sources, serviceKey)
+    .map(accounts => [serviceKey(accounts[0]!), accounts] as const);
   const search_ = model.sources.length > searchFrom && !scriptsPending ? (
     <>
       <div className={styles.searchRow}>

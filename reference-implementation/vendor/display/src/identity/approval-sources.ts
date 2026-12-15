@@ -35,6 +35,11 @@ export function compareApprovalNames(a: string, b: string): number {
   return a.localeCompare(b, "en-US", { numeric: true });
 }
 
+/** Rows can share a connector without sharing a display name, for example an unnamed removed source. */
+export function approvalServiceGroupKey(connectorId: string, serviceName: string): string {
+  return JSON.stringify([connectorId, serviceName]);
+}
+
 /** Service name first, then the person's name for the account. */
 export function compareApprovalSources(
   a: { readonly serviceName: string; readonly accountName?: string | null },
