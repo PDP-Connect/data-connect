@@ -274,7 +274,7 @@ test("real authorization-code PKCE flow preserves narrowed approval and policy t
     // stored id. Everything else is the same approval.
     const withoutInstanceIds = (authorization: typeof parsedDetail.authorization) => ({
       ...authorization,
-      streams: authorization.streams.map(({ instance_ids: _ids, ...stream }) => stream),
+      streams: authorization.streams.map((stream) => ({ ...stream, instance_ids: undefined })),
     });
     const resourceServerView = parseResolvedGrantApprovedAuthorization(introspectionContext.grant, declaration);
     assert.deepEqual(withoutInstanceIds(resourceServerView), withoutInstanceIds(parsedDetail.authorization));

@@ -344,8 +344,9 @@ export function parseGrantedAuthorizationDetail(
   const authorization = requireAuthorizationRights(detail, declaration);
   requireSourceMetadataMatch(detail, declaration);
   // `grant` belongs to the replies the AS gives a client; a detail read from elsewhere never carries one through.
-  const { grant: _replyOnly, ...rest } = structuredClone(detail);
-  return { authorization, detail: rest as unknown as GrantedAuthorizationDetail };
+  const parsed = structuredClone(detail);
+  delete parsed.grant;
+  return { authorization, detail: parsed as unknown as GrantedAuthorizationDetail };
 }
 
 export function buildGrantedAuthorizationDetail(value: unknown): GrantedAuthorizationDetail {
