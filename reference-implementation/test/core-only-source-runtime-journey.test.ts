@@ -246,3 +246,33 @@ test("Core retained consent survives declaration object-key reordering but not r
     NOT_DERIVABLE_RE
   );
 });
+
+test("a consent staged before the time constraint carried a type can still be read at approval", () => {
+  const requestSelection = validateCoreSelectionRequest({ ...selection(), source: SOURCE });
+  const snapshot = createRetainedCoreConsentSnapshot({
+    declaration: declaration(),
+    selection: requestSelection,
+    source: SOURCE,
+    sourceSensitivity: "sensitive",
+  });
+  // The old shape: the retained resolved stream has no `type` on its time constraint.
+  const oldShape = structuredClone(snapshot);
+  for (const stream of oldShape.resolved_streams) {
+    if (stream.time_constraint) {
+      delete stream.time_constraint.type;
+    }
+  }
+  assert.equal(oldShape.resolved_streams[0]?.time_constraint?.type, undefined);
+  const read = readRetainedCoreConsentSnapshot({ selection: requestSelection, snapshot: oldShape, source: SOURCE });
+  assert.equal(read.resolved_streams[0]?.time_constraint?.type, "date-time");
+
+  // A retained type that disagrees with the declaration is still refused.
+  const wrongType = structuredClone(snapshot);
+  const [wrongStream] = wrongType.resolved_streams;
+  assert.ok(wrongStream?.time_constraint);
+  wrongStream.time_constraint.type = "date";
+  assert.throws(
+    () => readRetainedCoreConsentSnapshot({ selection: requestSelection, snapshot: wrongType, source: SOURCE }),
+    NOT_DERIVABLE_RE
+  );
+});

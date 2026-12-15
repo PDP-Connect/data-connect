@@ -498,8 +498,18 @@ export function readRetainedCoreConsentSnapshot({
   if (snapshot.declaration_version !== declaration.declaration_version) {
     fail("Pending consent declaration snapshot metadata does not match its bytes");
   }
-  const retainedStreams = snapshot.resolved_streams.map((stream) => projectResolvedStream(stream, false));
   const derivedStreams = resolveCoreSelection(selection, declaration);
+  // A consent staged before `time_constraint.type` existed has none. The type comes only from the retained
+  // declaration, so derive it for such a stream the same way the resolver does: a person who had the consent
+  // page open across an upgrade can still finish approving. A retained type is never replaced; it is compared.
+  const derivedTypes = new Map(derivedStreams.map((stream) => [stream.name, stream.time_constraint?.type]));
+  const retainedStreams = snapshot.resolved_streams.map((stream) => {
+    const projected = projectResolvedStream(stream, false);
+    const type = derivedTypes.get(projected.name);
+    return projected.time_constraint && projected.time_constraint.type === undefined && type
+      ? { ...projected, time_constraint: { ...projected.time_constraint, type } }
+      : projected;
+  });
   if (canonicalJson(retainedStreams) !== canonicalJson(derivedStreams)) {
     fail("Resolved streams are not derivable from the retained declaration and request");
   }

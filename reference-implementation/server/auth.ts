@@ -8113,7 +8113,9 @@ function applyFieldNarrowing(narrowed: StreamSelection, requestedFields: unknown
   }
 }
 
-function applySinceNarrowing(narrowed: StreamSelection, requestedSince: unknown, sourceLabel: string): void {
+const FULL_DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/;
+
+export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: unknown, sourceLabel: string): void {
   const { name } = narrowed;
   const baselineConstraint = narrowed.time_constraint;
   if (!(baselineConstraint && isNonEmptyString(baselineConstraint.since))) {
@@ -8135,6 +8137,22 @@ function applySinceNarrowing(narrowed: StreamSelection, requestedSince: unknown,
     throw bindingError(
       "invalid_request",
       `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': that is earlier than the staged bound '${baselineSince}' (widening is forbidden)`
+    );
+  }
+  // Core: a bound has the type of the stream's `consent_time_field` (a full-date for `date`, a date-time for
+  // `date-time`) and `since` is before `until`. The staged bound is the form this stream takes.
+  const type = baselineConstraint.type ?? (FULL_DATE_BOUND.test(baselineSince) ? "date" : "date-time");
+  if (FULL_DATE_BOUND.test(requestedSince) !== (type === "date")) {
+    throw bindingError(
+      "invalid_request",
+      `Narrowed time bound for '${sourceLabel}' stream '${name}' must be a ${type === "date" ? "full-date such as 2026-03-01" : "date-time such as 2026-03-01T00:00:00Z"}, the form of its staged bound '${baselineSince}'`
+    );
+  }
+  const baselineUntil = baselineConstraint.until;
+  if (isNonEmptyString(baselineUntil) && requestedMs >= Date.parse(baselineUntil)) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': the start must be before the staged end '${baselineUntil}'`
     );
   }
   narrowed.time_constraint = { ...baselineConstraint, since: requestedSince };

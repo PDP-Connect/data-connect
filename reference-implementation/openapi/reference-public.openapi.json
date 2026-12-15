@@ -2606,6 +2606,13 @@
                                           }
                                         ]
                                       },
+                                      "type": {
+                                        "enum": [
+                                          "date",
+                                          "date-time"
+                                        ],
+                                        "type": "string"
+                                      },
                                       "until": {
                                         "anyOf": [
                                           {
@@ -3133,6 +3140,13 @@
                                                   "type": "string"
                                                 }
                                               ]
+                                            },
+                                            "type": {
+                                              "enum": [
+                                                "date",
+                                                "date-time"
+                                              ],
+                                              "type": "string"
                                             },
                                             "until": {
                                               "anyOf": [
@@ -4090,6 +4104,13 @@
                                           }
                                         ]
                                       },
+                                      "type": {
+                                        "enum": [
+                                          "date",
+                                          "date-time"
+                                        ],
+                                        "type": "string"
+                                      },
                                       "until": {
                                         "anyOf": [
                                           {
@@ -4886,6 +4907,13 @@
                                         "type": "string"
                                       }
                                     ]
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "date",
+                                      "date-time"
+                                    ],
+                                    "type": "string"
                                   },
                                   "until": {
                                     "anyOf": [
@@ -5807,6 +5835,13 @@
                                         "type": "string"
                                       }
                                     ]
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "date",
+                                      "date-time"
+                                    ],
+                                    "type": "string"
                                   },
                                   "until": {
                                     "anyOf": [
