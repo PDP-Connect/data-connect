@@ -23,12 +23,16 @@ export const redesignScenes = [
     title: "Connect ChatGPT: the server address works only on this computer",
     steps: [],
     pages: [{
-      ...healthyAssistantPage("No way to reach this computer is ready."),
-      also: ["Get an address ChatGPT can reach", loopbackExplanation],
+      ...healthyAssistantPage("Couldn’t check how to turn on remote access."),
+      also: ["Get an address ChatGPT can reach", loopbackExplanation, "Check again", "Add DataConnect in ChatGPT first."],
       expectedConsole: [{
         match: "status of 409.*\\[/api/reachability/(?:catalog|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
         requireText: loopbackExplanation,
         why: "Only the healthy host-state read is supplied; address setup providers are not installed in this scene.",
+      }, {
+        match: "status of 409.*\\[/api/reachability/ways\\]$",
+        requireText: "Couldn’t check how to turn on remote access.",
+        why: "This scene has no address setup providers, and the page explains the failed check and offers a retry.",
       }],
     }],
   }),
