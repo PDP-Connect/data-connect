@@ -31,9 +31,9 @@ node --import tsx src/run/main.ts run --product /path/to/data-connect/conformanc
 - The capability answers cite repository lines that resolve but were chosen quickly; the product team should
   confirm each answer and its source before anyone relies on the claim.
 - No second owner, owner narrowing or language choice is offered (`notOffered`).
-- The suite builds its resource and token cases only from a query base on the resource server's own origin. DataConnect
-  in its direct (non-composed) mode advertises `http://localhost:<port>` for its resource and `pdpp_core_query_base`
-  (`reference-implementation/server/index.ts:10566`), while the kit's address is `127.0.0.1` (a kit address cannot be
-  `localhost`: the schema allows only `{listener.X}` or `https://`). `RS_PUBLIC_URL` does not change this in a plain
-  boot; `PDPP_REFERENCE_ORIGIN` does but makes the authorization server's issuer the resource server's origin. The
-  product team must decide the fix (see the pull request).
+- A plain boot advertises `http://localhost:<port>` as the resource and query base
+  (`reference-implementation/server/index.ts:10566`) while the kit's address is `127.0.0.1`. The suite accepts the other
+  loopback name for local runs only; a deployed run needs the product to advertise its own address.
+- `declarationSubmit` posts the source as a connector manifest to `POST /connectors`. DataConnect answers the suite's
+  declaration with HTTP 400 `invalid_request`, which leaves 235 records not-run. The route body needs the product team's
+  review of which manifest members the product requires (the first draft of this kit left this open as gap G6).
