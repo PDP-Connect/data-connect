@@ -112,12 +112,15 @@ async function comparison(context: BrowserContext, url: string, side: 0 | 1) {
     const initial = await capture(page, side)
     const disclosure = page.locator("[data-approval-disclosure]").first()
     await disclosure.click()
+    // The pointer may otherwise rest over a different control after scrolling.
+    await page.mouse.move(0, 0)
     await page.evaluate(async () => {
       document.querySelector(".rr-g-page__scroll, .hosted-ui-picker-scroll")?.scrollTo(0, 0)
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
     })
     const expanded = await capture(page, side)
     await page.locator("[data-approval-duration-choice]").filter({ hasText: "Pick a date" }).click()
+    await page.mouse.move(0, 0)
     await page.evaluate(() => document.querySelector(".rr-g-page__scroll, .hosted-ui-picker-scroll")?.scrollTo(0, 0))
     const custom = await capture(page, side)
     return { initial, expanded, custom }
