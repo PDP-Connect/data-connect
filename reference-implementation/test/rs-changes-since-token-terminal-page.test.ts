@@ -26,6 +26,7 @@ interface Backend {
 
 interface JsonObject {
   // biome-ignore lint/suspicious/noExplicitAny: HTTP JSON test boundary.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
 }
 
