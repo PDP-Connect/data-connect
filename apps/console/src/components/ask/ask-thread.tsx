@@ -4,7 +4,7 @@
 "use client";
 
 import { CHAT_ACCESS_ENDED_NOTICE } from "../../lib/ask/harness/failure-words.ts";
-import { Button } from "../../app/(console)/components/button.tsx";
+import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import {
 	AssistantRuntimeProvider,
 	AuiIf,
@@ -491,8 +491,8 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	}
 }
 
-const SEND_BUTTON =
-	"min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground rr-g-text-body";
+const COMPOSER_ACTION_SIZE = "min-h-11 min-w-[68px]";
+const SEND_BUTTON = buttonClass({ className: COMPOSER_ACTION_SIZE, tone: "filled" });
 
 function Composer({
 	awaiting,
@@ -524,23 +524,21 @@ function Composer({
 				rows={1}
 			/>
 			{awaiting ? (
-				<button
-					className={`${SEND_BUTTON} disabled:opacity-50`}
-					disabled
-					type="button"
-				>
+				<Button className={COMPOSER_ACTION_SIZE} disabled tone="filled" type="button">
 					Send
-				</button>
+				</Button>
 			) : (
 				<>
 					<AuiIf condition={(s) => s.thread.isRunning}>
-						<ComposerPrimitive.Cancel className={SEND_BUTTON}>
+						<ComposerPrimitive.Cancel className={SEND_BUTTON} data-slot="button" data-tone="filled">
 							Stop
 						</ComposerPrimitive.Cancel>
 					</AuiIf>
 					<AuiIf condition={(s) => !s.thread.isRunning}>
 						<ComposerPrimitive.Send
-							className={`${SEND_BUTTON} disabled:opacity-50`}
+							className={SEND_BUTTON}
+							data-slot="button"
+							data-tone="filled"
 						>
 							Send
 						</ComposerPrimitive.Send>

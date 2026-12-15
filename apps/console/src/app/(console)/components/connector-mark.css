@@ -1,0 +1,7 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The same fallback ink and surface in every dark Console list, even when
+ * one page has loaded a manifest's optional tile colour and another has not. */
+.pdpp-connector-icon--letter.rr-console-letter-tile {
+  background-color: light-dark(var(--connector-letter-brand, var(--foreground)), var(--muted-foreground));
+}

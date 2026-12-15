@@ -50,6 +50,19 @@ test("single-colour SVG marks are masked while multi-colour marks stay full colo
   assert.match(tiledMark, /fill="#fff"/i);
 });
 
+test("Explore, Sync history and App Access share the same dark letter tile", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["../explore/explore-canvas.tsx", "../syncs/daily-syncs-view.tsx", "../apps/[grantId]/app-page.tsx"]) {
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /<ConnectorMark\b/, file);
+  }
+  const base = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "no-catalogue-probe", name: "Readwise" }));
+  const supplied = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "no-catalogue-probe", name: "Readwise", icon: { kind: "letter-tile", backgroundColor: "#222222" } }));
+  assert.match(base, /rr-console-letter-tile/);
+  assert.match(supplied, /rr-console-letter-tile/);
+  const css = readFileSync(new URL("./connector-mark.css", import.meta.url), "utf8");
+  assert.match(css, /light-dark\(var\(--connector-letter-brand, var\(--foreground\)\), var\(--muted-foreground\)\)/);
+});
+
 test("a letter tile passes its brand colour to the shared theme rule", () => {
   const tile = renderToStaticMarkup(createElement(ConnectorMark, {
     connectorId: "letter-test",
