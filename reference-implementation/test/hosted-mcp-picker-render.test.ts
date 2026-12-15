@@ -1327,12 +1327,13 @@ test("every source row emits a closed <details> tag with its summary inside it",
 // ── List reduction: filter above the threshold, one live decision summary ────
 
 /** Builds a caps fixture with `count` distinct connectors, each with 2 streams. */
-function makeWideCaps(count: number): ConsentPickerCapabilities {
+function makeWideCaps(count: number, brand?: { background_color: string }): ConsentPickerCapabilities {
   const ids = Array.from({ length: count }, (_, i) => `https://registry.pdpp.dev/connectors/src${i}`);
   const manifests: Record<string, FixtureManifest> = {};
   const bindings: Record<string, FixtureBinding[]> = {};
   for (const [i, id] of ids.entries()) {
     manifests[id] = {
+      ...(brand ? { brand } : {}),
       display_name: `Source ${i}`,
       source_declaration: { source: { id, kind: "connector" } },
       streams: [
@@ -1376,6 +1377,11 @@ test("the filter names what it searches, and is not a form field", async () => {
   assert.equal(/\sname=/.test(tag[0]), false, "the filter must carry no name — it is not part of the decision");
   assert.match(tag[0], new RegExp(`aria-label="${approvalSourceWords.find}"`), "the filter is labelled for screen readers");
   assert.match(tag[0], new RegExp(`placeholder="${approvalSourceWords.find}"`), "the empty field says what it searches");
+});
+
+test("the hosted picker passes a branded letter tile to the shared theme styles", async () => {
+  const html = await renderPicker(makeWideCaps(1, { background_color: "#222222" }));
+  assert.match(html, /pdpp-connector-icon--letter[^>]*style="--connector-letter-brand:#222222">S<\/span>/);
 });
 
 test("the hosted picker uses a bundled glyph when a declared mark is unavailable as a file", async () => {

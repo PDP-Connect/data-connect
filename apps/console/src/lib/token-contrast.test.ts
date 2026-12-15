@@ -217,3 +217,31 @@ test("links: the link colour, and the one the approval pages' disclosure links t
   assert.deepEqual(atLeast(results, AA_TEXT), []);
   assert.deepEqual([...linkTokens], ["primary"], "a link is drawn in the one link colour, not the muted text colour of a disabled line");
 });
+
+const STREAM = "apps/console/src/app/(console)/syncs/[runId]/stream/stream.css";
+const CONNECTOR_ICON = "reference-implementation/vendor/brand-react/src/connector-icon.css";
+
+test("controls: the sign-in helper's Stop and Try again outlines are visible in dark", () => {
+  const css = read(STREAM);
+  const edges = [".pdpp-stream-control-button", ".pdpp-stream-notice-button"].map((selector) =>
+    paintedWith(css, selector, "border"),
+  );
+  assert.deepEqual(atLeast(measure("dark", edges.map((edge) => pair(edge, "background"))), AA_CONTROL), []);
+});
+
+test("connector tiles: the darkest possible brand colour and the logo outline stay visible in dark", () => {
+  const css = read(CONNECTOR_ICON);
+  const letter = ".pdpp-connector-icon--letter";
+  const mix = /\.pdpp-connector-icon--letter \{[^}]*color-mix\(in srgb, var\(--connector-letter-brand, var\(--foreground\)\), white (\d+)%\)/.exec(css);
+  assert.ok(mix?.[1], "the dark letter tile mixes a fixed share of white into the brand colour");
+  // Black gives the minimum in every channel. All accepted brand colours are opaque sRGB hex.
+  const darkestTile = compositeOver({ ...parseColor("#fff"), a: Number(mix[1]) / 100 }, parseColor("#000"));
+  const tokens = effectiveTokens("dark");
+  assert.ok(contrastRatio(resolveColor(tokens, paintedWith(css, letter, "color")), darkestTile) >= AA_TEXT);
+  for (const surface of CONTROL_SURFACES) {
+    assert.ok(contrastRatio(darkestTile, resolveColor(tokens, surface)) >= AA_CONTROL, surface);
+  }
+  const logoRule = /\.pdpp-connector-icon--branded \{[^}]*outline:\s*1px solid light-dark\(transparent, var\(--([a-z-]+)/.exec(css);
+  assert.ok(logoRule?.[1]);
+  assert.deepEqual(atLeast(measure("dark", CONTROL_SURFACES.map((surface) => pair(logoRule[1] as string, surface))), AA_CONTROL), []);
+});
