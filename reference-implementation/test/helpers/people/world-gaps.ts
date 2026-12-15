@@ -76,6 +76,7 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 	"client_event_queue.delivery_claim_id": "set while the delivery worker holds a claim on a queued event; the world's worker is not ticked",
 	"client_event_queue.delivery_claim_until": "set while the delivery worker holds a claim on a queued event; the world's worker is not ticked",
 	"connector_instances.collection_revision_run_id": "set when a collector run commits a collection revision; the world's collector runs nothing",
+	"connector_instances.record_identity_pending_teardown": "stream keys and a count while generation cleanup is interrupted; the world does not interrupt a manifest upgrade",
 	"connector_instances.run_order_run_id": "set when a run-order event is recorded for a run; the world starts no run through the scheduler",
 	"grant_packages.parent_package_id": "set when a package is derived from another package; the world's packages are not",
 	"manual_upload_artifacts.acquisition_batch_id": "set when a validated upload becomes an acquisition batch; the world's artifact is only staged",

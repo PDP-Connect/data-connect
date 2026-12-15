@@ -1296,6 +1296,36 @@ for (const [label, marker] of [
   }));
 }
 
+test("a corrupt generation marker does not block a later connection of the same connector", withTmpDb(async ({ dir }) => {
+  const manifest = generationManifestV2();
+  const corrupt = "cin_gen_a_corrupt";
+  const later = "cin_gen_z_later";
+  await registerConnector(manifest);
+  await seedGenerationInstance(corrupt, "corrupt@example.test");
+  await seedGenerationInstance(later, "later@example.test");
+  getDb().prepare(
+    "UPDATE connector_instances SET record_identity_generation = 0 WHERE connector_instance_id = ?"
+  ).run(later);
+  getDb().prepare(
+    "UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?"
+  ).run("{", corrupt);
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: later });
+  const logs: string[] = [];
+  const summary = await reconcilePolyfillManifests({
+    log: (line) => logs.push(line),
+    manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": manifest }),
+    referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+  });
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.invalidatedConnectors, 1);
+  assert.equal(summary.invalidatedRecords, 2);
+  assert.ok(logs.some((line) => line.includes("Malformed pending record identity teardown marker")));
+  assert.equal(pendingTeardown(corrupt), "{");
+  assert.equal(pendingTeardown(later), null);
+  assert.equal(recordIdentityGeneration(later), 1);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+}));
+
 test(
   "unchanged manifest still reconciles an instance left behind the shipped generation",
   withTmpDb(async ({ dir }) => {

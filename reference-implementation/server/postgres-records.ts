@@ -46,6 +46,7 @@ import {
   withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -3781,12 +3782,13 @@ export async function postgresListStreams(
   return summaries;
 }
 
-export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: string): Promise<number> {
+export function postgresDeleteAllRecords(scope: SystemScope, storageTarget: StorageTarget, stream: string): Promise<number> {
+  requireSystemScope(scope);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
   return withPostgresTransaction(
     async (client) => {
-      const count = await deletePostgresRecordsWithinInstanceTransaction(client, connectorInstanceId, stream);
+      const count = await deletePostgresRecordsWithinInstanceTransaction(scope, client, connectorInstanceId, stream);
       crashPoint("connector-teardown:before-commit");
       return count;
     },
@@ -3796,8 +3798,9 @@ export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: s
 
 /** Delete a record tail using the instance fence already held by the caller. */
 export async function deletePostgresRecordsWithinInstanceTransaction(
-  client: PgClient, connectorInstanceId: string, stream: string,
+  scope: SystemScope, client: PgClient, connectorInstanceId: string, stream: string,
 ): Promise<number> {
+  requireSystemScope(scope);
   const countResult = await client.query(
     `SELECT COUNT(*)::int AS count FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE`,

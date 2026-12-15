@@ -1840,8 +1840,8 @@ export async function ingestRecords(
   }
 }
 
-// Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
-const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+// Record maintenance acts on an already authorized connection, not on behalf of a signed-in person.
+const RECORD_MAINTENANCE_SCOPE = systemScope("maintain record generations and derived search rows under a connection fence");
 
 /**
  * Runs each changed record's derived index maintenance. A failure is
@@ -1924,7 +1924,7 @@ async function runDeferredRecordIndexes(
         return withPostgresTransaction(async (client) => {
           assertCurrentStorageGeneration(scheduledGeneration);
           await lockConnectorManifestPublication(client, connectorId);
-          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
+          await postgresDeleteCurrentDerivedRows(RECORD_MAINTENANCE_SCOPE, client, connectorInstanceId, stream, candidates);
         }, { lockConnectorInstanceId: connectorInstanceId });
       }, scheduledGeneration);
     } catch (err) {
@@ -6545,7 +6545,7 @@ function advanceSqliteRecordResetGenerationForStreams(connectorInstanceId: strin
 
 async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTarget, stream: string) {
   if (isPostgresStorageBackend()) {
-    const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
+    const deletedRecordCount = await postgresDeleteAllRecords(RECORD_MAINTENANCE_SCOPE, storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
     if (deletedRecordCount > 0) {
@@ -6767,7 +6767,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
         return;
       }
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
-        await postgresDeleteAllRecords(storageTarget, stream);
+        await postgresDeleteAllRecords(RECORD_MAINTENANCE_SCOPE, storageTarget, stream);
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
@@ -6856,9 +6856,14 @@ function parsePendingTeardown(raw: string | null): PendingTeardown | null {
   return { streams, deletedCount };
 }
 
-export async function reconcileInstanceRecordIdentity(
-  connectorId: string, connectorInstanceId: string, generation: number,
+export function reconcileInstanceRecordIdentity(connectorId: string, connectorInstanceId: string, generation: number) {
+  return reconcileRecordIdentityUnderScope(RECORD_MAINTENANCE_SCOPE, connectorId, connectorInstanceId, generation);
+}
+
+async function reconcileRecordIdentityUnderScope(
+  scope: SystemScope, connectorId: string, connectorInstanceId: string, generation: number,
 ): Promise<{ advanced: boolean; instanceFound: boolean; deletedCount: number; streams: string[] }> {
+  requireSystemScope(scope);
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   return withConnectorInstanceWrite(connectorInstanceId, async () => {
     const unchanged = { advanced: false, instanceFound: true, deletedCount: 0, streams: [] as string[] };
@@ -6889,7 +6894,7 @@ export async function reconcileInstanceRecordIdentity(
       crashPoint("connector-teardown:before-durable-delete");
       for (const stream of streams) {
         // biome-ignore lint/performance/noAwaitInLoops: one fenced transaction, in stable stream order.
-        deletedCount += await deletePostgresRecordsWithinInstanceTransaction(client, connectorInstanceId, stream);
+        deletedCount += await deletePostgresRecordsWithinInstanceTransaction(scope, client, connectorInstanceId, stream);
       }
       const unbound = await client.query<{ blob_id: string }>(
         "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id", [connectorInstanceId]
@@ -6975,9 +6980,14 @@ interface RecordIdentityGenerationRow {
  * only that these are two integers to compare. See
  * `ensureRecordIdentityGenerationColumn` in db.ts for the column design.
  */
-export async function listRecordIdentityGenerationsByConnector(
-  connectorId: string
+export function listRecordIdentityGenerationsByConnector(connectorId: string) {
+  return listRecordIdentityGenerationsUnderScope(RECORD_MAINTENANCE_SCOPE, connectorId);
+}
+
+async function listRecordIdentityGenerationsUnderScope(
+  scope: SystemScope, connectorId: string
 ): Promise<Array<{ connectorInstanceId: string; generation: number; pendingTeardown: boolean }>> {
+  requireSystemScope(scope);
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<RecordIdentityGenerationRow>(

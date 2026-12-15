@@ -549,6 +549,7 @@ async function reconcileRecordIdentityGeneration(
     return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
   }
   let invalidatedRecords = 0;
+  let ok = true;
   for (const connectorInstanceId of [...behindInstanceIds].sort()) {
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt owns exactly one instance fence.
@@ -569,10 +570,10 @@ async function reconcileRecordIdentityGeneration(
         : `[manifest-reconcile] ${connectorInstanceId} is already reconciled`);
     } catch (err) {
       log(`[manifest-reconcile] failed to reconcile record_identity_generation for ${connectorInstanceId}: ${errorMessage(err)}`);
-      return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok: false };
+      ok = false;
     }
   }
-  return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok: true };
+  return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok };
 }
 
 async function runGenerationReconcile(
