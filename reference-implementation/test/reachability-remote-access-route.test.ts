@@ -131,7 +131,14 @@ test("a restart brings back only what the owner left on, through the way they ch
   }, "a new address is never silent: the one apps had is named beside it");
 });
 
+// The retry releases/replaces handles on a promise chain. Flush that chain before advancing the next backoff.
+async function advanceRetry(t: TestContext, milliseconds: number): Promise<void> {
+  t.mock.timers.tick(milliseconds);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 test("a restart that finds the earlier session still letting go tries again instead of staying off", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   let starts = 0;
   const world = routeOver(t, {
     settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
@@ -146,14 +153,17 @@ test("a restart that finds the earlier session still letting go tries again inst
   });
   mkdirSync(join(world.file, ".."), { recursive: true });
   writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
-  await world.route.boot();
-  assert.equal(world.route.stayOn().state, "checking", "the owner can see the pending retry");
-  const end = Date.now() + 5000;
-  while (world.routes.length < 2 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(world.routes.length, 2, "the conflicted start is retried once the earlier session lets go");
-  assert.equal(world.last()!.request.way, WAY);
-  assert.equal(world.route.snapshot()?.status, "needs-you");
-  assert.equal(world.route.snapshot()?.error, null);
+  try {
+    await world.route.boot();
+    assert.equal(world.route.stayOn().state, "checking", "the owner can see the pending retry");
+    await advanceRetry(t, 250);
+    assert.equal(world.routes.length, 2, "the conflicted start is retried once the earlier session lets go");
+    assert.equal(world.last()!.request.way, WAY);
+    assert.equal(world.route.snapshot()?.status, "needs-you");
+    assert.equal(world.route.snapshot()?.error, null);
+  } finally {
+    await world.route.release(100);
+  }
 });
 
 const conflictSnapshot = (): Partial<RouteSnapshot> => ({
@@ -162,6 +172,7 @@ const conflictSnapshot = (): Partial<RouteSnapshot> => ({
 });
 
 test("a boot handle that recovers clears the pending automatic retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const world = routeOver(t, {
     settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
     started: conflictSnapshot,
@@ -174,7 +185,7 @@ test("a boot handle that recovers clears the pending automatic retry", async (t)
     assert.ok(first);
     first.set({ status: "needs-you", error: null });
     assert.notEqual(world.route.stayOn().state, "checking");
-    await new Promise(resolve => setTimeout(resolve, 350));
+    await advanceRetry(t, 350);
     assert.equal(world.routes.length, 1, "resolved work creates no replacement handle");
   } finally {
     await world.route.release(100);
@@ -182,6 +193,7 @@ test("a boot handle that recovers clears the pending automatic retry", async (t)
 });
 
 test("an already settled boot does not keep automatic retry armed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const world = routeOver(t, {
     settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
     replayOnSubscribe: false,
@@ -194,7 +206,7 @@ test("an already settled boot does not keep automatic retry armed", async (t) =>
     const current = world.last();
     assert.ok(current);
     current.set(conflictSnapshot());
-    await new Promise(resolve => setTimeout(resolve, 350));
+    await advanceRetry(t, 350);
     assert.equal(world.routes.length, 1);
   } finally {
     await world.route.release(100);
@@ -202,44 +214,44 @@ test("an already settled boot does not keep automatic retry armed", async (t) =>
 });
 
 test("a cancelled retry does not publish a new route or restore the owner’s saved way", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   let hold = false;
   let reachedRetryGate = false;
-  let entered!: () => void;
-  let releaseGate!: () => void;
-  const gateEntered = new Promise<void>(resolve => { entered = resolve; });
-  const waiting = new Promise<void>(resolve => { releaseGate = resolve; });
+  const gate = deferred();
   const world = routeOver(t, {
     settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
     started: conflictSnapshot,
   }, {
     currentTarget: async () => {
-      if (hold) { reachedRetryGate = true; entered(); await waiting; }
+      if (hold) {
+        reachedRetryGate = true;
+        await gate.promise;
+      }
       return "127.0.0.1:8765";
     },
   });
   mkdirSync(join(world.file, ".."), { recursive: true });
   writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
-  await world.route.boot();
-  hold = true;
-  const watchdog = setTimeout(() => { entered(); }, 2_000);
   try {
-    await gateEntered;
+    await world.route.boot();
+    hold = true;
+    await advanceRetry(t, 250);
     assert.equal(reachedRetryGate, true, "the retry was in flight at cancellation");
     const stopped = world.route.stop();
-    releaseGate();
+    gate.resolve();
     await stopped;
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await advanceRetry(t, 100);
     assert.equal(world.routes.length, 1, "cancelled work never opens a new handle");
     assert.equal(existsSync(world.file), false, "Turn off owns the final saved state");
     assert.equal(world.route.snapshot()?.status, "off");
   } finally {
-    clearTimeout(watchdog);
-    releaseGate();
+    gate.resolve();
     await world.route.release(100);
   }
 });
 
 test("a persistent boot conflict honours the bounded retry budget", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const world = routeOver(t, {
     settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
     started: conflictSnapshot,
@@ -248,10 +260,11 @@ test("a persistent boot conflict honours the bounded retry budget", async t => {
   writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
   try {
     await world.route.boot();
-    const until = Date.now() + 15_000;
-    while (world.routes.length <= 7 && world.route.stayOn().state === "checking" && Date.now() < until) {
-      await new Promise(resolve => setTimeout(resolve, 25));
+    for (const backoff of [250, 500, 1_000, 2_000, 2_000, 2_000]) {
+      await advanceRetry(t, backoff);
     }
+    // An extra backoff would open an eighth handle if the retry budget were ignored.
+    await advanceRetry(t, 2_000);
     assert.equal(world.routes.length, 7, "one startup attempt plus six retries");
     assert.ok(world.routes.slice(0, -1).every(handle => handle.released), "each replaced handle is released");
     assert.equal(world.last()?.released, false, "the current handle stays available");
