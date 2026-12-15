@@ -93,12 +93,16 @@ export default async function ApprovalReviewPage({
     );
   }
   const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
-  const connectorIcons = Object.fromEntries(
-    connectorManifests.flatMap((manifest) => [
-      [manifest.connector_id, manifest.icon] as const,
-      ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
-    ])
-  );
+  const manifestsByIconId = new Map<string, (typeof connectorManifests)[number] | null>();
+  for (const manifest of connectorManifests) {
+    for (const id of new Set([manifest.connector_id, manifest.source?.id, manifest.connector_key])) {
+      if (!id) continue;
+      // A source ID can be declared by several connectors. Leave an ambiguous
+      // mark to the source resolver instead of picking an installed logo by order.
+      manifestsByIconId.set(id, manifestsByIconId.has(id) ? null : manifest);
+    }
+  }
+  const connectorIcons = Object.fromEntries([...manifestsByIconId].map(([id, manifest]) => [id, manifest?.icon ?? null]));
   // The page was asked for one request. What it found from the exact lookup and from the pending list must be
   // that same request, of the same kind, before an owner-device request can be allowed here.
   // `listed === null` (the list is unavailable, or has no row for this id) is the exact-lookup fallback: the

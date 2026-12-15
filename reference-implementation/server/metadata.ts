@@ -1379,6 +1379,9 @@ export interface AuthorizationServerMetadata {
   grant_types_supported?: readonly string[];
   introspection_endpoint: string;
   issuer: string;
+  /** RFC 9396 Section 10: the detail types the authorization endpoint accepts. */
+  authorization_details_types_supported?: readonly string[];
+  /** The same list under the name earlier first-party readers use; kept for them. */
   pdpp_authorization_details_types_supported?: readonly string[];
   pdpp_device_authorization_profiles_supported?: readonly Record<string, unknown>[];
   pdpp_pre_registered_public_clients?: readonly AuthorizationServerPublicClient[];
@@ -1439,6 +1442,7 @@ export function buildAuthorizationServerMetadata({
   }
 
   if (authorizationDetailsTypesSupported?.length) {
+    metadata.authorization_details_types_supported = authorizationDetailsTypesSupported;
     metadata.pdpp_authorization_details_types_supported = authorizationDetailsTypesSupported;
   }
 

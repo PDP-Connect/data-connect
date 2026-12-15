@@ -876,7 +876,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
                 accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map(source => (
-                  typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel } : source
+                  typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel, presentationName: source.presentationName } : source
                 )),
               }
             : undefined;

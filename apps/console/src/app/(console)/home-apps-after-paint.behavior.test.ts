@@ -204,7 +204,7 @@ test("known source and app rows do not wait for the dataset summary", async () =
       assert.match(after, /Spotify/);
       assert.match(after, /Atlas/);
       if (fail) {
-        assert.match(after, /<p class="rr-g-second">Couldn’t update this\. <a[^>]*>Try again<\/a><\/p>/);
+        assert.match(after, /<p class="rr-g-second">Couldn’t update this page\. <a[^>]*>Try again<\/a><\/p>/);
         assert.doesNotMatch(after, /Couldn’t load the Home summary/);
         assert.match(after, /href="\/"[^>]*>Try again/);
       } else {

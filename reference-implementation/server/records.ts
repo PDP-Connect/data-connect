@@ -5267,7 +5267,11 @@ function readChangesSinceSnapshot({
     });
   }
 
-  response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
+  // Core: only the terminal page hands out the next session's token. An earlier copy would skip the changes the
+  // session has not yet returned.
+  if (!hasMore) {
+    response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
+  }
   attachRequestWarningsToResponse(response, requestWarnings);
   return response;
 }

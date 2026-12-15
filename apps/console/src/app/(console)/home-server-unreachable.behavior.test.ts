@@ -114,9 +114,9 @@ test("server-down Home says so once, in the shared notice, with a Try again butt
 test("a failed refresh of the Home summary says it could not update, never that it could not load, while the page still shows records", async () => {
   const { data, html } = await homeHtml({ summary: "refused" });
   assert.equal(data.summaryError, true);
-  assert.match(html, /Couldn’t update this\./u);
+  assert.match(html, /Couldn’t update this page\./u);
   assert.doesNotMatch(html, /Couldn’t load the Home summary/u);
-  assert.match(html, /<p class="rr-g-second">Couldn’t update this\. <a[^>]*>Try again<\/a><\/p>/u);
+  assert.match(html, /<p class="rr-g-second">Couldn’t update this page\. <a[^>]*>Try again<\/a><\/p>/u);
   assert.match(html, /Data sources/u, "the rest of Home stays");
 });
 

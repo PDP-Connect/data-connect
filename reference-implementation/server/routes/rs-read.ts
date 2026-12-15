@@ -757,10 +757,15 @@ function withInternalConnectionId(
 }
 
 /** The request with its instance selector resolved to the stored id storage reads. Not a spread: the host's request keeps `headers` and `path` on its prototype. */
-function withClientSelector(incoming: RouteRequest, res: RouteResponse, readMap: PairwiseReadMap): RouteRequest {
+function withClientSelector(
+  incoming: RouteRequest,
+  res: RouteResponse,
+  readMap: PairwiseReadMap,
+  options?: { acceptStoredIds?: boolean }
+): RouteRequest {
   const sent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? incoming.query;
   return Object.create(incoming, {
-    query: { value: translateClientSelector(incoming.query, readMap, sent), enumerable: true },
+    query: { value: translateClientSelector(incoming.query, readMap, sent, options), enumerable: true },
   }) as RouteRequest;
 }
 
@@ -2682,7 +2687,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             ? ctx.buildOwnerQuerySourceDescriptor(req, ctx.opts)
             : ctx.buildClientSourceDescriptor(tokenInfo);
         const streamName = req.params.stream as string;
-        const requestedRecordId = decodeURIComponent(req.params.id as string);
+        const requestedRecordId = req.params.id as string;
         queryContext = {
           actorId,
           actorType,
@@ -2877,7 +2882,7 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
         ctx.setReferenceTraceId(res, traceId);
 
         const streamName = req.params.stream as string;
-        const requestedRecordId = decodeURIComponent(req.params.id as string);
+        const requestedRecordId = req.params.id as string;
         const rawField = req.query.field;
         const fieldPath = typeof rawField === "string" ? rawField : "";
 
@@ -3468,6 +3473,51 @@ async function serveResolvedBlob(
   res.send(Buffer.isBuffer(blob.data) ? blob.data : Buffer.from(blob.data || ""));
 }
 
+/** What a blob request says when the instance it names is not one the caller may read: the answer for an unknown blob. */
+function blobNotFound(): Error & { code: string } {
+  return Object.assign(new Error("Blob not found"), { code: "blob_not_found" });
+}
+
+/**
+ * The blob request with its `instance_id` turned into the selector storage reads (`connection_id`, a stored id).
+ * An app's handle goes through the same translation as on the list routes. An instance the caller may not read,
+ * and one that does not exist, are answered exactly as a blob nobody may read (Core, "Get a blob"). An owner's
+ * instance id is the stored id. An app that names no instance is refused with 400 `invalid_request`; an owner is not.
+ */
+function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse): RouteRequest {
+  const sent = incoming.query as Record<string, unknown>;
+  if (incoming.tokenInfo.pdpp_token_kind === "owner") {
+    if (!Object.hasOwn(sent, "instance_id")) return incoming;
+    const { instance_id: instanceId, ...rest } = sent;
+    if (typeof instanceId !== "string" || !instanceId) {
+      throw Object.assign(new Error("instance_id must be a non-empty string"), { code: "invalid_request", param: "instance_id" });
+    }
+    return Object.create(incoming, { query: { value: { ...rest, connection_id: instanceId }, enumerable: true } }) as RouteRequest;
+  }
+  // Core: every blob request carries `instance_id`; an app's request without it is refused, before the blob is looked
+  // up. Another selector key does not stand in for it (no first-party app sends a file request under another key: the
+  // assistant tools never call this route). A saved link without one is fixed by reading the record again.
+  // Read from the request as sent: the selector prelude has already turned a handle under `connection_id` into `instance_id`.
+  const asSent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? sent;
+  if (!Object.hasOwn(asSent, "instance_id")) {
+    throw Object.assign(
+      new Error(
+        "A file request must name the instance it belongs to. Read the record again: its blob_ref.fetch_url carries instance_id."
+      ),
+      { code: "invalid_request", param: "instance_id" }
+    );
+  }
+  const scope = clientReadScope(incoming.tokenInfo as never);
+  try {
+    // Handles only: a file link has always been written with the app's handle, so there is no saved stored-id link to
+    // honour here. A stored id answers like an unknown instance.
+    return withClientSelector(incoming, res, scope.all, { acceptStoredIds: false });
+  } catch (error) {
+    if ((error as { code?: string }).code === "grant_instance_not_allowed") throw blobNotFound();
+    throw error;
+  }
+}
+
 // GET /v1/blobs/:blob_id — per-binding blob-visibility read. Storage reads
 // flow through the `BlobStore` capability (server/stores/blob-store.ts),
 // constructed once via `ctx.createBlobStore()` at mount time exactly as the
@@ -3480,14 +3530,21 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
     "/v1/blobs/:blob_id",
     { contract: "getBlob" },
     ctx.negotiateCoreVersion,
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
-    async (req: RouteRequest, res: RouteResponse) => {
+    settleListSelector(ctx),
+    async (incoming: RouteRequest, res: RouteResponse) => {
+      let storedIds: readonly string[] = [];
+      let instanceSelected = false;
       try {
-        validateReadQueryKeys("blob", req.query);
-        const blobId = decodeURIComponent(req.params.blob_id as string);
-        const { tokenInfo } = req;
+        validateReadQueryKeys("blob", incoming.query);
+        const blobId = decodeURIComponent(incoming.params.blob_id as string);
+        const { tokenInfo } = incoming;
+        if (tokenInfo.pdpp_token_kind === "client") storedIds = storedIdsOf(tokenInfo as never);
+        const req = resolveBlobInstanceSelector(incoming, res);
+        instanceSelected = Object.hasOwn(incoming.query as object, "instance_id");
         const { storageBinding, manifest } = await resolveBlobActorScope(ctx, req, tokenInfo);
 
         // Resolve the default set of bindings this caller can address. When
@@ -3582,7 +3639,11 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           resolverWarnings,
         });
       } catch (err) {
-        ctx.handleError(res, err);
+        // An instance the caller has no connection to is a blob nobody may read, not a different error.
+        const code = (err as { code?: string }).code;
+        const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
+        const answered = unreadable ? blobNotFound() : err;
+        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds) : answered);
       }
     }
   );

@@ -17,6 +17,7 @@
  *   - loud failure for unsupported query shapes
  */
 
+import { clientBlobUrl } from "./helpers/client-blob-url.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1833,7 +1834,7 @@ test("changes_since=beginning starts incremental sync and returns a bookmark", a
   });
 });
 
-test("changes_since=beginning paginates with next_cursor and still returns next_changes_since", async () => {
+test("changes_since=beginning paginates with next_cursor and returns next_changes_since on the terminal page only", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
@@ -1856,7 +1857,8 @@ test("changes_since=beginning paginates with next_cursor and still returns next_
       ["page_a", "page_b"]
     );
     assert.ok(typeof first.body.next_cursor === "string" && first.body.next_cursor.length > 0);
-    assert.ok(typeof first.body.next_changes_since === "string" && first.body.next_changes_since.length > 0);
+    // Core: the next session's token is on the terminal page and on no other.
+    assert.equal(Object.hasOwn(first.body, "next_changes_since"), false);
 
     const pageCursor = JSON.parse(Buffer.from(first.body.next_cursor, "base64").toString("utf8"));
     assert.equal(pageCursor.kind, "page");
@@ -1875,7 +1877,6 @@ test("changes_since=beginning paginates with next_cursor and still returns next_
       ["page_c"]
     );
     assert.ok(typeof second.body.next_changes_since === "string" && second.body.next_changes_since.length > 0);
-    assert.equal(second.body.next_changes_since, first.body.next_changes_since);
     assert.ok(!second.body.next_cursor);
   });
 });
@@ -2398,11 +2399,11 @@ test("owner Gmail message reads expand hydrated attachments with blob fetch_url"
     const message = expanded.body.data.find((record: JsonObject) => record.id === "msg-blob");
     const attachment = message?.expanded?.attachments?.data?.[0];
     assert.ok(attachment, "expanded attachment should be present");
-    assert.equal(attachment.data.blob_ref.fetch_url, `/v1/blobs/${blob.body.blob_id}`);
+    assert.match(attachment.data.blob_ref.fetch_url, new RegExp(`^/v1/blobs/${blob.body.blob_id}\\?instance_id=cin_`));
     assert.equal(attachment.data.content_sha256, blob.body.sha256);
     assert.equal(attachment.data.hydration_status, "hydrated");
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/${blob.body.blob_id}`, {
+    const blobResp = await fetch(await clientBlobUrl(rsUrl, approved.token, blob.body.blob_id), {
       headers: { Authorization: `Bearer ${approved.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3278,9 +3279,13 @@ test("blob upload is content-addressed, idempotent, and fetch-safe through visib
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(recordResp.status, 200);
-    assert.equal(recordResp.body.data?.[0]?.data?.blob_ref?.fetch_url, `/v1/blobs/${first.body.blob_id}`);
+    assert.match(
+      recordResp.body.data?.[0]?.data?.blob_ref?.fetch_url,
+      new RegExp(`^/v1/blobs/${first.body.blob_id}\\?instance_id=`)
+    );
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/${first.body.blob_id}`, {
+    // The app follows the link its own record gave it.
+    const blobResp = await fetch(`${rsUrl}${recordResp.body.data[0].data.blob_ref.fetch_url}`, {
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3373,9 +3378,9 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
     assert.equal(recordResp.status, 200);
     const blobRef = recordResp.body.data?.[0]?.data?.blob_ref;
     assert.ok(blobRef?.fetch_url, "blob_ref should gain a fetch_url at read time");
-    assert.equal(blobRef.fetch_url, "/v1/blobs/blob_track_art");
+    assert.match(blobRef.fetch_url, /^\/v1\/blobs\/blob_track_art\?instance_id=/);
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/blob_track_art`, {
+    const blobResp = await fetch(`${rsUrl}${blobRef.fetch_url}`, {
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3392,7 +3397,7 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
       streams: [{ fields: ["id", "name", "saved_at"], name: "saved_tracks" }],
     });
 
-    const hiddenBlobResp = await fetchJson(`${rsUrl}/v1/blobs/blob_track_art`, {
+    const hiddenBlobResp = await fetchJson(await clientBlobUrl(rsUrl, hiddenGrant.token, "blob_track_art"), {
       headers: { Authorization: `Bearer ${hiddenGrant.token}` },
     });
     assert.equal(hiddenBlobResp.status, 404);
