@@ -28,7 +28,7 @@ import { personDate, personDay, zoneOfClock, type PersonClock } from "../../hist
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
+import { lastSuccessfulSync, sourceLastSyncAge } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { INSTALL_NEED_LINK, needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
@@ -493,7 +493,12 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
       lastSyncTime(right) - lastSyncTime(left) ||
       compareNames(left.name, right.name)
     );
-  const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
+  const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT).map((row) => {
+    // Keep action, waiting and problem words. Only rewrite a standalone age.
+    if (row.status.problem || !/^(?:Synced|Last synced) [^·.]+$/u.test(row.status.words)) return row;
+    const age = sourceLastSyncAge(lastSuccessfulSync(row.source), input.now.getTime(), person);
+    return age ? { ...row, status: { ...row.status, words: age.text } } : row;
+  });
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
   // Use the destination's active rows so unfinished setup cannot change its count or leave it without a group.
   const canLinkInstallGroup = sourceReadComplete && input.sourcePage.sources.length <= CONNECTOR_SUMMARY_PAGE_SIZE &&
