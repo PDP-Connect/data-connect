@@ -12984,6 +12984,50 @@ async function buildClientAuthorizationDetail(
   return { ...buildGrantedAuthorizationDetail(clientGrant), grant: clientGrant as Record<string, unknown> };
 }
 
+/**
+ * What the projection reads of a client token (active, kind, client, subject, grant), taken from the refresh row's
+ * bound grant before the refresh token rotates, so a projection fault leaves the old refresh token usable. Null when
+ * the row is not a current grant-bound row of this client; rotation then answers with its own error.
+ */
+async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string): Promise<TokenIntrospectionResult | null> {
+  const refreshRow = isPostgresStorageBackend()
+    ? await pgOne<RefreshTokenRow>(
+        `SELECT refresh_token_hash, family_id, generation, parent_generation, client_id,
+                grant_id, package_id, subject_id, status, created_at, expires_at,
+                last_used_at, superseded_at, revoked_at
+           FROM oauth_refresh_tokens WHERE refresh_token_hash = $1`,
+        [refreshTokenHash]
+      )
+    : getOne<RefreshTokenRow>(referenceQueries.authOauthRefreshTokensGetByToken, [refreshTokenHash]);
+  if (!(refreshRow && refreshRow.client_id === clientId && isNonEmptyString(refreshRow.grant_id))) {
+    return null;
+  }
+  const grantRow = isPostgresStorageBackend()
+    ? await pgOne<GrantIssuanceRow>(
+        `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
+                client_id AS grant_client_id, access_mode AS grant_access_mode,
+                expires_at AS grant_expires_at,
+                grant_id, subject_id, client_id, access_mode, expires_at,
+                consumed, status, trace_id, scenario_id,
+                grant_json::text AS grant_json,
+                storage_binding_json::text AS storage_binding_json
+           FROM grants WHERE grant_id = $1`,
+        [refreshRow.grant_id]
+      )
+    : getOne<GrantIssuanceRow>(referenceQueries.authGrantsGetForIssuance, [refreshRow.grant_id]);
+  if (!grantRow) {
+    return null;
+  }
+  return {
+    active: true,
+    client_id: refreshRow.client_id,
+    grant: requirePersistedGrantState(grantRow).grant,
+    grant_id: refreshRow.grant_id,
+    pdpp_token_kind: "client",
+    subject_id: refreshRow.subject_id,
+  };
+}
+
 export async function exchangeOAuthRefreshToken({
   refreshToken,
   clientId,
@@ -13014,6 +13058,11 @@ export async function exchangeOAuthRefreshToken({
   }
 
   const refreshTokenHash = hashOAuthRefreshToken(refreshToken);
+  // Prepare the client's element before anything is saved: a fault here fails the refresh with the old refresh token
+  // still valid, so the app retries and nobody has to approve it again. A grant is immutable, so this is the grant
+  // the new token covers.
+  const preInfo = projectClientGrant ? await loadRefreshClientInfo(refreshTokenHash, clientId) : null;
+  let element = preInfo ? await buildClientAuthorizationDetail(preInfo, projectClientGrant) : null;
   const successorToken = generateOAuthRefreshToken();
   const rotatedAt = nowIso();
   const outcome = await rotateOAuthRefreshToken({
@@ -13047,7 +13096,7 @@ export async function exchangeOAuthRefreshToken({
     if (!(tokenInfo.active && tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant)) {
       throw buildOAuthRefreshTokenError("invalid_grant", "The grant behind this refresh token is no longer active");
     }
-    const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+    element ??= await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
     if (element) {
       response.authorization_details = [element];
     }

@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
 import test from "node:test";
-import { introspect } from "../server/auth.ts";
+import { exchangeOAuthRefreshToken, introspect } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { getDb } from "../server/db.ts";
 import {
@@ -238,6 +238,46 @@ test("a refresh whose grant ends after the tokens rotate is refused, not answere
     assert.equal(refreshed.body.refresh_token, undefined);
   } finally {
     __setCrashPointHookForTest(null);
+    await closeServer(server);
+  }
+});
+
+test("a refresh whose projection fails leaves the refresh token usable for a retry", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const manifest = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { code, verifier } = await prepareOauthCodeFlow({ asUrl, client, manifest });
+    const post = (params: Record<string, string>) =>
+      fetchJson(`${asUrl}/oauth/token`, {
+        body: new URLSearchParams(params).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+    const first = await post({
+      client_id: client.client_id,
+      code,
+      code_verifier: verifier,
+      grant_type: "authorization_code",
+      redirect_uri: "https://client.example/callback",
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const refreshToken = mustExist(first.body.refresh_token as string | undefined, "a refresh token");
+    // The projection fails once (a lock timeout, say): the refresh fails, and nothing was rotated.
+    await assert.rejects(
+      exchangeOAuthRefreshToken({
+        clientId: client.client_id,
+        projectClientGrant: () => Promise.resolve(null),
+        refreshToken,
+      }),
+      { code: "server_error" }
+    );
+    // The same refresh token still works, and does not count as reused.
+    const retried = await post({ client_id: client.client_id, grant_type: "refresh_token", refresh_token: refreshToken });
+    assert.equal(retried.status, 200, JSON.stringify(retried.body));
+    await assertNoStoredIdAnywhere(retried.body);
+  } finally {
     await closeServer(server);
   }
 });
