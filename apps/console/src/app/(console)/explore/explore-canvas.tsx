@@ -1656,7 +1656,7 @@ export function FacetRow({
   onToggle: () => void;
   onToggleExclude: () => void;
 }) {
-  const excludeLabel = `Exclude ${label}`;
+  const exclusion = excluded ? "Excluded" : "Exclude";
   return (
     <div className={["rr-x-facet-row", excluded ? "is-excluded" : ""].filter(Boolean).join(" ")}>
       <button
@@ -1687,14 +1687,14 @@ export function FacetRow({
       </button>
       {disclosure}
       <button
-        aria-label={excludeLabel}
+        aria-label={`${exclusion} ${label}`}
         aria-pressed={excluded}
         className={["rr-x-facet-not", excluded ? "is-on" : ""].filter(Boolean).join(" ")}
         onClick={onToggleExclude}
-        title={excluded ? `Stop excluding ${label}` : excludeLabel}
+        title={excluded ? `Stop excluding ${label}` : `Exclude ${label}`}
         type="button"
       >
-        Exclude
+        {exclusion}
       </button>
     </div>
   );

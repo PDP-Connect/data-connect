@@ -172,7 +172,7 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       const scrollsCode = (el.matches("code, pre, [data-command]") || s.whiteSpace === "nowrap") && /auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
       // Explore keeps source and account names on one line. The full name is available on the filter button.
       const fullFacetNameAvailable = ellipsis &&
-        el.matches("#explore-data-sources .rr-x-facet__identity > span, #explore-data-sources .rr-x-facet__name > .rr-x-facet__label") &&
+        el.matches("#explore-data-sources .rr-x-facet__identity > span, #explore-data-sources .rr-x-facet__name--source > .rr-x-facet__label") &&
         el.closest("button.rr-x-facet > .rr-x-facet__name[title]")?.getAttribute("title")?.includes(text(el))
       if ((clamped || ellipsis || clipped || scrollsCode) && !fullFacetNameAvailable && !fullRecordTextAvailable(el))
         add("cut-off", "high", "L1", el, `${clamped ? "line-clamped" : ellipsis ? "ellipsised" : scrollsCode ? "scrolls sideways" : "clipped"}: "${text(el).slice(0, 80)}"`)

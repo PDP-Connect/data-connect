@@ -515,6 +515,7 @@
   }
 
   .rr-x.explore-page.has-selection {
+    --explore-source-column: clamp(250px, 23vw, 320px);
     grid-template-columns: var(--explore-source-column) minmax(0, 1fr) minmax(0, min(38%, 420px));
   }
 

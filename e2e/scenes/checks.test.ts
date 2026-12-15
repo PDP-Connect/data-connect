@@ -676,9 +676,14 @@ test("a clipped record preview needs a record link or a visible same-page full b
 
 test("an ellipsised Explore account keeps its full name in the filter's title", async () => {
   const name = "household@example.com"
-  const facet = (title: string) => `<div id="explore-data-sources"><button class="rr-x-facet"><span class="rr-x-facet__name" ${title}><span class="rr-x-facet__identity"><span style="display:block;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${name}</span></span></span></button></div>`
+  const clipped = "display:block;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+  const facet = (title: string) => `<div id="explore-data-sources"><button class="rr-x-facet"><span class="rr-x-facet__name" ${title}><span class="rr-x-facet__identity"><span style="${clipped}">${name}</span></span></span></button></div>`
   assert.equal((await rules(facet(`title="Amazon · ${name}"`))).has("cut-off"), false)
   assert.equal((await rules(facet('title="Amazon"'))).has("cut-off"), true)
+
+  const kind = "Your Amazon orders"
+  const kindRow = `<div id="explore-data-sources"><button class="rr-x-facet"><span class="rr-x-facet__name" title="${kind}"><span class="rr-x-facet__label" style="${clipped}">${kind}</span></span></button></div>`
+  assert.equal((await rules(kindRow)).has("cut-off"), true)
 })
 
 test("missing background service excuses only the fixture’s reachability conflicts", () => {

@@ -22,6 +22,8 @@ test("Explore source and account names each stay on one line with ellipsis", () 
   assert.match(identity, /text-overflow:\s*ellipsis/);
   const account = /\.rr-x-facet__account\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.doesNotMatch(account, /white-space|overflow/);
+  assert.match(css, /\.rr-x\.explore-page\s*\{\s*--explore-source-column:\s*clamp\(280px, 23vw, 320px\);\s*grid-template-columns:\s*var\(--explore-source-column\)/);
+  assert.match(css, /\.rr-x\.explore-page\.has-selection\s*\{\s*--explore-source-column:\s*clamp\(250px, 23vw, 320px\);\s*grid-template-columns:\s*var\(--explore-source-column\)/);
   assert.match(css, /\.rr-x-facet-row\s*\{[^}]*flex-wrap:\s*nowrap/);
   assert.match(css, /\.rr-x-facet-not,\s*\.explore-page \.rr-x-source-disclosure\s*\{[^}]*flex:\s*0 0 auto/);
 });
