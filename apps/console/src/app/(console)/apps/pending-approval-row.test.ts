@@ -176,3 +176,12 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
     assert.doesNotMatch(html, /registered|not verified/i);
   }
 });
+
+test("a shared return host never reads as verified in the deny confirmation, even when the verified domain matches", async () => {
+  const { returnHostMatchesVerifiedDomain } = await import("./app-access.ts");
+  for (const [host, verified] of [["localhost:8443", "localhost"], ["127.0.0.1:8443", "127.0.0.1"], ["www.localhost", "localhost"], ["192.168.1.20", "192.168.1.20"], ["printer.local", "printer.local"]]) {
+    assert.equal(returnHostMatchesVerifiedDomain(host, verified), false, host);
+  }
+  assert.equal(returnHostMatchesVerifiedDomain("notebook.example:8443", "notebook.example"), true);
+});
+

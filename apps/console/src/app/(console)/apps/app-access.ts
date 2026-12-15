@@ -166,6 +166,8 @@ export function returnHostMatchesVerifiedDomain(
   returnHost: string | null | undefined,
   verifiedDomain: string | null | undefined
 ): boolean {
+  // A shared host (this computer, a private address) is never evidence, even when the server's verified domain matches it.
+  if (!returnHost || isSharedReturnHost(returnHost)) return false;
   const host = canonicalReturnHost(returnHost);
   const verified = canonicalReturnHost(verifiedDomain);
   return host !== null && verified !== null && host === verified;
