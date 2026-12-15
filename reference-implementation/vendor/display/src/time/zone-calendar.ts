@@ -91,14 +91,28 @@ function instantOfWall(year: number, month: number, day: number, hour: number, t
 }
 
 /** Resolve a written clock encoded as UTC fields, in the same way as calendar boundaries. */
-export function instantOfWallMs(asIfUtc: number, timeZone: string): number {
+export function instantOfWallMs(
+  asIfUtc: number, timeZone: string, gap: "shift" | "before-transition" = "shift",
+): number {
   const before = offsetMsAt(asIfUtc - DAY_MS, timeZone);
   const after = offsetMsAt(asIfUtc + DAY_MS, timeZone);
   const answers = [...new Set([before, after])]
     .map((offset) => asIfUtc - offset)
     .filter((instant) => offsetMsAt(instant, timeZone) === asIfUtc - instant)
     .sort((a, b) => a - b);
-  return answers[0] ?? asIfUtc - before;
+  if (answers[0] !== undefined) return answers[0];
+  if (gap === "shift") return asIfUtc - before;
+
+  // In the skipped interval, use a position between the last instant before
+  // the jump and the first one after it. A secondary clock key orders the gap.
+  let low = asIfUtc - after;
+  let high = asIfUtc - before;
+  while (high - low > 1) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (offsetMsAt(mid, timeZone) === before) low = mid;
+    else high = mid;
+  }
+  return high - 0.5;
 }
 
 /** The day (`YYYY-MM-DD`) in `timeZone` that contains the instant `ms`. */

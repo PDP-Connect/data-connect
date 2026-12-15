@@ -828,3 +828,20 @@ test("a written clock after a daylight-saving change sorts by the offset at that
   const [day] = groupFeedDaysNoBursts([written, instant], Date.parse("2026-03-08T15:00:00Z"), "America/Chicago", "en-US");
   assert.deepEqual(day?.singles, [instant, written]);
 });
+
+test("written clocks in a spring gap keep their order between the surrounding instants", () => {
+  const before = entry({ displayAt: "2026-03-08T07:55:00Z" });
+  const earlier = entry({ displayAt: "2026-03-08T02:15:00" });
+  const later = entry({ displayAt: "2026-03-08T02:45:00" });
+  const after = entry({ displayAt: "2026-03-08T08:00:00Z" });
+  const [day] = groupFeedDaysNoBursts([earlier, after, before, later], Date.parse("2026-03-08T15:00:00Z"), "America/Chicago", "en-US");
+  assert.deepEqual(day?.singles, [after, later, earlier, before]);
+});
+
+test("a written clock in a fall fold uses the earlier occurrence", () => {
+  const written = entry({ displayAt: "2026-11-01T01:15:00" });
+  const first = entry({ displayAt: "2026-11-01T06:30:00Z" });
+  const second = entry({ displayAt: "2026-11-01T07:05:00Z" });
+  const [day] = groupFeedDaysNoBursts([first, written, second], Date.parse("2026-11-01T15:00:00Z"), "America/Chicago", "en-US");
+  assert.deepEqual(day?.singles, [second, first, written]);
+});

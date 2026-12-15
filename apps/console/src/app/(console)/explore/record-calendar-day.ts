@@ -31,10 +31,12 @@ function recordDayAndSortKey(value: string, zone: ViewerTimeZone) {
   if (time.kind === "wall-time") {
     const sortKey = typeof zone === "number"
       ? time.wallMs - fixedOffsetOrUtc(zone) * 60_000
-      : isValidPersonZone(zone) ? instantOfWallMs(time.wallMs, zone) : time.wallMs;
-    return { day, sortKey, dateOnly: false };
+      : isValidPersonZone(zone) ? instantOfWallMs(time.wallMs, zone, "before-transition") : time.wallMs;
+    // All clocks in one skipped interval share the same fractional position.
+    const writtenClock = Number.isInteger(sortKey) ? 0 : time.wallMs;
+    return { day, sortKey, dateOnly: false, writtenClock };
   }
-  return { day, sortKey: time.kind === "instant" ? time.ms : 0, dateOnly: time.kind === "calendar-day" };
+  return { day, sortKey: time.kind === "instant" ? time.ms : 0, dateOnly: time.kind === "calendar-day", writtenClock: 0 };
 }
 
 type RecordWithTime = Parameters<typeof recordTimeValue>[0];
@@ -49,7 +51,8 @@ export function orderRecordsByDay<T extends RecordWithTime>(
       if (!a.day || !b.day) return Number(!a.day) - Number(!b.day);
       return order * a.day.localeCompare(b.day)
         || Number(a.dateOnly) - Number(b.dateOnly)
-        || order * (a.sortKey - b.sortKey);
+        || order * (a.sortKey - b.sortKey)
+        || order * (a.writtenClock - b.writtenClock);
     });
 }
 
