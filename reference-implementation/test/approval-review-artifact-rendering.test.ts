@@ -50,15 +50,15 @@ const TUPLE_A: ApprovalTuple = {
   streamLabel: "Reviewed artists",
 };
 const TUPLE_B: ApprovalTuple = {
-  clientId: "approval_artifact_rendering_client_b",
+  clientId: "approval_artifact_rendering_b_client",
   clientName: "Second approval client B",
-  connectorId: "https://registry.pdpp.dev/connectors/spotify-b",
+  connectorId: "https://registry.pdpp.dev/connectors/b-spotify",
   displayName: "Approval artifact Spotify B",
   fields: ["id", "name", "album_name"],
-  instanceId: "cin_approval_artifact_spotify_b",
+  instanceId: "cin_approval_artifact_b_spotify",
   purpose: "TUPLE B PURPOSE tracks",
   resource: "track-frozen-99",
-  sourceId: "https://sources.example.test/approval-artifact/spotify-b",
+  sourceId: "https://sources.example.test/approval-artifact-b/spotify",
   stream: "saved_tracks",
   streamLabel: "Reviewed tracks B",
 };
@@ -1088,21 +1088,23 @@ test("two pending requests differing in client, source and stream each name only
 test("submitting a superseded review revision is refused exactly, current revision approves only its request", async () => {
   const { asUrl, server } = await setup([TUPLE_A, TUPLE_B]);
   try {
-    const uriA = await stage(asUrl, [selection(TUPLE_A.purpose, undefined, TUPLE_A)], TUPLE_A.clientId);
+    // A single-source review is frozen once finalized (re-review returns the
+    // same revision, as the drift tests above pin), so a revision is only
+    // superseded when the owner makes a new final choice. Stage A as a batch
+    // of two A selections and supersede by approving the other index on
+    // re-review; B stays a separate pending single request.
+    const uriA = await stage(asUrl, [
+      selection(TUPLE_A.purpose, undefined, TUPLE_A),
+      selection("TUPLE A PURPOSE REVISED", undefined, TUPLE_A),
+    ], TUPLE_A.clientId);
     const uriB = await stage(asUrl, [selection(TUPLE_B.purpose, undefined, TUPLE_B)], TUPLE_B.clientId);
-    const first = await finalizeJsonReview(asUrl, uriA);
+    const first = await finalizeJsonReview(asUrl, uriA, { approved_source_indexes: [0] });
     await finalizeJsonReview(asUrl, uriB);
-    // Change the request after its page/review was rendered, then re-review:
     // as-consent.ts -> executeAsConsentDecision -> consentStore.approveGrant
     // -> requireMatchingApprovalReview throws
     // bindingError("invalid_request", "Pending consent review is stale"),
     // surfaced by pdppError as 400 {error:{code,message,type,request_id}}.
-    const deviceCodeA = parsePendingConsentRequestUri(uriA);
-    assert.ok(deviceCodeA);
-    mutateStagedRequest(deviceCodeA, (request) => {
-      (request.selection as Record<string, unknown>).purpose_description = "TUPLE A PURPOSE REVISED";
-    });
-    const current = await finalizeJsonReview(asUrl, uriA);
+    const current = await finalizeJsonReview(asUrl, uriA, { approved_source_indexes: [1] });
     assert.notEqual(current.revision, first.revision);
 
     const grantsBefore = getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count;
@@ -1125,8 +1127,9 @@ test("submitting a superseded review revision is refused exactly, current revisi
     const approved = await approveJson(asUrl, uriA, current.revision);
     const grant = approved.grant as Record<string, unknown>;
     assert.ok(grant);
-    assert.equal((grant.client as Record<string, unknown>).client_id, TUPLE_A.clientId);
-    assert.equal((grant.source as Record<string, unknown>).id, TUPLE_A.sourceId);
+    // Batch approval returns a package; its one child grant is checked
+    // against the persisted rows below (client/source, no B grant).
+    assert.equal((grant.child_grants as unknown[]).length, 1);
     const rows = getDb().prepare("SELECT grant_json FROM grants").all<{ grant_json: string }>();
     assert.equal(rows.length, grantsBefore + 1, "exactly one grant, for request A");
     for (const row of rows) {
