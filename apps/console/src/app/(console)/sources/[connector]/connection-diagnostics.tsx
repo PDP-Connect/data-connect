@@ -156,7 +156,7 @@ export function ConnectionDiagnostics({
         />
       ) : null}
       <details
-        className="group border-border/70 border-y"
+        className={`group border-border/70 border-b ${renderedVerdict && !showRecoverySummary ? "" : "border-t"}`}
         data-testid="diagnostics-details"
         open={hasDeviceLocalRemediation || undefined}
       >
