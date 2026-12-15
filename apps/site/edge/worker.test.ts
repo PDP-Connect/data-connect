@@ -232,3 +232,61 @@ test("when the assets cannot be read, a site without the password gate stays clo
   assert.equal(response.status, 503);
   assert.equal(await response.text(), PREVIEW_REFUSAL);
 });
+
+// "open-preview": the public site that shows the next release's services before that release is out. No password, no noindex, and it serves a preview build.
+test('SITE_GATE "open-preview" serves a preview build to everyone: no password asked, no noindex, the pinned catalog, never the registry', async () => {
+  const upstream = registry();
+  const cache = memoryCache();
+  const site = createSite({ cache: () => cache, fetch: upstream.fetch });
+  for (const env of [{ ASSETS: preview(), SITE_GATE: "open-preview" }, { ASSETS: preview(), SITE_GATE: "open-preview", SITE_PASSWORD: "open sesame" }] satisfies Env[]) {
+    for (const path of ADDRESSES) {
+      const response = await site.fetch(at(path), env, context());
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get("X-Robots-Tag"), null, path);
+    }
+    const ctx = context();
+    const catalog = await site.fetch(at("/catalog.json"), env, ctx);
+    assert.equal(catalog.headers.get("x-catalog-source"), "pinned");
+    assert.deepEqual(await catalog.json(), PINNED_CATALOG);
+    assert.equal(ctx.waiting.length, 0);
+    assert.equal((await site.fetch(at("/"), env, context())).headers.get("WWW-Authenticate"), null);
+    assert.equal(await (await site.fetch(at("/"), env, context())).text(), "<html>preview page</html>");
+  }
+  assert.equal(upstream.calls.length, 0, "the registry is never asked");
+  assert.equal(cache.stored.size, 0);
+});
+
+test('SITE_GATE "open-preview" with an ordinary build serves it openly like "open": the page, and the live catalog', async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  const env: Env = { ASSETS: assets, SITE_GATE: "open-preview" };
+  const page = await site.fetch(at("/"), env, context());
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("X-Robots-Tag"), null);
+  assert.equal(page.headers.get("WWW-Authenticate"), null);
+  const catalog = await site.fetch(at("/catalog.json"), env, context());
+  assert.equal(catalog.headers.get("x-catalog-source"), "live");
+});
+
+test('only the exact value "open-preview" opens a preview build: other values stay refused or not configured', async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  for (const value of ["Open-Preview", "open-preview ", "open_preview", "preview", "openpreview", ""]) {
+    const refused = await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: value }, context());
+    assert.equal(refused.status, 503, JSON.stringify(value));
+    assert.equal(await refused.text(), PREVIEW_REFUSAL);
+    assert.equal(refused.headers.get("X-Robots-Tag"), "noindex");
+    const unconfigured = await site.fetch(at("/"), { ASSETS: assets, SITE_GATE: value }, context());
+    assert.equal(unconfigured.status, 503, JSON.stringify(value));
+    assert.equal(await unconfigured.text(), "This site is not configured.");
+    assert.equal(unconfigured.headers.get("X-Robots-Tag"), "noindex");
+  }
+});
+
+test('"open-preview" leaves the other values as they were: "open" still refuses a preview build, "password" still asks for the password', async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  const open = await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: "open" }, context());
+  assert.equal(open.status, 503);
+  assert.equal(await open.text(), PREVIEW_REFUSAL);
+  const asked = await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: "password", SITE_PASSWORD: "open sesame" }, context());
+  assert.equal(asked.status, 401);
+  assert.equal(asked.headers.get("X-Robots-Tag"), "noindex");
+});

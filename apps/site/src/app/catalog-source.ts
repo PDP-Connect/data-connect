@@ -13,7 +13,7 @@ export const isPinnedBuild = (setting: string | undefined): boolean => setting =
 /** The one place that decides which copy is "the built catalog": the published one unless the setting is exactly on. */
 export const pickBuiltCatalog = <Published, Pinned>(setting: string | undefined, published: Published, pinned: Pinned): Published | Pinned => (isPinnedBuild(setting) ? pinned : published);
 
-/** The file only a pinned build writes into its export (scripts/mark-pinned-build.ts); the Worker refuses to serve a build that has it unless the password gate is on. */
+/** The file only a pinned build writes into its export (scripts/mark-pinned-build.ts); the Worker refuses to serve a build that has it unless the password gate is on or SITE_GATE is "open-preview". */
 export const PREVIEW_MARKER_PATH = "/preview-build.json";
 export const PREVIEW_MARKER_KIND = "dataconnect-pinned-preview";
 

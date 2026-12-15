@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The site's Worker, in front of the static export (wrangler.jsonc). It answers /catalog.json with the published
-// catalog, fresh within five minutes, and falls back to the copy built into the site. While SITE_GATE is
-// "password" every request needs the preview password, and nothing is indexed. A preview build (one built with the pinned catalog, which carries the
-// marker file scripts/mark-pinned-build.ts writes) is served only behind that gate: without it every address answers 503, and with it /catalog.json
-// answers the pinned copy and never the registry.
+// catalog, fresh within five minutes, and falls back to the copy built into the site. SITE_GATE has three values. "password": every request needs the
+// preview password, and nothing is indexed. "open": no password, and a preview build is refused. "open-preview": no password and no noindex, and the build
+// in the assets is served whether it is a preview build or an ordinary one; it exists so the site can be public while it shows the next release's services
+// before that release is out, and is set back to "open", with an ordinary build, once the release and the connectors' catalog are published. Any other value is
+// "not configured". A preview build (one built with the pinned catalog, which carries the marker file scripts/mark-pinned-build.ts writes) is served only
+// behind the password or under "open-preview": otherwise every address answers 503. A preview build's /catalog.json is the pinned copy and never the registry's,
+// under either gate that serves it.
 
 import type { Catalog } from "../src/app/catalog.ts";
 import { isPreviewMarker, PREVIEW_MARKER_PATH, PREVIEW_REFUSAL } from "../src/app/catalog-source.ts";
@@ -80,11 +83,12 @@ async function isPreviewBuild(request: Request, env: Env): Promise<boolean> {
 /** Null when the request may pass; otherwise the answer to give instead. */
 async function gate(request: Request, env: Env): Promise<Response | null> {
   const closedByPassword = env.SITE_GATE === "password" && Boolean(env.SITE_PASSWORD);
-  // A preview build without the password gate shows nothing at all: no page, no asset, no catalog.
-  if (!closedByPassword && (await isPreviewBuild(request, env))) {
+  const publicPreview = env.SITE_GATE === "open-preview";
+  // A preview build without the password gate shows nothing at all: no page, no asset, no catalog. "open-preview" is the one gate that serves it to everyone.
+  if (!closedByPassword && !publicPreview && (await isPreviewBuild(request, env))) {
     return new Response(PREVIEW_REFUSAL, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Robots-Tag": "noindex" }, status: 503 });
   }
-  if (env.SITE_GATE === "open") return null;
+  if (env.SITE_GATE === "open" || publicPreview) return null;
   if (env.SITE_GATE !== "password" || !env.SITE_PASSWORD) return new Response("This site is not configured.", { status: 503 });
   const given = password(request);
   if (given !== null && sameBytes(await digest(given), await digest(env.SITE_PASSWORD))) return null;
@@ -118,7 +122,7 @@ export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; 
   return {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
       const refused = await gate(request, env);
-      const gated = env.SITE_GATE !== "open";
+      const gated = env.SITE_GATE !== "open" && env.SITE_GATE !== "open-preview";
       const answer = refused ?? (await route(request, env, ctx));
       return gated ? withHeader(answer, "X-Robots-Tag", "noindex") : answer;
     },
