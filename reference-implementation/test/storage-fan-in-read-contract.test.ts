@@ -1072,6 +1072,63 @@ test("queryRecordsAcrossBindings serves changes_since across bindings with a per
   });
 });
 
+test("a changes_since session across bindings pages with its own token repeated beside each cursor", async () => {
+  await withDualConnectionDb(async () => {
+    const { bindings } = await resolveFanInBindings({
+      connectorId: CONNECTOR_ID,
+      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+    });
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    for (;;) {
+      const page = await queryRecordsAcrossBindings(
+        bindings,
+        STREAM,
+        grant,
+        { changes_since: "beginning", limit: 1, ...(cursor ? { cursor } : {}) },
+        baseManifest
+      );
+      pages += 1;
+      assert.ok(pages <= 8, "paging ends");
+      ids.push(...page.data.map((record) => `${record.instance_id}/${record.id}`));
+      assert.equal(Object.hasOwn(page, "next_changes_since"), !page.has_more, "token on the terminal page only");
+      if (!page.has_more) {
+        break;
+      }
+      cursor = String(page.next_cursor);
+    }
+    assert.equal(ids.length, 4, "every change once");
+    assert.equal(new Set(ids).size, 4);
+
+    // A cursor issued for the beginning bookmark does not belong to a later bookmark.
+    const first = await queryRecordsAcrossBindings(bindings, STREAM, grant, { changes_since: "beginning", limit: 1 }, baseManifest);
+    const finished = await queryRecordsAcrossBindings(bindings, STREAM, grant, { changes_since: "beginning" }, baseManifest);
+    await assert.rejects(
+      queryRecordsAcrossBindings(
+        bindings,
+        STREAM,
+        grant,
+        { changes_since: finished.next_changes_since, cursor: first.next_cursor, limit: 1 },
+        baseManifest
+      ),
+      { code: "invalid_cursor" }
+    );
+    // A cursor of a plain list is not a changes cursor.
+    const plain = await queryRecordsAcrossBindings(bindings, STREAM, grant, { limit: 1 }, baseManifest);
+    await assert.rejects(
+      queryRecordsAcrossBindings(
+        bindings,
+        STREAM,
+        grant,
+        { changes_since: "beginning", cursor: plain.next_cursor, limit: 1 },
+        baseManifest
+      ),
+      { code: "invalid_cursor" }
+    );
+  });
+});
+
 test("queryRecordsAcrossBindings refuses expand and expand_limit beside changes_since with invalid_request", async () => {
   await withDualConnectionDb(async () => {
     const { bindings } = await resolveFanInBindings({

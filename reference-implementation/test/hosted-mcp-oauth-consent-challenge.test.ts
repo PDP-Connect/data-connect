@@ -971,6 +971,15 @@ test("a stream declared after review is not added to the issued grant", async ()
         .map((stream) => stream.name as string)
         .sort();
       assert.deepEqual(issuedNames, reviewedNames, "the grant carries exactly the reviewed streams");
+      // Hosted picker issuance freezes each stream's required set inside its fields (Core `required_fields`).
+      for (const member of access.members as Record<string, unknown>[]) {
+        for (const stream of ((member.grant as Record<string, unknown>).streams as Record<string, unknown>[]) ?? []) {
+          assert.ok(Array.isArray(stream.required_fields), `${String(stream.name)} carries required_fields`);
+          for (const field of stream.required_fields as string[]) {
+            assert.ok((stream.fields as string[]).includes(field), `${String(stream.name)}: ${field} is in fields`);
+          }
+        }
+      }
     } finally {
       getDb().exec("DROP TRIGGER widen_declaration_at_consume");
     }

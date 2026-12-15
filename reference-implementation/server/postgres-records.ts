@@ -14,6 +14,7 @@
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
+import { projectionRequiredFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
 import {
@@ -144,6 +145,7 @@ interface StreamGrant {
   filter_fields?: Record<string, FilterField>;
   fields?: string[] | null;
   instance_ids?: string[];
+  required_fields?: string[];
   name: string;
   resources?: string[];
   time_constraint?: { field: string; since?: string; until?: string } | null;
@@ -625,11 +627,9 @@ function fieldsFor(
     const seen = new Set(effective);
     // `fields` is the public projection. A resolved client grant has its
     // own `instance_ids` property and freezes that projection at grant
-    // resolution. Filtering and record identity are computed separately, so
-    // current manifest requirements cannot add response fields. Owner grants
-    // omit `instance_ids` and retain the current-manifest projection.
-    const projectionRequiredFields = Object.hasOwn(streamGrant, "instance_ids") ? [] : requiredFields;
-    for (const required of projectionRequiredFields) {
+    // resolution, with its `required_fields`. Filtering and record identity are computed separately, so current
+    // manifest requirements cannot add response fields. Owner grants carry neither and use the current manifest.
+    for (const required of projectionRequiredFields(streamGrant, requiredFields)) {
       if (!seen.has(required)) {
         effective.push(required);
         seen.add(required);
@@ -2958,6 +2958,13 @@ export async function postgresQueryRecords(
   const { compiledFilters, connectorInstanceId, effective, identity, requestWarnings } = read;
   if (requestParams.changes_since !== null && requestParams.changes_since !== undefined) {
     rejectFiltersWithChangesFeed(compiledFilters);
+    if (requestParams.cursor !== null && requestParams.cursor !== undefined && requestParams.cursor !== "") {
+      // PostgreSQL answers a change window in one page and issues no change cursor, so any cursor beside
+      // changes_since belongs to another query context: refused, as on SQLite.
+      const err: PgQueryError = new Error("Cursor does not belong to this changes_since session");
+      err.code = "invalid_cursor";
+      throw err;
+    }
     return queryPostgresChangesSince({
       compiledFilters,
       connectorInstanceId,

@@ -111,6 +111,19 @@ inferred schema literal types in `dist` are not regenerated. Repacked from the p
 snapshot (`npm pack`); `pnpm-lock.yaml` and `SHA256SUMS` carry the new digests. The same
 change is needed upstream in `PDP-Connect/pdpp` `packages/reference-contract/src/public/source.ts`.
 
+**Update (2026-12-15, third repack): a grant stream carries `required_fields`.**
+`ResolvedGrantStreamSchema` in `src/public/source.ts` and `dist/public/source.js` gains an
+optional `required_fields` (array of unique non-empty strings, empty allowed, because Core
+makes an empty array the value for an empty floor), and the `ResolvedGrantStream` interface in
+`src/public/source.ts` and `dist/public/source.d.ts` gains the same member. Core requires
+the AS to freeze it at issuance; it stays optional in the schema so grants stored before
+this change still validate (`server/` decides what a grant without it reads as). The inferred
+schema literal types in `dist` are not regenerated. Repacked from the previous snapshot
+(`npm pack`); `pnpm-lock.yaml` and `SHA256SUMS` carry the new digests. Check an install with
+`grep -c required_fields node_modules/@pdpp/reference-contract/dist/public/source.js`
+(prints 1 on this tarball, 0 on an older one). The same change is needed upstream in
+`PDP-Connect/pdpp` `packages/reference-contract/src/public/source.ts`.
+
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 
 The tarball remains in this repository for host-side conformance tests

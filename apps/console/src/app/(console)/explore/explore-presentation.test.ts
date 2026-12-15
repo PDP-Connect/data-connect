@@ -15,6 +15,7 @@ import {
   exploreKindFacetCount,
   exploreKindLabel,
   exploreRecordRow,
+  ROW_TITLE_MAX_CHARS,
   groupDateFallbackRuns,
   kindLabeler,
   exploreResultsLine,
@@ -104,6 +105,32 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     title: "Demo order D-1048",
   });
   assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct\u00a01");
+});
+
+test("the shared row takes a longer title up to its bound, and only that row", () => {
+  const now = Date.UTC(2026, 10, 25, 18);
+  const words = "Try mint in its own pot because it spreads ".repeat(30).trim();
+  const base = { connectionDisplayName: "Garden notes", connectorId: "notes", displayAt: "2026-11-25T15:00:00.000Z", stream: "messages" };
+  const row = { ...base, preview: { kind: "generic", title: `${words.slice(0, 119)}…`, rowTitle: words.slice(0, 399) + "…" } } as ExplorerFeedEntry;
+  // Callers that do not ask for the long title (Ask, the record sheet) keep the compact cut.
+  assert.equal(exploreRecordRow(row, now, 0, "en-US").title.length, 120);
+  const long = exploreRecordRow(row, now, 0, "en-US", ROW_TITLE_MAX_CHARS).title;
+  assert.ok(long.length <= ROW_TITLE_MAX_CHARS && long.length > 300);
+  // A parent title over the bound is cut at the bound, never passed whole.
+  const parent = { ...base, preview: { kind: "generic" }, parentFacts: { title: words } } as unknown as ExplorerFeedEntry;
+  assert.ok(exploreRecordRow(parent, now, 0, "en-US", ROW_TITLE_MAX_CHARS).title.length <= ROW_TITLE_MAX_CHARS);
+});
+
+test("a longer text with a link past the compact cut still names the row from the compact text", () => {
+  const now = Date.UTC(2026, 10, 25, 18);
+  const lead = "Notes on moving the herbs to the sunny side of the garden before the frost comes in next week";
+  const base = { connectionDisplayName: "Garden notes", connectorId: "notes", displayAt: "2026-11-25T15:00:00.000Z", stream: "messages" };
+  const field = { ...base, preview: { kind: "generic", fields: [{ name: "description", value: lead }],
+    rowTitleFields: { description: `${lead} and see https://example.com/frost for the dates` } } } as unknown as ExplorerFeedEntry;
+  assert.equal(exploreRecordRow(field, now, 0, "en-US", ROW_TITLE_MAX_CHARS).title, lead);
+  const body = { ...base, preview: { kind: "generic", body: lead,
+    rowBodyFirstLine: `${lead} and see https://example.com/frost for the dates` } } as unknown as ExplorerFeedEntry;
+  assert.equal(exploreRecordRow(body, now, 0, "en-US", ROW_TITLE_MAX_CHARS).title, lead);
 });
 
 test("Explore rejects impossible stored dates and keeps a written clock as written", () => {

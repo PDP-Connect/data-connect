@@ -108,6 +108,8 @@ import {
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
+import { parsePageOrder, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
+import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
 import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
@@ -152,6 +154,57 @@ export function callerReadableFields(
     return clientReadableFieldNames(streamGrant).filter((field) => declaredFields.has(field));
   }
   return readableFieldNames(manifestStream, streamGrant);
+}
+
+/**
+ * The request-syntax checks that need neither the grant nor the declaration, so they run before the stream is
+ * looked up (Core "Query model": validate request syntax, resolve the grant, authorize the stream). A request that is
+ * malformed on its face is 400 whether or not the token may read the stream, and says nothing about the stream.
+ * The same tests the records operation applies after its stream check, in the same words. Anything that needs the
+ * grant or the declaration (field membership, a declared view, sorts, relations, cursor context) stays where it is.
+ */
+function rejectMalformedFieldSelection(params: Readonly<Record<string, unknown>>, client: boolean): void {
+  const { fields, view } = params;
+  if (view && fields) {
+    throw Object.assign(new Error("view and fields are mutually exclusive"), { code: "invalid_request" });
+  }
+  if (view && client) {
+    throw Object.assign(
+      new Error("Client record reads must use explicit fields; views are resolved when the grant is issued"),
+      { code: "invalid_request" }
+    );
+  }
+  if (!client || fields === undefined) {
+    return;
+  }
+  const raw = Array.isArray(fields) ? fields : [fields];
+  const named = raw.every((field) => typeof field === "string")
+    ? raw.flatMap((field) => String(field).split(",")).filter((field) => field.trim())
+    : [];
+  if (named.length === 0) {
+    throw Object.assign(new Error("Invalid fields syntax"), { code: "invalid_request", param: "fields" });
+  }
+}
+
+/** Leaves the record-list syntax checks where the token check can run them before it refuses a stream outside the grant. */
+function syntaxBeforeStreamGrant(check: (query: Record<string, unknown>, client: boolean) => void): MiddlewareHandler {
+  return (...args: unknown[]) => {
+    const req = args[0] as RouteRequest;
+    const res = args[1] as RouteResponse;
+    const next = args[2];
+    if (res.locals) {
+      res.locals[SYNTAX_BEFORE_GRANT_LOCAL] = (tokenInfo: { pdpp_token_kind?: string | null }) =>
+        check({ ...(req.query as Record<string, unknown>) }, tokenInfo.pdpp_token_kind === "client");
+    }
+    return typeof next === "function" ? next() : undefined;
+  };
+}
+
+function rejectMalformedListQuery(query: Record<string, unknown>, client: boolean): void {
+  rejectMalformedFieldSelection(query, client);
+  validateCountKind(query.count);
+  validateWindowKind(query.window);
+  parsePageOrder(query.order);
 }
 
 /**
@@ -2455,6 +2508,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
     { contract: "listRecords" },
     ctx.negotiateCoreVersion,
     listSelectorPrelude(ctx),
+    syntaxBeforeStreamGrant(rejectMalformedListQuery),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
@@ -2509,6 +2563,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         };
 
         validateReadQueryKeys("records", req.query);
+
+        rejectMalformedListQuery(requestParams, tokenInfo.pdpp_token_kind === "client");
 
         validateClientListFilters(tokenInfo, req.params.stream as string, requestParams);
 
@@ -2662,6 +2718,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
     { contract: "getRecord" },
     ctx.negotiateCoreVersion,
     deferredPairwiseSelectorPrelude(ctx, safePairwiseDetailError),
+    syntaxBeforeStreamGrant(rejectMalformedFieldSelection),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
@@ -2700,6 +2757,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
 
         validateReadQueryKeys("record", req.query);
 
+        rejectMalformedFieldSelection(req.query as Record<string, unknown>, tokenInfo.pdpp_token_kind === "client");
         rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, req.query);
 
         const pairwiseContext = await preparePairwiseSingleRecordContext(
