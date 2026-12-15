@@ -776,6 +776,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font: inherit;
   padding: 0.625rem 0.75rem;
   border: 1px solid var(--input);
+  border-color: light-dark(var(--input), var(--control-border));
   border-radius: var(--radius-control);
   background: var(--card);
   color: var(--foreground);

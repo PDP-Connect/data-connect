@@ -24,12 +24,9 @@ export const redesignScenes = [
     steps: [],
     pages: [{
       ...healthyAssistantPage("No way to reach this computer is ready."),
+      absent: [serviceNotRunning, "This page didn’t finish loading."],
       also: ["Get an address ChatGPT can reach", loopbackExplanation],
-      expectedConsole: [{
-        match: "status of 409.*\\[/api/reachability/(?:catalog|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
-        requireText: loopbackExplanation,
-        why: "Only the healthy host-state read is supplied; address setup providers are not installed in this scene.",
-      }],
+      healthyReachability: "no-ways",
     }],
   }),
   defineScene({

@@ -121,7 +121,7 @@ export const routeScenes = [
     pages: [
       { expect: "Personal · Account", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
       { expect: "Personal · Account", name: "console-review", path: "/apps/approvals/{approval:reviewed}" },
-      { expect: "Personal · Account", name: "sources", path: "/data-sources" },
+      { also: ["Steam · Account 2"], expect: "Steam · Account 1", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({
