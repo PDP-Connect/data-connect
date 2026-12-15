@@ -121,6 +121,12 @@ test("an older live catalog never replaces the built one", () => {
   assert.equal(isNewer({ ...BUILT, generated_at: "2020-01-01T00:00:00Z" }, BUILT), false);
   assert.equal(isNewer(BUILT, BUILT), true);
   assert.equal(isNewer({ ...BUILT, generated_at: "2030-01-01T00:00:00Z" }, BUILT), true);
+  // A date that does not parse on either side: the page cannot tell, so it keeps the catalog it was built with.
+  for (const bad of ["", "not a date", "2026-13-45", "yesterday"]) {
+    assert.equal(isNewer({ ...BUILT, generated_at: bad }, BUILT), false, `live date ${JSON.stringify(bad)}`);
+    assert.equal(isNewer({ ...BUILT, generated_at: "2030-01-01T00:00:00Z" }, { generated_at: bad }), false, `built date ${JSON.stringify(bad)}`);
+  }
+  assert.equal(isNewer({ ...BUILT, generated_at: "nope" }, { generated_at: "nope" }), false);
 });
 
 test("the fill takes the same time however many chips there are, and counts only chips that are in", () => {

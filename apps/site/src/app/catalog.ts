@@ -135,11 +135,14 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
   };
 }
 
-/** Whether a fetched catalog may replace the built one: never an older one. */
+/**
+ * Whether a fetched catalog may replace the built one: only when both can be dated and it is not older. A date that does not parse on either side is
+ * "cannot tell", and the page keeps the catalog it was built with rather than swap to one it cannot show to be newer.
+ */
 export function isNewer(live: Catalog, built: { readonly generated_at: string }): boolean {
   const at = Date.parse(live.generated_at);
   const was = Date.parse(built.generated_at);
-  return Number.isNaN(was) || (!Number.isNaN(at) && at >= was);
+  return !Number.isNaN(at) && !Number.isNaN(was) && at >= was;
 }
 
 /**

@@ -101,17 +101,18 @@ function withHeader(response: Response, name: string, value: string): Response {
   return copy;
 }
 
-async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchFn: FetchFn, cache: SiteCache): Promise<Response> {
+async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchFn: FetchFn, cache: SiteCache, gated: boolean): Promise<Response> {
   // A preview build was made from its pinned catalog (out/catalog.json), and answers that, never the registry's.
   if (await isPreviewBuild(request, env)) return withHeader(await env.ASSETS.fetch(request), "x-catalog-source", "pinned");
   const key = new Request(new URL(CATALOG_PATH, request.url).toString(), { method: "GET" });
-  const cached = await cache.match(key);
+  // While gated nothing is read from or put into the edge cache: a shared cache must never hold an answer meant for someone with the password.
+  const cached = gated ? undefined : await cache.match(key);
   if (cached) return cached;
   try {
     const live: Catalog = await fetchPublishedCatalog(fetchFn);
     const body = JSON.stringify({ generated_at: live.generated_at, source_commit: live.source_commit, connectors: live.connectors });
     const headers = { "Cache-Control": `public, max-age=${CATALOG_MAX_AGE}`, "Content-Type": "application/json; charset=utf-8", "x-catalog-source": "live" };
-    ctx.waitUntil(cache.put(key, new Response(body, { headers })));
+    if (!gated) ctx.waitUntil(cache.put(key, new Response(body, { headers })));
     return new Response(body, { headers });
   } catch {
     return withHeader(await env.ASSETS.fetch(request), "x-catalog-source", "built");
@@ -123,14 +124,15 @@ export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; 
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
       const refused = await gate(request, env);
       const gated = env.SITE_GATE !== "open" && env.SITE_GATE !== "open-preview";
-      const answer = refused ?? (await route(request, env, ctx));
-      return gated ? withHeader(answer, "X-Robots-Tag", "noindex") : answer;
+      const answer = refused ?? (await route(request, env, ctx, gated));
+      // Every answer while gated is for one visitor: noindex, and private so that no shared cache keeps it.
+      return gated ? withHeader(withHeader(answer, "X-Robots-Tag", "noindex"), "Cache-Control", "private, no-store") : answer;
     },
   };
 
-  function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  function route(request: Request, env: Env, ctx: ExecutionContext, gated: boolean): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === CATALOG_PATH && (request.method === "GET" || request.method === "HEAD")) return catalog(request, env, ctx, fetchFn, cache());
+    if (pathname === CATALOG_PATH && (request.method === "GET" || request.method === "HEAD")) return catalog(request, env, ctx, fetchFn, cache(), gated);
     return env.ASSETS.fetch(request);
   }
 }

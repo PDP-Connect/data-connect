@@ -115,6 +115,48 @@ test("the live catalog is trimmed, marked live, cached for five minutes, and ser
   assert.equal(upstream.calls.length, 3);
 });
 
+test('under SITE_GATE "password" every answer is private and uncached, and the catalog is neither read from nor put into the edge cache', async () => {
+  const cache = memoryCache();
+  const upstream = registry();
+  const site = createSite({ cache: () => cache, fetch: upstream.fetch });
+  const ctx = context();
+  const page = await site.fetch(at("/", basic("", "open sesame")), gated, ctx);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("Cache-Control"), "private, no-store");
+  const denied = await site.fetch(at("/"), gated, ctx);
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("Cache-Control"), "private, no-store");
+  const first = await site.fetch(at("/catalog.json", basic("", "open sesame")), gated, ctx);
+  assert.equal(first.headers.get("x-catalog-source"), "live");
+  assert.equal(first.headers.get("Cache-Control"), "private, no-store");
+  await Promise.all(ctx.waiting);
+  assert.equal(cache.stored.size, 0, "nothing was put into the cache while gated");
+  // An entry an open deployment left in the shared cache is not handed to a gated visitor, and the registry is asked each time.
+  cache.stored.set("https://dataconnectapp.com/catalog.json", Response.json({ connectors: [], generated_at: "x", source_commit: "from-an-open-deployment" }));
+  const second = await site.fetch(at("/catalog.json", basic("", "open sesame")), gated, context());
+  assert.equal((await second.json()).source_commit, "live");
+  assert.equal(second.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(upstream.calls.length, 6, "two catalog requests, three registry calls each");
+});
+
+test('under "open" and "open-preview" the page and the catalog keep their caching: five minutes, put into the edge cache, served from it after', async () => {
+  for (const gate of ["open", "open-preview"]) {
+    const cache = memoryCache();
+    const upstream = registry();
+    const site = createSite({ cache: () => cache, fetch: upstream.fetch });
+    const ctx = context();
+    const env: Env = { ASSETS: assets, SITE_GATE: gate };
+    const page = await site.fetch(at("/"), env, ctx);
+    assert.equal(page.headers.get("Cache-Control"), null, gate);
+    const first = await site.fetch(at("/catalog.json"), env, ctx);
+    assert.equal(first.headers.get("Cache-Control"), "public, max-age=300", gate);
+    await Promise.all(ctx.waiting);
+    assert.equal(cache.stored.size, 1, gate);
+    await site.fetch(at("/catalog.json"), env, context());
+    assert.equal(upstream.calls.length, 3, `${gate}: the second answer came from the cache`);
+  }
+});
+
 test("when the registry fails, the built catalog answers and says so", async () => {
   const cache = memoryCache();
   const site = createSite({ cache: () => cache, fetch: registry(true).fetch });
@@ -158,12 +200,12 @@ test("a preview build without the password gate answers 503 at every address, se
         assert.equal(response.status, 503, `${env.SITE_GATE ?? "unset"} ${path}`);
         assert.equal(await response.text(), PREVIEW_REFUSAL);
         assert.equal(response.headers.get("X-Robots-Tag"), "noindex");
-        assert.equal(response.headers.get("Cache-Control"), "no-store");
+        assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
       }
     }
   }
   assert.equal(upstream.calls.length, 0, "the registry is never asked");
-  assert.match(PREVIEW_REFUSAL, /preview build cannot be served without the password gate/);
+  assert.match(PREVIEW_REFUSAL, /only behind the password gate, or when SITE_GATE is "open-preview"/);
 });
 
 test("a preview build behind the password gate serves normally: the page, and /catalog.json from the pinned copy, never the registry", async () => {

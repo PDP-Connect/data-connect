@@ -17,8 +17,8 @@ export const pickBuiltCatalog = <Published, Pinned>(setting: string | undefined,
 export const PREVIEW_MARKER_PATH = "/preview-build.json";
 export const PREVIEW_MARKER_KIND = "dataconnect-pinned-preview";
 
-/** What the Worker says, to every address, when it holds a preview build without the password gate. */
-export const PREVIEW_REFUSAL = "A preview build cannot be served without the password gate.";
+/** What the Worker says, to every address, when it holds a pinned build and the gate is neither the password gate nor "open-preview". */
+export const PREVIEW_REFUSAL = 'This build can be served only behind the password gate, or when SITE_GATE is "open-preview".';
 
 /** The marker's text for a pinned build, naming the pinned catalog's commit. */
 export const previewMarker = (commit: string): string => `${JSON.stringify({ catalog_commit: commit, kind: PREVIEW_MARKER_KIND }, null, 2)}\n`;

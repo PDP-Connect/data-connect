@@ -1,12 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Write pinned/catalog.json: the connector catalog as a pending change in the connectors repository will make it, for the password-gated preview.
-//   pnpm --dir apps/site run catalog:pin -- --repo <path to a data-connectors checkout> --commit <sha> [--pull-request 822] [--out <file>]
+// Write pinned/catalog.json: the connector catalog as a pending change in the connectors repository will make it, for a build made ahead of the release that publishes it.
+//   pnpm --dir apps/site run catalog:pin -- --repo <path to a data-connectors checkout> --commit <sha> [--pull-request 822] [--out <file>] [--held <key>]...
+// The pin now in pinned/catalog.json was made with:
+//   pnpm --dir apps/site run catalog:pin -- --repo ~/code/data-connectors --commit c5893ee7350dee87bb901ecdf923dfa48662f923 --held github,google_maps_data_portability,google_messages,loom,pocket,signal,slack,youtube_takeout
 // It starts from the published catalog (public/catalog.json, which stays what the public page is built from) and, for each connector in it, takes the
 // listing tier (capabilities.public_listing.tier, "development" when absent: what build-connector-oci-artifact.mjs publishes) and the display name from
 // that connector's manifest at the commit, read with `git show <sha>:connectors/<key>/manifest.json` (nothing is checked out). A connector with no
-// manifest at the commit is left out and reported. The file records the repository, the commit, the pull request and when it was written.
+// manifest at the commit is left out and reported. A manifest at the commit that the published catalog does not list is never dropped silently: the run stops
+// with a non-zero exit, writes nothing and names every one, unless each is named on the command line as held (`--held github`, repeatable or comma-separated:
+// the connectors' own publish list holds it back, so the site, which shows what will really be published, does not show it). A held one is printed as
+// "held: <key>" and is absent from the pin; a `--held` name that is not an unlisted manifest also stops the run, so a stale hold cannot linger. The file records the repository, the commit, the pull request and when it was written.
 // A build with SITE_PINNED_CATALOG=1 reads it instead of the published copy (src/app/catalog-source.ts); the public deploy is built without it. See README.md.
 
 import { execFileSync } from "node:child_process";
@@ -50,6 +55,19 @@ export function listingOf(manifest: unknown, key: string): { name: string; tier:
   return { name: record.display_name, tier };
 }
 
+/**
+ * What stops a run that has unlisted manifests: each unlisted manifest must be named as held, and each held name must be an unlisted manifest.
+ * An empty list means the run may go on.
+ */
+export function holdProblems(unlisted: readonly string[], held: readonly string[]): string[] {
+  const problems: string[] = [];
+  const unnamed = unlisted.filter((key) => !held.includes(key));
+  const stale = held.filter((key) => !unlisted.includes(key));
+  if (unnamed.length > 0) problems.push(`manifest at the commit, not in the published catalog, and not named as held: ${unnamed.join(", ")} (name each with --held <key> if the connectors' publish list holds it back; otherwise refresh public/catalog.json first)`);
+  if (stale.length > 0) problems.push(`--held names that are not unlisted manifests at the commit: ${stale.join(", ")} (remove them)`);
+  return problems;
+}
+
 /** The pin, given the published catalog, a reader of manifests (null when a connector has none) and the keys that have one. */
 export function pinCatalog(published: Catalog, readManifest: (key: string) => unknown | null, manifestKeys: readonly string[], from: Omit<PinnedFrom, "base" | "written_at">, writtenAt: string): Pin {
   const connectors: Catalog["connectors"][number][] = [];
@@ -82,9 +100,9 @@ export function pinCatalog(published: Catalog, readManifest: (key: string) => un
 const git = (repo: string, ...args: string[]): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
 
 function main(): void {
-  const { values } = parseArgs({ args: process.argv.slice(2).filter((arg) => arg !== "--"), options: { commit: { type: "string" }, out: { type: "string" }, "pull-request": { default: "822", type: "string" }, repo: { type: "string" } } });
+  const { values } = parseArgs({ args: process.argv.slice(2).filter((arg) => arg !== "--"), options: { commit: { type: "string" }, held: { multiple: true, type: "string" }, out: { type: "string" }, "pull-request": { default: "822", type: "string" }, repo: { type: "string" } } });
   const { commit, repo } = values;
-  if (!repo || !commit || !/^[0-9a-f]{40}$/.test(commit)) throw new Error("usage: catalog:pin -- --repo <data-connectors checkout> --commit <40-character sha> [--pull-request 822] [--out <file>]");
+  if (!repo || !commit || !/^[0-9a-f]{40}$/.test(commit)) throw new Error("usage: catalog:pin -- --repo <data-connectors checkout> --commit <40-character sha> [--pull-request 822] [--out <file>] [--held <key>]...");
   const pullRequest = Number(values["pull-request"]);
   if (!Number.isInteger(pullRequest) || pullRequest < 1) throw new Error("--pull-request is not a number");
   const target = values.out ?? new URL("../pinned/catalog.json", import.meta.url).pathname;
@@ -105,6 +123,13 @@ function main(): void {
     });
   const readManifest = (key: string): unknown | null => (manifestKeys.includes(key) ? JSON.parse(git(repo, "show", `${commit}:connectors/${key}/manifest.json`)) : null);
   const pin = pinCatalog(published, readManifest, manifestKeys, { commit, pull_request: pullRequest, repository: CONNECTORS_REPOSITORY }, new Date().toISOString());
+  const held = (values.held ?? []).flatMap((name) => name.split(",")).map((name) => name.trim()).filter(Boolean);
+  const problems = holdProblems(pin.unlisted, held);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`stopped, nothing written: ${problem}`);
+    process.exitCode = 1;
+    return;
+  }
   writeFileSync(target, `${JSON.stringify(pin.catalog, null, 2)}\n`);
 
   const tiers = (tier: Tier) => pin.catalog.connectors.filter((entry) => entry.tier === tier).length;
@@ -116,6 +141,7 @@ function main(): void {
   for (const change of pin.changed) console.log(`  ${change.key}: ${change.from.tier} -> ${change.to.tier}${change.from.name === change.to.name ? "" : ` (name ${JSON.stringify(change.from.name)} -> ${JSON.stringify(change.to.name)})`}`);
   console.log(`in the published catalog, no manifest at the commit (left out): ${pin.gone.join(", ") || "none"}`);
   console.log(`manifest at the commit, not in the published catalog: ${pin.unlisted.join(", ") || "none"}`);
+  for (const key of held) console.log(`held: ${key}`);
 }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) main();
