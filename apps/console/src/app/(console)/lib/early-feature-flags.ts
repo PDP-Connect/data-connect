@@ -4,6 +4,11 @@
 export const EARLY_FEATURE_KEYS = ["chat", "developmentSources", "deviceSources"] as const;
 export type EarlyFeature = typeof EARLY_FEATURE_KEYS[number];
 export type EarlyFeatureFlags = Record<EarlyFeature, boolean>;
+export const DEVICE_SOURCES_SWITCH = {
+  id: "early-feature-device-sources",
+  label: "Data sources that copy from your own devices",
+} as const;
+
 export const EARLY_FEATURES_OFF: EarlyFeatureFlags = { chat: false, developmentSources: false, deviceSources: false };
 
 /** Missing or malformed is unavailable, never silently treated as a saved setting. */

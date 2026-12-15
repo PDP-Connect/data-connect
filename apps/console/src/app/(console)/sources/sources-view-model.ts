@@ -35,7 +35,7 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import { type PersonZone } from "../history/day-cut.ts";
+import { personDateWithYear, type PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -979,9 +979,20 @@ export function toSourcesView(
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
   const lines = sourcePresentationLines(summaries);
-  return summaries.map(summary => toSourceInstanceView(summary, {
+  const views = summaries.map(summary => toSourceInstanceView(summary, {
     ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: lines.get(summary.connection_id),
   }));
+  const accountsByConnector = new Map<string, number>();
+  for (const view of views) {
+    if (!isActiveSourceListRow(view)) continue;
+    accountsByConnector.set(view.connectorId, (accountsByConnector.get(view.connectorId) ?? 0) + 1);
+  }
+  return views.map((view, index) => {
+    if (!isActiveSourceListRow(view) || view.displayName !== view.kind || (accountsByConnector.get(view.connectorId) ?? 0) < 2) return view;
+    const addedAt = summaries[index]?.connection_added_at;
+    const added = addedAt && Number.isFinite(Date.parse(addedAt)) ? new Date(addedAt).toISOString().slice(0, 10) : null;
+    return { ...view, rowLabel: added ? `added ${personDateWithYear(added, options.language ?? "en-US", false)}` : "Unnamed account" };
+  });
 }
 
 export type SourceListSort = "name" | "last-synced";

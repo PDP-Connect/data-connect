@@ -899,6 +899,7 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
+  const hasSynced = sourceHasSynced(source);
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
     (pill?.code === undefined ? pill?.label === "Import complete" : pill.code === "import_complete");
@@ -1097,14 +1098,14 @@ export function ConnectorPageView({
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
             />
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
-            {!restoring ? <ConnectionDangerZone
+            {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
               section="manage"
               appNames={removalAppNames}
               connectorNotInstalled={connectorNotInstalled || installedFilesInvalid}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
-              firstCopy={deviceSource && !sourceHasSynced(source)}
+              firstCopy={!hasSynced}
               serviceName={serviceName}
               credentialKind={manifestCredentialKind(manifest)}
               initialDialog={model.initialDialog}
