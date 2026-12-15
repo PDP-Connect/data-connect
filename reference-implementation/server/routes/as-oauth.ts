@@ -267,6 +267,7 @@ export interface MountAsTokenContext {
     access_token_expires_at?: string;
     token_type: string;
     refresh_token: string;
+    authorization_details?: unknown[];
     grant_id?: string | null;
     grant_package_id?: string | null;
   }>;
@@ -359,6 +360,7 @@ async function handleRefreshTokenExchange(
       ...accessTokenLifetimePayload(token.access_token_expires_at),
       refresh_token: token.refresh_token,
       token_type: token.token_type,
+      ...(token.authorization_details ? { authorization_details: token.authorization_details } : {}),
       ...buildGrantIdPayload(token),
     });
   } catch (err) {

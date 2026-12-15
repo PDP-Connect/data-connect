@@ -12967,11 +12967,14 @@ export async function exchangeOAuthRefreshToken({
   clientId,
   baseUrl,
   cimdFetchDependencies,
+  projectClientGrant,
 }: {
   refreshToken: unknown;
   clientId: unknown;
   baseUrl?: string | null;
   cimdFetchDependencies?: CimdFetchDependencies;
+  /** The grant as the client may see it (its own pairwise identifiers); null leaves `grant` out of the reply. */
+  projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   if (!isNonEmptyString(refreshToken)) {
     throw buildOAuthRefreshTokenError("invalid_request", "refresh_token is required");
@@ -13004,13 +13007,26 @@ export async function exchangeOAuthRefreshToken({
     throw buildOAuthRefreshTokenError("invalid_grant", "Refresh token is invalid");
   }
 
-  return {
+  const response: Record<string, unknown> = {
     access_token: outcome.accessToken,
     access_token_expires_at: outcome.accessTokenExpiresAt,
     refresh_token: successorToken,
     token_type: "Bearer",
     ...(outcome.row.package_id ? { grant_package_id: outcome.row.package_id } : { grant_id: outcome.row.grant_id }),
   };
+  // Core "Client-visible authorization result": a refresh reply that issues a client access token carries the same
+  // one `{ type, grant }` element per covered grant as the code-exchange reply. A package token covers no single
+  // grant element and gets none.
+  if (!outcome.row.package_id) {
+    const tokenInfo = await introspect(outcome.accessToken);
+    if (tokenInfo.active && tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant) {
+      const clientGrant = projectClientGrant ? await projectClientGrant(tokenInfo) : null;
+      response.authorization_details = [
+        { ...buildGrantedAuthorizationDetail(tokenInfo.grant), ...(clientGrant ? { grant: clientGrant } : {}) },
+      ];
+    }
+  }
+  return response;
 }
 
 const CONSENT_EXCHANGE_CODE_TTL_MS = 5 * 60 * 1000;

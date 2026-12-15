@@ -5756,6 +5756,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       exchangeOAuthRefreshToken({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        ...(opts.pairwiseBindingProducer
+          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
+          : {}),
       }),
     oauthError,
     resolveBaseUrl: (req: unknown) => {

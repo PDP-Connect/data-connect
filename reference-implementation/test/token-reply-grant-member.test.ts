@@ -87,3 +87,52 @@ test("the token reply carries the grant beside the flat members, with the app's 
     await closeServer(server);
   }
 });
+
+test("a refresh reply carries the same grant element, with the app's own handles", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const manifest = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { code, verifier } = await prepareOauthCodeFlow({ asUrl, client, manifest });
+    const post = (params: Record<string, string>) =>
+      fetchJson(`${asUrl}/oauth/token`, {
+        body: new URLSearchParams(params).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+    const first = await post({
+      client_id: client.client_id,
+      code,
+      code_verifier: verifier,
+      grant_type: "authorization_code",
+      redirect_uri: "https://client.example/callback",
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const refreshed = await post({
+      client_id: client.client_id,
+      grant_type: "refresh_token",
+      refresh_token: mustExist(first.body.refresh_token as string | undefined, "a refresh token"),
+    });
+    assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+    const details = mustExist(
+      refreshed.body.authorization_details as Record<string, any>[] | undefined,
+      "authorization_details on the refresh reply"
+    );
+    assert.equal(details.length, 1);
+    const element = mustExist(details[0], "one element per covered grant");
+    assert.equal(element.type, "https://pdpp.dev/data-access");
+    const grant = mustExist(element.grant, "authorization_details[0].grant");
+    const firstGrant = (first.body.authorization_details as Record<string, any>[])[0]?.grant;
+    assert.equal(grant.grant_id, refreshed.body.grant_id);
+    // Same pairwise names as the first reply.
+    assert.equal(grant.subject.id, firstGrant.subject.id);
+    assert.deepEqual(
+      (grant.streams as { instance_ids?: string[] }[]).map((s) => s.instance_ids),
+      (firstGrant.streams as { instance_ids?: string[] }[]).map((s) => s.instance_ids)
+    );
+    assert.doesNotMatch(JSON.stringify(grant), /"cin_/);
+  } finally {
+    await closeServer(server);
+  }
+});
