@@ -5748,6 +5748,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       exchangeOAuthAuthorizationCode({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        ...(opts.pairwiseBindingProducer
+          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
+          : {}),
       }),
     exchangeOAuthRefreshToken: (args: Parameters<typeof exchangeOAuthRefreshToken>[0]) =>
       exchangeOAuthRefreshToken({
