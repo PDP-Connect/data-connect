@@ -78,12 +78,13 @@ try {
   assert.ok(login.status() < 400, `owner sign-in returned ${login.status()}`);
   await page.waitForURL(`${origin}/`, { timeout: 45_000 });
   const smokeServices = ["claude-code", "codex"];
-  // A fresh server has device sources off, including direct setup links.
-  await page.goto(`${origin}/data-sources/add/claude-code`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Page not found", exact: true }).waitFor({ state: "visible" });
-
-  await page.goto(`${origin}/settings#early-features`, { waitUntil: "domcontentloaded" });
+  // A direct setup link on a fresh server explains which switch opens it.
   const switchName = "Data sources that copy from your own devices";
+  await page.goto(`${origin}/data-sources/add/claude-code`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: /^Connect / }).waitFor({ state: "visible" });
+  await page.getByText(switchName, { exact: false }).waitFor({ state: "visible" });
+  await page.getByRole("link", { name: "Early features", exact: true }).click();
+  await page.waitForURL(`${origin}/settings#early-feature-device-sources`);
   const deviceSources = page.getByRole("switch", { name: switchName, exact: true });
   await deviceSources.waitFor({ state: "visible" });
   await page.waitForFunction((label) => {
