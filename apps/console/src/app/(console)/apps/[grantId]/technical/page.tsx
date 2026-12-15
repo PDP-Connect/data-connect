@@ -90,7 +90,11 @@ export default async function AppTechnicalPage({
             routes={dashboardRoutes}
             subject="grant"
           />
-        ) : null
+        ) : (
+          <RowGroup key={id} label="Selected grant">
+            <Row name="Grant ID" second={<code className="break-all">{id}</code>} />
+          </RowGroup>
+        )
       )}
       </TechnicalPage>
     </RecordroomShellWithPalette>
