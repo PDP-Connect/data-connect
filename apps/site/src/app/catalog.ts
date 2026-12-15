@@ -120,6 +120,8 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
   const byName = new Map(areas.flatMap((area) => area.sources.map((source) => [source.name.toLowerCase(), source.id] as const)));
   const found = new Map<string, Tier>();
   const extras = new Map<string, { key: string; name: string; tier: Tier }>();
+  // The name an extra was first filed under, by connector key: a key listed twice (or under two names) is the same service, one chip.
+  const extraOfKey = new Map<string, string>();
   for (const connector of catalog.connectors) {
     const id = ids.includes(connector.key) ? connector.key : sameService[connector.key] ?? byName.get(serviceName(connector.name).toLowerCase());
     if (id !== undefined && ids.includes(id)) {
@@ -127,8 +129,10 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
       continue;
     }
     const name = serviceName(connector.name) || connector.name;
-    const extra = extras.get(name.toLowerCase());
-    extras.set(name.toLowerCase(), extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
+    const at = extraOfKey.get(connector.key) ?? name.toLowerCase();
+    const extra = extras.get(at);
+    extras.set(at, extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
+    extraOfKey.set(connector.key, at);
   }
   const tiers: Record<string, WallTier> = Object.fromEntries(ids.filter((id) => found.has(id)).map((id) => [id, wallTier(found.get(id))]));
   const extraList = [...extras.values()].map((extra) => ({ key: extra.key, name: extra.name, tier: wallTier(extra.tier) }));
@@ -140,14 +144,51 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
   };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Whether a fetched catalog may replace the built one: only when both can be dated and it is not older. A date that does not parse on either side is
- * "cannot tell", and the page keeps the catalog it was built with rather than swap to one it cannot show to be newer.
+ * Whether a fetched catalog may replace the built one: only when both can be dated, it is not older, and it is not dated later than a day from now (a
+ * catalog from the future would outrank every real one). A date that does not parse on either side is "cannot tell", and the page keeps the catalog it
+ * was built with rather than swap to one it cannot show to be newer.
  */
-export function isNewer(live: Catalog, built: { readonly generated_at: string }): boolean {
+export function isNewer(live: Catalog, built: { readonly generated_at: string }, now: number = Date.now()): boolean {
   const at = Date.parse(live.generated_at);
   const was = Date.parse(built.generated_at);
-  return !Number.isNaN(at) && !Number.isNaN(was) && at >= was;
+  return !Number.isNaN(at) && !Number.isNaN(was) && at >= was && at <= now + DAY_MS;
+}
+
+/**
+ * What a fetched catalog makes of the wall, or null when the page keeps what it was built with: the catalog is not newer (isNewer), or it lists no service
+ * the wall draws, so taking it would leave the wall with no chip at all.
+ */
+export function newerWall(live: Catalog, built: { readonly generated_at: string }, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>, now: number = Date.now()): WallState | null {
+  if (!isNewer(live, built, now)) return null;
+  const state = wallState(live, areas, sameService);
+  return Object.keys(state.tiers).length > 0 ? state : null;
+}
+
+/** What to do to the chips already on the wall (by key) to show a wall state: the tier each keeps, the keys that go, and the chips to add, in order. */
+export interface ChipPlan {
+  readonly keep: Readonly<Record<string, WallTier>>;
+  readonly remove: readonly string[];
+  readonly arrivals: readonly WallExtra[];
+}
+
+/**
+ * One chip for every service the wall state counts: each service the catalog lists for the wall (named by `names`, else by its key) and each extra, once
+ * by key. A chip on the wall that is none of them goes; one that is keeps its place and takes its tier; a service with no chip yet is an arrival. So the
+ * chips left are exactly the services the counts count, which the page's copy relies on (the opening's number and the key above the wall).
+ */
+export function planChips(state: WallState, names: ReadonlyMap<string, string>, shown: readonly string[]): ChipPlan {
+  const wanted = new Map<string, WallExtra>();
+  for (const [key, tier] of Object.entries(state.tiers)) wanted.set(key, { key, name: names.get(key) ?? key, tier });
+  for (const extra of state.extras) if (!wanted.has(extra.key)) wanted.set(extra.key, extra);
+  const have = new Set(shown);
+  return {
+    arrivals: [...wanted.values()].filter((entry) => !have.has(entry.key)),
+    keep: Object.fromEntries([...have].flatMap((key) => (wanted.has(key) ? [[key, wanted.get(key)?.tier ?? "development"] as const] : []))),
+    remove: [...have].filter((key) => !wanted.has(key)),
+  };
 }
 
 /**
