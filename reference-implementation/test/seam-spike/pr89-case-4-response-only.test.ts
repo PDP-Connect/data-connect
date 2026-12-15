@@ -45,6 +45,7 @@ test("captured introspection context enforces the response-only request matrix w
     assert.deepEqual(stream?.time_constraint, {
       field: "observed_at",
       since: "2026-01-01T00:00:00Z",
+      type: "date-time",
       until: "2026-04-01T00:00:00Z",
     });
 
