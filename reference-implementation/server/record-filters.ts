@@ -196,7 +196,7 @@ export function requireTimeConstraint(value: unknown): TimeConstraint | null {
     throw new GrantConstraintError("Grant time_constraint must be an object");
   }
   const constraint = value as Record<string, unknown>;
-  const unsupported = Object.keys(constraint).filter((key) => !["field", "since", "until"].includes(key));
+  const unsupported = Object.keys(constraint).filter((key) => !["field", "since", "type", "until"].includes(key));
   const field = typeof constraint.field === "string" ? constraint.field : "";
   const { since, until } = constraint;
   const sinceMs = since === undefined ? null : parseDateValue(since);

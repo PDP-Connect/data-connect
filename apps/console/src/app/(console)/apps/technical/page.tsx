@@ -273,14 +273,7 @@ function GrantRow({
         <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
           {grant.grant_id}
         </code>
-        <span className="text-muted-foreground/50">·</span>
-        <span className="tabular-nums">{grant.event_count} events</span>
-        {grant.source ? (
-          <>
-            <span className="text-muted-foreground/50">·</span>
-            <span>data source {sourceName}</span>
-          </>
-        ) : null}
+        <span className="whitespace-nowrap tabular-nums">{grant.event_count} events</span>
       </Caption>
     </>
   );

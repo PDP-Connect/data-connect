@@ -2272,12 +2272,28 @@
                                 ],
                                 "properties": {
                                   "since": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   },
                                   "until": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   }
                                 },
                                 "type": "object"
@@ -2579,12 +2595,35 @@
                                         "type": "string"
                                       },
                                       "since": {
-                                        "format": "date-time",
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "type": {
+                                        "enum": [
+                                          "date",
+                                          "date-time"
+                                        ],
                                         "type": "string"
                                       },
                                       "until": {
-                                        "format": "date-time",
-                                        "type": "string"
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -3091,12 +3130,35 @@
                                               "type": "string"
                                             },
                                             "since": {
-                                              "format": "date-time",
+                                              "anyOf": [
+                                                {
+                                                  "format": "date-time",
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "format": "date",
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            },
+                                            "type": {
+                                              "enum": [
+                                                "date",
+                                                "date-time"
+                                              ],
                                               "type": "string"
                                             },
                                             "until": {
-                                              "format": "date-time",
-                                              "type": "string"
+                                              "anyOf": [
+                                                {
+                                                  "format": "date-time",
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "format": "date",
+                                                  "type": "string"
+                                                }
+                                              ]
                                             }
                                           },
                                           "required": [
@@ -4031,12 +4093,35 @@
                                         "type": "string"
                                       },
                                       "since": {
-                                        "format": "date-time",
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "type": {
+                                        "enum": [
+                                          "date",
+                                          "date-time"
+                                        ],
                                         "type": "string"
                                       },
                                       "until": {
-                                        "format": "date-time",
-                                        "type": "string"
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -4812,12 +4897,35 @@
                                     "type": "string"
                                   },
                                   "since": {
-                                    "format": "date-time",
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "date",
+                                      "date-time"
+                                    ],
                                     "type": "string"
                                   },
                                   "until": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -5717,12 +5825,35 @@
                                     "type": "string"
                                   },
                                   "since": {
-                                    "format": "date-time",
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "date",
+                                      "date-time"
+                                    ],
                                     "type": "string"
                                   },
                                   "until": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
