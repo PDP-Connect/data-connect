@@ -97,7 +97,7 @@ import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
-import { buildGrantedAuthorizationDetail } from "./source-approved-authorization.ts";
+import { buildGrantedAuthorizationDetail, type GrantedAuthorizationDetail } from "./source-approved-authorization.ts";
 import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
@@ -12302,7 +12302,7 @@ export async function exchangeOAuthAuthorizationCode({
   baseUrl?: string | null;
   issuerBase?: string | null;
   cimdFetchDependencies?: CimdFetchDependencies;
-  /** The grant as the client may see it (its own pairwise identifiers); null leaves `grant` out of the reply. */
+  /** The grant as the client may see it (its own pairwise identifiers); a null result fails the exchange. */
   projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   const normalized = requireOAuthAuthorizationCodeExchangeInput({ clientId, code, codeVerifier, redirectUri });
@@ -12330,12 +12330,12 @@ export async function exchangeOAuthAuthorizationCode({
 
   const tokenInfo = await requireOAuthAuthorizationCodeTokenInfo(row, normalized.clientId);
   if (row.grant_id) {
-    // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant. The flat members
-    // stay for clients that read them; `grant` is added beside them.
-    const clientGrant = projectClientGrant ? await projectClientGrant(tokenInfo) : null;
-    response.authorization_details = [
-      { ...buildGrantedAuthorizationDetail(tokenInfo.grant), ...(clientGrant ? { grant: clientGrant } : {}) },
-    ];
+    // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant, built before the
+    // code is consumed so a failed projection leaves the code redeemable.
+    const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+    if (element) {
+      response.authorization_details = [element];
+    }
   }
   const refresh =
     clientSupportsOAuthRefreshToken(registeredClient) && (await authorizationCodeBindingSupportsRefresh(row, tokenInfo))
@@ -12962,16 +12962,85 @@ function reusedOAuthRefreshTokenError(): AuthError {
   return error;
 }
 
+/**
+ * The `{ type, grant }` element a token reply gives a client. Both the flat members and `grant` come from the one
+ * grant projected for this client, so every subject, grantor and instance identifier in it is that client's own
+ * pairwise handle. Core ("Every identifier for the subject, a grantor, or an instance that a client receives is
+ * pairwise") rules out a stored id in any member, and "one `authorization_details` element per covered grant in every
+ * successful ... token response" rules out a reply without the element, so a projection that fails fails the exchange.
+ * Without a projector there is nothing to show a client, and the element is left out.
+ */
+async function buildClientAuthorizationDetail(
+  tokenInfo: TokenIntrospectionResult,
+  projectClientGrant: ((info: TokenIntrospectionResult) => Promise<unknown | null>) | undefined
+): Promise<(GrantedAuthorizationDetail & { grant: Record<string, unknown> }) | null> {
+  if (!projectClientGrant) {
+    return null;
+  }
+  const clientGrant = await projectClientGrant(tokenInfo);
+  if (!clientGrant) {
+    throw buildOAuthRefreshTokenError("server_error", "The grant could not be prepared for this client");
+  }
+  return { ...buildGrantedAuthorizationDetail(clientGrant), grant: clientGrant as Record<string, unknown> };
+}
+
+/**
+ * What the projection reads of a client token (active, kind, client, subject, grant), taken from the refresh row's
+ * bound grant before the refresh token rotates, so a projection fault leaves the old refresh token usable. Null when
+ * the row is not a current grant-bound row of this client; rotation then answers with its own error.
+ */
+async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string): Promise<TokenIntrospectionResult | null> {
+  const refreshRow = isPostgresStorageBackend()
+    ? await pgOne<RefreshTokenRow>(
+        `SELECT refresh_token_hash, family_id, generation, parent_generation, client_id,
+                grant_id, package_id, subject_id, status, created_at, expires_at,
+                last_used_at, superseded_at, revoked_at
+           FROM oauth_refresh_tokens WHERE refresh_token_hash = $1`,
+        [refreshTokenHash]
+      )
+    : getOne<RefreshTokenRow>(referenceQueries.authOauthRefreshTokensGetByToken, [refreshTokenHash]);
+  if (!(refreshRow && refreshRow.client_id === clientId && isNonEmptyString(refreshRow.grant_id))) {
+    return null;
+  }
+  const grantRow = isPostgresStorageBackend()
+    ? await pgOne<GrantIssuanceRow>(
+        `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
+                client_id AS grant_client_id, access_mode AS grant_access_mode,
+                expires_at AS grant_expires_at,
+                grant_id, subject_id, client_id, access_mode, expires_at,
+                consumed, status, trace_id, scenario_id,
+                grant_json::text AS grant_json,
+                storage_binding_json::text AS storage_binding_json
+           FROM grants WHERE grant_id = $1`,
+        [refreshRow.grant_id]
+      )
+    : getOne<GrantIssuanceRow>(referenceQueries.authGrantsGetForIssuance, [refreshRow.grant_id]);
+  if (!grantRow) {
+    return null;
+  }
+  return {
+    active: true,
+    client_id: refreshRow.client_id,
+    grant: requirePersistedGrantState(grantRow).grant,
+    grant_id: refreshRow.grant_id,
+    pdpp_token_kind: "client",
+    subject_id: refreshRow.subject_id,
+  };
+}
+
 export async function exchangeOAuthRefreshToken({
   refreshToken,
   clientId,
   baseUrl,
   cimdFetchDependencies,
+  projectClientGrant,
 }: {
   refreshToken: unknown;
   clientId: unknown;
   baseUrl?: string | null;
   cimdFetchDependencies?: CimdFetchDependencies;
+  /** The grant as the client may see it (its own pairwise identifiers); a null result fails the exchange. */
+  projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   if (!isNonEmptyString(refreshToken)) {
     throw buildOAuthRefreshTokenError("invalid_request", "refresh_token is required");
@@ -12989,6 +13058,11 @@ export async function exchangeOAuthRefreshToken({
   }
 
   const refreshTokenHash = hashOAuthRefreshToken(refreshToken);
+  // Prepare the client's element before anything is saved: a fault here fails the refresh with the old refresh token
+  // still valid, so the app retries and nobody has to approve it again. A grant is immutable, so this is the grant
+  // the new token covers.
+  const preInfo = projectClientGrant ? await loadRefreshClientInfo(refreshTokenHash, clientId) : null;
+  let element = preInfo ? await buildClientAuthorizationDetail(preInfo, projectClientGrant) : null;
   const successorToken = generateOAuthRefreshToken();
   const rotatedAt = nowIso();
   const outcome = await rotateOAuthRefreshToken({
@@ -13003,14 +13077,31 @@ export async function exchangeOAuthRefreshToken({
   if (outcome.kind !== "rotated") {
     throw buildOAuthRefreshTokenError("invalid_grant", "Refresh token is invalid");
   }
+  crashPoint("oauth-refresh:after-rotation");
 
-  return {
+  const response: Record<string, unknown> = {
     access_token: outcome.accessToken,
     access_token_expires_at: outcome.accessTokenExpiresAt,
     refresh_token: successorToken,
     token_type: "Bearer",
     ...(outcome.row.package_id ? { grant_package_id: outcome.row.package_id } : { grant_id: outcome.row.grant_id }),
   };
+  // Core "Client-visible authorization result": a refresh reply that issues a client access token carries the same
+  // one `{ type, grant }` element per covered grant as the code-exchange reply. A package token covers no single
+  // grant element and gets none.
+  if (!outcome.row.package_id) {
+    // Rotation has committed. A reply must not hand out tokens whose grant ended in the meantime, so an inactive
+    // result fails the exchange instead of returning tokens without an element.
+    const tokenInfo = await introspect(outcome.accessToken);
+    if (!(tokenInfo.active && tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant)) {
+      throw buildOAuthRefreshTokenError("invalid_grant", "The grant behind this refresh token is no longer active");
+    }
+    element ??= await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+    if (element) {
+      response.authorization_details = [element];
+    }
+  }
+  return response;
 }
 
 const CONSENT_EXCHANGE_CODE_TTL_MS = 5 * 60 * 1000;
