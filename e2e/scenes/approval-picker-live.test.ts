@@ -16,6 +16,7 @@ import { consoleBuildId, releasePorts, repoRoot, startStack } from "./stack.ts"
 const durationChoices = ["24 hours", "90 days", "1 year", "Until I remove it", "Pick a date"]
 
 async function checkPicker(page: Page) {
+  await expect(page.locator("[data-approval-duration-choice]").first()).toBeVisible()
   const { controlBorders, findings } = await page.evaluate(pageChecks, {
     phone: true,
     inspectControlBorders: "[data-approval-duration-choice]",
@@ -47,7 +48,7 @@ async function checkHostedControls(page: Page) {
   assert.ok(search.contrast >= 3, `search border has ${search.contrast.toFixed(2)}:1 contrast`)
   assert.ok(disabled.contrast >= 3, `disabled Allow border has ${disabled.contrast.toFixed(2)}:1 contrast`)
   assert.ok(disabled.textContrast >= 3, `disabled Allow text has ${disabled.textContrast.toFixed(2)}:1 contrast`)
-  await page.getByRole("checkbox", { name: "Library 1", exact: true }).check()
+  await page.locator("input[data-hosted-mcp-source-checkbox]:enabled").first().check()
   await page.getByRole("checkbox", { name: "This is what I want to share." }).check()
   await expect(allow).toBeEnabled()
   const active = await page.evaluate(pageChecks, {
