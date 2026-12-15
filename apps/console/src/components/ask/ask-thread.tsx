@@ -526,9 +526,9 @@ function Composer({
 				rows={1}
 			/>
 			{awaiting ? (
-				<Button className={COMPOSER_ACTION_SIZE} disabled tone="filled" type="button">
+				<button className={SEND_BUTTON} data-slot="button" data-tone="filled" disabled type="button">
 					Send
-				</Button>
+				</button>
 			) : (
 				<>
 					<AuiIf condition={(s) => s.thread.isRunning}>
