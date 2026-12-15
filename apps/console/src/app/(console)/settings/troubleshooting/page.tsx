@@ -17,6 +17,7 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { loadStorage } from "../people/people-data.ts";
 import { desktopRestartOffer } from "../desktop-restart.ts";
 import { RemoteAccessSetting } from "../remote-access-setting.tsx";
+import { TroubleshootingChecks } from "./troubleshooting-checks.tsx";
 import { spaceUsedWords } from "../space-used-words.ts";
 import { personDateWithYear } from "@pdpp/display/date-words";
 
@@ -65,21 +66,23 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   const computedAt = dataset?.projection?.computed_at ?? dataset?.computed_at;
   const activeSummary = dataset?.projection?.rebuild_status === "running" || dataset?.projection?.state === "rebuilding" || dataset?.projection?.state === "refreshing";
   const storageWords = storage === null ? "Couldn’t read the storage size." : spaceUsedWords(storage.serverStorageBytes ?? null, storage.serverMeasuredAt);
-  const installation = <>
-    <RowGroup label="What is running"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>
-    <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={desktopRestartOffer()} technical /></RowGroup>
+  const running = <RowGroup label="What is running"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>;
+  const restart = desktopRestartOffer();
+  const measurements = (
     <RowGroup label="Measuring and rebuilding">
       <Row name="Server storage" href="/settings/storage" time={storageWords} />
       <Row name="Storage list" second={<>{activeSummary ? "Measuring now. " : null}{computedAt ? <>Last completed <time dateTime={computedAt}>{personDateWithYear(computedAt.slice(0, 10), "en", false)}</time>.</> : "No completed measurement reported."}</>} />
       {report?.lexical.index.backfill_progress ? <Row name="Text search" second="Rebuilding the search index." /> : null}
       {report?.semantic.index.backfill_progress ? <Row name="Semantic search" second="Rebuilding the search index." /> : null}
     </RowGroup>
-  </>;
+  );
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
         <CheckPage title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
-          {installation}
+          {running}
+          <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={restart} technical /></RowGroup>
+          {measurements}
           <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
           <SupportCopy kind="load_failed" />
         </CheckPage>
@@ -102,10 +105,12 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
         ) : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
         {params.error ? <SupportCopy kind="load_failed" /> : null}
-        {installation}
-        {/* One "Copy details for support" button at a time: the error's own details replace the general ones. */}
-        {params.error ? null : <SupportCopy kind="technical_details" />}
-        <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
+        {running}
+        <TroubleshootingChecks appVersion={identity.version} desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} restart={restart}>
+          {measurements}
+          {/* The error's support button replaces the general one. */}
+          {params.error ? null : <SupportCopy kind="technical_details" />}
+        </TroubleshootingChecks>
       </CheckPage>
     </RecordroomShellWithPalette>
   );

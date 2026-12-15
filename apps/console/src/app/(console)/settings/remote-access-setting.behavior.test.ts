@@ -570,6 +570,90 @@ test("a service that does not answer pauses the page without an error card; one 
   });
 });
 
+test("Troubleshooting reports an unavailable remote access check and labels the details", async () => {
+  const statuses: string[] = [];
+  await withScreen({
+    "/state": fail("service_unreachable"),
+    "/host-capabilities": ok({
+      "host.platform": { known: true, value: "linux" },
+      "runtime.session": { known: true, value: true },
+      "unknown.capability": { known: true, value: true },
+    }),
+  }, async ({ text }) => {
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    assert.match(text(), /DataConnect can’t check remote access right now/u);
+    assert.match(text(), /Operating system: linux/u);
+    assert.match(text(), /Can keep a temporary address while DataConnect runs: Yes/u);
+    assert.match(text(), /Remote access host settings: Not known on this install/u);
+    assert.doesNotMatch(text(), /host\.platform|unknown\.capability/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
+test("Troubleshooting reports a failed details read even when the remote access state answers", async () => {
+  const statuses: string[] = [];
+  await withScreen({
+    "/state": stateOf(null, { exposure: "unknown" }),
+    "/host-settings": fail("service_unreachable"),
+  }, async ({ text }) => {
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    assert.match(text(), /DataConnect couldn’t read remote access details/u);
+    assert.match(text(), /couldn’t confirm whether a remote access address is open/u);
+    assert.match(text(), /Remote access host settings: Could not read/u);
+    assert.match(text(), /Operating system: linux/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
+test("Troubleshooting waits for the saved remote access address check and keeps polling after a failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const statuses: string[] = [];
+  let response = stateOf(null, { stayOn: { state: "checking", routeId: null } });
+  await withScreen({ "/state": () => response }, async ({ container, settle, text }) => {
+    assert.deepEqual(statuses, ["checking"]);
+    assert.match(text(), /Checking remote access/u);
+    response = stateOf(null, { exposure: "unknown", exposurePending: true, stayOn: { state: "off", routeId: null } });
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking"]);
+    assert.doesNotMatch(text(), /couldn’t confirm/u);
+    response = stateOf(snapshot({ intent: "on", status: "starting" }), {
+      exposure: "unknown", stayOn: { state: "returning", routeId: null },
+    });
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking"]);
+    response = fail("service_unreachable");
+    await act(async () => t.mock.timers.tick(2000));
+    await settle();
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    response = stateOf(null, { exposure: "unknown", stayOn: { state: "off", routeId: null } });
+    await act(async () => t.mock.timers.tick(2000));
+    await settle();
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    assert.match(text(), /couldn’t confirm whether a remote access address is open/u);
+    assert.equal(container.querySelector('a[href="/settings/remote-access"]')?.textContent, "Open Remote access");
+    response = stateOf(null, { exposure: "none" });
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking", "unavailable", "complete"]);
+    assert.doesNotMatch(text(), /Checking remote access|can’t check remote access/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
+test("Troubleshooting waits while an earlier remote address is being removed", async () => {
+  const statuses: string[] = [];
+  const interrupted = snapshot({
+    intent: "on", status: "down",
+    down: { cause: "network", retrying: true, since: null, words: "The previous address stopped working." },
+    cleanup: { state: "unconfirmed", next: { retrying: true, words: "Checking again." } },
+  });
+  await withScreen({
+    "/state": stateOf(interrupted, { exposure: "published", stayOn: { state: "returning", routeId: null } }),
+  }, async ({ text }) => {
+    assert.deepEqual(statuses, ["checking"]);
+    assert.match(text(), /Checking remote access/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
 test("a start the server refuses shows its words and the page stays Off", async () => {
   await withScreen({ "/state": stateOf(null), "/start": fail("owner_password_required") }, async ({ text }) => {
     const turnOn = [...document.querySelectorAll("button")].find((node) => node.textContent === "Turn on")!;

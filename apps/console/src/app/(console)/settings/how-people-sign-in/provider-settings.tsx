@@ -98,10 +98,15 @@ function SetupScreen({
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
-  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, testFailed: settings.testFailed, tested: settings.tested });
+  const missing = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
+  const missingReason = missing.length === REQUIRED_BOXES.length
+    ? "Fill in the address, the client ID and the name first."
+    : missing.length ? `Fill in ${missing.map(({ name }) => name).join(" and ")} first.` : null;
+  const saveReason = missingReason ?? saveBlockedReason({ canTest, registrationBlocked, testFailed: settings.testFailed, tested: settings.tested });
 
   function onTest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canTest || missing.length || settings.busy) return;
     const form = new FormData(event.currentTarget);
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
   }
@@ -125,7 +130,7 @@ function SetupScreen({
       )}
 
       <form className="rr-g-form" method="post" onSubmit={onTest}>
-        <Field id="provider-issuer" label="Provider address">
+        <Field id="provider-issuer" label="Sign-in service address">
           <input
             autoCapitalize="none"
             disabled={settings.busy}
@@ -198,6 +203,7 @@ function SetupScreen({
           busy={settings.busy}
           canSave={settings.tested && !registrationBlocked}
           canTest={canTest}
+          missingReason={missingReason}
           save={settings.enable}
           saveReason={saveReason}
           saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
@@ -245,9 +251,9 @@ const REMOTE_ACCESS_PATH = "/settings/remote-access";
 const noConfirmation = "Set a password before testing these sign-in settings.";
 
 const REQUIRED_BOXES = [
-  { field: "issuer", name: "Provider address" },
-  { field: "clientId", name: "Client ID" },
-  { field: "label", name: "Name on the button" },
+  { field: "issuer", name: "the sign-in service address" },
+  { field: "clientId", name: "the client ID" },
+  { field: "label", name: "the name on the button" },
 ] as const;
 
 /**
@@ -256,20 +262,15 @@ const REQUIRED_BOXES = [
  */
 function saveBlockedReason({
   canTest,
-  fields,
   registrationBlocked,
   testFailed,
   tested,
 }: {
   canTest: boolean;
-  fields: Record<"issuer" | "clientId" | "label", string>;
   registrationBlocked: boolean;
   testFailed: boolean;
   tested: boolean;
 }): string | null {
-  const empty = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
-  if (empty.length === REQUIRED_BOXES.length) return "Fill in the three boxes above first.";
-  if (empty.length) return `Fill in ${empty.map(({ name }) => name).join(" and ")} first.`;
   if (!tested) {
     if (!canTest) return null;
     return testFailed ? "Test sign-in must pass before you can save." : "Run Test sign-in first.";
@@ -355,6 +356,7 @@ function ProviderFormActions({
   busy,
   canSave,
   canTest,
+  missingReason,
   save,
   saveLabel,
   saveReason,
@@ -362,6 +364,7 @@ function ProviderFormActions({
   busy: boolean;
   canSave: boolean;
   canTest: boolean;
+  missingReason: string | null;
   save: () => Promise<void>;
   saveLabel: string;
   saveReason: string | null;
@@ -372,7 +375,7 @@ function ProviderFormActions({
     <>
       {canTest ? null : <p>{noConfirmation}</p>}
       <div className="rr-g-form__submit">
-        <Button disabled={busy || !canTest} tone="outlined" type="submit">
+        <Button aria-describedby={showReason && missingReason ? reasonId : undefined} disabled={busy || !canTest || Boolean(missingReason)} tone="outlined" type="submit">
           Test sign-in
         </Button>
         <Button aria-describedby={showReason ? reasonId : undefined} disabled={busy || !canSave} onClick={save}>
@@ -410,7 +413,7 @@ function RegistrationWarning({ activeLabel, people }: { activeLabel: string; peo
           <AddPasswordHint />
         </>
       ) : (
-        <p>Changing the provider address or Client ID can affect how people sign in.</p>
+        <p>Changing the sign-in service address or Client ID can affect how people sign in.</p>
       )}
       <p>Test sign-in with the new settings before saving.</p>
     </div>
