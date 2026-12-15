@@ -34,7 +34,7 @@
  *     block fields populated from operation inputs and result counts.
  */
 
-import { normalizeProjectionFields, projectRecordEnvelope, withOwnerRequiredFields } from "../read-projection.ts";
+import { normalizeProjectionFields, projectRecordEnvelope, withRequiredFields } from "../read-projection.ts";
 
 export interface RecordsListSourceDescriptor {
   id: string;
@@ -296,10 +296,11 @@ export async function executeRecordsList(
 
   const rawResult = await dependencies.queryRecords(input.streamName, grant, input.requestParams, manifest);
 
-  const projectionFields = withOwnerRequiredFields(
+  const projectionFields = withRequiredFields(
     normalizeProjectionFields(input.requestParams.fields),
     input.actor.kind,
-    mStream?.schema?.required
+    mStream?.schema?.required,
+    grant.streams.find((entry) => entry.name === input.streamName)?.fields
   );
   const decoratedData = rawResult.data.map((record) =>
     projectRecordEnvelope(dependencies.decorateRecord(record), projectionFields)

@@ -237,9 +237,13 @@ export function buildEffectiveFilter(
   if (effective.fields !== null) {
     // Resolved client grants carry instance_ids and freeze the field set at
     // authorization time. A later manifest declaration must not widen that
-    // grant by adding newly-required fields. Owner grants omit instance_ids
-    // and retain the current-manifest behavior used by self-reads.
-    const manifestRequiredFields = Object.hasOwn(streamGrant, "instance_ids") ? [] : requiredFields;
+    // grant: a required field is added only when the grant already holds it
+    // (so a sparse request still carries the key member). Owner grants omit
+    // instance_ids and retain the current-manifest behavior used by self-reads.
+    const grantFields = streamGrant.fields;
+    const manifestRequiredFields = Object.hasOwn(streamGrant, "instance_ids")
+      ? requiredFields.filter((field) => Array.isArray(grantFields) && grantFields.includes(field))
+      : requiredFields;
     effective.fields = [...new Set([...manifestRequiredFields, ...effective.fields])];
   }
 

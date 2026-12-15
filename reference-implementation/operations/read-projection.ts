@@ -12,23 +12,28 @@ export function normalizeProjectionFields(value: unknown): string[] | null {
 }
 
 /**
- * spec-core §8 `fields`: "Schema-required fields are always included." An
- * owner read consults current serving metadata, so the current schema's
- * required list joins any sparse projection. A client grant froze its field
- * set at issuance (spec-core §7) and does not record which of those fields
- * were required then, so a client projection never gains fields from the
- * current schema. A null projection (full read) stays null.
+ * spec-core §8 `fields` and "Effective projection": schema-required fields are always included in a sparse
+ * projection. An owner read consults current serving metadata, so the current schema's required list joins it. A
+ * client grant froze its field set at issuance (spec-core §7) and does not record which of those fields were
+ * required then, so a client projection takes the current schema's required fields only when the grant already
+ * holds them: it never gains a field outside the grant, and a sparse request still carries the key member. A null
+ * projection (full read) stays null.
  */
-export function withOwnerRequiredFields(
+export function withRequiredFields(
   fields: string[] | null,
   actorKind: "owner" | "client",
-  schemaRequired: unknown
+  schemaRequired: unknown,
+  grantedFields?: readonly string[] | null
 ): string[] | null {
-  if (fields === null || actorKind !== "owner" || !Array.isArray(schemaRequired)) {
+  if (fields === null || !Array.isArray(schemaRequired)) {
     return fields;
   }
   const required = schemaRequired.filter((field): field is string => typeof field === "string");
-  return [...new Set([...fields, ...required])];
+  if (actorKind === "owner") {
+    return [...new Set([...fields, ...required])];
+  }
+  const granted = new Set(grantedFields ?? []);
+  return [...new Set([...fields, ...required.filter((field) => granted.has(field))])];
 }
 
 export function projectRecordEnvelope<T extends Record<string, unknown>>(
