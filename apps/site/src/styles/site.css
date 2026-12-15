@@ -791,14 +791,23 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   list-style: none;
 }
 
+/* The services a person can add today sit on the first lines by themselves; the ones still being built start a new line. The break is
+   drawn only where a part has both. */
+.site-area__sources:has(.site-chip[data-tier="offered"]):has(.site-chip[data-tier="development"])::before {
+  content: "";
+  order: 1;
+  flex-basis: var(--site-full);
+}
+
 .site-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--scale-6);
   padding: var(--scale-4) var(--scale-10) var(--scale-4) var(--scale-4);
-  border: var(--site-frame-border);
+  border: var(--site-hair) solid var(--site-chip-line);
   border-radius: var(--scale-10);
-  background: var(--background);
+  background: var(--site-frame-fill);
+  box-shadow: var(--site-frame-shadow);
   font-size: var(--text-small);
   font-weight: var(--weight-label);
   white-space: nowrap;
@@ -809,19 +818,16 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   height: var(--scale-22);
 }
 
-/* A service still being built keeps its place and shape, drawn quieter, after the ones a person can add today. */
+/* A service still being built keeps its place and shape, after the ones a person can add today. The chip says so (a dashed edge, a
+   lighter name in the secondary grey); the service's mark is drawn as it is, never faded or tinted. */
 .site-chip[data-tier="development"] {
-  order: 1;
+  order: 2;
   border-style: dashed;
   border-color: var(--site-chip-dev-line);
   background: transparent;
+  box-shadow: none;
   color: var(--muted-foreground);
-}
-
-.site-chip[data-tier="development"] .pdpp-connector-icon,
-.site-chip[data-tier="development"] .site-chip__letter {
-  opacity: var(--site-chip-dev-mark);
-  filter: saturate(var(--site-chip-dev-saturation));
+  font-weight: var(--weight-plain);
 }
 
 .site-chip[data-tier="offered"] .site-chip__status {
@@ -868,19 +874,22 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   display: none;
 }
 
+/* The two small boxes are the two chips: the same edge, corner and fill, so the key reads against the wall. */
 .site-legend__swatch {
   flex: none;
   width: var(--site-swatch-width);
   height: var(--site-swatch-height);
-  border: var(--site-hair) solid var(--muted-foreground);
+  border: var(--site-hair) solid var(--site-chip-line);
   border-radius: var(--radius-sm);
-  background: var(--card);
+  background: var(--site-frame-fill);
+  box-shadow: var(--site-frame-shadow);
 }
 
 .site-legend__swatch[data-tier="development"] {
   border-style: dashed;
   border-color: var(--site-chip-dev-line);
   background: transparent;
+  box-shadow: none;
 }
 
 .site-count {

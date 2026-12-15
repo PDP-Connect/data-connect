@@ -131,10 +131,9 @@
   --site-approval-height: 637;
   --site-approval-box-width: calc(var(--site-approval-width) * 1px);
   --site-approval-box-height: calc(var(--site-approval-height) * 1px);
-  /* The wall of services: a service still in development is drawn quieter; the wall fills in once on arrival. */
-  --site-chip-dev-line: var(--border-strong);
-  --site-chip-dev-mark: 0.55;
-  --site-chip-dev-saturation: 0.3;
+  /* The wall of services: the dashed edge of a service still in development; the wall fills in once on arrival. */
+  --site-chip-line: var(--border-strong);
+  --site-chip-dev-line: color-mix(in oklab, var(--muted-foreground) 55%, var(--background));
   /* The footer's LF Decentralized Trust logo: its width; the height follows the artwork. */
   --site-lfdt-width: 280px;
   --site-swatch-width: 18px;
@@ -169,8 +168,6 @@
   --site-ink-colour: 1;
   --site-tile-rest: 0.8;
   --site-tile-phone-rest: 0.4;
-  --site-chip-dev-mark: 0.5;
-  --site-chip-dev-saturation: 0.25;
 
   /* Dark: the hairline and one fill step carry the frame. */
   --site-frame-fill: var(--muted);
