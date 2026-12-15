@@ -140,15 +140,19 @@ export function SourcesView({
           />
         ) : null}
 
-        {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} listHeading={<LastSyncHeading instances={groups.needs} />} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
-        {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
+        {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} beforeEntries={<LastSyncHeading instances={groups.needs} />} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
+        {groups.running.length > 0 ? <RowGroup label="Syncing now">
           <LastSyncHeading instances={groups.running} />
-          {groups.running.map((instance) => <SourceRow inSyncingGroup instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
-        {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
+          <ul className="rr-s-list">
+            {groups.running.map((instance) => <SourceRow inSyncingGroup instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
+        {groups.manual.length > 0 ? <RowGroup label="You sync these yourself">
           <LastSyncHeading instances={groups.manual} />
-          {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
+          <ul className="rr-s-list">
+            {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
         {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={groups.scheduled.length >= 2 ? (
           <span>Sort: <IcSelect
             aria-label="Sort scheduled sources"
@@ -158,14 +162,18 @@ export function SourcesView({
             }}
             options={[{ value: "name", label: "Name" }, { value: "last-synced", label: "Last synced" }]}
           /></span>
-        ) : undefined}><ul className="rr-s-list">
+        ) : undefined}>
           <LastSyncHeading instances={groups.scheduled} />
-          {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
-        {groups.device.length > 0 ? <RowGroup label="From your devices"><ul className="rr-s-list">
+          <ul className="rr-s-list">
+            {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
+        {groups.device.length > 0 ? <RowGroup label="From your devices">
           <LastSyncHeading instances={groups.device} />
-          {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
+          <ul className="rr-s-list">
+            {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
         {filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query) ? (
           <RowGroup><ul className="rr-s-list"><li className="rr-s-no-results">
             {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
@@ -523,8 +531,8 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
   if (instances.length === 0) return null;
   return (
     <RowGroup label={label === "Disconnected" ? label : `${label} · ${formatCount(instances.length, language)}`} note={note}>
+      <LastSyncHeading instances={instances} />
       <ul className="rr-s-folded__list">
-        <LastSyncHeading instances={instances} />
         {instances.map((instance) => (
           <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
         ))}
@@ -540,7 +548,7 @@ function lastSyncAt(instance: SourceInstanceView): string | null {
 
 function LastSyncHeading({ instances }: { instances: readonly SourceInstanceView[] }) {
   if (!instances.some(lastSyncAt)) return null;
-  return <li aria-hidden="true" className="rr-s-last-sync-heading">{LAST_SYNCED_LABEL}</li>;
+  return <div aria-hidden="true" className="rr-s-last-sync-heading">{LAST_SYNCED_LABEL}</div>;
 }
 
 function RuntimeNotice({ advisory }: { advisory: SourcesRuntimeAdvisory }) {

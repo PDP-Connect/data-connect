@@ -827,7 +827,7 @@ test("healthy rows show only the age while a row with a problem keeps its status
     assert.equal(healthyRow.querySelector(".rr-s-row__status"), null, words);
     assert.equal(healthyRow.querySelector(".rr-g-row__details time")?.textContent, "Last synced 3 minutes ago");
     assert.equal(healthyRow.querySelectorAll("time").length, 1);
-    assert.equal(document.querySelector(".rr-s-list .rr-s-last-sync-heading")?.textContent, "Last synced");
+    assert.equal(document.querySelector(".rr-s-last-sync-heading:has(+ .rr-s-list)")?.textContent, "Last synced");
     for (const id of [problem.id, withoutAge.id]) {
       const row = document.querySelector(`[data-source-row="${id}"]`);
       assert.equal(row?.querySelector(".rr-s-row__status")?.textContent, "Steam was not available");
