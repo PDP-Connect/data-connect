@@ -205,9 +205,12 @@ test("a pushed request is refused as OAuth refuses it", async () => {
     const unregisteredRedirect = await push(asUrl, pushedForm(clientId, manifest, { redirect_uri: "https://elsewhere.example/cb" }));
     assert.equal(unregisteredRedirect.status, 400);
     assert.equal(unregisteredRedirect.body.error, "invalid_request");
-    const noPkce = pushedForm(clientId, manifest);
-    noPkce.delete("code_challenge");
-    assert.equal((await push(asUrl, noPkce)).status, 400);
+    const shortChallenge = await push(asUrl, pushedForm(clientId, manifest, { code_challenge: "too-short" }));
+    assert.equal(shortChallenge.status, 400);
+    assert.equal(shortChallenge.body.error, "invalid_request");
+    const wrongMethod = await push(asUrl, pushedForm(clientId, manifest, { code_challenge_method: "plain" }));
+    assert.equal(wrongMethod.status, 400);
+    assert.equal(wrongMethod.body.error, "invalid_request");
     const unknownClient = await push(asUrl, pushedForm("client_that_does_not_exist", manifest));
     assert.equal(unknownClient.status, 401);
     assert.equal(unknownClient.body.error, "invalid_client");

@@ -100,12 +100,14 @@ export interface MountAsParContext {
   oauthError: (res: RouteResponse, status: number, code: string, description: string) => unknown;
 }
 
-// The parameters of an OAuth authorization request. A pushed request that carries any of them is a standard RFC 9126
-// request: it is judged by the pushed-request rules, not by the first-party body shape below.
+// A pushed request that carries all four of these is a standard RFC 9126 request: it is judged by the pushed-request
+// rules, not by the first-party body shape below. A body with only some of them is still refused as an unsupported
+// field, as before: the first-party command line and the existing client gate tests send such bodies and expect that
+// refusal text.
 const STANDARD_REQUEST_MARKERS = ["response_type", "redirect_uri", "code_challenge", "code_challenge_method"];
 
 function isStandardPushedRequest(body: Record<string, unknown> | null | undefined): boolean {
-  return !!body && typeof body === "object" && STANDARD_REQUEST_MARKERS.some((name) => name in body);
+  return !!body && typeof body === "object" && STANDARD_REQUEST_MARKERS.every((name) => name in body);
 }
 
 // RFC 6749 Section 5.2 / RFC 9126 Section 2.3 names for the failures a pushed request can have.
