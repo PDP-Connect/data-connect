@@ -42,12 +42,12 @@ export function PendingApprovalRow({
   const identity = pendingClientIdentity(appName, approval.client, unchecked);
   const deny = denyDialogWords(appName, unchecked);
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 p-3">
-      <div className="min-w-0">
-        <p className="rr-g-text-small break-words font-medium text-foreground">
-          <bdi>{identity.title}</bdi>
-          {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}
-        </p>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 p-3">
+      <p className="rr-g-text-small break-words font-medium text-foreground">
+        <bdi>{identity.title}</bdi>
+        {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}
+      </p>
+      <div className="col-span-2 row-start-2 min-w-0 sm:col-span-1">
         {identity.address ? <p className="rr-g-text-small break-words text-muted-foreground"><bdi>{identity.address}</bdi></p> : null}
         {identity.warning ? <p className="rr-g-text-small text-muted-foreground">{identity.warning}</p> : null}
         <p className="rr-g-text-small mt-1 text-muted-foreground">
@@ -58,7 +58,7 @@ export function PendingApprovalRow({
         <p className="rr-g-text-small text-muted-foreground"><IcTimestamp value={approval.created_at} /></p>
         {requests.length > 1 ? <Link className="ml-3 text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{formatCount(requests.length - 1, language)} more requests</Link> : null}
       </div>
-      <div className="flex items-baseline gap-2 whitespace-nowrap">
+      <div className="col-start-2 row-start-1 flex items-baseline gap-2 whitespace-nowrap">
         <Link
           className={buttonClass({ tone: "filled" })}
           href={reviewHref || `/apps/approvals/${encodeURIComponent(approval.approval_id)}`}

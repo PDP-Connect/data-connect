@@ -1956,8 +1956,10 @@ function ConnectionIdentityLine({
     <>
       <span className="inline-flex max-w-full flex-wrap items-center gap-1 align-middle" data-testid="connection-id-disclosure">
         <span>Connection ID:</span>
-        <code className="break-all font-mono text-xs">{connectionId}</code>
-        <CopyButton ariaLabel="Copy connection ID" value={connectionId} />
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <code className="break-all font-mono text-xs">{connectionId}</code>
+          <CopyButton ariaLabel="Copy connection ID" value={connectionId} />
+        </span>
       </span>
       {connectionId === connectorId ? null : <p>Type: {formatConnectorKeyForDisplay(connectorId)}</p>}
       {providerId ? <p>Service ID: {providerId}</p> : null}

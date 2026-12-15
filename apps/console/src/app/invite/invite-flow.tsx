@@ -689,12 +689,12 @@ function SaveRecoveryCode({
           <span className="sr-only">Recovery code: </span>
           <code className="rr-g-copy__value">{code}</code>
         </div>
-        <div className="rr-g-buttons max-sm:grid max-sm:grid-cols-2">
-          <Button onClick={() => void copyText(code).then(setCopied)} tone="outlined">
+        <div className="rr-g-buttons">
+          <Button className="max-sm:w-full" onClick={() => void copyText(code).then(setCopied)} tone="outlined">
             {copied === "copied" ? "Copied" : "Copy"}
           </Button>
           <a
-            className={buttonClass({ tone: "outlined" })}
+            className={buttonClass({ tone: "outlined", className: "max-sm:w-full" })}
             download="dataconnect-recovery-code.txt"
             href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${code}\n`)}`}
           >
