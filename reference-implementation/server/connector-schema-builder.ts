@@ -152,6 +152,27 @@ export async function getStreamFreshnessEvidenceByStream({
   return (streamName) => byStream.get(streamName) ?? null;
 }
 
+/** The stored ids of the connections an owner reads one stream from (the owner's scope, no request selector). */
+export async function listOwnerStreamInstanceIds({
+  storageBinding,
+  person,
+  streamName,
+}: {
+  storageBinding: StorageBinding;
+  person: PersonScope;
+  streamName: string;
+}): Promise<string[]> {
+  const bindings = await resolveStreamBindings({
+    grant: { streams: [{ name: streamName }] },
+    ownerRead: true,
+    person,
+    requestParams: {},
+    storageBinding,
+    streamName,
+  });
+  return bindings.map((binding) => binding.connectorInstanceId);
+}
+
 export function buildConnectorAwareFreshness(
   evidence:
     | {

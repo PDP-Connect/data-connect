@@ -1823,7 +1823,7 @@ export function ConnectionFacets({
                   onToggle(connection.connectionId);
                 }}
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
-                sourceAccount={exploreSourceAccount(connection.displayName)}
+                sourceAccount={connection.sourceAccount ?? exploreSourceAccount(connection.displayName)}
               />
               {expanded && kinds.length > 0 ? (
                 <div className="rr-x-source-group">

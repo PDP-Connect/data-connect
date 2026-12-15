@@ -16,6 +16,12 @@ import { validateProviderNativeDiscoveryMetadata } from "@pdpp/reference-contrac
 import { getReachabilityRequestContext } from "./reachability-contract.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 
+/**
+ * The granularity, in seconds, to which a client-token `freshness` entry truncates `last_success_at`. Core requires
+ * the resource server to declare it in its protected resource metadata (at least 3600).
+ */
+export const RS_FRESHNESS_GRANULARITY_SECONDS = 3600;
+
 // Lightweight Express-like accessors. We don't import express types
 // directly here because the helper is also called from Fastify and
 // from tests that fabricate a tiny shim — the structural duck type
@@ -812,6 +818,8 @@ export interface ProtectedResourceMetadataInput {
   authorizationServers: readonly string[];
   capabilities?: Record<string, unknown> | null;
   discoveryHints?: ProtectedResourceDiscoveryHints | null;
+  /** Set by the Core resource server, which attaches `freshness` to client replies; the hosted MCP resource does not. */
+  freshnessGranularitySeconds?: number;
   ownerAgentOnboarding?: ProtectedResourceOwnerAgentOnboarding | null;
   providerConnectVersion: string;
   queryBase: string;
@@ -830,6 +838,7 @@ export interface ProtectedResourceMetadata {
   pdpp_agent_discovery?: ProtectedResourceAgentDiscovery;
   pdpp_core_query_base: string;
   pdpp_discovery_hints?: ProtectedResourceDiscoveryHints;
+  pdpp_freshness_granularity_seconds?: number;
   pdpp_owner_agent_onboarding?: ProtectedResourceOwnerAgentOnboarding;
   pdpp_provider_connect_version: string;
   pdpp_self_export_supported: boolean;
@@ -852,6 +861,7 @@ export function buildProtectedResourceMetadata({
   ownerAgentOnboarding,
   capabilities,
   discoveryHints,
+  freshnessGranularitySeconds,
 }: ProtectedResourceMetadataInput): ProtectedResourceMetadata {
   const metadata: ProtectedResourceMetadata = {
     authorization_servers: authorizationServers,
@@ -865,6 +875,9 @@ export function buildProtectedResourceMetadata({
   };
   if (discoveryHints) {
     metadata.pdpp_discovery_hints = discoveryHints;
+  }
+  if (freshnessGranularitySeconds !== undefined) {
+    metadata.pdpp_freshness_granularity_seconds = freshnessGranularitySeconds;
   }
   if (agentDiscovery) {
     metadata.pdpp_agent_discovery = agentDiscovery;
