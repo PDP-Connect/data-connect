@@ -97,5 +97,5 @@ export const sourceRowScenes = [
     "Steam"
   ),
   sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], LAST_SYNCED_LABEL, "Steam"),
-  sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], "Synced just now", "Steam"),
+  sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], LAST_SYNCED_LABEL, "Steam"),
 ]
