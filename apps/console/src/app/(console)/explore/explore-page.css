@@ -469,6 +469,19 @@
   white-space: nowrap;
 }
 
+/* Touch has no hover, so the title never shows: let the source and account
+   names wrap in full instead of ending in an ellipsis. Desktop (hover with
+   a fine pointer) keeps the one-line layout above. */
+@media (hover: none) and (pointer: coarse) {
+  .explore-page .rr-x-facet__identity > span,
+  .explore-page .rr-x-facet__name--source > .rr-x-facet__label {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+}
+
 .explore-page .rr-x-facet__account {
   color: var(--muted-foreground);
   font-size: var(--text-small);

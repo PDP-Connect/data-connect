@@ -103,3 +103,20 @@ test("a selected data source row shows a check; an unselected one does not", asy
   assert.match(row(true), /rr-x-facet__check">✓</);
   assert.doesNotMatch(row(false), /✓/);
 });
+
+test("a data source row's accessible name is the full account name", async () => {
+  const { FacetRow } = await import("./explore-canvas.tsx");
+  const label = "A Very Long Account Name That Would End In An Ellipsis";
+  const html = renderToStaticMarkup(
+    createElement(FacetRow, {
+      count: 3,
+      excluded: false,
+      label,
+      on: false,
+      onToggle: () => undefined,
+      onToggleExclude: () => undefined,
+      sourceAccount: { name: "A Very Long Account Name", account: "That Would End In An Ellipsis" },
+    })
+  );
+  assert.match(html, new RegExp(`<button aria-label="${label}" aria-pressed="false" class="rr-x-facet"`));
+});

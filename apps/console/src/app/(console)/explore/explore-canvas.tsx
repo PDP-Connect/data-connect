@@ -1659,6 +1659,7 @@ export function FacetRow({
   return (
     <div className={["rr-x-facet-row", excluded ? "is-excluded" : ""].filter(Boolean).join(" ")}>
       <button
+        aria-label={label}
         aria-pressed={on}
         className={["rr-x-facet", on ? "is-on" : ""].filter(Boolean).join(" ")}
         onClick={onToggle}

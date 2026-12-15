@@ -34,3 +34,12 @@ test("Explore disclosure marks are the app's chevron icon, not bare glyphs", () 
   assert.match(src, /ChevronRight/);
   assert.match(src, /ChevronDown/);
 });
+
+test("Explore source and account names wrap in full on touch, where hover cannot reveal them", () => {
+  const css = readFileSync(new URL("./explore-page.css", import.meta.url), "utf8");
+  const touch = /@media \(hover: none\) and \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  assert.match(touch, /\.rr-x-facet__identity > span/);
+  assert.match(touch, /white-space:\s*normal/);
+  assert.match(touch, /overflow:\s*visible/);
+  assert.match(touch, /text-overflow:\s*clip/);
+});
