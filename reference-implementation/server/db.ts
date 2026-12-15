@@ -3397,6 +3397,7 @@ function ensureRecordResetGenerationColumn(raw: SqliteDatabase): void {
 // any specific connector; it only compares two integers.
 function ensureRecordIdentityGenerationColumn(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_instances", "record_identity_generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "connector_instances", "record_identity_pending_teardown", "TEXT");
 }
 
 // Per-connection collection revision (server/stores/collection-revision-store.ts):

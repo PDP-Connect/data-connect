@@ -2272,6 +2272,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- capabilities.record_identity.generation at reconcile time).
       ALTER TABLE connector_instances
         ADD COLUMN IF NOT EXISTS record_identity_generation BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS record_identity_pending_teardown TEXT;
       -- Per-connection collection revision: see ensureCollectionRevisionColumns
       -- in db.ts and server/stores/collection-revision-store.ts.
       ALTER TABLE connector_instances

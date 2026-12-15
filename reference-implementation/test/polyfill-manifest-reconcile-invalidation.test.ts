@@ -1197,3 +1197,131 @@ test(
     );
   })
 );
+
+// ─── Reconcile redesign scenarios (behind-checkpoint on every path) ─────────
+
+function pendingTeardown(connectorInstanceId: string): string | null {
+  const row = getDb()
+    .prepare("SELECT record_identity_pending_teardown AS marker FROM connector_instances WHERE connector_instance_id = ?")
+    .get(connectorInstanceId) as { marker: string | null } | undefined;
+  assert.ok(row, `expected a connector_instances row for ${connectorInstanceId}`);
+  return row.marker;
+}
+
+test(
+  "unchanged manifest still reconciles an instance left behind the shipped generation",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV2());
+    await seedGenerationInstance("cin_gen_unchanged_behind", "unchanged-behind@example.com");
+    // Simulate an instance restored from backup / left behind by a missed step.
+    getDb().prepare("UPDATE connector_instances SET record_identity_generation = 0 WHERE connector_instance_id = ?")
+      .run("cin_gen_unchanged_behind");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_unchanged_behind",
+    });
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: () => {},
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.unchanged, 1);
+    assert.equal(summary.invalidatedRecords, 2, "behind instance is cleaned up on the unchanged path");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+    assert.equal(recordIdentityGeneration("cin_gen_unchanged_behind"), 1);
+  })
+);
+
+test(
+  "connector_key spelling wins over a different connector_id when reconciling generation",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV1());
+    await seedGenerationInstance("cin_gen_key_spelling", "key-spelling@example.com");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_key_spelling",
+    });
+    // Only the legacy connector_id spelling differs; connector_key (and the
+    // manifest_uri / source declaration derived from it) stay canonical.
+    const shipped = { ...generationManifestV2(), connector_id: "generation-fixture-legacy" };
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: (line) => lines.push(line),
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": shipped }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+    assert.equal(summary.errors, 0, lines.join("\n"));
+    assert.equal(summary.invalidatedRecords, 2, "canonical id finds the behind instance");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+    assert.equal(recordIdentityGeneration("cin_gen_key_spelling"), 1);
+  })
+);
+
+test(
+  "crash between checkpoint commit and projection teardown is retried on restart",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV1());
+    await seedGenerationInstance("cin_gen_crash_teardown", "crash-teardown@example.com");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_crash_teardown",
+    });
+    const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() });
+    const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let crashes = 0;
+    __setCrashPointHookForTest((point) => {
+      if (point === "connector-teardown:after-checkpoint-commit" && ++crashes === 1) {
+        throw new Error("simulated crash after checkpoint commit");
+      }
+    });
+    const first = await reconcilePolyfillManifests({
+      enabled: true, log: () => {}, manifestsDir, referenceFixturesDir,
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.equal(crashes, 1);
+    assert.equal(first.errors, 1);
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0, "checkpoint transaction deleted the records");
+    assert.equal(recordIdentityGeneration("cin_gen_crash_teardown"), 1);
+    assert.ok(pendingTeardown("cin_gen_crash_teardown"), "pending-teardown marker survives the crash");
+    // Restart: manifest now persisted at v2, so this is the unchanged path;
+    // the pending marker must still drive teardown and then clear.
+    await registerConnector(generationManifestV2());
+    const second = await reconcilePolyfillManifests({
+      enabled: true, log: () => {}, manifestsDir, referenceFixturesDir,
+    });
+    assert.equal(second.errors, 0);
+    assert.equal(pendingTeardown("cin_gen_crash_teardown"), null, "teardown retried and marker cleared");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+  })
+);
+
+test(
+  "contention during fixture-transition invalidation is retried, not reported as failure",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(referenceFixtureManifest());
+    await ingestSeedFakeArtists(CONNECTOR_ID);
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let attempts = 0;
+    __setCrashPointHookForTest((point) => {
+      if (point === "connector-teardown:before-durable-delete" && ++attempts === 1) {
+        throw Object.assign(new Error("fixture lock contention"), { code: "connector_instance_busy" });
+      }
+    });
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: (line) => lines.push(line),
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "seed-flip.json": shippedPolyfillManifest() }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", { "seed-flip.json": referenceFixtureManifest() }),
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.ok(attempts >= 2, "invalidation was retried after contention");
+    assert.ok(lines.some((line) => line.includes("retrying")), "retry is logged");
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.invalidatedRecords, 2);
+    assert.equal(recordCount(CONNECTOR_ID), 0);
+  })
+);

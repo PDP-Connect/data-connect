@@ -48,6 +48,7 @@ const JSON_EXTENSION_RE = /\.json$/;
 // migration slice. Until then we narrow the surface used here.
 import { getConnectorManifest, normalizeConnectorManifestForStorage, registerConnector } from "./auth.ts";
 import { markShippedConnectorDefinitionIfEqual } from "./connector-definition-store.ts";
+import { canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
@@ -368,7 +369,11 @@ async function invalidatePriorRecords(
   instanceIdFilter?: ReadonlySet<string>
 ): Promise<{ ok: true; invalidatedConnectors: number; invalidatedRecords: number } | { ok: false }> {
   try {
-    const invalidation = await deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter);
+    const invalidation = await withContentionRetry(
+      () => deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter),
+      log,
+      `record invalidation for ${connectorId}`
+    );
     if (invalidation.deletedCount > 0) {
       log(
         `[manifest-reconcile] invalidated ${connectorId}: ${invalidation.deletedCount} record(s) across streams [${invalidation.streams.join(", ")}] before applying new manifest`
@@ -389,9 +394,14 @@ async function applyShippedManifest(
   log: ReconcileLog
 ): Promise<{ ok: boolean }> {
   try {
+    // Register the normalized form: connector_id/connector_key are the one
+    // canonical id, and a differing legacy/registry spelling survives only
+    // as manifest_uri provenance (raw shipped would be rejected for
+    // connector_id != connector_key after generation reconcile already ran).
+    const { storedManifest } = normalizeConnectorManifestForStorage(shipped);
     await withContentionRetry(
       () =>
-        registerConnectorTyped(shipped, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }),
+        registerConnectorTyped(storedManifest, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }),
       log,
       `registration for ${connectorId}`,
       new Set(["23505"])
@@ -513,10 +523,7 @@ async function reconcileRecordIdentityGeneration(
   shippedGeneration: number,
   log: ReconcileLog
 ): Promise<{ ok: boolean; invalidatedConnectors: number; invalidatedRecords: number }> {
-  if (shippedGeneration <= 0) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
-  }
-  let instances: Array<{ connectorInstanceId: string; generation: number }>;
+  let instances: Array<{ connectorInstanceId: string; generation: number; pendingTeardown?: boolean }>;
   try {
     instances = await withContentionRetry(
       () => listRecordIdentityGenerationsByConnector(connectorId),
@@ -530,7 +537,7 @@ async function reconcileRecordIdentityGeneration(
   await testOnlyRecordIdentityReconcileDelay();
   const behindInstanceIds = new Set(
     instances
-      .filter((instance) => instance.generation < shippedGeneration)
+      .filter((instance) => (shippedGeneration > 0 && instance.generation < shippedGeneration) || instance.pendingTeardown)
       .map((instance) => instance.connectorInstanceId)
   );
   if (behindInstanceIds.size === 0) {
@@ -548,7 +555,7 @@ async function reconcileRecordIdentityGeneration(
       if (!step.instanceFound) {
         throw new Error("The selected instance no longer belongs to this connector");
       }
-      invalidatedRecords += step.deletedCount;
+      invalidatedRecords += step.advanced ? step.deletedCount : 0;
       if (step.deletedCount > 0) {
         log(`[manifest-reconcile] invalidated ${connectorId}: ${step.deletedCount} record(s) across streams [${step.streams.join(", ")}] before applying new manifest`);
       }
@@ -561,6 +568,29 @@ async function reconcileRecordIdentityGeneration(
     }
   }
   return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok: true };
+}
+
+async function runGenerationReconcile(
+  shipped: PolyfillManifest,
+  connectorId: string,
+  log: ReconcileLog
+): Promise<EntryDelta> {
+  const generation = declaredRecordIdentityGeneration(shipped);
+  const result = await reconcileRecordIdentityGeneration(connectorId, generation, log);
+  return {
+    errors: result.ok ? 0 : 1,
+    invalidatedConnectors: result.invalidatedConnectors,
+    invalidatedRecords: result.invalidatedRecords,
+  };
+}
+
+function mergeDelta(base: EntryDelta, extra: EntryDelta): EntryDelta {
+  return {
+    ...base,
+    errors: (base.errors ?? 0) + (extra.errors ?? 0),
+    invalidatedConnectors: (base.invalidatedConnectors ?? 0) + (extra.invalidatedConnectors ?? 0),
+    invalidatedRecords: (base.invalidatedRecords ?? 0) + (extra.invalidatedRecords ?? 0),
+  };
 }
 
 function isFixtureToPolyfillTransition(
@@ -621,15 +651,31 @@ type ManifestEntryBranch =
   | { kind: "invalid"; delta: EntryDelta }
   | { kind: "valid"; shipped: PolyfillManifest; connectorId: string };
 
-function validateOrReconcileInvalidManifestEntry(shipped: PolyfillManifest | null): ManifestEntryBranch {
+function validateOrReconcileInvalidManifestEntry(
+  shipped: PolyfillManifest | null,
+  log: ReconcileLog
+): ManifestEntryBranch {
   if (!shipped) {
     return { delta: { errors: 1 }, kind: "invalid" };
   }
-  const connectorIdRaw = shipped.connector_id;
-  if (typeof connectorIdRaw !== "string" || connectorIdRaw.length === 0) {
+  const connectorId = canonicalConnectorKeyFromManifest(shipped);
+  if (!connectorId) {
     return { delta: { skipped: 1 }, kind: "invalid" };
   }
-  return { connectorId: connectorIdRaw, kind: "valid", shipped };
+  let storageId: string;
+  try {
+    storageId = normalizeConnectorManifestForStorage(shipped).connectorId;
+  } catch (err) {
+    log(`[manifest-reconcile] shipped manifest for ${connectorId} cannot be stored: ${errorMessage(err)}`);
+    return { delta: { errors: 1 }, kind: "invalid" };
+  }
+  if (storageId !== connectorId) {
+    log(
+      `[manifest-reconcile] canonical connector id ${connectorId} disagrees with storage id ${storageId}; refusing to reconcile under either spelling`
+    );
+    return { delta: { errors: 1 }, kind: "invalid" };
+  }
+  return { connectorId, kind: "valid", shipped };
 }
 
 async function reconcileInvalidPersistedManifestEntry(
@@ -638,11 +684,12 @@ async function reconcileInvalidPersistedManifestEntry(
   entryName: string,
   log: ReconcileLog
 ): Promise<EntryDelta> {
+  const generation = await runGenerationReconcile(shipped, connectorId, log);
   const registration = await applyShippedManifest(shipped, connectorId, entryName, log);
-  return {
-    errors: registration.ok ? 0 : 1,
-    updated: registration.ok ? 1 : 0,
-  };
+  return mergeDelta(
+    { errors: registration.ok ? 0 : 1, updated: registration.ok ? 1 : 0 },
+    generation
+  );
 }
 
 async function reconcileMissingManifestEntry(
@@ -651,19 +698,20 @@ async function reconcileMissingManifestEntry(
   entryName: string,
   ctx: Pick<EntryContext, "includeUnlisted" | "log">
 ): Promise<EntryDelta> {
+  const generation = await runGenerationReconcile(shipped, connectorId, ctx.log);
   const isListed = isPubliclyListedShippedManifest(shipped);
   const isUatCandidate = ctx.includeUnlisted && isUnprovenShippedManifest(shipped);
   if (!(isListed || isUatCandidate)) {
-    return { skipped: 1 };
+    return mergeDelta({ skipped: 1 }, generation);
   }
   const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
   if (!registration.ok) {
-    return { errors: 1 };
+    return mergeDelta({ errors: 1 }, generation);
   }
   ctx.log(
     `[manifest-reconcile] registered ${isListed ? "listed" : "UAT"} first-party manifest ${connectorId} from ${entryName}`
   );
-  return { registered: 1 };
+  return mergeDelta({ registered: 1 }, generation);
 }
 
 async function reconcileChangedManifestEntry(
@@ -719,14 +767,14 @@ async function reconcileChangedManifestEntry(
  * uploads are validated against.
  */
 function pinnedOverLoaded(loaded: PolyfillManifest | null): PolyfillManifest | null {
-  const connectorId = loaded?.connector_id;
-  return (typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null) ?? loaded;
+  const connectorId = loaded ? canonicalConnectorKeyFromManifest(loaded) : null;
+  return (connectorId ? pinnedLocalCollectorManifest(connectorId) : null) ?? loaded;
 }
 
 async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext): Promise<EntryDelta> {
   const { entryName } = source;
   const shipped = pinnedOverLoaded(await source.load());
-  const loadedEntry = validateOrReconcileInvalidManifestEntry(shipped);
+  const loadedEntry = validateOrReconcileInvalidManifestEntry(shipped, ctx.log);
   if (loadedEntry.kind === "invalid") {
     return loadedEntry.delta;
   }
@@ -766,11 +814,13 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
   const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(loadedEntry.shipped);
   if (manifestsEqual(storedManifest, persisted)) {
     // Do not restamp a racing replacement, or re-register/repair unchanged data.
+    const generation = await runGenerationReconcile(loadedEntry.shipped, connectorId, ctx.log);
     try {
-      return await markShippedConnectorDefinitionIfEqual(storageId, storedManifest) ? { unchanged: 1 } : { skipped: 1 };
+      const marked = await markShippedConnectorDefinitionIfEqual(storageId, storedManifest);
+      return mergeDelta(marked ? { unchanged: 1 } : { skipped: 1 }, generation);
     } catch (error) {
       ctx.log(`[manifest-reconcile] could not record shipped origin for ${connectorId}: ${errorMessage(error)}`);
-      return { errors: 1 };
+      return mergeDelta({ errors: 1 }, generation);
     }
   }
   // Default path: the manifest changed shape but the diff is ordinary

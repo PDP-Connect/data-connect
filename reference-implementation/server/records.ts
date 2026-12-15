@@ -6832,6 +6832,18 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
  * Reconcile exactly one instance under the writer fence. A retry can only
  * enter a fresh transaction; an already-current checkpoint never deletes.
  */
+interface PendingTeardown { streams: string[]; deletedCount: number }
+function parsePendingTeardown(raw: unknown): PendingTeardown | null {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const v = JSON.parse(raw) as { streams?: unknown; deletedCount?: unknown };
+    return {
+      streams: Array.isArray(v.streams) ? v.streams.filter((x): x is string => typeof x === "string") : [],
+      deletedCount: typeof v.deletedCount === "number" ? v.deletedCount : 0,
+    };
+  } catch { return { streams: [], deletedCount: 0 }; }
+}
+
 export async function reconcileInstanceRecordIdentity(
   connectorId: string, connectorInstanceId: string, generation: number,
 ): Promise<{ advanced: boolean; instanceFound: boolean; deletedCount: number; streams: string[] }> {
@@ -6841,14 +6853,17 @@ export async function reconcileInstanceRecordIdentity(
     const missing = { ...unchanged, instanceFound: false };
     const postgres = isPostgresStorageBackend();
     const result = postgres ? await withPostgresTransaction(async client => {
-      const current = await client.query<{ record_identity_generation: number | string }>(
-        `SELECT record_identity_generation FROM connector_instances
+      const current = await client.query<{ record_identity_generation: number | string; record_identity_pending_teardown: string | null }>(
+        `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
           WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
         [connectorInstanceId, storageConnectorId]
       );
       const row = current.rows[0];
       if (!row) return missing;
-      if (Number(row.record_identity_generation) >= generation) return unchanged;
+      if (Number(row.record_identity_generation) >= generation) {
+        const pending = parsePendingTeardown(row.record_identity_pending_teardown);
+        return pending ? { ...unchanged, deletedCount: pending.deletedCount, streams: pending.streams, pendingTeardown: true } : unchanged;
+      }
       const pairs = await client.query<{ stream: string }>(
         `SELECT stream FROM records WHERE connector_instance_id = $1
           UNION SELECT stream FROM record_changes WHERE connector_instance_id = $1
@@ -6869,17 +6884,20 @@ export async function reconcileInstanceRecordIdentity(
       );
       await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, unbound.rows.map(row => row.blob_id)));
       await client.query(
-        "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
-        [generation, connectorInstanceId]
+        "UPDATE connector_instances SET record_identity_generation = $1, record_identity_pending_teardown = $3 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
+        [generation, connectorInstanceId, JSON.stringify({ streams, deletedCount })]
       );
       crashPoint("connector-teardown:before-commit");
-      return { advanced: true, instanceFound: true, deletedCount, streams };
+      return { advanced: true, instanceFound: true, deletedCount, streams, pendingTeardown: true };
     }, { lockConnectorInstanceId: connectorInstanceId }) : writeTransaction(() => {
       const current = getDb().prepare(
-        "SELECT record_identity_generation FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
-      ).get(connectorInstanceId, storageConnectorId) as { record_identity_generation: number } | undefined;
+        "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
+      ).get(connectorInstanceId, storageConnectorId) as { record_identity_generation: number; record_identity_pending_teardown: string | null } | undefined;
       if (!current) return missing;
-      if (current.record_identity_generation >= generation) return unchanged;
+      if (current.record_identity_generation >= generation) {
+        const pending = parsePendingTeardown(current.record_identity_pending_teardown);
+        return pending ? { ...unchanged, deletedCount: pending.deletedCount, streams: pending.streams, pendingTeardown: true } : unchanged;
+      }
       const streams = allowUnboundedReadAcknowledged<ConnectionStreamRow>(
         referenceQueries.recordsDeleteListStreamsByInstance, [connectorInstanceId]
       ).map(row => row.stream);
@@ -6893,16 +6911,25 @@ export async function reconcileInstanceRecordIdentity(
         deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
       }
       exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
+      getDb().prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?").run(JSON.stringify({ streams, deletedCount }), connectorInstanceId);
       crashPoint("connector-teardown:before-commit");
-      return { advanced: true, instanceFound: true, deletedCount, streams };
+      return { advanced: true, instanceFound: true, deletedCount, streams, pendingTeardown: true };
     });
-    if (!result.advanced) return result;
-    // These are rebuildable projections, not part of the reclaimable source-of-truth record set.
+    if (!result.advanced && !("pendingTeardown" in result && result.pendingTeardown)) return result;
+    crashPoint("connector-teardown:after-checkpoint-commit");
+    // Rebuildable projections; the durable pending-teardown marker (written
+    // in the checkpoint transaction) is cleared only after this succeeds,
+    // so a crash/failure here is retried on the next reconcile/start.
     await mapWithConcurrency(result.streams, 1, async stream => {
       await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId, reason: "record identity generation advanced" });
       if (!postgres) await teardownConnectionSearchProjection({ connectorId: storageConnectorId, connectorInstanceId, streams: [stream], deletedRecordCount: result.deletedCount });
     });
+    if (postgres) {
+      await postgresQuery("UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = $1", [connectorInstanceId]);
+    } else {
+      getDb().prepare("UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = ?").run(connectorInstanceId);
+    }
     return result;
   }, undefined, { purpose: "other" });
 }
@@ -6910,6 +6937,7 @@ export async function reconcileInstanceRecordIdentity(
 interface RecordIdentityGenerationRow {
   connector_instance_id: string;
   record_identity_generation: number | string;
+  record_identity_pending_teardown?: string | null;
 }
 
 /**
@@ -6923,25 +6951,26 @@ interface RecordIdentityGenerationRow {
  */
 export async function listRecordIdentityGenerationsByConnector(
   connectorId: string
-): Promise<Array<{ connectorInstanceId: string; generation: number }>> {
+): Promise<Array<{ connectorInstanceId: string; generation: number; pendingTeardown: boolean }>> {
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<RecordIdentityGenerationRow>(
-      "SELECT connector_instance_id, record_identity_generation FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id ASC",
+      "SELECT connector_instance_id, record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id ASC",
       [storageConnectorId]
     );
     return result.rows.map((row) => ({
       connectorInstanceId: row.connector_instance_id,
       generation: Number(row.record_identity_generation),
+      pendingTeardown: Boolean(row.record_identity_pending_teardown),
     }));
   }
-  const rows = allowUnboundedReadAcknowledged<RecordIdentityGenerationRow>(
-    referenceQueries.connectorInstancesListGenerationByConnector,
-    [storageConnectorId]
-  );
+  const rows = getDb().prepare(
+    "SELECT connector_instance_id, record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id ASC"
+  ).all(storageConnectorId) as RecordIdentityGenerationRow[];
   return rows.map((row) => ({
     connectorInstanceId: row.connector_instance_id,
     generation: Number(row.record_identity_generation),
+    pendingTeardown: Boolean(row.record_identity_pending_teardown),
   }));
 }
 
