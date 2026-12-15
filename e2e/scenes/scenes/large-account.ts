@@ -33,8 +33,8 @@ const removed = ["studio", "projects", "contacts", "groups", "reading"]
 function collector(as: string, connector: string, name: string, pending: number): SceneStep {
   const device = `scene-device-${as}`
   return {
-    store: "collector heartbeat",
-    why: "Represent a remote collector with a blocked outbox without starting a desktop app.",
+    store: "collector heartbeat and prior copy",
+    why: "Represent a remote collector whose outbox became blocked after a successful copy.",
     sql: [
       `UPDATE connector_instances SET source_kind = 'local_device' WHERE connector_instance_id = '{conn:${as}}'`,
       `INSERT INTO device_exporters (device_id, owner_subject_id, display_name, created_at, updated_at)
@@ -44,6 +44,12 @@ function collector(as: string, connector: string, name: string, pending: number)
         last_heartbeat_at, last_heartbeat_status, records_pending, created_at, updated_at)
        VALUES ('scene-binding-${as}', '${device}', '${connector}', '{conn:${as}}', '${as}', 'local_device', '${name}',
         datetime('now', '-1 day'), 'blocked', ${pending}, datetime('now'), datetime('now'))`,
+      `INSERT INTO device_ingest_batch_outcomes
+       (device_id, batch_id, body_hash, source_instance_id, connector_instance_id, connector_id, status,
+        http_status, record_count, durable_prefix_count, created_at, accepted_at)
+       SELECT '${device}', 'scene-batch-${as}', 'scene-body-${as}', 'scene-binding-${as}', connector_instance_id,
+        connector_id, 'accepted', 200, 1, 1, completed_at, completed_at
+       FROM run_history WHERE run_id = '{run:${as}}' AND status = 'succeeded' AND completed_at IS NOT NULL`,
     ],
   }
 }
@@ -258,7 +264,16 @@ export const largeAccount = defineScene({
   steps: largeAccountSteps,
   pages: [
     // With 34 data sources and 44 apps, Home is Today with apps listed; a stand-in for facts not yet read must not show setup.
-    { path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup", also: [{ in: "Apps that can read your data", text: "Notebook Assistant" }, { in: "Apps that can read your data", text: "All 44 apps" }], absent: ["Set up DataConnect"] },
+    {
+      path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup",
+      also: [
+        { in: "Apps that can read your data", text: "Notebook Assistant" },
+        { in: "Apps that can read your data", text: "All 44 apps" },
+        { in: "Needs you", text: "DoorDash · Travel laptop, Reddit · Office computer, and 1 more" },
+        { in: "Needs you", text: "Oldest: " },
+      ],
+      absent: ["Set up DataConnect"],
+    },
     {
       path: "/data-sources", name: "sources", heading: "Data sources",
       expect: "GitHub can’t sync in this version of DataConnect yet.",

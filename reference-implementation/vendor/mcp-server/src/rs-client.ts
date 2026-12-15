@@ -46,6 +46,13 @@ interface RsClientOptions {
   fetch?: typeof fetch;
   providerUrl: string;
   userAgent?: string;
+  /**
+   * This surface keeps the connection ids its users already saved. Either every instance handle in a reply is
+   * the one `connectionIdOverride` (a package child holds exactly one connection), or each handle in
+   * `storedIdByHandle` becomes its stored id. A handle in neither is left as the server sent it.
+   */
+  connectionIdOverride?: string;
+  storedIdByHandle?: ReadonlyMap<string, string>;
 }
 
 const TRAILING_SLASH_PATTERN = /\/$/;
@@ -59,8 +66,10 @@ export class RsClient {
   accessToken: string;
   fetch: typeof fetch;
   userAgent: string;
+  connectionIdOverride: string | undefined;
+  storedIdByHandle: ReadonlyMap<string, string> | undefined;
 
-  constructor({ providerUrl, accessToken, fetch: fetchImpl = globalThis.fetch, userAgent }: RsClientOptions) {
+  constructor({ providerUrl, accessToken, fetch: fetchImpl = globalThis.fetch, userAgent, connectionIdOverride, storedIdByHandle }: RsClientOptions) {
     if (typeof fetchImpl !== "function") {
       throw new TypeError("RsClient requires a fetch implementation");
     }
@@ -74,6 +83,8 @@ export class RsClient {
     this.accessToken = accessToken;
     this.fetch = fetchImpl;
     this.userAgent = userAgent ?? "@pdpp/mcp-server";
+    this.connectionIdOverride = connectionIdOverride;
+    this.storedIdByHandle = storedIdByHandle;
   }
 
   async getJson<Body = unknown>(path: string, { query, headers }: RequestOptions = {}): Promise<RsResponse<Body>> {
@@ -87,7 +98,7 @@ export class RsClient {
         ...(headers ?? {}),
       },
     });
-    return parseRsResponse<Body>(response, { expectJson: true });
+    return parseRsResponse<Body>(response, { connectionIdOverride: this.connectionIdOverride, expectJson: true, storedIdByHandle: this.storedIdByHandle });
   }
 
   async getRaw(path: string, { query, headers }: RequestOptions = {}): Promise<RsResponse<Buffer>> {
@@ -100,7 +111,7 @@ export class RsClient {
         ...(headers ?? {}),
       },
     });
-    return parseRsResponse<Buffer>(response, { expectJson: false });
+    return parseRsResponse<Buffer>(response, { connectionIdOverride: this.connectionIdOverride, expectJson: false, storedIdByHandle: this.storedIdByHandle });
   }
 
   postJson<Body = unknown>(path: string, options: SendJsonOptions = {}): Promise<RsResponse<Body>> {
@@ -139,7 +150,7 @@ export class RsClient {
       init.body = typeof body === "string" ? body : JSON.stringify(body);
     }
     const response = await this.fetch(url, init);
-    return parseRsResponse<Body>(response, { expectJson: true });
+    return parseRsResponse<Body>(response, { connectionIdOverride: this.connectionIdOverride, expectJson: true, storedIdByHandle: this.storedIdByHandle });
   }
 
   buildUrl(path: string, query?: QueryParams): string {
@@ -174,9 +185,84 @@ function appendQuery(url: URL, key: string, value: QueryValue): void {
   url.searchParams.append(key, String(value));
 }
 
+/**
+ * The resource server names an instance `instance_id`, the app's own handle (Core); this tool surface calls the same
+ * value `connection_id` and sends it back as the `connection_id` selector, which the server accepts. Each object that
+ * carries an `instance_id` and no `connection_id` is given one with the same value, so every reader below keeps working.
+ */
+function withConnectionIdAlias(value: unknown, override?: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => withConnectionIdAlias(item, override));
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const isRecord = source.object === "record";
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(source)) {
+    // A record's `data` is the person's own content: it is passed through as it came, never aliased.
+    out[key] = isRecord && key === "data" ? item : withConnectionIdAlias(item, override);
+  }
+  if (typeof source.instance_id === "string") {
+    if (source.connection_id === undefined) {
+      out.connection_id = override ?? source.instance_id;
+    }
+    if (source.connector_instance_id === undefined) {
+      out.connector_instance_id = override ?? source.instance_id;
+    }
+  }
+  return out;
+}
+
+const INSTANCE_HANDLE_PATTERN = /inst_v1_[A-Za-z0-9_-]+/g;
+
+/**
+ * Put the stored ids this surface's users saved back in place of the handles the server sent, in every member the
+ * server wrote. A record's own `data` is the person's content and is never touched.
+ */
+function restoreStoredIds(
+  value: unknown,
+  connectionIdOverride: string | undefined,
+  storedIdByHandle: ReadonlyMap<string, string> | undefined
+): unknown {
+  if (connectionIdOverride === undefined && (storedIdByHandle === undefined || storedIdByHandle.size === 0)) {
+    return value;
+  }
+  const swap = (text: string): string =>
+    connectionIdOverride !== undefined
+      ? text.replace(INSTANCE_HANDLE_PATTERN, connectionIdOverride)
+      : text.replace(INSTANCE_HANDLE_PATTERN, (handle) => storedIdByHandle?.get(handle) ?? handle);
+  const walk = (node: unknown): unknown => {
+    if (typeof node === "string") {
+      return swap(node);
+    }
+    if (Array.isArray(node)) {
+      return node.map(walk);
+    }
+    if (!node || typeof node !== "object") {
+      return node;
+    }
+    const source = node as Record<string, unknown>;
+    const isRecord = source.object === "record";
+    return Object.fromEntries(
+      Object.entries(source).map(([key, item]) => [key, isRecord && key === "data" ? item : walk(item)])
+    );
+  };
+  return walk(value);
+}
+
 async function parseRsResponse<Body>(
   response: Response,
-  { expectJson }: { expectJson: boolean }
+  {
+    expectJson,
+    connectionIdOverride,
+    storedIdByHandle,
+  }: {
+    expectJson: boolean;
+    connectionIdOverride?: string | undefined;
+    storedIdByHandle?: ReadonlyMap<string, string> | undefined;
+  }
 ): Promise<RsResponse<Body>> {
   const { status } = response;
   const contentType = response.headers?.get?.("content-type") ?? "";
@@ -188,7 +274,10 @@ async function parseRsResponse<Body>(
         return { ok: true, status, body: null as Body, requestId, contentType };
       }
       const body = contentType.includes("application/json")
-        ? ((await response.json()) as Body)
+        ? (withConnectionIdAlias(
+            restoreStoredIds(await response.json(), connectionIdOverride, storedIdByHandle),
+            connectionIdOverride
+          ) as Body)
         : ((await response.text()) as Body);
       return { ok: true, status, body, requestId, contentType };
     }

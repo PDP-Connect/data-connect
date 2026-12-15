@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { installed, ynab } from "./add-flow-fixtures.ts";
+import { claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
+import { EARLY_FEATURES_OFF } from "../../lib/early-feature-flags.ts";
 import type { AddSourceCatalogRead } from "./add-source-catalog-read.ts";
 
 Object.assign(globalThis, { React });
@@ -27,7 +28,13 @@ mock.module("./retry-source-setup.tsx", {
 mock.module("./getting-ready.tsx", {
   namedExports: { GettingReady: () => React.createElement("div", { "data-testid": "getting-ready" }) },
 });
-const page = import("../../data-sources/add/[connector]/page.tsx");
+const page = (async () => {
+  const appConfig = await import("../../lib/app-config-client.ts");
+  mock.module("../../lib/app-config-client.ts", {
+    namedExports: { ...appConfig, readEarlyFeatures: async () => EARLY_FEATURES_OFF },
+  });
+  return import("../../data-sources/add/[connector]/page.tsx");
+})();
 
 function transientRead(overrides: Partial<AddSourceCatalogRead>): AddSourceCatalogRead {
   return {
@@ -154,4 +161,13 @@ test("a malformed source address shows the unavailable recovery", async () => {
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "%broken" }) }));
   assert.match(html, /This version of DataConnect can’t add this data source/);
   assert.match(html, /Choose another/);
+});
+
+test("a direct link to a device source points to its switch while setup is off", async () => {
+  read = transientRead({ catalog: [claudeCode], catalogTransientlyUnavailable: false });
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "claude-code" }) }));
+  assert.match(html, /Data sources that copy from your own devices/);
+  assert.match(html, /href="\/settings#early-feature-device-sources"[^>]*>Early features</);
+  assert.doesNotMatch(html, /Page not found|getting-ready|<form/);
 });

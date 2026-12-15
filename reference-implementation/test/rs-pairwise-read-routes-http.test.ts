@@ -69,12 +69,3 @@ test("an id outside the scope is answered exactly as an id that never existed, o
 		assert.deepEqual(withoutRequestId(outside.body.error), withoutRequestId(unknown.body.error));
 	}
 });
-
-// The list route is not converted by this change: its records still carry the stored id. This pins that fact, so
-// the PR cannot claim "no stored ids" for the list; the day the list is converted this assertion flips and goes.
-test("record list is not converted by this change and still names the stored id", async (t) => {
-	const fx = await makeFixture(t);
-	const reply = await fx.client(`/v1/streams/top_artists/records?connection_id=${INTERNAL_A}`);
-	assert.equal(reply.status, 200, reply.text);
-	assert.ok(reply.text.includes(INTERNAL_A), "the list now hides stored ids: delete this test and extend the route matrix");
-});
