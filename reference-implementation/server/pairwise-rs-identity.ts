@@ -7,6 +7,7 @@ import {
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
 import type { ResponseRecord } from "./records.ts";
+import { blobFetchUrl } from "./blob-fetch-url.ts";
 
 type IdentityError = Error & { code: string; param?: string };
 
@@ -551,6 +552,8 @@ export function projectPairwiseDetailRecord(
 			entries.push([key, rebuilt]);
 		} else if (member === "screen") {
 			if (typeof item === "string" && !holdsStoredId(item, internalId)) entries.push([key, item]);
+		} else if (key === "data") {
+			entries.push([key, withBlobInstanceHandle(item, handle)]);
 		} else {
 			entries.push([key, item]);
 		}
@@ -558,6 +561,20 @@ export function projectPairwiseDetailRecord(
 	const projected: Record<string, unknown> = Object.fromEntries(entries);
 	if (!Object.hasOwn(projected, "instance_id")) projected.instance_id = handle;
 	return projected;
+}
+
+/**
+ * The server writes `fetch_url` onto a record's `blob_ref` with the stored instance id in it. An app is given its own
+ * handle there, like everywhere else. The rest of `data` is the application's and is left as it is.
+ */
+function withBlobInstanceHandle(data: unknown, handle: string): unknown {
+	if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+	const record = data as Record<string, unknown>;
+	const ref = record.blob_ref;
+	if (!ref || typeof ref !== "object" || Array.isArray(ref)) return data;
+	const blobRef = ref as Record<string, unknown>;
+	if (typeof blobRef.blob_id !== "string" || typeof blobRef.fetch_url !== "string") return data;
+	return { ...record, blob_ref: { ...blobRef, fetch_url: blobFetchUrl(blobRef.blob_id, handle) } };
 }
 
 /**

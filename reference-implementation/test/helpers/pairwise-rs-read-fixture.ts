@@ -73,6 +73,8 @@ export async function makeFixture(
 	options: {
 		connectorKey?: string;
 		installedDeclaration?: "active" | "retained" | "missing";
+		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
+		withBlobStream?: boolean;
 	} = {},
 ): Promise<Fixture> {
 	const connectorId = options.connectorKey ?? CONNECTOR_ID;
@@ -136,6 +138,31 @@ export async function makeFixture(
 			semantics: "mutable_state",
 		},
 	);
+	if (options.withBlobStream) {
+		declaration.streams.push({
+			name: "attachments",
+			primary_key: ["id"],
+			schema: {
+				properties: {
+					blob_ref: {
+						properties: {
+							blob_id: { type: "string" },
+							mime_type: { type: "string" },
+							sha256: { type: "string" },
+							size_bytes: { type: "integer" },
+						},
+						required: ["blob_id"],
+						type: "object",
+					},
+					id: { type: "string" },
+				},
+				required: ["id"],
+				type: "object",
+			},
+			selection: { fields: true, resources: true },
+			semantics: "mutable_state",
+		});
+	}
 	const { source, ...legacyDeclaration } = declaration;
 	const legacyManifest = {
 		...legacyDeclaration,
@@ -362,6 +389,9 @@ export async function makeFixture(
 			stream: "children",
 		},
 	);
+	const blobStreamGrants = options.withBlobStream
+		? [{ fields: ["id", "blob_ref"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "attachments" }]
+		: [];
 	const issuedAt = new Date().toISOString();
 	const grant = {
 		access_mode: "continuous",
@@ -387,6 +417,7 @@ export async function makeFixture(
 				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "children",
 			},
+			...blobStreamGrants,
 		],
 		subject: { id: PUBLIC_SUBJECT },
 		version: "0.1.0",

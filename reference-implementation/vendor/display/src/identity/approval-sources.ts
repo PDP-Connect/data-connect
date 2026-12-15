@@ -35,6 +35,11 @@ export function compareApprovalNames(a: string, b: string): number {
   return a.localeCompare(b, "en-US", { numeric: true });
 }
 
+/** Rows can share a connector without sharing a display name, for example an unnamed removed source. */
+export function approvalServiceGroupKey(connectorId: string, serviceName: string): string {
+  return JSON.stringify([connectorId, serviceName]);
+}
+
 /** Service name first, then the person's name for the account. */
 export function compareApprovalSources(
   a: { readonly serviceName: string; readonly accountName?: string | null },
@@ -87,13 +92,13 @@ export function approvalSourceMatches(shown: number, offered: number, language =
  */
 export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
   const named = labels.map(label => label.trim()).filter(Boolean);
-  if (named.length <= 4) return named.join(" · ");
-  return [...named.slice(0, 4), `${formatCount(named.length - 4, language)} more`].join(" · ");
+  if (named.length <= 4) return named.join("\u00a0· ");
+  return [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`].join("\u00a0· ");
 }
 
 /** A chooser row uses its account label within a service group, where there is one. */
-export function approvalAccountRowName(serviceName: string, accountLabel?: string | null): string {
-  return accountLabel?.trim() || serviceName;
+export function approvalAccountRowName(serviceName: string, grouped: boolean, accountLabel?: string | null): string {
+  return grouped ? accountLabel?.trim() || "Account" : serviceName;
 }
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {

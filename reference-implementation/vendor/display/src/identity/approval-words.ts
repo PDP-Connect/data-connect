@@ -78,6 +78,7 @@ export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this 
 export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
 /** The result of sending the decision is unknown, so the requester needs to start again. */
 export const approvalSubmissionInterrupted = "This request could not be completed.";
+export const approvalTryAgainFromApp = "Go back to the app that asked and try again.";
 export const approvalSubmissionRetry = `${approvalSubmissionInterrupted} Try again.`;
 /** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
 export const approvalNotCompleted = `${approvalSubmissionInterrupted} Nothing was shared.`;
