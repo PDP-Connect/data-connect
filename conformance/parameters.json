@@ -102,9 +102,10 @@
         "body": {
           "type": "RECORD",
           "stream": "{stream}",
-          "key": "{record.id}",
+          "key": "{record.key}",
           "data": "{record.data}",
-          "emitted_at": "2026-03-01T00:00:00Z"
+          "emitted_at": "{record.emittedAt}",
+          "op": "{record.op?}"
         }
       }
     },
