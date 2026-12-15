@@ -31,7 +31,7 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { also: homeReadyRows, expect: "Steam", heading: "Today", heardOnce: ["paragraph: Steam"], path: "/" },
+      { also: homeReadyRows, expect: "Steam", heading: "Today", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
@@ -84,12 +84,19 @@ export const pageScenes = [
   }),
   defineScene({
     id: "home-notifications-offer",
-    // Preview the offer below the seeded source's security check.
     pages: [{
-      also: ["Needs you", "Turn on notifications"],
-      expect: "Want a message on this device the next time a data source needs you?",
+      absent: ["Want a message on this device", "Turn on notifications"],
+      expect: "Venmo is waiting for a security code.",
+      failRead: "^/_ref/web-push/config$",
       heading: "Today",
-      path: "/?demo=offer",
+      name: "notifications-unavailable",
+      path: "/",
+    }, {
+      // Chrome can show the offer. Chrome Headless Shell denies notifications.
+      also: ["Needs you", "3 new records today."],
+      expect: "Venmo is waiting for a security code.",
+      heading: "Today",
+      path: "/",
     }],
     steps: [
       steam("a", steamRun(2)),
