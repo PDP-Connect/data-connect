@@ -7,11 +7,11 @@ import { connectionPresentationNames } from "../../../../../../reference-impleme
 export { connectionPresentationNames } from "../../../../../../reference-implementation/vendor/display/src/identity/connection-display-name.ts";
 /**
  * THE name of a data source, the same on every page (Home, Data sources, Sync history, an app's
- * page, Explore): the Dec 9 presentation line for each connection id, e.g. "Steam · added Dec 12"
+ * page, Explore): the Dec 9 presentation line for each connection id, e.g. "Steam, added Dec 12"
  * or "Spotify · Weekend". Callers pass every row they hold so duplicates are told apart the same
- * way everywhere. The dates in account labels use the same calendar as the server’s labels.
+ * way everywhere. A paged row may also carry the server’s sibling fact.
  */
-export function sourcePresentationLines(rows: readonly ConnectionNameRow[]): Map<string, string> {
-  return new Map([...connectionPresentationNames(rows)].map(([id, name]) => [id, name.line]));
+export function sourcePresentationLines(rows: readonly ConnectionNameRow[], formatDate: (date: string) => string): Map<string, string> {
+  return new Map([...connectionPresentationNames(rows, formatDate)].map(([id, name]) => [id, name.line]));
 }
 export { soleLiveConnectionIds, sourceNameBreakParts, sourcePresentationName, type SourceInventoryLiveness, type SourcePresentationName } from "../../../../../../reference-implementation/vendor/display/src/identity/source-presentation-name.ts";

@@ -108,6 +108,8 @@ import {
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
+import { listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
+import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
   clientFilterBinding,
@@ -118,7 +120,7 @@ import {
 import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "../rs-opaque-cursors.ts";
 import {
   clientReadableFieldNames,
-  fieldsNotInGrantMessage,
+  ungrantedFieldsError,
   readableFieldNames,
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
@@ -185,18 +187,15 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
     if (!fields.length) {
       throw Object.assign(new Error("Invalid fields syntax"), { code: "invalid_request", param: "fields" });
     }
-    const denied = fields.filter((field) => !stream.fields?.includes(field));
-    if (denied.length) {
-      throw Object.assign(new Error(fieldsNotInGrantMessage(clientReadableFieldNames(stream))), {
-        code: "field_not_granted",
-        param: "fields",
-      });
+    const refusal = ungrantedFieldsError(fields, stream.fields ?? []);
+    if (refusal) {
+      throw refusal;
     }
     params.fields = fields;
   }
   for (const param of ["field", "group_by", "group_by_time"]) {
     if (typeof params[param] === "string" && !stream.fields?.includes(params[param] as string)) {
-      throw Object.assign(new Error(fieldsNotInGrantMessage(clientReadableFieldNames(stream))), {
+      throw Object.assign(new Error(`Fields are not in this grant: ${String(params[param])}.`), {
         code: "field_not_granted",
         param,
       });
@@ -469,10 +468,8 @@ export interface MountRsReadContext {
   getSemanticBackend: () => { available: () => boolean } | null;
   getVisibleStreamFreshness: (args: {
     tokenInfo: TokenInfo;
-    source: SourceDescriptorLike | null;
     storageBinding: StorageBindingLike;
     stream: string;
-    manifest: ManifestLike;
   }) => Promise<unknown>;
   handleError: (res: unknown, err: unknown) => void;
 
@@ -759,10 +756,15 @@ function withInternalConnectionId(
 }
 
 /** The request with its instance selector resolved to the stored id storage reads. Not a spread: the host's request keeps `headers` and `path` on its prototype. */
-function withClientSelector(incoming: RouteRequest, res: RouteResponse, readMap: PairwiseReadMap): RouteRequest {
+function withClientSelector(
+  incoming: RouteRequest,
+  res: RouteResponse,
+  readMap: PairwiseReadMap,
+  options?: { acceptStoredIds?: boolean }
+): RouteRequest {
   const sent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? incoming.query;
   return Object.create(incoming, {
-    query: { value: translateClientSelector(incoming.query, readMap, sent), enumerable: true },
+    query: { value: translateClientSelector(incoming.query, readMap, sent, options), enumerable: true },
   }) as RouteRequest;
 }
 
@@ -1679,8 +1681,31 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
 interface StreamsListPlan {
   dependencies: Record<string, unknown>;
   operationInput: Record<string, unknown>;
-  /** Run evidence for one stream, judged by the connections that stream's records come from. */
-  streamFreshnessEvidence: (streamName: string) => Promise<unknown>;
+  /** The `freshness` array of one listed stream, or null when the token's scope names no instance for it. */
+  freshnessEntries: (summary: Record<string, unknown>) => Promise<RsFreshnessEntry[] | null>;
+}
+
+/**
+ * Owner scope: every instance the owner reads the stream from, the same source the detail route uses. Neither the
+ * request's selector nor the rows the page holds narrow it (Core "Freshness metadata": one entry for each
+ * instance the query context authorizes, whatever the page contains).
+ */
+function ownerFreshnessReader(
+  person: PersonScope,
+  defaultConnectorId: string | null
+): StreamsListPlan["freshnessEntries"] {
+  return async (summary) => {
+    const connectorId = typeof summary.connector_id === "string" ? summary.connector_id : defaultConnectorId;
+    if (!connectorId || typeof summary.name !== "string") {
+      return null;
+    }
+    const instanceIds = await listOwnerStreamInstanceIds({
+      person,
+      storageBinding: { connector_id: connectorId },
+      streamName: summary.name,
+    });
+    return instanceIds.length === 0 ? null : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
+  };
 }
 
 function hasExplicitOwnerConnectorScope(query: Readonly<Record<string, unknown>>): boolean {
@@ -1752,8 +1777,7 @@ async function listOwnerStreamsForConnector(
 async function listExplicitPolyfillOwnerStreams(
   ctx: MountRsReadContext,
   req: RouteRequest,
-  ownerResolved: ResolvedManifest,
-  connectionIdsByStream: Map<string, string[]>
+  ownerResolved: ResolvedManifest
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
   const person = personScopeFromOwnerToken(req);
@@ -1779,10 +1803,6 @@ async function listExplicitPolyfillOwnerStreams(
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         streamName: streamGrant?.name || null,
       });
-      connectionIdsByStream.set(
-        streamGrant?.name || "",
-        streamBindings.map((binding) => binding.connectorInstanceId)
-      );
       return streamBindings;
     },
   });
@@ -1826,6 +1846,7 @@ async function buildStreamsListOwnerPlan(
 ): Promise<StreamsListPlan> {
   const nativeManifest = ctx.resolveNativeManifest(ctx.opts);
   const nativeStorageBinding = ctx.resolveNativeStorageBinding(ctx.opts);
+  const person = personScopeFromBearer(tokenInfo);
   if (!((nativeManifest && nativeStorageBinding) || hasExplicitOwnerConnectorScope(req.query))) {
     queryContext.sourceDescriptor = null;
     return {
@@ -1837,7 +1858,7 @@ async function buildStreamsListOwnerPlan(
         actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
         connection_id: resolveRequestConnectionId(req.query),
       },
-      streamFreshnessEvidence: async () => null,
+      freshnessEntries: ownerFreshnessReader(person, null),
     };
   }
 
@@ -1846,37 +1867,19 @@ async function buildStreamsListOwnerPlan(
   // remain attributable in query.received/query.rejected.
   queryContext.sourceDescriptor = ctx.buildSourceDescriptor(ownerScope.source);
   const ownerResolved = await ctx.resolveOwnerManifest(req, ctx.opts);
-  // A request-time connection_id narrows the records, and the storage binding
-  // may carry no instance id (native sources skip the polyfill rebinding), so
-  // freshness uses the per-stream connections the records resolved to. Without
-  // a connection_id the owner list is owner-wide.
-  const connectionIdsByStream = new Map<string, string[]>();
-  const narrowed = resolveRequestConnectionId(req.query) !== null;
-  const sharedEvidence = narrowed
-    ? null
-    : await ctx.getConnectorFreshnessEvidence({
-        manifest: ownerResolved.manifest,
-        ownerSubjectId: ownerScope.owner_subject_id,
-        storageBinding: ownerResolved.storageBinding,
-      });
   return {
     dependencies: {
       getSourceDescriptor: () => queryContext.sourceDescriptor,
-      listSummaries: () => listExplicitPolyfillOwnerStreams(ctx, req, ownerResolved, connectionIdsByStream),
+      listSummaries: () => listExplicitPolyfillOwnerStreams(ctx, req, ownerResolved),
     },
     operationInput: {
       actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
       connection_id: resolveRequestConnectionId(req.query),
     },
-    streamFreshnessEvidence: (streamName) =>
-      narrowed
-        ? ctx.getConnectorFreshnessEvidence({
-            connectionIds: connectionIdsByStream.get(streamName) ?? [],
-            manifest: ownerResolved.manifest,
-            ownerSubjectId: ownerScope.owner_subject_id,
-            storageBinding: ownerResolved.storageBinding,
-          })
-        : Promise.resolve(sharedEvidence),
+    freshnessEntries: ownerFreshnessReader(
+      person,
+      (ownerResolved.storageBinding as { connector_id?: string | null }).connector_id ?? null
+    ),
   };
 }
 
@@ -1889,10 +1892,6 @@ async function buildStreamsListClientPlan(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const grant = tokenInfo.grant;
   const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
-  // Connections each stream's records were resolved from, after the grant's
-  // closed instance_ids and any request-time connection_id. Freshness uses the
-  // same set, so a stream never shows another connection's run.
-  const connectionIdsByStream = new Map<string, string[]>();
   const streamCountLimit = Array.isArray(grant?.streams) ? grant.streams.length : null;
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
@@ -1928,13 +1927,7 @@ async function buildStreamsListClientPlan(
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                 streamName: streamGrant?.name || null,
               })
-            ).then((resolvedBindings) => {
-              connectionIdsByStream.set(
-                streamGrant?.name || "",
-                resolvedBindings.map((binding) => binding.connectorInstanceId)
-              );
-              return resolvedBindings;
-            }),
+            ),
         });
       },
     },
@@ -1948,13 +1941,20 @@ async function buildStreamsListClientPlan(
       },
       connection_id: resolveRequestConnectionId(req.query),
     },
-    streamFreshnessEvidence: (streamName) =>
-      ctx.getConnectorFreshnessEvidence({
-        connectionIds: connectionIdsByStream.get(streamName) ?? [],
-        manifest: grantResolved.manifest,
-        ownerSubjectId: person.personId,
-        storageBinding: grantResolved.storageBinding,
-      }),
+    // Every instance the grant lists for the stream, whatever the request's selector or the page holds (Core
+    // "Freshness metadata"). Stored ids here; the client projection turns them into the app's handles.
+    freshnessEntries: (summary) => {
+      const streamGrant = grant?.streams?.find((entry) => entry.name === summary.name);
+      const instanceIds = Array.isArray(streamGrant?.instance_ids) ? (streamGrant.instance_ids as string[]) : [];
+      return instanceIds.length === 0
+        ? Promise.resolve(null)
+        : readRsFreshness({
+            audience: "client",
+            connectorId: (grantResolved.storageBinding as { connector_id?: string | null }).connector_id ?? null,
+            instanceIds,
+            person,
+          });
+    },
   };
 }
 
@@ -2021,7 +2021,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
           tokenInfo.pdpp_token_kind === "owner"
             ? await buildStreamsListOwnerPlan(ctx, req, queryContext, tokenInfo)
             : await buildStreamsListClientPlan(ctx, req, queryContext, tokenInfo);
-        const { operationInput, dependencies, streamFreshnessEvidence } = plan;
+        const { operationInput, dependencies, freshnessEntries } = plan;
 
         const result = await executeStreamsList(
           operationInput as unknown as StreamsListInput,
@@ -2047,13 +2047,10 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
 
         const streamsListBody: Record<string, unknown> = {
           data: await Promise.all(
-            result.streams.map(async (summary) => ({
-              ...summary,
-              freshness: ctx.buildConnectorAwareFreshness(
-                await streamFreshnessEvidence((summary as unknown as Record<string, unknown>).name as string),
-                ((summary as unknown as Record<string, unknown>).last_updated as string | null) || null
-              ),
-            }))
+            (result.streams as unknown as Record<string, unknown>[]).map(async (summary) => {
+              const freshness = await freshnessEntries(summary);
+              return freshness ? { ...summary, freshness } : summary;
+            })
           ),
           has_more: false,
           object: "list",
@@ -2137,14 +2134,8 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const moneyFields = streamGrant
               ? (await readGrantedMoneyFields(tokenInfo.grant, name)).get(name)
               : undefined;
-            const freshness = await ctx.getVisibleStreamFreshness({
-              manifest,
-              source: sourceDescriptor,
-              storageBinding,
-              stream: name,
-              tokenInfo,
-            });
-            return ctx.buildStreamMetadataEntry({
+            const freshness = await ctx.getVisibleStreamFreshness({ storageBinding, stream: name, tokenInfo });
+            const entry = ctx.buildStreamMetadataEntry({
               freshness,
               grantStreams: tokenInfo.grant?.streams || [],
               manifestStream,
@@ -2157,6 +2148,11 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
               moneyFields,
               streamGrant,
             });
+            // No instance in scope: no array, rather than the entry's default object (a `freshness` array is optional).
+            if (freshness === null) {
+              delete (entry as Record<string, unknown>).freshness;
+            }
+            return entry;
           },
           getSourceDescriptor: () => sourceDescriptor,
           hasManifestStream: async (name: string) =>
@@ -2428,6 +2424,11 @@ function buildRecordsListDeps(
         tokenInfo.pdpp_token_kind === "client"
           ? tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name)
           : undefined;
+      // Before any schema lookup: a name the grant lacks is refused the same whether the schema has it or not.
+      const refusal = streamGrant ? ungrantedFieldsError(params.fields, clientReadableFieldNames(streamGrant)) : null;
+      if (refusal) {
+        throw refusal;
+      }
       const frozenStream = frozenFilterStream(tokenInfo, manifestStream?.name);
       const warnings = ctx.validateRequestedQueryFieldParams(
         params,
@@ -2679,7 +2680,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             ? ctx.buildOwnerQuerySourceDescriptor(req, ctx.opts)
             : ctx.buildClientSourceDescriptor(tokenInfo);
         const streamName = req.params.stream as string;
-        const requestedRecordId = decodeURIComponent(req.params.id as string);
+        const requestedRecordId = req.params.id as string;
         queryContext = {
           actorId,
           actorType,
@@ -2751,12 +2752,23 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             });
           },
           getSourceDescriptor: () => sourceDescriptor,
-          validateRequestFields: (requestParams: Record<string, unknown>, manifestStream: ManifestStreamLike | null) =>
-            ctx.validateRequestedQueryFieldParams(
+          validateRequestFields: (requestParams: Record<string, unknown>, manifestStream: ManifestStreamLike | null) => {
+            const detailGrant =
+              tokenInfo.pdpp_token_kind === "client"
+                ? tokenInfo.grant?.streams?.find((entry) => entry.name === streamName)
+                : undefined;
+            const refusal = detailGrant
+              ? ungrantedFieldsError(requestParams.fields, clientReadableFieldNames(detailGrant))
+              : null;
+            if (refusal) {
+              throw refusal;
+            }
+            return ctx.validateRequestedQueryFieldParams(
               requestParams,
               manifestStream ?? undefined,
               callerReadableFields(tokenInfo, manifestStream)
-            ),
+            );
+          },
         };
 
         // The native `getRecord` capability throws an `Error` carrying
@@ -2863,7 +2875,7 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
         ctx.setReferenceTraceId(res, traceId);
 
         const streamName = req.params.stream as string;
-        const requestedRecordId = decodeURIComponent(req.params.id as string);
+        const requestedRecordId = req.params.id as string;
         const rawField = req.query.field;
         const fieldPath = typeof rawField === "string" ? rawField : "";
 
@@ -3454,6 +3466,51 @@ async function serveResolvedBlob(
   res.send(Buffer.isBuffer(blob.data) ? blob.data : Buffer.from(blob.data || ""));
 }
 
+/** What a blob request says when the instance it names is not one the caller may read: the answer for an unknown blob. */
+function blobNotFound(): Error & { code: string } {
+  return Object.assign(new Error("Blob not found"), { code: "blob_not_found" });
+}
+
+/**
+ * The blob request with its `instance_id` turned into the selector storage reads (`connection_id`, a stored id).
+ * An app's handle goes through the same translation as on the list routes. An instance the caller may not read,
+ * and one that does not exist, are answered exactly as a blob nobody may read (Core, "Get a blob"). An owner's
+ * instance id is the stored id. An app that names no instance is refused with 400 `invalid_request`; an owner is not.
+ */
+function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse): RouteRequest {
+  const sent = incoming.query as Record<string, unknown>;
+  if (incoming.tokenInfo.pdpp_token_kind === "owner") {
+    if (!Object.hasOwn(sent, "instance_id")) return incoming;
+    const { instance_id: instanceId, ...rest } = sent;
+    if (typeof instanceId !== "string" || !instanceId) {
+      throw Object.assign(new Error("instance_id must be a non-empty string"), { code: "invalid_request", param: "instance_id" });
+    }
+    return Object.create(incoming, { query: { value: { ...rest, connection_id: instanceId }, enumerable: true } }) as RouteRequest;
+  }
+  // Core: every blob request carries `instance_id`; an app's request without it is refused, before the blob is looked
+  // up. Another selector key does not stand in for it (no first-party app sends a file request under another key: the
+  // assistant tools never call this route). A saved link without one is fixed by reading the record again.
+  // Read from the request as sent: the selector prelude has already turned a handle under `connection_id` into `instance_id`.
+  const asSent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? sent;
+  if (!Object.hasOwn(asSent, "instance_id")) {
+    throw Object.assign(
+      new Error(
+        "A file request must name the instance it belongs to. Read the record again: its blob_ref.fetch_url carries instance_id."
+      ),
+      { code: "invalid_request", param: "instance_id" }
+    );
+  }
+  const scope = clientReadScope(incoming.tokenInfo as never);
+  try {
+    // Handles only: a file link has always been written with the app's handle, so there is no saved stored-id link to
+    // honour here. A stored id answers like an unknown instance.
+    return withClientSelector(incoming, res, scope.all, { acceptStoredIds: false });
+  } catch (error) {
+    if ((error as { code?: string }).code === "grant_instance_not_allowed") throw blobNotFound();
+    throw error;
+  }
+}
+
 // GET /v1/blobs/:blob_id — per-binding blob-visibility read. Storage reads
 // flow through the `BlobStore` capability (server/stores/blob-store.ts),
 // constructed once via `ctx.createBlobStore()` at mount time exactly as the
@@ -3466,14 +3523,21 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
     "/v1/blobs/:blob_id",
     { contract: "getBlob" },
     ctx.negotiateCoreVersion,
+    listSelectorPrelude(ctx),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
-    async (req: RouteRequest, res: RouteResponse) => {
+    settleListSelector(ctx),
+    async (incoming: RouteRequest, res: RouteResponse) => {
+      let storedIds: readonly string[] = [];
+      let instanceSelected = false;
       try {
-        validateReadQueryKeys("blob", req.query);
-        const blobId = decodeURIComponent(req.params.blob_id as string);
-        const { tokenInfo } = req;
+        validateReadQueryKeys("blob", incoming.query);
+        const blobId = decodeURIComponent(incoming.params.blob_id as string);
+        const { tokenInfo } = incoming;
+        if (tokenInfo.pdpp_token_kind === "client") storedIds = storedIdsOf(tokenInfo as never);
+        const req = resolveBlobInstanceSelector(incoming, res);
+        instanceSelected = Object.hasOwn(incoming.query as object, "instance_id");
         const { storageBinding, manifest } = await resolveBlobActorScope(ctx, req, tokenInfo);
 
         // Resolve the default set of bindings this caller can address. When
@@ -3568,7 +3632,11 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           resolverWarnings,
         });
       } catch (err) {
-        ctx.handleError(res, err);
+        // An instance the caller has no connection to is a blob nobody may read, not a different error.
+        const code = (err as { code?: string }).code;
+        const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
+        const answered = unreadable ? blobNotFound() : err;
+        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds) : answered);
       }
     }
   );

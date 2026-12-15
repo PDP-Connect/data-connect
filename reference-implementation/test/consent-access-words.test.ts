@@ -65,12 +65,12 @@ test("the console review, console picker and server pages use the shared approva
       }
     }
   }
-  // The purpose sentence and the account line are worded in one place for both programs.
+  // The purpose shares its formatter. The server names accounts against the full inventory.
   const reviewModel = read("../../apps/console/src/app/(console)/apps/approvals/[approvalId]/review-consent-model.ts");
   for (const [renderer, source, names] of [
-    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionAccountLabels"]],
+    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionPresentationNames"]],
     [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],
-    ["review-consent-model.ts", reviewModel, ["connectionAccountLabels"]],
+    ["review-consent-model.ts", reviewModel, []],
   ] as const) {
     const imports = source.split('} from "@pdpp/display";')[0] ?? "";
     for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
@@ -78,6 +78,8 @@ test("the console review, console picker and server pages use the shared approva
       assert.ok(!source.includes(typed), `${renderer} has no copy of "${typed}"`);
     }
   }
+  assert.match(read(renderers[0]!), /\blabelsForConnectionBindings\(/, "the server assigns labels against the connection inventory");
+  assert.doesNotMatch(reviewModel, /\b(?:connectionAccountLabels|connectionPresentationNames)\b/, "the console uses the labels supplied by the server");
   assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says: “Plan meals.”");
   // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
   const server = read(renderers[0]!);

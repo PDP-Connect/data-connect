@@ -174,6 +174,7 @@ export function SourcesView({
             {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
           </ul>
         </RowGroup> : null}
+        <SourceGroup {...rowProps} instances={groups.paused} label="Paused" />
         {filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query) ? (
           <RowGroup><ul className="rr-s-list"><li className="rr-s-no-results">
             {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}

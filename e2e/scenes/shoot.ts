@@ -460,8 +460,8 @@ async function captureHeldHome(
 ): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
   const hold = proxy.holdSummaryRead()
   const visible = { state: "visible", timeout: 15_000 } as const
-  const summaryError = page.getByText(/Couldn’t (?:update this|load the Home summary)\./).first()
-  const warning = page.locator("p").filter({ hasText: /^Couldn’t update this\. Try again$/ }).first()
+  const summaryError = page.getByText(/Couldn’t (?:update this page|load the Home summary)\./).first()
+  const warning = page.locator("p").filter({ hasText: /^Couldn’t update this page\. Try again$/ }).first()
   let responseFinished = false
   const answered = hold.answered.then(status => { responseFinished = true; return status })
   try {

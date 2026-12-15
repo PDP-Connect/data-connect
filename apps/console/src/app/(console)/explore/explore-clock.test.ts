@@ -14,6 +14,7 @@ test("every Explore row words its time from the one clock the page sends down", 
   assert.match(canvas, /return\s*<RecordRow\b(?=[^>]*\bentry=\{entry\})[^>]*\bnow=\{useExploreNow\(\)\}/);
   const page = read("./page.tsx");
   assert.match(page, /<ExploreClock now=\{now\}>/);
-  assert.match(page, /now: requestTime\(\)/);
+  assert.match(page, /const now = requestTime\(\)/);
+  assert.match(page, /return \{ connectorIcons, data, dayOffset, dayZone, kindTotal, now,/);
   assert.match(page, /const requestTime = \(\): number => Date\.now\(\);/);
 });

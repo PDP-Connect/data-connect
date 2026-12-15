@@ -1823,7 +1823,7 @@ export function ConnectionFacets({
                   onToggle(connection.connectionId);
                 }}
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
-                sourceAccount={exploreSourceAccount(connection.displayName)}
+                sourceAccount={connection.sourceAccount ?? exploreSourceAccount(connection.displayName)}
               />
               {expanded && kinds.length > 0 ? (
                 <div className="rr-x-source-group">
@@ -1880,6 +1880,7 @@ function FeedRow({
   onOpenFull,
   onClearSelection,
   onArrow,
+  underDayHeading = true,
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   entry: ExplorerFeedEntry;
@@ -1889,10 +1890,11 @@ function FeedRow({
   onOpenFull: () => void;
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
+  underDayHeading?: boolean;
 }) {
   const { kindChosen, singleSource, zone } = useContext(ExploreRowContext);
   const { language } = usePersonDate();
-  return <RecordRow account={exploreSourceName(entry)} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading zone={zone} />;
+  return <RecordRow account={exploreSourceName(entry)} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading={underDayHeading} zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -2185,6 +2187,7 @@ function FeedDays({
   onClearSelection,
   recordsBasePath,
   selectedPeekParam,
+  rankedEntries,
   zeroResultsProps,
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
@@ -2200,6 +2203,7 @@ function FeedDays({
   onClearSelection: () => void;
   recordsBasePath: string;
   selectedPeekParam: string | null;
+  rankedEntries?: readonly ExplorerFeedEntry[] | undefined;
   zeroResultsProps?: {
     loadedCount: number;
     explorePath: string;
@@ -2218,6 +2222,24 @@ function FeedDays({
   };
 }) {
   const { kindChosen, kindOf, language } = useContext(ExploreRowContext);
+  const renderEntry = (entry: ExplorerFeedEntry) => {
+    const param = explorerPeekParam(entry);
+    return (
+      <FeedRow
+        connectorIcons={connectorIcons}
+        entry={entry}
+        key={param}
+        onArrow={(direction) => onMoveSelection(param, direction)}
+        onClearSelection={onClearSelection}
+        onOpenFull={() => onOpenRecord(entry)}
+        onSelect={() => onSelectRecord(entry)}
+        recordsBasePath={recordsBasePath}
+        selected={param === selectedPeekParam}
+        underDayHeading={rankedEntries === undefined}
+      />
+    );
+  };
+  if (rankedEntries?.length) return <>{rankedEntries.map(renderEntry)}</>;
   if (dayGroups.length === 0) {
     const state = zeroResultsProps?.exploreState;
     const hasFilters = Boolean(
@@ -2255,22 +2277,6 @@ function FeedDays({
       </div>
     );
   }
-  const renderEntry = (entry: ExplorerFeedEntry) => {
-    const param = explorerPeekParam(entry);
-    return (
-      <FeedRow
-        connectorIcons={connectorIcons}
-        entry={entry}
-        key={param}
-        onArrow={(direction) => onMoveSelection(param, direction)}
-        onClearSelection={onClearSelection}
-        onOpenFull={() => onOpenRecord(entry)}
-        onSelect={() => onSelectRecord(entry)}
-        recordsBasePath={recordsBasePath}
-        selected={param === selectedPeekParam}
-      />
-    );
-  };
   return (
     <>
       {dayGroups.map((g) => {
@@ -2540,10 +2546,13 @@ function FeedBody({
   const now = useExploreNow();
   const zone = useViewerTimeZone(dayZone);
   const { language } = usePersonDate();
-  const past = useMemo(
-    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone, language) : groupFeedWithBursts([...visibleFeed], now, zone, language)),
-    [kindChosen, now, visibleFeed, zone, language]
-  );
+  // Grouping by date would move a lower-ranked result ahead of a better match.
+  const rankedResults = data.fromSearch && data.searchSort !== "recent";
+  const past = useMemo(() => {
+    if (rankedResults) return [];
+    const group = kindChosen ? groupFeedDaysNoBursts : groupFeedWithBursts;
+    return group(visibleFeed, now, zone, language);
+  }, [kindChosen, now, visibleFeed, zone, language, rankedResults]);
   const rowContext = useMemo(() => ({
     kindChosen,
     kindOf: kindLabeler(data.connections),
@@ -2553,7 +2562,7 @@ function FeedBody({
   }), [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language, "soonest"), [data.upcoming, now, zone, language]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
@@ -2604,6 +2613,7 @@ function FeedBody({
         chipsPresent={chipsPresent}
         connectorIcons={connectorIcons}
         dayGroups={past}
+        rankedEntries={rankedResults ? visibleFeed : undefined}
         expandedBursts={expandedBursts}
         onClearAll={onClearAll}
         onClearSelection={onClearSelection}

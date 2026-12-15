@@ -40,6 +40,7 @@ export {
   approvalNeedsConfirmation,
   approvalNotCompleted,
   approvalSubmissionInterrupted,
+  approvalTryAgainFromApp,
   approvalSubmissionRetry,
   approvalCopies,
   approvalHeldDataDisclosure,
@@ -72,6 +73,7 @@ export {
   couldNotCheckWhy,
   localAppName,
   unknownAppName,
+  approvalReviewHeadline,
   approvalReviewNote,
   approvalSelectionLimits,
   approvalDurationChoiceLength,
@@ -101,6 +103,7 @@ export {
 } from "./identity/approval-sources.ts";
 export { archivedEntryLine, archivedNameDetails, type ArchivedEntryFacts, type ArchivedEntryWords } from "./identity/archived-entry.ts";
 export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, connectionPresentationNames, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export type { SourcePresentationName } from "./identity/source-presentation-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {

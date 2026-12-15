@@ -66,6 +66,7 @@ import {
 import {
   compileRequestFilters,
   nonNullSchemaTypes,
+  parseDateValue,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
@@ -79,7 +80,7 @@ import {
   resolveStorageConnectorId,
   resolveStorageConnectorInstanceId,
 } from "./storage-utils.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
@@ -608,11 +609,9 @@ function fieldsFor(
   if (Array.isArray(requestFields)) {
     if (effective) {
       const grantedFields = effective;
-      const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));
-      if (unauthorized.length > 0) {
-        const err: PgQueryError = new Error(fieldsNotInGrantMessage(grantFieldNames(streamGrant)));
-        err.code = "field_not_granted";
-        throw err;
+      const refusal = ungrantedFieldsError(requestFields, grantedFields);
+      if (refusal) {
+        throw refusal;
       }
       effective = requestFields.filter((field) => grantedFields.includes(field));
     } else {
@@ -1230,7 +1229,8 @@ function buildRangeFilterClauses(
   const operators = filter.operators ?? {};
   const cast = postgresRangeCastForField(filter.fieldSchema);
   const fieldExpr = jsonStringExpr(filter.field);
-  const lhs = `${fieldExpr}::${cast}`;
+  const instantCast = cast === "timestamptz" || cast === "date";
+  const lhs = instantCast ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
   const clauses = [`record_json ? ${postgresJsonKeyLiteral(filter.field)}`, `${fieldExpr} IS NOT NULL`];
   for (const op of ["gte", "gt", "lte", "lt"]) {
     if (!Object.hasOwn(operators, op)) {
@@ -1239,7 +1239,8 @@ function buildRangeFilterClauses(
     const operator = { gt: ">", gte: ">=", lt: "<", lte: "<=" }[op];
     const value = Object.hasOwn(rawOperatorMap, op) ? rawOperatorMap[op] : operators[op];
     params.push(value);
-    clauses.push(`${lhs} ${operator} $${params.length}::${cast}`);
+    const bound = instantCast ? postgresInstantExpr(`$${params.length}::text`) : `$${params.length}::${cast}`;
+    clauses.push(`${lhs} ${operator} ${bound}`);
   }
   return clauses;
 }
@@ -1282,16 +1283,28 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
+/**
+ * A grant bound as the ISO instant the SQL compares against, read by the one reader every backend shares. A bound it
+ * cannot read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ */
+function boundInstantIso(bound: string | null): string {
+  const ms = bound === null ? null : parseDateValue(bound);
+  if (ms === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return new Date(ms).toISOString();
+}
+
 export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
     const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (effective.timeConstraint.since !== null && effective.timeConstraint.since !== undefined) {
-      params.push(new Date(effective.timeConstraint.since).toISOString());
+    if (effective.timeConstraint.since !== undefined) {
+      params.push(boundInstantIso(effective.timeConstraint.since));
       whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
     }
-    if (effective.timeConstraint.until !== null && effective.timeConstraint.until !== undefined) {
-      params.push(new Date(effective.timeConstraint.until).toISOString());
+    if (effective.timeConstraint.until !== undefined) {
+      params.push(boundInstantIso(effective.timeConstraint.until));
       whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
     }
   }
@@ -1404,10 +1417,35 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
+/**
+ * A stored date or date-time as an instant, decided the way `parseDateValue` (record-filters.ts) decides it and the
+ * same in every database session time zone. The value is trimmed of ASCII whitespace; it must be an ISO date, or an
+ * ISO date-time with a time of day, that names a day that exists; anything else is NULL, so the row is withheld. A
+ * date is the UTC midnight of that day, a time with no zone is UTC, "Z" or an offset (at most 15:59) is exact, and
+ * fractions are cut to milliseconds. A plain `text::timestamptz` would read a zoneless value in the session's zone
+ * and would also accept "infinity" and "March 3, 2026", which the in-process reader withholds.
+ */
+export function postgresInstantExpr(textExpr: string): string {
+  // Trimmed, and cut to three fraction digits before any cast: Postgres would otherwise round "...59.9999999" up
+  // to the next second, where the in-process reader keeps the milliseconds.
+  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const time = "[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?";
+  const zone = "(Z|z|[+-](0[0-9]|1[0-5])(:?[0-5][0-9])?)";
+  const shape = `^[0-9]{4}-[0-9]{2}-[0-9]{2}(${time}${zone}?)?$`;
+  const zoned = `^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9:.]+${zone}$`;
+  return `(CASE WHEN ${trimmed} ~ '${shape}' THEN
+    CASE WHEN ${trimmed} ~ '${zoned}' THEN
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp with time zone') THEN date_trunc('milliseconds', (${trimmed})::timestamptz) END
+    ELSE
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp') THEN (date_trunc('milliseconds', (${trimmed})::timestamp) AT TIME ZONE 'UTC') END
+    END
+  END)`;
+}
+
 export function postgresGrantTimeExpr(field: string): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(value)} END)`;
 }
 
 function childResponseRecord({
@@ -1610,12 +1648,12 @@ async function hydratePostgresExpansion({
   if (childEffective.timeConstraint) {
     const grantTimeExpr = postgresGrantTimeExpr(childEffective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (childEffective.timeConstraint.since !== null && childEffective.timeConstraint.since !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.since).toISOString());
+    if (childEffective.timeConstraint.since !== undefined) {
+      params.push(boundInstantIso(childEffective.timeConstraint.since));
       whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
     }
-    if (childEffective.timeConstraint.until !== null && childEffective.timeConstraint.until !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.until).toISOString());
+    if (childEffective.timeConstraint.until !== undefined) {
+      params.push(boundInstantIso(childEffective.timeConstraint.until));
       whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
     }
   }
@@ -3338,7 +3376,7 @@ async function computePostgresRecordWindow({
     // back UTC-normalized, so downstream new Date(...).toISOString() is correct.
     const validTimestamp = `pg_input_is_valid(${ctExpr}, 'timestamp with time zone')`;
     const boundsResult = await client.query(
-      `SELECT MIN((${ctExpr})::timestamptz) AS earliest, MAX((${ctExpr})::timestamptz) AS latest
+      `SELECT MIN(${postgresInstantExpr(ctExpr)}) AS earliest, MAX(${postgresInstantExpr(ctExpr)}) AS latest
          FROM records ${countWhere}
         AND ${ctExpr} IS NOT NULL AND ${ctExpr} <> '' AND ${validTimestamp}`,
       countParams

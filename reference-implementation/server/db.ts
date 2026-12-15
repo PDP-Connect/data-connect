@@ -21,6 +21,7 @@
  * call sites to hoist statements to module scope.
  */
 
+import { parseDateValue } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -2002,7 +2003,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
   consumed_at           TEXT,
-  issuer                TEXT
+  issuer                TEXT,
+  pushed_request_claimed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -3144,6 +3146,8 @@ function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
  */
 function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
+  // A pushed authorization request's request_uri is usable once at the authorization endpoint; this marks the use.
+  addColumnIfMissing(raw, "oauth_authorization_codes", "pushed_request_claimed_at", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -7866,6 +7870,10 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    // The grant's time bound is decided by the one reader every backend shares (parseDateValue), not by SQLite's own
+    // julianday, which accepts "2026-02-29" and rejects surrounding space.
+    raw.function("pdpp_instant_ms", { deterministic: true }, (at) =>
+      typeof at === "string" ? parseDateValue(at) : null);
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);

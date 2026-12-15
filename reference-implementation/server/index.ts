@@ -1,3 +1,4 @@
+import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
@@ -193,6 +194,7 @@ import {
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
+  claimPushedAuthorizationRequest,
   seedPreRegisteredClients,
   stageOAuthAuthorizationCodeRequest,
   updateRegisteredClientName,
@@ -258,9 +260,9 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
-  getStreamFreshnessEvidenceByStream,
-  listSubjectVisibleStreamSummaries,
+  listOwnerStreamInstanceIds,
 } from "./connector-schema-builder.ts";
+import { readRsFreshness } from "./rs-freshness.ts";
 import {
   encodeHostedMcpSelection,
   encodeHostedMcpStreamSelection,
@@ -4361,7 +4363,11 @@ interface DecorateBlobRefOptions {
 
 type MaybeAsync<T> = T | Promise<T>;
 
-function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions = {}): MaybeAsync<unknown> {
+function decorateBlobRefValue(
+  blobRef: unknown,
+  options: DecorateBlobRefOptions = {},
+  instanceId: string | null = null
+): MaybeAsync<unknown> {
   if (!blobRef || typeof blobRef !== "object") {
     return blobRef;
   }
@@ -4372,7 +4378,7 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   const blobId = ref.blob_id;
   const decorated: Record<string, unknown> = {
     ...ref,
-    fetch_url: `/v1/blobs/${encodeURIComponent(blobId)}`,
+    fetch_url: blobFetchUrl(blobId, instanceId),
   };
   if (!options.withBlobSize) {
     return decorated;
@@ -4386,25 +4392,41 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   });
 }
 
-function decorateRecordBlobRefs(record: unknown, options: DecorateBlobRefOptions = {}): MaybeAsync<unknown> {
+/** The stored id of the instance a record row belongs to. The client projection turns it into the app's handle. */
+function recordInstanceId(rec: Record<string, unknown>): string | null {
+  for (const key of ["connection_id", "connector_instance_id", "instance_id"]) {
+    const value = rec[key];
+    if (typeof value === "string" && value.length > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function decorateRecordBlobRefs(
+  record: unknown,
+  options: DecorateBlobRefOptions = {},
+  inheritedInstanceId: string | null = null
+): MaybeAsync<unknown> {
   if (!record || typeof record !== "object") {
     return record;
   }
   const rec = record as Record<string, unknown>;
+  const instanceId = recordInstanceId(rec) ?? inheritedInstanceId;
   const next: Record<string, unknown> = { ...rec };
   if (rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)) {
     const data = rec.data as Record<string, unknown>;
     if (data.blob_ref) {
-      const decoratedRef = decorateBlobRefValue(data.blob_ref, options);
+      const decoratedRef = decorateBlobRefValue(data.blob_ref, options, instanceId);
       if (decoratedRef instanceof Promise) {
         const withData = decoratedRef.then((blob_ref) => ({ ...data, blob_ref }));
-        return withData.then((decoratedData) => decorateRecordExpanded(rec, next, decoratedData, options));
+        return withData.then((decoratedData) => decorateRecordExpanded(rec, next, decoratedData, options, instanceId));
       }
       next.data = { ...data, blob_ref: decoratedRef };
-      return decorateRecordExpanded(rec, next, next.data, options);
+      return decorateRecordExpanded(rec, next, next.data, options, instanceId);
     }
   }
-  return decorateRecordExpanded(rec, next, next.data, options);
+  return decorateRecordExpanded(rec, next, next.data, options, instanceId);
 }
 
 /**
@@ -4418,7 +4440,8 @@ function decorateRecordExpanded(
   rec: Record<string, unknown>,
   next: Record<string, unknown>,
   resolvedData: unknown,
-  options: DecorateBlobRefOptions
+  options: DecorateBlobRefOptions,
+  instanceId: string | null
 ): MaybeAsync<unknown> {
   next.data = resolvedData;
   if (!(rec.expanded && typeof rec.expanded === "object" && !Array.isArray(rec.expanded))) {
@@ -4427,13 +4450,13 @@ function decorateRecordExpanded(
   const entries = Object.entries(rec.expanded as Record<string, unknown>).map(([name, value]) => {
     if (value && typeof value === "object" && Array.isArray((value as Record<string, unknown>).data)) {
       const v = value as Record<string, unknown>;
-      const decoratedItems = (v.data as unknown[]).map((item) => decorateRecordBlobRefs(item, options));
+      const decoratedItems = (v.data as unknown[]).map((item) => decorateRecordBlobRefs(item, options, instanceId));
       if (decoratedItems.some((item) => item instanceof Promise)) {
         return Promise.all(decoratedItems).then((data) => [name, { ...v, data }] as const);
       }
       return [name, { ...v, data: decoratedItems }] as const;
     }
-    const decorated = decorateRecordBlobRefs(value, options);
+    const decorated = decorateRecordBlobRefs(value, options, instanceId);
     if (decorated instanceof Promise) {
       return decorated.then((resolved) => [name, resolved] as const);
     }
@@ -4730,18 +4753,20 @@ async function persistContentAddressedBlobWithinFence({
   };
 }
 
+/**
+ * The `freshness` array of one stream's metadata (Core, "Freshness metadata"): one entry for each instance the
+ * token's scope covers for the stream. A client token's entries are its grant's instances (stored ids here; the
+ * client projection turns them into the app's handles) and carry no failure time; an owner token's entries are the
+ * instances of the stream in the owner's scope. Null when the scope names no instance.
+ */
 async function getVisibleStreamFreshness({
   tokenInfo,
-  source,
   storageBinding,
   stream,
-  manifest,
 }: {
   tokenInfo: TokenInfo | null | undefined;
-  source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   stream: string;
-  manifest: Record<string, unknown>;
 }) {
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
@@ -4753,26 +4778,19 @@ async function getVisibleStreamFreshness({
       code: "grant_stream_not_allowed",
     }) as unknown as ApiError;
   }
-  const summaries = await listSubjectVisibleStreamSummaries({
-    grant: grant
-      ? {
-          ...grant,
-          streams: grantStreams.filter((entry) => entry.name === stream),
-        }
-      : null,
-    manifest,
-    person: personScopeFromBearer(tokenInfo),
-    source,
-    storageBinding,
-  });
-  const summary = summaries.find((entry) => entry.name === stream);
-  const freshnessFor = await getStreamFreshnessEvidenceByStream({
-    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
-    manifest,
-    person: personScopeFromBearer(tokenInfo),
-    storageBinding,
-  });
-  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
+  const person = personScopeFromBearer(tokenInfo);
+  const connectorId = (storageBinding as { connector_id?: string | null } | null | undefined)?.connector_id ?? null;
+  if (grant) {
+    const granted = grantStreams.find((entry) => entry.name === stream)?.instance_ids;
+    const instanceIds = Array.isArray(granted) ? (granted as string[]) : [];
+    return instanceIds.length === 0
+      ? null
+      : readRsFreshness({ audience: "client", connectorId, instanceIds, person });
+  }
+  const instanceIds = await listOwnerStreamInstanceIds({ person, storageBinding, streamName: stream });
+  return instanceIds.length === 0
+    ? null
+    : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
@@ -5655,6 +5673,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     stageOAuthAuthorizationCodeRequest: stageOAuthAuthorizationCodeRequest as unknown as Parameters<
       typeof mountAsAuthorize
     >[1]["stageOAuthAuthorizationCodeRequest"],
+    claimPushedAuthorizationRequest,
   });
   // POST /oauth/device_authorization and POST /oauth/token extracted to
   // `server/routes/as-oauth.ts` per OpenSpec change
@@ -7564,6 +7583,33 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     setReferenceTraceId,
+    // The standard (RFC 9126) request shape: judged like a request at the authorization endpoint.
+    authenticateOAuthTokenClient: (args: Parameters<typeof authenticateOAuthTokenClient>[0]) =>
+      authenticateOAuthTokenClient({
+        ...args,
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+      }),
+    getRegisteredClient: (clientId: string, correlation: { requestId: string | null; traceId: string | null }) =>
+      resolveOAuthClient(clientId, {
+        ...(explicitAsBaseUrl ? { baseUrl: explicitAsBaseUrl } : {}),
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        onCimdTransportFailure,
+        requestId: correlation.requestId,
+        traceId: correlation.traceId,
+      }),
+    oauthError: (res: unknown, status: number, code: string, message: string) =>
+      oauthError(res as ResLike, status, code, message, null, null),
+    parseRequestUri: (requestUri: string) => consentStore.parseRequestUri(requestUri),
+    resolveClientAssertionAudiences: (req: unknown) => {
+      const explicitIssuer =
+        opts.asIssuer ||
+        opts.asPublicUrl ||
+        (opts.ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL);
+      const origins = [explicitIssuer || resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], null), ...publishedOrigins()];
+      return [...new Set(origins.map((origin) => origin.replace(/\/+$/, "")))];
+    },
+    resolveIssuer: resolveAsIssuer,
+    stageOAuthAuthorizationCodeRequest,
   } as unknown as Parameters<typeof mountAsPar>[1]);
 
   // Consent route family (GET /consent, POST /consent/approve, POST /consent/deny,

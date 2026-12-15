@@ -12,7 +12,7 @@ import {
   validateResolvedGrantSemantics,
   validateSelectionRequestSemantics,
 } from "@pdpp/reference-contract/public/source";
-import { passesGrantRecordConstraints } from "./record-filters.ts";
+import { passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
 import { requireSourceDeclaration, snapshotSourceDeclaration } from "./source-declaration.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -248,7 +248,6 @@ function resolveResources(
   return [...resources];
 }
 
-const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Core: each bound has the type of the stream's `consent_time_field`, a
@@ -277,7 +276,7 @@ function requireBoundsOfFieldType(
     ["since", timeRange.since],
     ["until", timeRange.until],
   ] as const) {
-    if (bound !== undefined && FULL_DATE.test(bound) !== (expected === "full-date")) {
+    if (bound !== undefined && readBoundOfType(bound, type) === null) {
       fail(
         `Stream '${stream.name}' time_range.${name} must be a ${expected}, the type of its consent_time_field '${stream.consent_time_field}'`,
         [stream.name]
