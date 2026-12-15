@@ -18,6 +18,23 @@ import { pendingClientIdentity } from "./app-access-words.ts";
 import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
+/** Identity detail stays in the shared pending row's confirmation, not the list. */
+export function PendingDenyAddress({ client, unchecked }: {
+  client: PendingApproval["client"];
+  unchecked: boolean;
+}) {
+  if (unchecked) return null;
+  const address = client?.return_host?.trim();
+  if (!address || address === "this computer") return null;
+  const verified = client?.verified_domain?.trim().toLowerCase() === address.toLowerCase();
+  return (
+    <Caption as="p" className="text-foreground">
+      Address included with this request: <bdi>{address}</bdi>.
+      {!verified ? " DataConnect hasn’t verified this address." : null}
+    </Caption>
+  );
+}
+
 /** Queue row only. It can route to review or deny; grant issuance is absent. */
 export function PendingApprovalRow({
   approval,
@@ -64,6 +81,7 @@ export function PendingApprovalRow({
             <Caption as="p" className="text-foreground">
               {deny.text}
             </Caption>
+            <PendingDenyAddress client={approval.client} unchecked={unchecked} />
             <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
               <input
                 name="requests"

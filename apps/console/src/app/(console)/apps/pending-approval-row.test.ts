@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PendingApproval } from "../lib/ref-client.ts";
-import { PendingApprovalRow } from "./pending-approval-row.tsx";
+import { PendingApprovalRow, PendingDenyAddress } from "./pending-approval-row.tsx";
 import { pendingClientIdentity } from "./app-access-words.ts";
 import { requestIdentityUnreadable } from "./request-identity.ts";
 
@@ -51,6 +51,19 @@ test("pending approval queue renders Review and a confirmed Don’t allow action
   assert.doesNotMatch(html, NO_APPROVAL_RE);
   const visible = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
   assert.doesNotMatch(visible, /\b(grant|bearer|scope|manifest|stream|connector|OAuth|PKCE)\b/i);
+});
+
+test("deny confirmation explains a claimed address without presenting it as verified", () => {
+  const client = { display_name: "Notebook", registered_at: null, return_host: "notebook.example", verified_domain: null };
+  const render = (value: PendingApproval["client"], unchecked = false) =>
+    renderToStaticMarkup(React.createElement(PendingDenyAddress, { client: value, unchecked }));
+  assert.match(render(client), /Address included with this request: <bdi>notebook\.example<\/bdi>/);
+  assert.match(render(client), /DataConnect hasn’t verified this address/);
+  assert.match(render({ ...client, verified_domain: "notebook.example" }), /notebook\.example/);
+  assert.doesNotMatch(render({ ...client, verified_domain: "notebook.example" }), /hasn’t verified/);
+  assert.equal(render(client, true), "");
+  assert.equal(render({ ...client, return_host: null }), "");
+  assert.equal(render({ ...client, return_host: "this computer" }), "");
 });
 
 test("a damaged request is listed with Dismiss only: no Review, no Allow, no app name", () => {
