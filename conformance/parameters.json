@@ -107,6 +107,20 @@
           "emitted_at": "2026-03-01T00:00:00Z"
         }
       }
+    },
+    "recordRemove": {
+      "method": "DELETE",
+      "url": "{rs}/v1/streams/{stream}/records/{id}?connector_id={sourceAlias}",
+      "as": "owner"
+    },
+    "blobUpload": {
+      "method": "POST",
+      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&stream={stream}&record_key={id}&json_path={blob.path}&mime_type={blob.contentType}",
+      "as": "owner",
+      "headers": {
+        "content-type": "{blob.contentType}"
+      },
+      "body": "{blob.text}"
     }
   },
   "pages": [
