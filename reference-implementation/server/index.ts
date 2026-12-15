@@ -1323,7 +1323,7 @@ const DB_PATH = process.env.PDPP_DB_PATH || process.env.DB_PATH || ":memory:";
 // carries the product name.
 const PDPP_PROVIDER_NAME =
   process.env.PDPP_INSTANCE_NAME || process.env.PDPP_PROVIDER_NAME || DATACONNECT_PRODUCT_IDENTITY.name;
-const PDPP_PROVIDER_CONNECT_VERSION = process.env.PDPP_PROVIDER_CONNECT_VERSION || "draft-2026-04-16";
+const PDPP_PROVIDER_CONNECT_VERSION = process.env.PDPP_PROVIDER_CONNECT_VERSION || "0.1";
 const PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION = process.env.PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION !== "0";
 const PDPP_DCR_INITIAL_ACCESS_TOKENS = (process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS || "")
   .split(",")
@@ -2689,6 +2689,54 @@ function requireOwner(req: ReqLike, res: ResLike, next: () => void) {
 function requireClient(req: ReqLike, res: ResLike, next: () => void) {
   if (req.tokenInfo?.pdpp_token_kind !== "client") {
     return pdppError(res, 403, "permission_error", "Client token required");
+  }
+  next();
+}
+
+const CORE_VERSION_REFUSAL_LOCAL = "pdpp.coreVersionRefusal";
+const CORE_API_VERSION = "0.1";
+// Clients may still send the date advertised by earlier reference servers.
+const LEGACY_API_VERSION = "2026-04-06";
+// RFC 9110 5.6.2 token: Core's PDPP-Version value must be one.
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+// First half of Core version negotiation, run before authentication. A
+// supported or absent version selects 0.1 and tags every later response,
+// including the 401. An unsupported or invalid one selects nothing; it is
+// parked on res.locals for rejectUnsupportedCoreVersion, because Core says
+// version validation does not override the authentication requirements.
+function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
+  const requestedVersion = req.headers?.["pdpp-version"];
+  if (
+    requestedVersion === undefined ||
+    requestedVersion === CORE_API_VERSION ||
+    requestedVersion === LEGACY_API_VERSION
+  ) {
+    res.setHeader("PDPP-Version", CORE_API_VERSION);
+    return next();
+  }
+  if (res.locals) {
+    // An empty, quoted, listed or repeated field is not one HTTP token:
+    // invalid_request. Any other token names a contract this RS lacks.
+    res.locals[CORE_VERSION_REFUSAL_LOCAL] = HTTP_TOKEN.test(String(requestedVersion))
+      ? {
+          code: "unsupported_version",
+          message: `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION} or ${LEGACY_API_VERSION}, or omit the header.`,
+        }
+      : {
+          code: "invalid_request",
+          message: "PDPP-Version must be one HTTP token naming a supported contract.",
+        };
+  }
+  next();
+}
+
+// Second half, run after the route's authentication middleware: only a
+// request that is otherwise admissible reaches the version-field 400.
+function rejectUnsupportedCoreVersion(_req: ReqLike, res: ResLike, next: () => void) {
+  const refusal = res.locals?.[CORE_VERSION_REFUSAL_LOCAL] as { code: string; message: string } | undefined;
+  if (refusal) {
+    return pdppError(res, 400, refusal.code, refusal.message, "PDPP-Version");
   }
   next();
 }
@@ -7874,7 +7922,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   };
 
   app.use(((
-    req: ReqLike & { headers: Record<string, string | string[] | undefined> },
+    req: ReqLike,
     res: ResLike & { locals: Record<string, unknown> },
     next: () => void
   ) => {
@@ -7883,18 +7931,6 @@ function buildRsApp(opts: ServerOpts = {}) {
       (req as ReqLike & { get: (name: string) => string | undefined }).get("Request-Id") || generateSpineId("req")
     );
     setReferenceRevisionHeader(res, referenceRevision);
-    // PDPP-Version negotiation
-    const requestedVersion = req.headers["pdpp-version"];
-    const CURRENT_VERSION = "2026-04-06";
-    if (requestedVersion && requestedVersion !== CURRENT_VERSION) {
-      return pdppError(
-        res,
-        400,
-        "unsupported_version",
-        `PDPP-Version '${requestedVersion}' is not supported. Current: ${CURRENT_VERSION}`
-      );
-    }
-    res.setHeader("PDPP-Version", CURRENT_VERSION);
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
       trustedResourceBase(req),
@@ -8035,6 +8071,7 @@ function buildRsApp(opts: ServerOpts = {}) {
           batchId: batch.batchId,
         });
     },
+    negotiateCoreVersion,
     pdppError,
     persistContentAddressedBlob,
     putSyncState,
@@ -8045,6 +8082,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       ).recordRecordProvenance?.(record),
     rejectMutation,
     rejectState,
+    rejectUnsupportedCoreVersion,
     requireClient,
     requireCoreEndpointToken,
     requireBlobUploadAuth,
@@ -8237,10 +8275,12 @@ function buildRsApp(opts: ServerOpts = {}) {
     listAllStreams,
     listRegisteredConnectorIds,
     listStreamsAcrossBindings,
+    negotiateCoreVersion,
     opts,
     projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
+    rejectUnsupportedCoreVersion,
     requireCoreEndpointToken,
     requireToken,
     resolveGrantManifest: (tokenInfo: unknown, options: unknown) =>
