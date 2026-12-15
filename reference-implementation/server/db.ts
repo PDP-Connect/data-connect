@@ -21,7 +21,7 @@
  * call sites to hoist statements to module scope.
  */
 
-import { parseDateValue } from "./record-filters.ts";
+import { parseInstantKey } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -7872,8 +7872,9 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
 
     // The grant's time bound is decided by the one reader every backend shares (parseDateValue), not by SQLite's own
     // julianday, which accepts "2026-02-29" and rejects surrounding space.
-    raw.function("pdpp_instant_ms", { deterministic: true }, (at) =>
-      typeof at === "string" ? parseDateValue(at) : null);
+    // `pdpp_instant_key(text, type)` is an instant key (`parseInstantKey`): milliseconds scaled so a leap second orders.
+    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) =>
+      typeof at === "string" ? parseInstantKey(at, type === "date" || type === "date-time" ? type : undefined) : null);
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
