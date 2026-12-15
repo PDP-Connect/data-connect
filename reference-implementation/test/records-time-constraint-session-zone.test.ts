@@ -66,6 +66,12 @@ const ODD: Record<string, string> = {
   offsetNoColon: "2026-03-03T10:00:00+0530", // 2026-03-03T04:30Z
   lowerCaseZ: "2026-03-03T10:00:00z",
   notADate: "n/a",
+  spaceSeparator: "2026-03-03 10:00:00",
+  hour24: "2026-03-03T24:00:00Z",
+  second60: "2026-03-03T10:00:60Z",
+  shortOffset: "2026-03-03T10:00:00+05", // 2026-03-03T05:00Z
+  basicForm: "20260303",
+  tabAndNewline: "\t2026-03-03\n",
 };
 
 const manifest = withFixtureSourceDeclaration(
@@ -152,6 +158,15 @@ async function visible(stream: string, field: string, timeConstraint: Record<str
   return response.data.map((row) => row.id).sort();
 }
 
+async function refusal(stream: string, field: string, timeConstraint: Record<string, string>): Promise<string> {
+  try {
+    await visible(stream, field, timeConstraint);
+    return "read";
+  } catch (error) {
+    return (error as { code?: string }).code ?? "error";
+  }
+}
+
 /** Everything a grant can see, as one value, so each backend and zone is compared whole. */
 async function readEverything(): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
@@ -173,6 +188,14 @@ async function readEverything(): Promise<Record<string, unknown>> {
   // Values the backends once read differently.
   out.oddGrant = await visible(ODD_STREAM, "at", { since: "2026-03-03T00:00:00Z", until: "2026-03-04T00:00:00Z" });
   out.oddUntilOnly = await visible(ODD_STREAM, "at", { until: "2026-03-03T00:00:00Z" });
+  // A bound that names no zone is UTC, whatever the zone of the server or of the database session.
+  out.zonelessBound = await visible(ODD_STREAM, "at", { since: "2026-03-03T10:00:00", until: "2026-03-04T00:00:00" });
+  // A bound the reader cannot read refuses the whole read; it is never "no bound".
+  out.unreadableBounds = [
+    await refusal(DATE_STREAM, "day", { since: "2026-02-29" }),
+    await refusal(DATE_STREAM, "day", { until: "March 3, 2026" }),
+    await refusal(ODD_STREAM, "at", { since: "2026-03-03T10:00:00Z", until: "infinity" }),
+  ];
   // An offset bound on a date field is the instant it names.
   out.dateOffsetBound = await visible(DATE_STREAM, "day", { since: "2026-03-01T00:00:00+13:00" });
   const oddFiltered = await queryRecords(
@@ -221,11 +244,13 @@ async function readEverything(): Promise<Record<string, unknown>> {
 }
 
 const EXPECTED = {
+  unreadableBounds: ["grant_invalid", "grant_invalid", "grant_invalid"],
+  zonelessBound: ["lowerCaseZ", "spaceSeparator", "subms", "zoneless"],
   dateOffsetBound: ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
   // 2026-03-01T00:00+13:00 is 2026-02-28T11:00Z: the 28th (00:00Z) is before it, the 1st (00:00Z) is after.
   dateOffsetRangeFilter: ["2026-02-28"],
-  oddGrant: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "subms", "trailingSpace", "zoneless"],
-  oddRangeFilter: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "subms", "trailingSpace", "zoneless"],
+  oddGrant: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
+  oddRangeFilter: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
   oddUntilOnly: ["east14"],
   dateLegacyInstants: ["2026-03-01", "2026-03-02"],
   dateOneDay: ["2026-03-02"],
@@ -290,6 +315,9 @@ if (POSTGRES_URL) {
       // zone is the one the database reports, not one the test sets per query.
       const savedOptions = process.env.PGOPTIONS;
       process.env.PGOPTIONS = `-c timezone=${zone}`;
+      // The server process sits at +14 too: a bound that names no zone must not be read in it.
+      const savedTz = process.env.TZ;
+      process.env.TZ = "Pacific/Kiritimati";
       await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
       try {
         await cleanupPostgres();
@@ -301,6 +329,11 @@ if (POSTGRES_URL) {
         await cleanupPostgres();
         await closePostgresStorage();
         closeDb();
+        if (savedTz === undefined) {
+          delete process.env.TZ;
+        } else {
+          process.env.TZ = savedTz;
+        }
         if (savedOptions === undefined) {
           process.env.PGOPTIONS = undefined;
           delete process.env.PGOPTIONS;

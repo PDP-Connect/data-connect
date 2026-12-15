@@ -215,6 +215,23 @@ export function parseDateValue(value: unknown): number | null {
   return Number.isFinite(instant) ? instant : null;
 }
 
+// RFC 3339 `date-time` and `full-date`: the two forms a grant's bound may take (Core, "Time range bounds").
+const RFC3339_DATE_TIME = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
+const FULL_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A grant bound of the field's own type, as milliseconds, or null when the text is not one: a `date` bound is a real
+ * full-date, a `date-time` bound is an RFC 3339 date-time with a zone and a real day. Nothing is converted or rounded.
+ * A bound that fails here is refused when the grant is made; on a grant already stored, the read refuses it too.
+ */
+export function readBoundOfType(bound: unknown, type: "date" | "date-time"): number | null {
+  if (typeof bound !== "string") {
+    return null;
+  }
+  const shape = type === "date" ? FULL_DATE_ONLY : RFC3339_DATE_TIME;
+  return shape.test(bound) ? parseDateValue(bound) : null;
+}
+
 export function requireTimeConstraint(value: unknown): TimeConstraint | null {
   if (value === undefined || value === null) {
     return null;
@@ -491,6 +508,11 @@ export function passesTimeConstraint(data: JsonObject | null, value: unknown): b
   }
   const since = constraint.since === undefined ? null : parseDateValue(constraint.since);
   const until = constraint.until === undefined ? null : parseDateValue(constraint.until);
+  // A bound the reader cannot read is never "no bound": the record is withheld. (`requireTimeConstraint` above already
+  // refuses such a grant; this keeps the comparison closed on its own.)
+  if ((constraint.since !== undefined && since === null) || (constraint.until !== undefined && until === null)) {
+    return false;
+  }
   return !((since !== null && recordTime < since) || (until !== null && recordTime >= until));
 }
 

@@ -3965,6 +3965,14 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
+function requireBoundMs(bound: string): number {
+  const ms = parseInstantValue(bound);
+  if (ms === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return ms;
+}
+
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
@@ -3983,10 +3991,10 @@ function appendSqliteGrantTimeConstraint(
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(parseInstantValue(constraint.since)))}`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundMs(constraint.since)))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(parseInstantValue(constraint.until)))}`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundMs(constraint.until)))}`);
   }
 }
 

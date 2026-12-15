@@ -66,6 +66,7 @@ import {
 import {
   compileRequestFilters,
   nonNullSchemaTypes,
+  parseDateValue,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
@@ -1284,16 +1285,28 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
+/**
+ * A grant bound as the ISO instant the SQL compares against, read by the one reader every backend shares. A bound it
+ * cannot read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ */
+function boundInstantIso(bound: string): string {
+  const ms = parseDateValue(bound);
+  if (ms === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return new Date(ms).toISOString();
+}
+
 export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
     const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
     if (effective.timeConstraint.since !== null && effective.timeConstraint.since !== undefined) {
-      params.push(new Date(effective.timeConstraint.since).toISOString());
+      params.push(boundInstantIso(effective.timeConstraint.since));
       whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
     }
     if (effective.timeConstraint.until !== null && effective.timeConstraint.until !== undefined) {
-      params.push(new Date(effective.timeConstraint.until).toISOString());
+      params.push(boundInstantIso(effective.timeConstraint.until));
       whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
     }
   }
@@ -1638,11 +1651,11 @@ async function hydratePostgresExpansion({
     const grantTimeExpr = postgresGrantTimeExpr(childEffective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
     if (childEffective.timeConstraint.since !== null && childEffective.timeConstraint.since !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.since).toISOString());
+      params.push(boundInstantIso(childEffective.timeConstraint.since));
       whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
     }
     if (childEffective.timeConstraint.until !== null && childEffective.timeConstraint.until !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.until).toISOString());
+      params.push(boundInstantIso(childEffective.timeConstraint.until));
       whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
     }
   }
