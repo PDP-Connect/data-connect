@@ -118,7 +118,9 @@ async function approveReviewed(asUrl: string, client: RegisteredClient, spotify:
   await bindHostedMcpConsentChallenge(asUrl, params);
   const challenge = mustExist(params.get("consent_challenge"), "challenge");
   const model = await fetchPickerConsentModel(asUrl, challenge);
-  assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+  const nativePage = await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`);
+  assert.equal(nativePage.status, 200);
+  await nativePage.arrayBuffer();
   // The two-step page has no script, so it carries no decision digest.
   params.delete("decision_digest");
   params.set("decision", "allow");
@@ -438,7 +440,9 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       await bindHostedMcpConsentChallenge(asUrl, params);
       const challenge = mustExist(params.get("consent_challenge"), "challenge");
       const model = await fetchPickerConsentModel(asUrl, challenge);
-      assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+      const nativePage = await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`);
+      assert.equal(nativePage.status, 200);
+      await nativePage.arrayBuffer();
       params.delete("decision_digest");
       params.set("decision", "allow");
       params.set("review_digest", model.reviewDigest);
@@ -454,7 +458,9 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         redirect: "manual",
       });
       for (const extra of [[["grant_duration", "never"]], [["grant_duration", "1y"]], [["grant_duration", ""]]] as Array<Array<[string, string]>>) {
-        assert.equal((await confirm(extra)).status, 400, JSON.stringify(extra));
+        const refused = await confirm(extra);
+        assert.equal(refused.status, 400, JSON.stringify(extra));
+        await refused.arrayBuffer();
       }
       assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before, "a refused confirm issues nothing");
       const approvedAt = Date.now();

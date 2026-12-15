@@ -891,7 +891,7 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
 
   assert.ok(html.includes(unverifiedAppWarning), "an app without a domain remains unverified");
-  assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
+  assert.doesNotMatch(html, /data-approval-address><bdi>[^<]*not verified/i);
   const identity = html.match(/<section class="[^"]*hosted-ui-consent-identity[^"]*">[\s\S]*?<\/section>/)?.[0];
   assert.ok(identity, "the app identity section is present");
   assert.match(identity, /After you approve, you go back to client\.example/, "the return host stays with the app identity");
