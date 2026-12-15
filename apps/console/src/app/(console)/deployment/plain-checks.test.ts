@@ -68,7 +68,7 @@ test("the headline is a status line, so no heading is left with only another hea
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
   // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
-  assert.match(source, /<p className="rr-g-verdict" role="status">\{headline\}<\/p>/);
+  assert.match(source, /<p className="rr-g-verdict" role="status">\s*\{waitingForPageChecks \? <BoundedLoading inline>\{headline\}<\/BoundedLoading> : headline\}\s*<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {
@@ -242,6 +242,16 @@ test("a search status that could not be read says so and is never ok", () => {
   const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
   assert.match(row.sentence, /could not check the search index/)
   assert.equal(row.status, "warn")
+})
+
+test("the summary counts checks that could not run separately from actionable checks", () => {
+  const model = buildServerPractice("fine")!
+  const unchecked = { ...model.inputs, embeddingBackendAvailable: false, embeddingModelCachePresent: null }
+  const rows = plainServerChecks(unchecked, model.address, model.probe)
+  assert.equal(checksHeadline(rows), "1 check could not run.")
+  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "unavailable" }), "2 checks could not run.")
+  const actionable = [...rows, { name: "Other", sentence: "This needs attention.", status: "warn" as const }]
+  assert.equal(checksHeadline(actionable), "1 check needs attention. 1 check could not run.")
 })
 
 test("Home excludes the browser probe even when a server check follows it", () => {

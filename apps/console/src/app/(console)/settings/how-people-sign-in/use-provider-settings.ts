@@ -77,8 +77,8 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_admin_required", "Sign in as an admin to test the sign-in service."],
   ["provider_existing_proof_required", "Confirm your current sign-in before testing the new settings."],
   ["provider_password_rate_limited", TOO_MANY_ATTEMPTS],
-  ["stale_provider_config", "The provider settings changed since this page opened. Open them again, then test."],
-  ["provider_discovery_failed", "The provider’s address didn’t answer. Check the address and try again."],
+  ["stale_provider_config", "The sign-in service settings changed since this page opened. Open them again, then test."],
+  ["provider_discovery_failed", "The sign-in service’s address didn’t answer. Check the address and try again."],
   ["provider_busy", "The sign-in service is busy. Try again in a moment."],
   ["invalid_provider_attempt", "This test has expired. Start a new test sign-in."],
   ["provider_cancelled", "The test sign-in was cancelled. Try again when you’re ready."],
@@ -90,13 +90,13 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_test_conflict", "This test sign-in couldn’t be saved. Start a new test."],
 ]);
 const dependentSaveRefusal =
-  "Some people sign in only through the current service. Before you change the provider address or Client ID, each of them needs to add a password or be removed."
+  "Some people sign in only through the current service. Before you change the sign-in service address or Client ID, each of them needs to add a password or be removed."
 const dependentTurnOffRefusal =
   "Some people sign in only through this service. Each of them needs to add a password or be removed first."
 /** The refusals that name people with no way in but the service: the page tells the admin where a password is added. */
 export const dependentRefusals: ReadonlySet<string> = new Set([dependentSaveRefusal, dependentTurnOffRefusal])
 const saveProblems: ReadonlyMap<string, string> = new Map([
-  ["invalid_provider_config", "Check the provider address, Client ID and name on the button."],
+  ["invalid_provider_config", "Check the sign-in service address, Client ID and name on the button."],
   ["provider_only_people", dependentSaveRefusal],
   ["identity_taken", "This sign-in already belongs to someone else here. Test again with your own sign-in."],
   ["stale", "Test sign-in has expired or the settings changed. Test again before saving."],
@@ -510,7 +510,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       }
       setLoaded(current);
       if (current.draft?.revision !== revision) {
-        refuse("The provider settings changed. Check them before testing again.", current);
+        refuse("The sign-in service settings changed. Check them before testing again.", current);
         return;
       }
       setProof(true);
