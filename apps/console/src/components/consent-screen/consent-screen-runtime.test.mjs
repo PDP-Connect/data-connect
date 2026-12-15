@@ -2574,6 +2574,16 @@ test("removed data sources of one service are told apart by what they saved, and
   }
 });
 
+test("search finds a removed account by the saved record count shown on its row", async () => {
+  const archives = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`removed-${index}`, ["top_artists"]]));
+  const chooserModel = await archivedModel(archives, { facts: { "removed-0": span(1204, null, null) } });
+  const view = renderChooser(chooserModel);
+  fireEvent.change(view.getByRole("searchbox"), { target: { value: "1,204 records" } });
+  const rows = [...view.container.querySelectorAll("[data-account-head]")].filter(row => !row.closest("[hidden]"));
+  assert.equal(rows.length, 1);
+  assert.match(rows[0]?.textContent ?? "", /1,204 records/);
+});
+
 test("identical archived captions are two independent choices, and the second selects only its connection", async () => {
   // Held kinds can differ without changing either entry's name, saved count or saved day.
   const same = span(7, "2025-06-09T08:00:00Z", "2025-06-09T09:00:00Z");

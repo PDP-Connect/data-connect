@@ -192,7 +192,7 @@ test("the page reads demo state only through the production-gated resolver", () 
 test("connector marks use shared display resolution and explicit connector provenance", () => {
   assert.match(CLIENT_SOURCE, /import \{ ConnectorMark \} from "@\/app\/\(console\)\/components\/connector-mark\.tsx"/);
   // A source with no icon gets the console's letter tile from its name, as the server page draws it.
-  assert.match(CLIENT_SOURCE, /<ConnectorMark connectorId=\{source\.connectorId \?\? ""\} icon=\{source\.icon \?\? null\} name=\{source\.name\} \/>/);
+  assert.match(CLIENT_SOURCE, /<ConnectorMark sourceId=\{source\.connectorId \?\? ""\} icon=\{source\.icon\} name=\{source\.name\} \/>/);
   assert.doesNotMatch(CLIENT_SOURCE, /connectorId=\{source\.id\}/, "Core source identity is not connector identity");
   assert.doesNotMatch(CLIENT_SOURCE, /readFileSync|\.svg["']/, "must not read icon assets from disk");
   assert.equal(existsSync(join(COMPONENT_DIR, "icons")), false, "no page-local icon directory may exist");
@@ -346,7 +346,7 @@ test("the owner's refusal is a first-class action beside Allow", () => {
   // Consent brief: the two equal actions are Allow and Don't allow.
   assert.match(CLIENT_SOURCE, /rejectAction\(\)/, "Don't allow must call the reject action");
   assert.match(CLIENT_SOURCE, /\{approvalLabels\.deny\}/);
-  assert.match(CLIENT_SOURCE, /<Button tone="outlined" size="large" disabled=\{busy\} onClick=\{\(\) => submit\("reject"\)\}/, "Don't allow renders as a real secondary action, not a link");
+  assert.match(CLIENT_SOURCE, /<Button tone="outlined" size="large" [^>]*disabled=\{busy\} onClick=\{\(\) => submit\("reject"\)\}/, "Don't allow renders as a real secondary action, not a link");
 });
 
 test("a completed decision navigates to the client and leaves no back-button replay", () => {

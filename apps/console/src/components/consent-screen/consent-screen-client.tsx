@@ -544,6 +544,7 @@ function SourceRow({
   const archiveLine = source.archived ? source.archiveNote ?? shownAccount : "";
   const account = source.archived && source.archiveNote === undefined ? "" : shownAccount;
   const rowLabel = approvalAccountRowName(source.name, grouped, account);
+  const accountId = !grouped && account ? `account-${source.id}` : undefined;
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
@@ -566,6 +567,7 @@ function SourceRow({
           >
             {showAllTypes ? <span aria-hidden="true" className={styles.sourceBoxSpace} /> : (
               <input
+                aria-describedby={accountId}
                 aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
                 checked={allSelected}
                 disabled={!source.streams.some(stream => !stream.inventoryOnly)}
@@ -579,7 +581,7 @@ function SourceRow({
               />
             )}
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
-            {!grouped && account ? <span className={styles.sourceAccount}><SourceName value={account} /></span> : null}
+            {accountId ? <span className={styles.sourceAccount} id={accountId}><SourceName value={account} /></span> : null}
             {archiveLine ? <span className={styles.sourcePreview}><bdi>{archiveLine}</bdi></span> : null}
             {showAllTypes ? null : <span className={styles.sourceCount} data-approval-type-count>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
             {!expanded && !showAllTypes ? <span className={styles.sourcePreview} data-approval-type-preview><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
@@ -918,7 +920,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       return model.sources;
     }
     return model.sources.filter((source) => {
-      const text = [source.name, accountLabels.get(source.connectionId || source.id), ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
+      const text = [source.name, accountLabels.get(source.connectionId || source.id), source.archiveNote, ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
         .toLowerCase()
         .replace(/\s+/g, " ");

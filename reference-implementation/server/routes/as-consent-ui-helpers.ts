@@ -3485,13 +3485,13 @@ function renderStreamScopeControls(
     : "";
 
   // With every field included the line says so in one word; a count of fields appears only once some are left out.
-
+  const summary = canNarrowFields ? "Everything · all dates" : "All dates";
 
   const timeLabel = scope.timeField && stream ? consentFieldText(stream, scope.timeField).label : humanizeStreamLabel(scope.timeField || "");
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
     JSON.stringify(scope.requiredFields)
   )}">
-      <summary class="hosted-ui-scope-summary"><bdi>Limit fields or dates</bdi></summary>
+      <summary class="hosted-ui-scope-summary"><bdi>${ui.escapeHtml(summary)}</bdi></summary>
       ${fieldControls}
       ${dateControls}
     </details>`;
@@ -3774,6 +3774,8 @@ export async function renderHostedMcpSourceSelection(
           const sourceKey = ui.escapeHtml(row.sourceKey);
           const rowName = approvalAccountRowName(row.connectorTypeLabel, grouped, row.connectionName);
           const checkboxName = row.archiveNote ? `${rowName}, ${row.archiveNote}` : rowName;
+          const accountId = !grouped && row.connectionName ? `${summaryId}-account` : "";
+          const descriptions = [countBlock ? summaryId : "", accountId].filter(Boolean).join(" ");
           const sourceDisabled = !Array.isArray(row.streams) || row.streams.length === 0;
           const sourceDisabledAttrs = sourceDisabled ? ' disabled aria-disabled="true"' : "";
           const streamPreview = buildStreamPreview(row.streams);
@@ -3804,11 +3806,8 @@ export async function renderHostedMcpSourceSelection(
           // summary, one tap on a phone had two plausible outcomes and the
           // control could be neither labelled nor sized.
           const disclosureLabel = `Show what ${row.connectorTypeLabel} can share`;
-          // What the filter matches against: the source name, the connected
-          // account, and the data types it holds — the three things an owner
-          // would actually type. Precomputed here so the filter never has to
-          // read the DOM's rendered text.
-          const filterText = [row.connectorTypeLabel, row.connectionName ?? "", streamPreview]
+          // Index the words shown on the row, including the saved date and count of an archived entry.
+          const filterText = [row.connectorTypeLabel, row.connectionName, row.archiveNote, streamPreview]
             .filter(Boolean)
             .join(" ")
             .toLowerCase()
@@ -3819,12 +3818,12 @@ export async function renderHostedMcpSourceSelection(
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary" data-approval-source-head>
               ${grouped ? "" : `<span class="hosted-ui-option-mark">${renderConsentSourceMark(row.icon, row.connectorTypeLabel)}</span>`}
               <label class="hosted-ui-option" data-approval-source-label>
-                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" aria-label="${ui.escapeHtml(checkboxName)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${countBlock ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
+                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" aria-label="${ui.escapeHtml(checkboxName)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${descriptions ? `aria-describedby="${descriptions}"` : ""}${sourceDisabledAttrs} />
                 <span class="hosted-ui-option-body">
                   <span class="hosted-ui-option-title">
                     ${grouped
                       ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(rowName)}</bdi></span>`
-                      : `<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
+                      : `<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name" id="${accountId}"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
                   </span>
                   ${row.archiveNote ? `<span class="hosted-ui-option-archive-note"><bdi>${ui.escapeHtml(row.archiveNote)}</bdi></span>` : ""}
                   ${countBlock}
@@ -3852,7 +3851,7 @@ export async function renderHostedMcpSourceSelection(
       // either way, so the link can only ever add an exit.
       `<p class="pdpp-body">You haven&#39;t connected any data sources yet. Connect one, then start this request again.</p>
         <div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" data-approval-action="deny" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
+          <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate data-approval-action="deny">${approvalLabels.deny}</button>
           ${
             typeof opts.connectionsUrl === "string" && opts.connectionsUrl
               ? `<a class="hosted-ui-button" data-variant="primary" href="${ui.escapeHtml(opts.connectionsUrl)}">Connect a source</a>`
@@ -3879,7 +3878,7 @@ export async function renderHostedMcpSourceSelection(
   const pickerBar = rows.length
     ? approvalFoot({
         actions: `<button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow" data-approval-action="allow">${approvalLabels.allow}</button>
-          <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" data-approval-action="deny" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>`,
+          <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate data-approval-action="deny">${approvalLabels.deny}</button>`,
         confirmation: confirmTick,
         reason: renderHostedMcpPickerReason(),
         summary: `<p data-approval-foot="summary" data-approval-summary data-hosted-mcp-picker-summary hidden></p>`,
@@ -4240,19 +4239,26 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     description.style.whiteSpace = oldSpace;
   };
   if (typeof ResizeObserver === "function") {
+    const rows = [];
     const observer = new ResizeObserver(entries => entries.forEach(({ target }) => measureDescription(target)));
     for (const button of document.querySelectorAll("[data-approval-stream-more]")) {
       const row = button.closest("[data-approval-stream-head]");
+      const description = row.querySelector("[data-approval-stream-description]");
+      description.setAttribute("data-approval-description-ready", "");
+      rows.push(row);
       observer.observe(row);
       button.addEventListener("click", () => {
         const open = button.getAttribute("aria-expanded") !== "true";
         button.setAttribute("aria-expanded", String(open));
-        row.querySelector("[data-approval-stream-description]").toggleAttribute("data-expanded", open);
+        description.toggleAttribute("data-expanded", open);
         button.textContent = open ? "Less" : "More";
         measureDescription(row);
         if (button.hidden) row.closest("[data-approval-stream-row]").querySelector("input").focus();
       });
     }
+    const measureDescriptions = () => rows.forEach(measureDescription);
+    document.fonts?.ready.then(measureDescriptions);
+    document.fonts?.addEventListener("loadingdone", measureDescriptions);
   }
   const heldDataToggle = document.querySelector("[data-hosted-held-data-toggle]");
   heldDataToggle?.addEventListener("click", () => {

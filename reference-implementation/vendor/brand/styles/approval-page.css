@@ -311,7 +311,7 @@ html:has([data-approval-page]:not([data-review]) :is([data-sticky], [data-approv
   line-height: var(--approval-meta-leading);
 }
 
-[data-hosted-mcp-picker-enhanced] [data-approval-stream-description]:not([data-expanded]) {
+[data-approval-description-ready]:not([data-expanded]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
