@@ -4,6 +4,7 @@
 // Explore brief decision 3: a selected data source row carries a check.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { within } from "@testing-library/react";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
@@ -118,5 +119,16 @@ test("a data source row's accessible name is the full account name", async () =>
       sourceAccount: { name: "A Very Long Account Name", account: "That Would End In An Ellipsis" },
     })
   );
-  assert.match(html, new RegExp(`<button aria-label="${label}" aria-pressed="false" class="rr-x-facet"`));
+  const kind = renderToStaticMarkup(createElement(FacetRow, {
+    count: null, countNode: createElement("span", null, "Counting records"),
+    excluded: false, label: "Messages", on: false, onToggle() {}, onToggleExclude() {},
+  }));
+  const dom = new JSDOM(html + kind);
+  try {
+    const buttons = dom.window.document.querySelectorAll("button.rr-x-facet");
+    assert.equal(buttons.length, 2);
+    const page = within(dom.window.document.body);
+    assert.equal(page.getByRole("button", { name: `${label} 3` }), buttons[0]);
+    assert.equal(page.getByRole("button", { name: "Messages Counting records" }), buttons[1]);
+  } finally { dom.window.close(); }
 });

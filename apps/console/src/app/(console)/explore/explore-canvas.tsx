@@ -1659,7 +1659,6 @@ export function FacetRow({
   return (
     <div className={["rr-x-facet-row", excluded ? "is-excluded" : ""].filter(Boolean).join(" ")}>
       <button
-        aria-label={label}
         aria-pressed={on}
         className={["rr-x-facet", on ? "is-on" : ""].filter(Boolean).join(" ")}
         onClick={onToggle}
@@ -1672,7 +1671,7 @@ export function FacetRow({
           {leading}
           {sourceAccount ? (
             <span className="rr-x-facet__identity">
-              <span className="rr-x-facet__title">{sourceAccount.name}</span>
+              <span className="rr-x-facet__title">{sourceAccount.name}</span>{" "}
               <span className="rr-x-facet__account">{sourceAccount.account}</span>
             </span>
           ) : <span className="rr-x-facet__label">{label}</span>}
@@ -1681,6 +1680,7 @@ export function FacetRow({
             reads plainly as an on/off toggle (explore brief decision 3). */}
         <span aria-hidden="true" className="rr-x-facet__flag rr-x-facet__check">{on ? "✓" : null}</span>
         {/* Exact-or-hidden. count===null OR 0 → hidden (item #8). */}
+        {" "}
         {countNode ?? (count !== null && count > 0 ? (
           <span className="rr-x-facet__n">{count.toLocaleString()}</span>
         ) : null)}
