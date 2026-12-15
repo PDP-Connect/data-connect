@@ -300,10 +300,6 @@ jobs:
           if [[ "$SCOPE" == "all" ]]; then scope=(); fi
           pnpm --dir e2e run -s scenes shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
-      - name: Check the website pictures for drift
-        if: matrix.part == 'scenes'
-        run: pnpm --dir e2e exec node --import tsx scenes/site-drift.ts compare "$RUNNER_TEMP/scenes/shots"
-
       - name: Upload the scene manifest and pictures
         if: always() && matrix.part == 'scenes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

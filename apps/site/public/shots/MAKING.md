@@ -1,6 +1,15 @@
 # How the app pictures were made
 
+The twelve pictures are retaken and the site is rebuilt and deployed by `.github/workflows/site-follow.yml`, with no person in the loop: when a change that can change the pictured pages lands on the branch the site follows, it shoots scene `site-person`, checks the twelve pictures are sane (`e2e/scenes/site-drift.ts check`), converts them, records `shots.json` and `drift-baseline.json`, reads the gate that is live now, builds for that gate, runs the site tests and deploys re-setting exactly that gate. Nothing is committed back; the retaken pictures and records are the run's `site-live-pictures` artifact, to copy into the repo when wanted.
+
+- Switch the followed branch with the repository variable `SITE_FOLLOWS` (`integration` while the site previews the next release, `main` after; `integration` when unset).
+- Run it by hand from the Actions tab: a manual run defaults to a dry run (input `dry_run`), taking the gate from the `gate` input, needing no credential, and uploading the built site as the `site-dry-run` artifact instead of deploying.
+- A real deploy needs the repository secret `CLOUDFLARE_API_TOKEN`. Any failure before deploy leaves the live site as it was.
+
+The hand procedure below is the manual fallback.
+
 Date: 2026-12-15 (all twelve, retaken together after the app's fixes to these three pages; first taken 2026-12-12 and 2026-12-14). The pictures are three pages of the app (Today, Explore, Data sources), each in light and dark, once for a laptop (`today-light.webp`) and once for a phone (`today-phone-light.webp`), on the practice scene `site-person`: Sam Reyes, the site's one example person, with 9 invented data sources (Amazon, Apple Contacts, ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam, YNAB) and about 2,100 records. No real person's data.
+
 
 Start from a checkout with the scene committed and nothing else changed, in the repository root. Run one build at a time: a package build deletes a `dist` folder other suites read. The scene starts its own stack on ports 18700-18749 and its own data directory under `TEST_TMPDIR`; it opens no other instance and no browser profile of yours.
 
@@ -53,7 +62,7 @@ Known gaps:
 
 ### The words and signature of each picture (`drift-baseline.json`)
 
-`drift-baseline.json` holds, for each of the twelve pictures, the words the page showed (times, ages, dates and ids replaced by a mark) and a 48 by 96 grey signature of the picture, from the same run as the pictures. Keys are `site-person/<page>/<device>/<theme>`, for example `site-person/01-home/phone/dark`. The page does not read it. It is there so that the app's picture run can compare what it draws for this scene with what the site shows, and name the page that changed; that check is `e2e/scenes/site-drift.ts`, not yet on this branch. Write the file again at every retake, from the `.txt` and `.png` files `shoot` writes beside each other: once that script is here and knows this scene, with its `write` command over one folder that holds both sizes' files; until then, with its two functions (`normalizeSiteWords` and `signature`) run over the twelve.
+`drift-baseline.json` holds, for each of the twelve pictures, the words the page showed (times, ages, dates and ids replaced by a mark) and a 48 by 96 grey signature of the picture, from the same run as the pictures. Keys are `site-person/<page>/<device>/<theme>`, for example `site-person/01-home/phone/dark`. The page does not read it. It is there so that the app's picture run can compare what it draws for this scene with what the site shows, and name the page that changed; that check is `e2e/scenes/site-drift.ts`. Write the file again at every retake with its `write` command over one folder that holds both sizes' files (it defaults to this `drift-baseline.json`); site-follow.yml does this on every run.
 
 ## The picture a pasted link shows (`../share.png`)
 

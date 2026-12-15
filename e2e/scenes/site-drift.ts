@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { access, readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import sharp from "sharp"
@@ -31,6 +31,15 @@ const width = 48
 const height = 96
 const pixels = width * height
 const shotName = /^(.+?)--01-[^-].*--(phone|desktop)-(light|dark)\.txt$/u
+const sitePersonName = /^site-person--(\d\d-[a-z]+)--(phone|desktop)-(light|dark)\.txt$/u
+
+/** The twelve pictures the site shows, from scene site-person (see MAKING.md). */
+export const sitePictures = [
+  { page: "01-home", label: "Today" },
+  { page: "02-sources", label: "Data sources" },
+  { page: "03-explore", label: "Explore" },
+] as const
+export const siteSources = ["Amazon", "Apple Contacts", "ChatGPT", "Gmail", "GroupMe", "Jellyfin", "Reddit", "Steam", "YNAB"] as const
 
 type Shot = { words: string[]; signature: string }
 type Baseline = Record<string, Shot>
@@ -52,10 +61,10 @@ export async function readSiteShots(shotsDir: string): Promise<Baseline> {
   const found: Baseline = {}
   const files = (await readdir(shotsDir)).sort()
   for (const file of files) {
-    const match = shotName.exec(file)
-    if (!match || !Object.hasOwn(sitePages, match[1]!)) continue
-    const [, scene, device, theme] = match
-    const key = `${scene}/${device}/${theme}`
+    const person = sitePersonName.exec(file)
+    const match = person ? null : shotName.exec(file)
+    if (!person && (!match || !Object.hasOwn(sitePages, match[1]!))) continue
+    const key = person ? `site-person/${person[1]}/${person[2]}/${person[3]}` : `${match![1]}/${match![2]}/${match![3]}`
     if (Object.hasOwn(found, key)) throw new Error(`Duplicate site shot: ${key}`)
     const [words, picture] = await Promise.all([
       readFile(join(shotsDir, file), "utf8"),
@@ -100,9 +109,60 @@ export async function writeSiteBaseline(shotsDir: string, baselinePath: string):
   await rename(scratch, baselinePath)
 }
 
-async function main([operation, shotsDir, path = fileURLToPath(new URL("./site-baseline.json", import.meta.url))]: string[]): Promise<void> {
-  if (!shotsDir || (operation !== "write" && operation !== "compare")) {
-    throw new Error("Usage: node --import tsx e2e/scenes/site-drift.ts (write|compare) SHOTS [BASELINE]")
+/**
+ * Sanity rules for a fresh set of the twelve site pictures, before any of them is shown.
+ * Row tests read the words beside each picture: a record row carries its own time, which
+ * normalizeSiteWords marks <time> (the real baseline has 7 on Today and 28 on Explore, both
+ * sizes; Data sources names all nine sources even on a phone). Blank: the 48x96 signature
+ * of a real picture has standard deviation 13.3-38.6 (measured on drift-baseline.json);
+ * a flat picture is 0, so under 5 is blank with room on both sides.
+ */
+export async function checkSiteShots(shotsDir: string): Promise<string[]> {
+  const errors: string[] = []
+  const sizes = { desktop: [2880, 1800], phone: [780, 1688] } as const
+  for (const { page, label } of sitePictures) {
+    for (const device of ["desktop", "phone"] as const) {
+      for (const theme of ["light", "dark"] as const) {
+        const name = `site-person--${page}--${device}-${theme}`
+        const picture = `${label} (${name}.png)`
+        try { await access(join(shotsDir, `${name}.png`)) } catch { errors.push(`${picture}: missing`); continue }
+        const meta = await sharp(join(shotsDir, `${name}.png`)).metadata()
+        const [w, h] = sizes[device]
+        if (meta.width !== w || meta.height !== h) errors.push(`${picture}: size is ${meta.width}x${meta.height}, expected ${w}x${h}`)
+        const bytes = Buffer.from(await signature(join(shotsDir, `${name}.png`)), "base64")
+        const mean = bytes.reduce((a, b) => a + b, 0) / bytes.length
+        const spread = Math.sqrt(bytes.reduce((a, b) => a + (b - mean) ** 2, 0) / bytes.length)
+        if (spread < 5) errors.push(`${picture}: blank (signature spread ${spread.toFixed(2)} under 5)`)
+        let raw: string
+        try { raw = await readFile(join(shotsDir, `${name}.txt`), "utf8") } catch { errors.push(`${picture}: missing words file ${name}.txt`); continue }
+        const words = normalizeSiteWords(raw)
+        const times = words.join("\n").split("<time>").length - 1
+        if (page === "01-home" && times < 3) errors.push(`${picture}: Today shows ${times} record rows, expected at least 3`)
+        if (page === "03-explore" && times < 3) errors.push(`${picture}: Explore shows ${times} rows, expected at least 3`)
+        if (page === "02-sources") {
+          const named = siteSources.filter(source => words.some(line => line.includes(source)))
+          if (named.length < 5) errors.push(`${picture}: Data sources names ${named.length} of the scene's nine sources, expected at least 5`)
+        }
+        if (page === "01-home") {
+          const shown = [...raw.matchAll(/\b(?:1[0-2]|0?[1-9]):[0-5]\d\s?(?:AM|PM)\b/gi)].map(m => m[0].toLowerCase().replace(/\s+/g, ""))
+          if (shown.length >= 3 && new Set(shown).size === 1) errors.push(`${picture}: every Today record row carries the same added time (${shown[0]})`)
+        }
+      }
+    }
+  }
+  return errors
+}
+
+async function main([operation, shotsDir, path = fileURLToPath(new URL("../../apps/site/public/shots/drift-baseline.json", import.meta.url))]: string[]): Promise<void> {
+  if (!shotsDir || (operation !== "write" && operation !== "compare" && operation !== "check")) {
+    throw new Error("Usage: node --import tsx e2e/scenes/site-drift.ts (write|compare|check) SHOTS [BASELINE]")
+  }
+  if (operation === "check") {
+    const errors = await checkSiteShots(shotsDir)
+    for (const error of errors) console.error(error)
+    if (errors.length) process.exitCode = 1
+    else console.log("All twelve site pictures pass the sanity rules")
+    return
   }
   if (operation === "write") {
     await writeSiteBaseline(shotsDir, path)

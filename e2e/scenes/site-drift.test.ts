@@ -69,3 +69,61 @@ test("writer round-trips existing word readouts and a real PNG", async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+import { writeFile } from "node:fs/promises"
+import { checkSiteShots, sitePictures, siteSources } from "./site-drift.ts"
+
+// Small fixtures for the sanity rules: a striped picture at the exact size (not blank),
+// and words shaped like the real baseline (Today/Explore rows carry times, sources named).
+async function fixtureShots(dir: string, mutate: (name: string, words: string[]) => string[] = (_n, w) => w) {
+  for (const { page } of sitePictures) {
+    for (const device of ["desktop", "phone"] as const) {
+      const [width, height] = device === "desktop" ? [2880, 1800] : [780, 1688]
+      const stripes = Buffer.from(`<svg width="${width}" height="${height}">${Array.from({ length: 24 }, (_, i) => `<rect x="0" y="${i * height / 24}" width="${width}" height="${height / 48}" fill="#111"/>`).join("")}</svg>`)
+      for (const theme of ["light", "dark"] as const) {
+        const name = `site-person--${page}--${device}-${theme}`
+        await sharp({ create: { width, height, channels: 3, background: "#eee" } })
+          .composite([{ input: stripes }]).png().toFile(join(dir, `${name}.png`))
+        const words = page === "02-sources" ? [...siteSources] : ["Row one 9:01 AM", "Row two 9:02 AM", "Row three 9:03 AM", "Row four 9:04 AM"]
+        await writeFile(join(dir, `${name}.txt`), mutate(name, words).join("\n"))
+      }
+    }
+  }
+}
+
+test("sanity rules pass a good set and name the picture and rule that fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "dc-site-check-"))
+  try {
+    await fixtureShots(dir)
+    assert.deepEqual(await checkSiteShots(dir), [])
+    // Same added time on every Today row.
+    await fixtureShots(dir, (name, words) => name.includes("01-home") ? words.map(() => "Row 9:00 AM") : words)
+    let errors = await checkSiteShots(dir)
+    assert.ok(errors.length >= 4 && errors.every(e => e.includes("same added time")), errors.join("; "))
+    // Too few sources named, and too few Explore rows.
+    await fixtureShots(dir, (name, words) => name.includes("02-sources") ? words.slice(0, 3) : name.includes("03-explore") ? words.slice(0, 1) : words)
+    errors = await checkSiteShots(dir)
+    assert.ok(errors.some(e => e.includes("Data sources names 3")), errors.join("; "))
+    assert.ok(errors.some(e => e.includes("Explore shows 1 rows")), errors.join("; "))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("sanity rules fail a missing, wrong-size and blank picture by name", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "dc-site-check-"))
+  try {
+    await fixtureShots(dir)
+    await rm(join(dir, "site-person--01-home--desktop-light.png"))
+    await sharp({ create: { width: 100, height: 100, channels: 3, background: "#888" } }).png()
+      .toFile(join(dir, "site-person--02-sources--phone-dark.png"))
+    await sharp({ create: { width: 2880, height: 1800, channels: 3, background: "#fff" } }).png()
+      .toFile(join(dir, "site-person--03-explore--desktop-dark.png"))
+    const errors = await checkSiteShots(dir)
+    assert.ok(errors.some(e => e.includes("01-home--desktop-light") && e.includes("missing")), errors.join("; "))
+    assert.ok(errors.some(e => e.includes("02-sources--phone-dark") && e.includes("size is 100x100")), errors.join("; "))
+    assert.ok(errors.some(e => e.includes("03-explore--desktop-dark") && e.includes("blank")), errors.join("; "))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

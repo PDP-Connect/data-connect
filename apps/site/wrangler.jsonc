@@ -1,5 +1,6 @@
 // The product site: the static export in ./out behind a small Worker (edge/worker.ts).
 // Build with `pnpm run build`, then deploy with `wrangler deploy` from apps/site.
+// Normally .github/workflows/site-follow.yml retakes the pictures, rebuilds and deploys, reading the live SITE_GATE and re-setting it exactly; its credential is the CLOUDFLARE_API_TOKEN repository secret.
 // While SITE_GATE is "password", every request needs the secret SITE_PASSWORD (`wrangler secret put SITE_PASSWORD`).
 // Set SITE_GATE to "open" to remove the gate.
 // Preview of the next release: `SITE_PINNED_CATALOG=1 pnpm run build` builds the page from pinned/catalog.json (the catalog a pending connectors change will make; write it
