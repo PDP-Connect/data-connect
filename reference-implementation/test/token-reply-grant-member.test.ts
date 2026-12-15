@@ -41,7 +41,22 @@ test("the token reply carries the grant beside the flat members, with the app's 
       method: "POST",
     });
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
-    const details = reply.body.authorization_details as Record<string, any>[];
+    type Element = {
+      access_mode: string;
+      grant?: {
+        client: { client_id: string };
+        grant_id: string;
+        issued_at: string;
+        source: { id: string };
+        streams: { instance_ids?: string[] }[];
+        subject: { id: string };
+        access_mode: string;
+      };
+      source: { id: string };
+      streams: unknown[];
+      type: string;
+    };
+    const details = reply.body.authorization_details as Element[];
     assert.equal(details.length, 1);
     const element = mustExist(details[0], "one element per covered grant");
 
@@ -61,7 +76,7 @@ test("the token reply carries the grant beside the flat members, with the app's 
     assert.ok(grant.subject.id);
 
     // It names the app's own handles, not the stored ids.
-    for (const stream of grant.streams as { instance_ids?: string[] }[]) {
+    for (const stream of grant.streams) {
       for (const id of stream.instance_ids ?? []) {
         assert.match(id, /^inst_v1_/);
       }
