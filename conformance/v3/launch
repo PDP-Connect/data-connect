@@ -26,8 +26,8 @@ RI="$REPO/reference-implementation"
 die() { printf '[launch] %s\n' "$*" >&2; exit 1; }
 not_offered() { printf '[launch] not offered: %s\n' "$*" >&2; exit 3; }
 port() {
-  local name="PDPP_LISTEN_$1" new="PDPP_PORT_$1"
-  if [ -n "${!name:-}" ]; then printf '%s' "${!name}"; elif [ -n "${!new:-}" ]; then printf '%s' "${!new}"; else die "no port for listener $1"; fi
+  local name="PDPP_LISTEN_$1"
+  if [ -n "${!name:-}" ]; then printf '%s' "${!name}"; else die "no port for listener $1"; fi
 }
 
 verb="${1:-}"

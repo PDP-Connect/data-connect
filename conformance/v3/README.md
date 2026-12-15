@@ -45,3 +45,5 @@ node --import tsx src/run/main.ts run --product /path/to/data-connect/conformanc
   suite's own check of that answer (a probe that seeds two instances) is the evidence either way. The tokens family needs
   the same seed.
 - A `blobUpload` route that uses `{record.key}` made the suite stop other cases with a template fault, so it is left out.
+- The suite's `declarationDocumentSubmit` route is not declared: DataConnect's `POST /connectors` takes a connector
+  manifest, not a whole Core declaration document, so there is nothing to point it at (the first draft's gap G6).
