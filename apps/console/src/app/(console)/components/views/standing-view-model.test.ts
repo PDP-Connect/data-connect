@@ -1705,6 +1705,21 @@ test("older reinstall needs link to the Data sources group and count recent memb
   assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
 });
 
+test("a just-reinstalled source that is syncing normally is not in Needs you or the reinstall total", () => {
+  const syncing = needSince(ago(0.01), "Library", {
+    last_run: {
+      event_count: 4, failure_reason: null, finished_at: null, first_at: ago(0.01), last_at: ago(0.01),
+      needs_input: false, object: "run_summary" as const, provider_id: null,
+      run_id: "run-library-reinstall", started_at: ago(0.01), status: "started",
+    },
+    owner_state: { ...HEALTHY_STATE, evidence_as_of: ago(0.01), posture: "observed", resolver: "collecting" },
+  });
+  const home = homeOf([syncing, needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
+  assert.deepEqual(home.needs.map((need) => need.name), [], "a syncing source needs nothing from the person");
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." }]);
+  assert.ok(home.dataSources.some((row) => row.name === "Library"), "the syncing source is listed with the data sources");
+});
+
 test("the reinstall heading counts only sources that belong to the destination group", () => {
   const active = [needSince(ago(20), "Orders"), needSince(ago(95), "Photos")];
   const unfinished = needSince(ago(25), "Library", { total_records: 0, total_records_state: "known_zero" });

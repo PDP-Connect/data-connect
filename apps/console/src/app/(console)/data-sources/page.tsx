@@ -140,7 +140,7 @@ export default async function RecordsIndexPage({
       <RecordroomShellWithPalette host={host}>
         <SourcesPage addAction={addSourceAction(visible)} notice={`Seeded demo · ${scenario} · fictional data`}>
           {/* The demo never reaches a live server, so its Sync and Revoke controls are read-only. */}
-          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+          <OpenNeedOnArrival kind={openNeed}>
             <SourcesView
               instances={visible}
               interactive={false}
@@ -212,7 +212,7 @@ export default async function RecordsIndexPage({
       <SourcesPage addAction={addSourceAction(visible)} error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
         <RecordsPagePoller readAt={requestTime()} running={runningCount > 0}>
           {connectorKeys.length > 0 ? <p>Showing connected accounts for this data source. <Link href={SOURCES_PATH}>Show all data sources</Link></p> : null}
-          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+          <OpenNeedOnArrival kind={openNeed}>
             <SourcesView
               instances={visible}
               interactive={true}

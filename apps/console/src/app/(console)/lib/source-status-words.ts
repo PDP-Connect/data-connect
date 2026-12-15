@@ -390,6 +390,19 @@ function lifecycleRow(
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
   }
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: `Disconnected. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`, slot: null }, problem: false };
+  // A source that was just reinstalled and is already syncing normally needs
+  // nothing from the person, even while its summary still says not installed:
+  // the running sync is the truer fact, so it reads as syncing, not as a
+  // reinstall need on Home or in the reinstall group total.
+  if (
+    !projection.paused &&
+    source.connector_implementation?.state === "not_installed" &&
+    source.last_run &&
+    isActiveRunStatus(source.last_run.status) &&
+    activePendingCodeRunId(source) === null
+  ) {
+    return syncingStatus(source.last_run.started_at ?? null, options, Boolean(source.last_run.waiting_for_save));
+  }
   if (isConnectorNotInstalled(source)) {
     const state = source.connector_implementation?.state;
     if (state === "restoring") {

@@ -3,7 +3,7 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { needGroupNameSegments, type NeedKind } from "../lib/need-groups.ts";
 import { Button, buttonClass } from "./button.tsx";
 import { Row, RowGroup } from "./row.tsx";
@@ -62,6 +62,12 @@ export function NeedsYou({ entries, label, id, beforeEntries, children, allowPri
 }) {
   const initiallyOpen = useContext(InitiallyOpenNeed);
   const [open, setOpen] = useState<string | null>(initiallyOpen);
+  // Arriving from Home naming a group opens it in place. Reacting to the
+  // named group here, instead of remounting the list around it, keeps the
+  // filters a person set on Data sources.
+  useEffect(() => {
+    if (initiallyOpen) setOpen(initiallyOpen);
+  }, [initiallyOpen]);
   const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">
