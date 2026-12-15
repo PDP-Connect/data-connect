@@ -84,9 +84,11 @@
             },
             "coverage_strategy": "full_inventory",
             "freshness_strategy": "manual_as_of",
-            "incremental": true
+            "incremental": true,
+            "views": "{stream.views?}"
           }
-        }
+        },
+        "selection_presets": "{presets?}"
       }
     },
     "ingest": {
@@ -196,6 +198,7 @@
     }
   ],
   "sourceAliases": {
-    "https://fixture.invalid/source": "pdpp-conformance-fixture"
+    "https://fixture.invalid/source": "pdpp-conformance-fixture",
+    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
   }
 }
