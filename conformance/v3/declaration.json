@@ -20,8 +20,8 @@
       "source": "repo:reference-implementation/server/index.ts#L1178"
     },
     "multi-instance": {
-      "answer": true,
-      "source": "repo:reference-implementation/server/manifest-resolution.ts#L87"
+      "answer": false,
+      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#L944"
     },
     "views": {
       "answer": true,

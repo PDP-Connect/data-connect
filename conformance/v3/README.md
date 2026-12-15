@@ -37,9 +37,11 @@ node --import tsx src/run/main.ts run --product /path/to/data-connect/conformanc
 - `declarationSubmit` needs the product's own name for each suite source: `sourceAliases` maps the two fixture sources
   to `pdpp-conformance-fixture` and `pdpp-conformance-selection`; without them the suite sent a URL as `connector_id` and
   DataConnect answered 400.
-- The suite writes two instances of its source. DataConnect's ingest route (`POST /v1/ingest/{stream}?connector_id=...`)
-  takes no instance, so the product holds the records under one handle and 235 records stay not-run
-  (`fixture:seed-not-present`). `declaration.json` answers `multi-instance` true on a weak source; the product team must
-  say whether DataConnect holds two instances of one source through ingest. The tokens family needs the same seed, so its
-  184 records stay not-run too.
+- Two instances of one source: DataConnect's storage model has many connector instances per source (`connector_instance_id`),
+  but the only way to create a second one is a device exporter's enrollment (`reference-implementation/server/routes/ref-device-exporters.ts:933`,
+  `/_ref/device-exporters/enroll`, which needs an enrollment code and a device), not a route an owner bearer can call. Ingest
+  by `connector_id` alone with two active instances answers `ambiguous_connector_instance`
+  (`reference-implementation/server/stores/connector-instance-store.ts:944`). The kit therefore declares `multi-instance` false; the
+  suite's own check of that answer (a probe that seeds two instances) is the evidence either way. The tokens family needs
+  the same seed.
 - A `blobUpload` route that uses `{record.key}` made the suite stop other cases with a template fault, so it is left out.
