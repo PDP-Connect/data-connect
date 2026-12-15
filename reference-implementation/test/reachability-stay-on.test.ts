@@ -96,6 +96,48 @@ async function until(service: RemoteAccessRoute, check: (snapshot: RouteSnapshot
   }
 }
 
+/** Wait until the owner-facing status reaches `state`, instead of sampling it once. */
+async function untilState(
+  service: Pick<RemoteAccessRoute, "stayOn">,
+  state: StayOnStatus["state"],
+  ms = 20_000
+): Promise<StayOnStatus> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const status = service.stayOn();
+    if (status.state === state) return status;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${state} at ${JSON.stringify(status)}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** Wait until the interval sampler has itself observed `state`, so a check of
+ * what it saw cannot run before its final sample. */
+async function untilSeen(seen: StayOnStatus["state"][], state: StayOnStatus["state"], ms = 20_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!seen.includes(state)) {
+    if (Date.now() > end) throw new Error(`sampler never saw ${state}; saw ${JSON.stringify(seen)}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test("waiting for a status follows the transition instead of a single sample", async () => {
+  const states: StayOnStatus[] = [
+    { routeId: null, state: "checking" },
+    { routeId: null, state: "checking" },
+    { address: "https://example.invalid", changedFrom: null, routeId: null, state: "on" },
+  ];
+  let reads = 0;
+  const service = { stayOn: () => states[Math.min(reads++, states.length - 1)]! };
+  assert.equal((await untilState(service, "on")).state, "on");
+  assert.ok(reads > 1, "the wait re-read the status until it changed");
+
+  const seen: StayOnStatus["state"][] = ["checking"];
+  setTimeout(() => seen.push("on"), 20);
+  await untilSeen(seen, "on");
+  assert.deepEqual(seen, ["checking", "on"]);
+});
+
 /** The owner approves the step shown now. */
 async function approve(service: RemoteAccessRoute) {
   const { step } = await until(service, (snapshot) => snapshot.status === "needs-you" && snapshot.step?.kind === "approve");
@@ -145,8 +187,11 @@ test(
       await booting;
     }
     await until(second.service, (snapshot) => snapshot.status === "on");
-    const status = second.service.stayOn();
-    assert.equal(status.state, "on");
+    // The library snapshot can reach "on" before the owner-facing status (and
+    // the sampler recording it) catches up; wait for both transitions rather
+    // than sampling either once.
+    const status = await untilState(second.service, "on");
+    await untilSeen(second.seen, "on");
     assert.ok(!second.seen.includes("needs-you"), "the unchanged approval is reused");
     if (status.state === "on" && status.address !== new URL(on.address!.url).origin) {
       assert.equal(status.changedFrom, new URL(on.address!.url).origin, "a changed address is never silent");

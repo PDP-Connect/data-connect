@@ -204,42 +204,127 @@ interface ServerHandles {
   startPath: string;
 }
 
+interface WithServerTeardown {
+  close: () => Promise<void>;
+  drain: () => Promise<{ timedOut: number }>;
+  removeScratch: () => void;
+}
+
+/**
+ * Run `fn`, then tear down in an order that cannot leak or mask:
+ * drain, close (so nothing new can be admitted), then drain again for a run
+ * that started late, after the first drain's snapshot. The scratch directory
+ * is removed in a finally even when a drain times out, and when `fn` itself
+ * failed its error is the one reported; cleanup errors never replace it.
+ */
+async function runWithTeardown(fn: () => Promise<void>, teardown: WithServerTeardown): Promise<void> {
+  let primary: unknown;
+  let hasPrimary = false;
+  try {
+    await fn();
+  } catch (error) {
+    primary = error;
+    hasPrimary = true;
+  }
+  const cleanupErrors: unknown[] = [];
+  try {
+    for (const step of [
+      async () => {
+        const drain = await teardown.drain();
+        assert.equal(drain.timedOut, 0, "fixture connector runs should finish before scratch cleanup");
+      },
+      () => teardown.close(),
+      async () => {
+        // A run admitted after the first drain (its snapshot missed it) is
+        // caught here, once closing has stopped new admissions.
+        const drain = await teardown.drain();
+        assert.equal(drain.timedOut, 0, "late fixture connector runs should finish before scratch cleanup");
+      },
+    ]) {
+      try {
+        await step();
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+    }
+  } finally {
+    try {
+      teardown.removeScratch();
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  if (hasPrimary) {
+    if (cleanupErrors.length > 0 && primary instanceof Error && primary.cause === undefined) {
+      primary.cause = new AggregateError(cleanupErrors, "test teardown also failed");
+    }
+    throw primary;
+  }
+  if (cleanupErrors.length === 1) throw cleanupErrors[0];
+  if (cleanupErrors.length > 1) throw new AggregateError(cleanupErrors, "test teardown failed");
+}
+
+test("teardown removes scratch after a drain timeout and reports the original failure", async () => {
+  const order: string[] = [];
+  let drains = 0;
+  const original = new Error("the real assertion");
+  await assert.rejects(
+    runWithTeardown(
+      async () => {
+        throw original;
+      },
+      {
+        close: async () => {
+          order.push("close");
+        },
+        drain: async () => {
+          drains += 1;
+          order.push(`drain${drains}`);
+          // First drain times out; the late run is caught by the second.
+          return { timedOut: drains === 1 ? 1 : 0 };
+        },
+        removeScratch: () => {
+          order.push("remove");
+        },
+      }
+    ),
+    (error: unknown) => error === original
+  );
+  assert.deepEqual(order, ["drain1", "close", "drain2", "remove"]);
+});
+
 async function withServer(
   fn: (handles: ServerHandles) => Promise<void>,
   options: { emitRecord?: boolean; ownerAuthPassword?: string; reachabilityContract?: ReachabilityContract } = {}
 ): Promise<void> {
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-owner-run-"));
   const connectorFixture = buildImmediateConnectorFixture(tmpDir, options.emitRecord);
-  const server = await startServer({
-    asPort: 0,
-    connectorPathResolver: () => connectorFixture.path,
-    dbPath: ":memory:",
-    ownerAuthPassword: options.ownerAuthPassword ?? "",
-    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
-    quiet: true,
-    rsPort: 0,
-    ...(options.reachabilityContract ? { reachabilityContract: options.reachabilityContract } : {}),
-  });
+  let server: ClosableServer;
+  try {
+    server = await startServer({
+      asPort: 0,
+      connectorPathResolver: () => connectorFixture.path,
+      dbPath: ":memory:",
+      ownerAuthPassword: options.ownerAuthPassword ?? "",
+      preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+      quiet: true,
+      rsPort: 0,
+      ...(options.reachabilityContract ? { reachabilityContract: options.reachabilityContract } : {}),
+    });
+  } catch (error) {
+    rmSync(tmpDir, { force: true, recursive: true });
+    throw error;
+  }
   const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://127.0.0.1:${server.rsPort}`;
-  try {
-    await fn({ asUrl, rsUrl, startPath: connectorFixture.startPath });
-  } finally {
-    let runsDrained = false;
-    try {
-      // A 202 only admits the run. Keep the servers available until the
-      // connector child has closed and can no longer publish start.json.
-      const drain = await server.controller.drainActiveRuns(5000);
-      assert.equal(drain.timedOut, 0, "fixture connector runs should finish before scratch cleanup");
-      runsDrained = true;
-    } finally {
-      try {
-        await closeTestServer(server);
-      } finally {
-        if (runsDrained) rmSync(tmpDir, { force: true, recursive: true });
-      }
-    }
-  }
+  // A 202 only admits the run. Keep the servers available until the
+  // connector child has closed and can no longer publish start.json, then
+  // drain once more for any run admitted after the first drain.
+  await runWithTeardown(() => fn({ asUrl, rsUrl, startPath: connectorFixture.startPath }), {
+    close: () => closeTestServer(server),
+    drain: () => server.controller.drainActiveRuns(5000),
+    removeScratch: () => rmSync(tmpDir, { force: true, recursive: true }),
+  });
 }
 
 // Device-code exchange yields an owner-kind bearer (pdpp_token_kind: "owner").
