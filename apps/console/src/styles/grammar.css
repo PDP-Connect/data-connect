@@ -1162,6 +1162,11 @@ button.rr-g-chip:focus-visible {
   .rr-g-copy__button {
     min-height: var(--touch-min);
   }
+  /* Apps, waiting for you: on a phone Review and Don't allow sit under the two lines, equal widths. */
+  .rr-g-row.rr-app-pending-row { grid-template-columns: minmax(0, 1fr); }
+  .rr-app-pending-row > .rr-g-row__trail { justify-self: stretch; min-width: 0; width: 100%; }
+  .rr-app-pending-row .rr-app-pending-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .rr-app-pending-row .rr-app-pending-actions > :only-child { grid-column: 1 / -1; }
 }
 
 /* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */
