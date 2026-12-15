@@ -84,7 +84,7 @@ test("a group names its data sources as links and the box has one filled action"
   }
 });
 
-test("opening a group on arrival does not wipe the filter beside it", async () => {
+test("opening a group on arrival does not remount a sibling filter beside NeedsYou", async () => {
   const page = readFileSync(new URL("../data-sources/page.tsx", import.meta.url), "utf8");
   assert.ok(!page.includes("key={openNeed"), "the page must not remount the list when the opened group changes");
   const dom = new JSDOM("<div id='root'></div>", { url: "https://console.example" });
@@ -119,9 +119,9 @@ test("opening a group on arrival does not wipe the filter beside it", async () =
     });
     assert.equal(input.value, "ord");
     assert.equal(container.querySelector("button")?.getAttribute("aria-expanded"), "false");
-    // Arriving from Home with ?need=install re-renders with the group named; the filter the person set stays.
+    // Arriving from Home with ?need=install re-renders with the group named; a sibling filter is not remounted.
     await act(async () => root.render(view("install")));
-    assert.equal(container.querySelector<HTMLInputElement>("input")?.value, "ord", "the filter is not wiped");
+    assert.equal(container.querySelector<HTMLInputElement>("input")?.value, "ord", "the sibling filter is not remounted");
     assert.equal(container.querySelector("button")?.getAttribute("aria-expanded"), "true", "the install group opens");
   } finally {
     await act(async () => root.unmount());

@@ -94,9 +94,13 @@ export function SourcesView({
   const { language } = usePersonDate();
   const arrival = useOpenNeedOnArrival();
   const [filter, setFilter] = useState({ arrival, query: "" });
-  const query = filter.arrival === arrival ? filter.query : "";
+  // Arriving on a named section clears a leftover search so its group is visible;
+  // leaving that section keeps whatever the person typed.
+  const query = arrival !== null && filter.arrival !== arrival ? "" : filter.query;
   useEffect(() => {
-    setFilter(current => current.arrival === arrival ? current : { arrival, query: "" });
+    setFilter(current => current.arrival === arrival ? current
+      : arrival !== null ? { arrival, query: "" }
+      : { arrival, query: current.query });
   }, [arrival]);
   const setQuery = (value: string) => setFilter({ arrival, query: value });
   const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);

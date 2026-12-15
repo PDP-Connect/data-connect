@@ -402,8 +402,7 @@ function lifecycleRow(
     source.last_run.status !== "pending" &&
     source.owner_state?.resolver === "collecting" &&
     !("needs_input" in source.last_run && source.last_run.needs_input === true) &&
-    !source.rendered_verdict?.required_actions.some(required => required.audience === "owner") &&
-    activePendingCodeRunId(source) === null
+    !source.rendered_verdict?.required_actions.some(required => required.audience === "owner")
   ) {
     return syncingStatus(source.last_run.started_at ?? null, options, Boolean(source.last_run.waiting_for_save));
   }

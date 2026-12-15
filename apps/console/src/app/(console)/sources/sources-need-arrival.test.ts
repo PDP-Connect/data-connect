@@ -10,7 +10,7 @@ import { buildSourcesDemoSummaries, statusSampleConnectionId } from "./sources-d
 import { toSourcesView } from "./sources-view-model.ts";
 import { SourcesView } from "./sources-view.tsx";
 
-test("a named group clears a retained filter, and leaving it closes the group", async () => {
+test("a named group clears a retained filter, leaving it keeps a typed filter, and arriving again clears it", async () => {
   const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/data-sources" });
   const globals = globalThis as Record<string, unknown>;
   const originals = { window: globals.window, self: globals.self, document: globals.document, React: globals.React, act: globals.IS_REACT_ACT_ENVIRONMENT };
@@ -41,8 +41,14 @@ test("a named group clears a retained filter, and leaving it closes the group", 
     page.rerender(tree("install"));
     assert.equal(input.value, "", "named navigation clears the filter");
     assert.ok(group()?.querySelector('button[aria-expanded="true"]'), "the linked group opens");
+    fireEvent.change(input, { target: { value: "face" } });
+    assert.equal(input.value, "face");
     page.rerender(tree(null));
-    assert.ok(group()?.querySelector('button[aria-expanded="false"]'), "leaving the named group closes it");
+    assert.equal(input.value, "face", "leaving the named group keeps the typed filter");
+    assert.equal(group(), null, "the kept filter still applies, so matching rows show flat instead of as a group");
+    page.rerender(tree("install"));
+    assert.equal(input.value, "", "arriving on the named group again clears the filter");
+    assert.ok(group()?.querySelector('button[aria-expanded="true"]'), "the linked group opens again");
   } finally {
     page.unmount();
     Object.assign(globals, previousDomTypes, { window: originals.window, self: originals.self, document: originals.document, React: originals.React, IS_REACT_ACT_ENVIRONMENT: originals.act });
