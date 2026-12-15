@@ -114,19 +114,34 @@ export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/
 /**
  * The catalog's entries with a key listed more than once made one, before anything is told apart as a wall service or an extra: the best tier of the
  * entries, and one name, the first name the wall knows (it matches a wall service) when any does, else the first. So a service listed twice under names
- * that would be classified differently is still one service, on the wall or in "New", never both. The build and the browser both read the catalog
+ * that would be classified differently is still one service, on the wall or in "New", never both. A key listed under two names that the wall knows as two
+ * different services is an AmbiguousKeyError: the build stops, and the browser refuses that catalog (newerWall). The build and the browser both read the catalog
  * through wallState, which does this first, so they cannot differ.
  */
 export function collapseConnectors(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): CatalogEntry[] {
   const index = wallIndex(areas, sameService);
-  const one = new Map<string, { entry: CatalogEntry; known: boolean }>();
+  const one = new Map<string, { entry: CatalogEntry; service: string | undefined }>();
   for (const connector of catalog.connectors) {
-    const known = index.of(connector) !== undefined;
+    const service = index.of(connector);
     const have = one.get(connector.key);
-    if (!have) one.set(connector.key, { entry: connector, known });
-    else one.set(connector.key, { entry: { ...(known && !have.known ? connector : have.entry), tier: best(have.entry.tier, connector.tier) }, known: have.known || known });
+    if (!have) {
+      one.set(connector.key, { entry: connector, service });
+      continue;
+    }
+    // Two names the wall knows as two different services: never guess which one the key is.
+    if (service !== undefined && have.service !== undefined && service !== have.service) throw new AmbiguousKeyError(connector.key, have.entry.name, connector.name, have.service, service);
+    const known = service !== undefined && have.service === undefined;
+    one.set(connector.key, { entry: { ...(known ? connector : have.entry), tier: best(have.entry.tier, connector.tier) }, service: have.service ?? service });
   }
   return [...one.values()].map((value) => value.entry);
+}
+
+/** One key listed under two names that the wall knows as two different services. The catalog cannot say which service the key is, so nothing is drawn from it. */
+export class AmbiguousKeyError extends Error {
+  constructor(readonly key: string, readonly firstName: string, readonly secondName: string, readonly firstService: string, readonly secondService: string) {
+    super(`the catalog lists the key "${key}" as both "${firstName}" (the wall's ${firstService}) and "${secondName}" (the wall's ${secondService}), two different services`);
+    this.name = "AmbiguousKeyError";
+  }
 }
 
 /** Which wall service a connector is, if any: its own key, else the one it is another way to collect (sameService), else the one its name says. */
@@ -191,7 +206,14 @@ export function isNewer(live: Catalog, built: { readonly generated_at: string },
  */
 export function newerWall(live: Catalog, built: { readonly generated_at: string }, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>, now: number = Date.now()): WallState | null {
   if (!isNewer(live, built, now)) return null;
-  const state = wallState(live, areas, sameService);
+  let state: WallState;
+  try {
+    state = wallState(live, areas, sameService);
+  } catch (error) {
+    // A key that is two different services cannot be drawn: the catalog is refused whole, and the built page stands.
+    if (error instanceof AmbiguousKeyError) return null;
+    throw error;
+  }
   return Object.keys(state.tiers).length > 0 ? state : null;
 }
 

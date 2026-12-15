@@ -208,3 +208,36 @@ test("a note in public/ named like the framework's text files is still a stray: 
   }
   assert.match(read("scripts/mark-pinned-build.ts"), /new URL\("\.\.\/public", import\.meta\.url\)\.pathname\);/);
 });
+
+test("public/ has its own list of what may be there: public/preview-build.json is refused, though the export may hold the marker a pinned build writes", () => {
+  const pinnedText = read("pinned/catalog.json");
+  const dir = mkdtempSync(join(tmpdir(), "export-test-"));
+  const publicDir = mkdtempSync(join(tmpdir(), "public-test-"));
+  try {
+    writeFileSync(join(dir, "index.html"), "<html></html>");
+    for (const name of ["catalog.json", "shots/shots.json", "shots/drift-baseline.json"]) {
+      mkdirSync(join(publicDir, name, ".."), { recursive: true });
+      writeFileSync(join(publicDir, name), "{}");
+    }
+    assert.deepEqual(strayFilesInPublic(publicDir), [], "the three data files public/ keeps are allowed");
+    // The export may hold the marker (the build writes it there), so the export check alone passes it; the check on public/ must not.
+    writeFileSync(join(publicDir, "preview-build.json"), "{}");
+    writeFileSync(join(dir, "preview-build.json"), "{}");
+    assert.deepEqual(unexpectedFilesUnder(dir), []);
+    assert.deepEqual(strayFilesInPublic(publicDir), ["preview-build.json"]);
+    const refused = prepareExport(dir, undefined, pinnedText, publicDir);
+    assert.deepEqual(refused.written, []);
+    assert.equal(refused.problems.length, 1);
+    assert.ok(refused.problems[0]?.includes("public/preview-build.json"), refused.problems[0]);
+    // Other json files in public/ stay refused; the real public/ is clean.
+    rmSync(join(publicDir, "preview-build.json"));
+    writeFileSync(join(publicDir, "other.json"), "{}");
+    assert.deepEqual(strayFilesInPublic(publicDir), ["other.json"]);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+    rmSync(publicDir, { force: true, recursive: true });
+  }
+  assert.deepEqual(strayFilesInPublic(join(SITE, "public")), []);
+  // The export's list is the public/ list and the marker, so the marker is the one file the export may hold that public/ may not.
+  assert.equal(isPublishedFile("preview-build.json", new Set()), true);
+});
