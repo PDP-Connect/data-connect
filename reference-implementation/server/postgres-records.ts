@@ -79,7 +79,7 @@ import {
   resolveStorageConnectorId,
   resolveStorageConnectorInstanceId,
 } from "./storage-utils.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
@@ -608,11 +608,9 @@ function fieldsFor(
   if (Array.isArray(requestFields)) {
     if (effective) {
       const grantedFields = effective;
-      const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));
-      if (unauthorized.length > 0) {
-        const err: PgQueryError = new Error(fieldsNotInGrantMessage(grantFieldNames(streamGrant)));
-        err.code = "field_not_granted";
-        throw err;
+      const refusal = ungrantedFieldsError(requestFields, grantedFields);
+      if (refusal) {
+        throw refusal;
       }
       effective = requestFields.filter((field) => grantedFields.includes(field));
     } else {

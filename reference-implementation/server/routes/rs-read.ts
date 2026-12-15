@@ -119,6 +119,7 @@ import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "../rs-opaque-
 import {
   clientReadableFieldNames,
   fieldsNotInGrantMessage,
+  ungrantedFieldsError,
   readableFieldNames,
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
@@ -185,12 +186,9 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
     if (!fields.length) {
       throw Object.assign(new Error("Invalid fields syntax"), { code: "invalid_request", param: "fields" });
     }
-    const denied = fields.filter((field) => !stream.fields?.includes(field));
-    if (denied.length) {
-      throw Object.assign(new Error(fieldsNotInGrantMessage(clientReadableFieldNames(stream))), {
-        code: "field_not_granted",
-        param: "fields",
-      });
+    const refusal = ungrantedFieldsError(fields, stream.fields ?? []);
+    if (refusal) {
+      throw refusal;
     }
     params.fields = fields;
   }
@@ -2428,6 +2426,11 @@ function buildRecordsListDeps(
         tokenInfo.pdpp_token_kind === "client"
           ? tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name)
           : undefined;
+      // Before any schema lookup: a name the grant lacks is refused the same whether the schema has it or not.
+      const refusal = streamGrant ? ungrantedFieldsError(params.fields, clientReadableFieldNames(streamGrant)) : null;
+      if (refusal) {
+        throw refusal;
+      }
       const frozenStream = frozenFilterStream(tokenInfo, manifestStream?.name);
       const warnings = ctx.validateRequestedQueryFieldParams(
         params,
@@ -2751,12 +2754,23 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             });
           },
           getSourceDescriptor: () => sourceDescriptor,
-          validateRequestFields: (requestParams: Record<string, unknown>, manifestStream: ManifestStreamLike | null) =>
-            ctx.validateRequestedQueryFieldParams(
+          validateRequestFields: (requestParams: Record<string, unknown>, manifestStream: ManifestStreamLike | null) => {
+            const detailGrant =
+              tokenInfo.pdpp_token_kind === "client"
+                ? tokenInfo.grant?.streams?.find((entry) => entry.name === streamName)
+                : undefined;
+            const refusal = detailGrant
+              ? ungrantedFieldsError(requestParams.fields, clientReadableFieldNames(detailGrant))
+              : null;
+            if (refusal) {
+              throw refusal;
+            }
+            return ctx.validateRequestedQueryFieldParams(
               requestParams,
               manifestStream ?? undefined,
               callerReadableFields(tokenInfo, manifestStream)
-            ),
+            );
+          },
         };
 
         // The native `getRecord` capability throws an `Error` carrying

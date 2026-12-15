@@ -353,6 +353,11 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	if (code === "unknown_field" && unknownField) {
 		return Object.assign(new Error(unknownField[0]), { code });
 	}
+	// A `fields` request outside the grant: the message names only the names the caller sent (Core `field_not_granted`).
+	const ungranted = /^Fields are not in this grant: [^\s,]{1,128}(?:, [^\s,]{1,128})*\.$/.exec(message);
+	if (code === "field_not_granted" && source?.param === "fields" && ungranted) {
+		return Object.assign(new Error(ungranted[0]), { code, param: "fields" });
+	}
 	if (code === "stream_not_declared" || code === "invalid_expand") {
 		const message = code === "stream_not_declared"
 			? "The requested stream is not declared"
