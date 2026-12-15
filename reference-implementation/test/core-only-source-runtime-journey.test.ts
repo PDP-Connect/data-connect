@@ -96,7 +96,7 @@ test("Core-only connector validates, renders retained consent, issues a grant, a
       instance_ids: [INSTANCE_A],
       name: "issues",
       resources: ["issue-1"],
-      time_constraint: { field: "updated_at", since: "2026-01-01T00:00:00Z" },
+      time_constraint: { field: "updated_at", since: "2026-01-01T00:00:00Z", type: "date-time" },
     },
   ]);
 

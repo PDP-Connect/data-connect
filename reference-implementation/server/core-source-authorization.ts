@@ -27,7 +27,7 @@ export interface CoreStreamSelection {
   instance_ids?: string[] | undefined;
   name: string;
   resources?: string[] | undefined;
-  time_constraint?: { field: string; since?: string; until?: string } | undefined;
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | undefined;
   time_range?: { since?: string; until?: string } | undefined;
   view?: string | undefined;
 }
@@ -259,11 +259,12 @@ const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 function requireBoundsOfFieldType(
   timeRange: NonNullable<CoreStreamSelection["time_range"]>,
   stream: SourceDeclaration["streams"][number]
-): void {
+): "date" | "date-time" {
   const fieldSchema = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[
     stream.consent_time_field as string
   ];
-  const expected = fieldSchema?.format === "date" ? "full-date" : "date-time";
+  const type = fieldSchema?.format === "date" ? "date" : "date-time";
+  const expected = type === "date" ? "full-date" : "date-time";
   for (const [name, bound] of [
     ["since", timeRange.since],
     ["until", timeRange.until],
@@ -275,6 +276,7 @@ function requireBoundsOfFieldType(
       );
     }
   }
+  return type;
 }
 
 function resolveTimeConstraint(
@@ -287,12 +289,14 @@ function resolveTimeConstraint(
   if (!stream.consent_time_field) {
     fail(`Stream '${stream.name}' does not support time_range`, [stream.name]);
   }
-  requireBoundsOfFieldType(timeRange, stream);
-  if (timeRange.since && timeRange.until && Date.parse(timeRange.since) > Date.parse(timeRange.until)) {
-    fail(`Stream '${stream.name}' time_range.since must not follow time_range.until`, [stream.name]);
+  const type = requireBoundsOfFieldType(timeRange, stream);
+  // Core: `since` must be before `until`; equal bounds select nothing.
+  if (timeRange.since && timeRange.until && Date.parse(timeRange.since) >= Date.parse(timeRange.until)) {
+    fail(`Stream '${stream.name}' time_range.since must be before time_range.until`, [stream.name]);
   }
   return {
     field: stream.consent_time_field,
+    type,
     ...(timeRange.since ? { since: timeRange.since } : {}),
     ...(timeRange.until ? { until: timeRange.until } : {}),
   };

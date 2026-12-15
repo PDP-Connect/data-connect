@@ -185,7 +185,7 @@ interface StreamSelection extends Record<string, unknown> {
   name: string;
   necessity?: string;
   resources?: string[];
-  time_constraint?: { field: string; since?: string; until?: string };
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
   time_range?: { since?: string; [key: string]: unknown };
   view?: string;
 }
@@ -416,7 +416,7 @@ interface ResolvedGrantStream extends Record<string, unknown> {
   instance_ids: string[];
   name: string;
   resources?: string[];
-  time_constraint?: { field: string; since?: string; until?: string };
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
 
 interface SourceDeclarationSnapshot {
