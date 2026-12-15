@@ -588,7 +588,7 @@ test(
     let attempts = 0;
     __setCrashPointHookForTest(point => {
       if (point === "connector-teardown:before-durable-delete" && ++attempts === 1) {
-        throw Object.assign(new Error("fixture lock contention"), { code: "connector_instance_busy" });
+        throw Object.assign(new Error("fixture SQLite lock contention"), { code: "SQLITE_BUSY_SNAPSHOT" });
       }
     });
     const summary = await reconcilePolyfillManifests({
@@ -1206,6 +1206,94 @@ function pendingTeardown(connectorInstanceId: string): string | null {
     .get(connectorInstanceId) as { marker: string | null } | undefined;
   assert.ok(row, `expected a connector_instances row for ${connectorInstanceId}`);
   return row.marker;
+}
+
+test("an unlisted missing manifest leaves its old records and checkpoint alone", withTmpDb(async ({ dir }) => {
+  await registerConnector(generationManifestV1());
+  const id = "cin_gen_unlisted_missing";
+  await seedGenerationInstance(id, "unlisted@example.test");
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: id });
+  // Model a restored instance whose records and manifest row were restored separately.
+  getDb().exec("PRAGMA foreign_keys = OFF");
+  try {
+    getDb().prepare("DELETE FROM connectors WHERE connector_id = ?").run(GENERATION_STORAGE_CONNECTOR_ID);
+  } finally {
+    getDb().exec("PRAGMA foreign_keys = ON");
+  }
+  assert.equal(await getConnectorManifest(GENERATION_STORAGE_CONNECTOR_ID), null);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  const shipped = generationManifestV2({
+    capabilities: { record_identity: { generation: 1 }, public_listing: { tier: "development" } },
+  });
+  const summary = await reconcilePolyfillManifests({
+    manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": shipped }),
+    referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+  });
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.invalidatedRecords, 0);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  assert.equal(recordIdentityGeneration(id), 0);
+  assert.equal(pendingTeardown(id), null);
+}));
+
+test("failed registration of an invalid persisted manifest does not reset generation data", withTmpDb(async ({ dir }) => {
+  await registerConnector(generationManifestV1());
+  const id = "cin_gen_registration_failure";
+  await seedGenerationInstance(id, "registration-failure@example.test");
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: id });
+  const invalid = generationManifestV1();
+  mustFirstStream(invalid).query = { aggregations: { count: true, time_bucket: ["source_updated_at"] } };
+  insertRawConnectorManifest(GENERATION_STORAGE_CONNECTOR_ID, invalid);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  const lines: string[] = [];
+  getDb().exec(`
+    CREATE TRIGGER fail_generation_connector_registration
+      BEFORE INSERT ON connectors
+      WHEN NEW.connector_id = 'generation-fixture'
+      BEGIN SELECT RAISE(ABORT, 'fixture registration failure'); END;
+    CREATE TRIGGER fail_generation_connector_update
+      BEFORE UPDATE OF manifest ON connectors
+      WHEN NEW.connector_id = 'generation-fixture'
+      BEGIN SELECT RAISE(ABORT, 'fixture registration failure'); END;
+  `);
+  const summary = await reconcilePolyfillManifests({
+    log: (line) => lines.push(line),
+    manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
+    referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+  });
+  assert.ok(lines.some((line) => line.includes("lookup failed")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.includes("fixture registration failure")), lines.join("\n"));
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.invalidatedRecords, 0);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  assert.equal(recordIdentityGeneration(id), 0);
+  assert.equal(pendingTeardown(id), null);
+}));
+
+for (const [label, marker] of [
+  ["invalid JSON", "{"],
+  ["invalid shape", '{"streams":["items",7],"deletedCount":2}'],
+  ["empty text", ""],
+] as const) {
+  test(`a pending teardown with ${label} is reported and kept`, withTmpDb(async ({ dir }) => {
+    const manifest = generationManifestV2();
+    const id = "cin_gen_bad_pending";
+    await registerConnector(manifest);
+    await seedGenerationInstance(id, "bad-pending@example.test");
+    getDb().prepare(
+      "UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?"
+    ).run(marker, id);
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      log: (line) => lines.push(line),
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": manifest }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+    assert.equal(summary.errors, 1);
+    assert.ok(lines.some((line) => line.includes("Malformed pending record identity teardown marker")));
+    assert.equal(pendingTeardown(id), marker);
+    assert.equal(recordIdentityGeneration(id), 1);
+  }));
 }
 
 test(

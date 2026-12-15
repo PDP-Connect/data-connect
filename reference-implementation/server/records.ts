@@ -6833,15 +6833,27 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
  * enter a fresh transaction; an already-current checkpoint never deletes.
  */
 interface PendingTeardown { streams: string[]; deletedCount: number }
-function parsePendingTeardown(raw: unknown): PendingTeardown | null {
-  if (typeof raw !== "string" || !raw) return null;
+function parsePendingTeardown(raw: string | null): PendingTeardown | null {
+  if (raw === null) return null;
+  const invalid = () => new Error("Malformed pending record identity teardown marker");
+  let value: unknown;
   try {
-    const v = JSON.parse(raw) as { streams?: unknown; deletedCount?: unknown };
-    return {
-      streams: Array.isArray(v.streams) ? v.streams.filter((x): x is string => typeof x === "string") : [],
-      deletedCount: typeof v.deletedCount === "number" ? v.deletedCount : 0,
-    };
-  } catch { return { streams: [], deletedCount: 0 }; }
+    value = JSON.parse(raw);
+  } catch {
+    throw invalid();
+  }
+  if (!value || typeof value !== "object") throw invalid();
+  const { streams, deletedCount } = value as { streams?: unknown; deletedCount?: unknown };
+  if (
+    !Array.isArray(streams) ||
+    !streams.every((entry): entry is string => typeof entry === "string" && entry.length > 0) ||
+    typeof deletedCount !== "number" ||
+    !Number.isSafeInteger(deletedCount) ||
+    deletedCount < 0
+  ) {
+    throw invalid();
+  }
+  return { streams, deletedCount };
 }
 
 export async function reconcileInstanceRecordIdentity(
@@ -6860,8 +6872,8 @@ export async function reconcileInstanceRecordIdentity(
       );
       const row = current.rows[0];
       if (!row) return missing;
+      const pending = parsePendingTeardown(row.record_identity_pending_teardown);
       if (Number(row.record_identity_generation) >= generation) {
-        const pending = parsePendingTeardown(row.record_identity_pending_teardown);
         return pending ? { ...unchanged, deletedCount: pending.deletedCount, streams: pending.streams, pendingTeardown: true } : unchanged;
       }
       const pairs = await client.query<{ stream: string }>(
@@ -6883,19 +6895,20 @@ export async function reconcileInstanceRecordIdentity(
         "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id", [connectorInstanceId]
       );
       await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, unbound.rows.map(row => row.blob_id)));
+      const teardownStreams = [...new Set([...streams, ...(pending?.streams ?? [])])];
       await client.query(
         "UPDATE connector_instances SET record_identity_generation = $1, record_identity_pending_teardown = $3 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
-        [generation, connectorInstanceId, JSON.stringify({ streams, deletedCount })]
+        [generation, connectorInstanceId, JSON.stringify({ streams: teardownStreams, deletedCount })]
       );
       crashPoint("connector-teardown:before-commit");
-      return { advanced: true, instanceFound: true, deletedCount, streams, pendingTeardown: true };
+      return { advanced: true, instanceFound: true, deletedCount, streams: teardownStreams, pendingTeardown: true };
     }, { lockConnectorInstanceId: connectorInstanceId }) : writeTransaction(() => {
       const current = getDb().prepare(
         "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
       ).get(connectorInstanceId, storageConnectorId) as { record_identity_generation: number; record_identity_pending_teardown: string | null } | undefined;
       if (!current) return missing;
+      const pending = parsePendingTeardown(current.record_identity_pending_teardown);
       if (current.record_identity_generation >= generation) {
-        const pending = parsePendingTeardown(current.record_identity_pending_teardown);
         return pending ? { ...unchanged, deletedCount: pending.deletedCount, streams: pending.streams, pendingTeardown: true } : unchanged;
       }
       const streams = allowUnboundedReadAcknowledged<ConnectionStreamRow>(
@@ -6911,9 +6924,10 @@ export async function reconcileInstanceRecordIdentity(
         deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
       }
       exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
-      getDb().prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?").run(JSON.stringify({ streams, deletedCount }), connectorInstanceId);
+      const teardownStreams = [...new Set([...streams, ...(pending?.streams ?? [])])];
+      getDb().prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?").run(JSON.stringify({ streams: teardownStreams, deletedCount }), connectorInstanceId);
       crashPoint("connector-teardown:before-commit");
-      return { advanced: true, instanceFound: true, deletedCount, streams, pendingTeardown: true };
+      return { advanced: true, instanceFound: true, deletedCount, streams: teardownStreams, pendingTeardown: true };
     });
     if (!result.advanced && !("pendingTeardown" in result && result.pendingTeardown)) return result;
     crashPoint("connector-teardown:after-checkpoint-commit");
@@ -6923,7 +6937,19 @@ export async function reconcileInstanceRecordIdentity(
     await mapWithConcurrency(result.streams, 1, async stream => {
       await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId, reason: "record identity generation advanced" });
-      if (!postgres) await teardownConnectionSearchProjection({ connectorId: storageConnectorId, connectorInstanceId, streams: [stream], deletedRecordCount: result.deletedCount });
+      const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
+      if (postgres) {
+        // Purge persisted rows even when runtime embedding is switched off.
+        const projection = await import("./postgres-search.ts");
+        await projection.postgresLexicalIndexDeleteByConnectorStream(scope);
+        crashPoint("connector-teardown:after-lexical-delete");
+        await projection.postgresSemanticIndexDeleteByConnectorStream(scope);
+      } else {
+        await lexicalIndexDeleteByConnectorStream(scope);
+        crashPoint("connector-teardown:after-lexical-delete");
+        await semanticIndexDeleteByConnectorStream(scope);
+      }
+      crashPoint("connector-teardown:after-semantic-delete");
     });
     if (postgres) {
       await postgresQuery("UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = $1", [connectorInstanceId]);
@@ -6961,7 +6987,7 @@ export async function listRecordIdentityGenerationsByConnector(
     return result.rows.map((row) => ({
       connectorInstanceId: row.connector_instance_id,
       generation: Number(row.record_identity_generation),
-      pendingTeardown: Boolean(row.record_identity_pending_teardown),
+      pendingTeardown: row.record_identity_pending_teardown != null,
     }));
   }
   const rows = getDb().prepare(
@@ -6970,7 +6996,7 @@ export async function listRecordIdentityGenerationsByConnector(
   return rows.map((row) => ({
     connectorInstanceId: row.connector_instance_id,
     generation: Number(row.record_identity_generation),
-    pendingTeardown: Boolean(row.record_identity_pending_teardown),
+    pendingTeardown: row.record_identity_pending_teardown != null,
   }));
 }
 

@@ -334,7 +334,12 @@ const CONTENTION_MAX_ATTEMPTS = 8;
 
 function isContentionError(err: unknown, extraCodes?: ReadonlySet<string>): boolean {
   const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === "string" && (CONTENTION_CODES.has(code) || (extraCodes?.has(code) ?? false));
+  return typeof code === "string" && (
+    CONTENTION_CODES.has(code) ||
+    (extraCodes?.has(code) ?? false) ||
+    code.startsWith("SQLITE_BUSY") ||
+    code.startsWith("SQLITE_LOCKED")
+  );
 }
 
 async function withContentionRetry<T>(
@@ -684,12 +689,9 @@ async function reconcileInvalidPersistedManifestEntry(
   entryName: string,
   log: ReconcileLog
 ): Promise<EntryDelta> {
-  const generation = await runGenerationReconcile(shipped, connectorId, log);
   const registration = await applyShippedManifest(shipped, connectorId, entryName, log);
-  return mergeDelta(
-    { errors: registration.ok ? 0 : 1, updated: registration.ok ? 1 : 0 },
-    generation
-  );
+  if (!registration.ok) return { errors: 1 };
+  return mergeDelta({ updated: 1 }, await runGenerationReconcile(shipped, connectorId, log));
 }
 
 async function reconcileMissingManifestEntry(
@@ -698,20 +700,19 @@ async function reconcileMissingManifestEntry(
   entryName: string,
   ctx: Pick<EntryContext, "includeUnlisted" | "log">
 ): Promise<EntryDelta> {
-  const generation = await runGenerationReconcile(shipped, connectorId, ctx.log);
   const isListed = isPubliclyListedShippedManifest(shipped);
   const isUatCandidate = ctx.includeUnlisted && isUnprovenShippedManifest(shipped);
   if (!(isListed || isUatCandidate)) {
-    return mergeDelta({ skipped: 1 }, generation);
+    return { skipped: 1 };
   }
   const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
   if (!registration.ok) {
-    return mergeDelta({ errors: 1 }, generation);
+    return { errors: 1 };
   }
   ctx.log(
     `[manifest-reconcile] registered ${isListed ? "listed" : "UAT"} first-party manifest ${connectorId} from ${entryName}`
   );
-  return mergeDelta({ registered: 1 }, generation);
+  return mergeDelta({ registered: 1 }, await runGenerationReconcile(shipped, connectorId, ctx.log));
 }
 
 async function reconcileChangedManifestEntry(
@@ -739,25 +740,16 @@ async function reconcileChangedManifestEntry(
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     invalidatedRecords = invalidation.invalidatedRecords;
   }
-  // Generic, connector-agnostic record-identity-generation reconcile: runs
-  // independently of the fixture-transition check above (both can fire on
-  // the same pass; `deleteAllRecordsForConnector`'s per-instance fencing
-  // makes a second, instance-filtered invalidation call safe even if the
-  // fixture-transition branch above already touched this connector type).
-  const shippedGeneration = declaredRecordIdentityGeneration(shipped);
-  const generationReconcile = await reconcileRecordIdentityGeneration(connectorId, shippedGeneration, ctx.log);
-  if (!generationReconcile.ok) {
+  const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
+  if (!registration.ok) {
     return { errors: 1, invalidatedConnectors, invalidatedRecords };
   }
-  invalidatedConnectors += generationReconcile.invalidatedConnectors;
-  invalidatedRecords += generationReconcile.invalidatedRecords;
-  const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
-  return {
-    errors: registration.ok ? 0 : 1,
-    invalidatedConnectors,
-    invalidatedRecords,
-    updated: registration.ok ? 1 : 0,
-  };
+  // The accepted manifest can now request a generation reset. If work fails
+  // after registration, the unchanged path will retry the checkpoint/marker.
+  return mergeDelta(
+    { invalidatedConnectors, invalidatedRecords, updated: 1 },
+    await runGenerationReconcile(shipped, connectorId, ctx.log)
+  );
 }
 
 /**
@@ -814,14 +806,17 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
   const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(loadedEntry.shipped);
   if (manifestsEqual(storedManifest, persisted)) {
     // Do not restamp a racing replacement, or re-register/repair unchanged data.
-    const generation = await runGenerationReconcile(loadedEntry.shipped, connectorId, ctx.log);
     try {
       const marked = await markShippedConnectorDefinitionIfEqual(storageId, storedManifest);
-      return mergeDelta(marked ? { unchanged: 1 } : { skipped: 1 }, generation);
+      if (!marked) return { skipped: 1 };
     } catch (error) {
       ctx.log(`[manifest-reconcile] could not record shipped origin for ${connectorId}: ${errorMessage(error)}`);
-      return mergeDelta({ errors: 1 }, generation);
+      return { errors: 1 };
     }
+    return mergeDelta(
+      { unchanged: 1 },
+      await runGenerationReconcile(loadedEntry.shipped, connectorId, ctx.log)
+    );
   }
   // Default path: the manifest changed shape but the diff is ordinary
   // catalog evolution (description, semantic_fields, schema additions,
