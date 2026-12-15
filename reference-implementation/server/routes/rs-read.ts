@@ -3462,7 +3462,7 @@ function blobNotFound(): Error & { code: string } {
  * The blob request with its `instance_id` turned into the selector storage reads (`connection_id`, a stored id).
  * An app's handle goes through the same translation as on the list routes. An instance the caller may not read,
  * and one that does not exist, are answered exactly as a blob nobody may read (Core, "Get a blob"). An owner's
- * instance id is the stored id.
+ * instance id is the stored id. An app that names no instance is refused with 400 `invalid_request`; an owner is not.
  */
 function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse): RouteRequest {
   const sent = incoming.query as Record<string, unknown>;
@@ -3473,6 +3473,19 @@ function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse)
       throw Object.assign(new Error("instance_id must be a non-empty string"), { code: "invalid_request", param: "instance_id" });
     }
     return Object.create(incoming, { query: { value: { ...rest, connection_id: instanceId }, enumerable: true } }) as RouteRequest;
+  }
+  // Core: every blob request carries `instance_id`; an app's request without it is refused, before the blob is looked
+  // up. Another selector key does not stand in for it (no first-party app sends a file request under another key: the
+  // assistant tools never call this route). A saved link without one is fixed by reading the record again.
+  // Read from the request as sent: the selector prelude has already turned a handle under `connection_id` into `instance_id`.
+  const asSent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? sent;
+  if (!Object.hasOwn(asSent, "instance_id")) {
+    throw Object.assign(
+      new Error(
+        "A file request must name the instance it belongs to. Read the record again: its blob_ref.fetch_url carries instance_id."
+      ),
+      { code: "invalid_request", param: "instance_id" }
+    );
   }
   const scope = clientReadScope(incoming.tokenInfo as never);
   try {

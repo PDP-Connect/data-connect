@@ -35,7 +35,7 @@ type HostedThemeChoice = "light" | "dark" | "system";
 interface HostedDocumentArgs {
   body: string;
   consoleStyle?: boolean;
-  approval?: boolean;
+  approval?: boolean | "decision";
   providerName: unknown;
   themeChoice?: unknown;
   title: unknown;
@@ -1245,7 +1245,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) a { display: inline-flex; align-items: center; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) input:not([type="checkbox"]) { min-height: 44px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
-.hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { margin: 0; }
 .hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
@@ -1547,7 +1546,7 @@ export function renderHostedDocument({
 ${regularFont ? `<link rel="preload" href="${regularFont.url}" as="font" type="font/ttf" crossorigin="anonymous" />` : ""}
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
-<main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}"${approval ? " data-approval-page" : ""} aria-labelledby="hosted-ui-page-title">
+<main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}"${approval === "decision" ? ' data-approval-page="decision"' : approval ? " data-approval-page" : ""} aria-labelledby="hosted-ui-page-title">
 ${renderBrandHeader({ providerName, productBrand: consoleStyle })}
 ${body}
 ${consoleStyle ? "" : renderBrandFooter({ surface: markSurface })}
