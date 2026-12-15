@@ -48,13 +48,6 @@ export interface ReadRsFreshnessInput {
   person: PersonScope | null;
 }
 
-/**
- * Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
- * cancelled, or was closed unfinished (abandoned) ended without success; a skipped run never started, so it is
- * not a failure.
- */
-const RUN_STATUSES_ENDED_WITHOUT_SUCCESS = ["failed", "cancelled", "abandoned"] as const;
-
 function newestRun(runs: readonly ({ last_at: string } | null)[]): { last_at: string } | null {
   let newest: { last_at: string } | null = null;
   for (const run of runs) {
@@ -87,11 +80,16 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
         return { instance_id: instanceId, last_success_at: success ? truncateToGranularity(success.last_at) : null };
       }
       const { connectorId, person } = input;
-      const [success, ...unsuccessful] = await Promise.all(
-        ["succeeded", ...RUN_STATUSES_ENDED_WITHOUT_SUCCESS].map((status) =>
-          getLatestConnectorRunSummary(connectorId, person.personId, status, instanceId)
-        )
-      );
+      const latest = (status: string) => getLatestConnectorRunSummary(connectorId, person.personId, status, instanceId);
+      // Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
+      // cancelled, or was closed unfinished (abandoned) ended without success (the same three the sync timeline calls
+      // unsuccessful, run-status.ts); a skipped run never started, so it is not a failure.
+      const [success, ...unsuccessful] = await Promise.all([
+        latest("succeeded"),
+        latest("failed"),
+        latest("cancelled"),
+        latest("abandoned"),
+      ]);
       const failure = newestRun(unsuccessful);
       return {
         instance_id: instanceId,
