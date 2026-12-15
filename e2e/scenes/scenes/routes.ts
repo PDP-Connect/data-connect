@@ -106,6 +106,8 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
+      { expect: "Choose data sources", name: "console-request-entry", path: "/apps/approvals/{approval:r}" },
+      { expect: "What it can read", name: "console-review-entry", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
     ],
   }),
   defineScene({
@@ -184,6 +186,7 @@ export const routeScenes = [
       // "Pick a date" on both pickers: each starts from a day the server accepts, so Allow stays enabled.
       { expect: "For how long", name: "console-picker-pick-a-date", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "button", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker-pick-a-date", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "radio", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
+      { expect: "Nothing copied yet", name: "server-picker-open-details", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ fill: "Find a data source", text: "Library 34" }, { role: "button", name: "Library 34", exact: false }] },
     ],
   }),
 ]

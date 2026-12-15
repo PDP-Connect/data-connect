@@ -90,10 +90,14 @@ export function approvalSourceMatches(shown: number, offered: number, language =
  * An opened row shows the count alone, because the types are listed beneath it, so
  * callers draw this only while the row is closed.
  */
-export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+export function approvalTypePreviewParts(labels: readonly string[], language = "en-US"): string[] {
   const named = labels.map(label => label.trim()).filter(Boolean);
-  if (named.length <= 4) return named.join("\u00a0· ");
-  return [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`].join("\u00a0· ");
+  const preview = named.length <= 4 ? named : [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`];
+  return preview.map((label, index) => index < preview.length - 1 ? `${label}\u00a0·` : label);
+}
+
+export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+  return approvalTypePreviewParts(labels, language).join(" ");
 }
 
 /** A chooser row uses its account label within a service group, where there is one. */

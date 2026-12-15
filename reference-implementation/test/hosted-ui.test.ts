@@ -224,7 +224,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.equal(kinds.length, 1, "shows exactly one allowed kind");
     const kind = kinds[0];
     assert.equal(kind?.querySelector("[data-approval-reviewed-type-name]")?.textContent, "Top artists");
-    assert.equal(kind?.querySelector("[data-approval-reviewed-tick][aria-hidden=true]")?.textContent, "✓");
+    assert.ok(kind?.querySelector("svg[data-approval-reviewed-tick][aria-hidden=true] path"));
     // RAISE-RULES 7: Allow and Don’t allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair"[^>]*>\s*<div class="hosted-ui-consent-pair"/);
     assert.doesNotMatch(

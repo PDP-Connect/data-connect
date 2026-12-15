@@ -81,7 +81,7 @@ import {
   groupApprovalSources,
 } from "@pdpp/display";
 import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalAccountRowName, approvalServiceGroupKey, approvalTypePreview } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
+import { approvalAccountRowName, approvalServiceGroupKey, approvalTypePreview, approvalTypePreviewParts } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
@@ -589,7 +589,7 @@ function SourceRow({
             {accountId ? <span className={styles.sourceAccount} id={accountId}><SourceName value={account} /></span> : null}
             {archiveLine ? <span className={styles.sourcePreview}><bdi>{archiveLine}</bdi></span> : null}
             {showAllTypes ? null : <span className={styles.sourceCount} data-approval-type-count>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
-            {!expanded && !showAllTypes ? <span className={styles.sourcePreview} data-approval-type-preview><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
+            {!expanded && !showAllTypes ? <span className={styles.sourcePreview} data-approval-type-preview><bdi>{approvalTypePreviewParts(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language).map((part, index) => <Fragment key={index}>{index ? " " : null}<span data-approval-preview-part>{part}</span></Fragment>)}</bdi></span> : null}
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton} data-approval-disclosure
