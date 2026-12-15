@@ -654,7 +654,7 @@ export async function readRelationKeyIndexStatuses(
 	if (declared.length === 0) {
 		return [];
 	}
-	const found = await session.query<{
+	const readCatalog = () => session.query<{
 		definition: string;
 		indisready: boolean;
 		indisunique: boolean;
@@ -671,6 +671,20 @@ export async function readRelationKeyIndexStatuses(
       WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[])`,
 		[declared.map((index) => index.name)],
 	);
+	const found = await readCatalog().catch((error: unknown) => {
+		// The catalog scan can see an index row just before concurrent maintenance drops it. The
+		// deparser looks up attributes by OID and can fail even though the scan still sees the row.
+		// A fresh statement gets a fresh catalog view. Do not hide unrelated or persistent errors.
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			error.code === "XX000" &&
+			/^cache lookup failed for attribute [1-9][0-9]* of relation [1-9][0-9]*$/.test(error.message)
+		) {
+			return readCatalog();
+		}
+		throw error;
+	});
 	const byName = new Map(found.rows.map((row) => [row.name, row]));
 	// The probe is needed only to judge an index that exists and says it is valid.
 	const present = declared.filter(

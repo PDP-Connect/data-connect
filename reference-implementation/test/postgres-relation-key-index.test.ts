@@ -74,6 +74,40 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const scope = systemScope("test: build the declared indexes");
 const GIB = 1024 ** 3;
 
+test("relation-key index status retries one fresh catalog statement after a concurrent drop", async () => {
+	const declared = declaredRelationKeyIndexes([
+		{ streams: [{ relationships: [{ foreign_key: "parent_id" }] }] },
+	]);
+	assert.equal(declared.length, 1);
+	const dropRace = Object.assign(
+		new Error("cache lookup failed for attribute 3 of relation 20036"),
+		{ code: "XX000" },
+	);
+	const otherError = Object.assign(new Error("another internal error"), { code: "XX000" });
+	for (const [errors, expected] of [
+		[[dropRace], undefined],
+		[[dropRace, dropRace], dropRace],
+		[[otherError], otherError],
+	] as const) {
+		let reads = 0;
+		const session = {
+			async query(sql: string) {
+				assert.match(sql, /pg_get_indexdef/);
+				const error = errors[reads++];
+				if (error) throw error;
+				return { rows: [] };
+			},
+		} as unknown as Parameters<typeof readRelationKeyIndexStatuses>[0];
+		const statuses = readRelationKeyIndexStatuses(session, declared);
+		if (expected) {
+			await assert.rejects(statuses, (error) => error === expected);
+		} else {
+			assert.deepEqual(await statuses, [{ index: declared[0], state: "missing" }]);
+		}
+		assert.equal(reads, errors[0] === dropRace ? 2 : 1);
+	}
+});
+
 test("declaredRelationKeyIndexes lists each declared foreign key once, in a stable order, and only plain identifiers", () => {
 	const declared = declaredRelationKeyIndexes([
 		{
