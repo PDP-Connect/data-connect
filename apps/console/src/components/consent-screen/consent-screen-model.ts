@@ -73,6 +73,8 @@ export interface ConsentSourceModel {
   readonly icon?: ConsentSourceIcon | null;
   readonly id: string;
   readonly name: string;
+  /** The name shown in Data sources when this account is reviewed. */
+  readonly presentationName?: string;
   readonly selectionValue: string;
   readonly streams: readonly ConsentStreamModel[];
 }

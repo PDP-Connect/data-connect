@@ -46,6 +46,7 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
   approvalHeadlineName,
+  approvalReviewHeadline,
   approvalSentenceName,
   approvalLabels,
   approvalCheckDates,
@@ -629,7 +630,6 @@ function SourceRow({
  */
 function ReviewSourceRow({
   collapsible,
-  grouped,
   hidden,
   limits,
   searchQuery,
@@ -637,7 +637,6 @@ function ReviewSourceRow({
   source,
 }: {
   collapsible: boolean;
-  grouped: boolean;
   hidden: boolean;
   limits: ConsentReviewFacts["limits"];
   searchQuery: string;
@@ -648,19 +647,17 @@ function ReviewSourceRow({
   const [isOpen, setIsOpen] = useState(!collapsible);
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
-  const label = approvalAccountRowName(source.name, grouped && !source.archived, shownAccount);
+  const label = source.presentationName ?? (shownAccount && !source.archived ? `${source.name} · ${shownAccount}` : source.name);
   // One type of data needs no count: the ticked one below it is the whole list.
   const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
-    <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
+    <section className={styles.sourceRow} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
-        {!grouped ? <span className={styles.sourceIcon}>
-          <ApprovalSourceMark source={source} />
-        </span> : null}
+        <span className={styles.sourceIcon}><ApprovalSourceMark source={source} /></span>
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
-            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={source.archived ? styles.sourcePreview : styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
+            <span className={`pdpp-body ${styles.sourceName}`}><span data-approval-reviewed-source-name><SourceName value={label} /></span></span>
+            {source.archived && source.archiveNote ? <span className={styles.sourcePreview}>{source.archiveNote}</span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
             {collapsible && !expanded ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
           </span>
@@ -687,9 +684,9 @@ function ReviewSourceRow({
 function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
   return (
     <div className={styles.streamRow}>
-      <Check aria-hidden="true" className={styles.reviewCheck} />
+      <Check aria-hidden="true" data-approval-reviewed-tick className={styles.reviewCheck} />
       <div className={styles.streamContent}>
-        <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
+        <p data-approval-reviewed-type-name className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
         {limit ? <p className={styles.limitSummary}><bdi>{limit}</bdi></p> : null}
       </div>
     </div>
@@ -924,7 +921,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       return model.sources;
     }
     return model.sources.filter((source) => {
-      const text = [source.name, accountLabels.get(source.connectionId || source.id), source.archiveNote, ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
+      const text = [source.name, source.presentationName, accountLabels.get(source.connectionId || source.id), source.archiveNote, ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
         .toLowerCase()
         .replace(/\s+/g, " ");
@@ -1374,25 +1371,16 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
           <>
             {search_}
             {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-            {dataSourceCount ? <div className={styles.listHeading}><span className={styles.sourceCount} data-approval-source-count="">{dataSourceCount}</span></div> : null}
             {noMatch}
-            {services.map(([service, accounts]) => (
-              <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
-                {accounts.length > 1 ? serviceHead(accounts) : null}
-                {accounts.map(source => (
-                  <ReviewSourceRow
-                    collapsible={model.sources.length > 12}
-                    grouped={accounts.length > 1}
-                    hidden={!visibleSources.includes(source)}
-                    key={source.id}
-                    limits={review.facts.limits}
-                    searchQuery={query}
-                    shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
-                    source={source}
-                  />
-                ))}
-              </section>
-            ))}
+            {model.sources.map(source => <ReviewSourceRow
+              collapsible={model.sources.length > 12}
+              hidden={!visibleSources.includes(source)}
+              key={source.id}
+              limits={review.facts.limits}
+              searchQuery={query}
+              shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
+              source={source}
+            />)}
           </>
         ) : (
           <>
@@ -1491,7 +1479,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         technical={review?.technicalHref ?? technicalHref}
         technicalFold={review ? review.technical : technicalHref ? undefined : <pre>{JSON.stringify(model, null, 2)}</pre>}
         intro={model.approver ? <ApprovingAsLine name={model.approver.name} ready={notYouToken !== null} /> : undefined}
-        title={approvalHeadline(vouchedName, model.sources.map(source => source.name))}
+        title={(review ? approvalReviewHeadline : approvalHeadline)(vouchedName, model.sources.map(source => source.name))}
       >
         {model.approver ? <NotYouForm challenge={model.challenge} csrfToken={notYouToken} /> : null}
         {failure ? (

@@ -327,7 +327,7 @@ onBothStores("after recovery, all archived entries with saved records are offere
     // it, so two archived entries of one service never look the same on the last step.
     const confirmation = await confirmationAfterChoosing(asUrl, client, connectorId, different);
     assert.ok(
-      confirmation.includes(`<bdi>Spotify</bdi><span class="hosted-ui-consent-account"><bdi>${told?.archiveNote}</bdi></span>`),
+      confirmation.includes(`<bdi data-approval-reviewed-source-name>Spotify</bdi><span class="hosted-ui-consent-account"><bdi>${told?.archiveNote}</bdi></span>`),
       `the confirmation shows the entry's name with its line under it (page: ${confirmation.slice(confirmation.indexOf("hosted-ui-consent-kinds"), confirmation.indexOf("hosted-ui-consent-kinds") + 900)})`,
     );
   } finally {

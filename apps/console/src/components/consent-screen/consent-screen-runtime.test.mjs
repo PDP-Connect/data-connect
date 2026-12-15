@@ -1784,13 +1784,13 @@ test("server approval uses the picker’s deterministic monogram tint", async ()
   }
 });
 
-test("server approval puts the known account on a separate line", async () => {
+test("server approval shows the complete known account name", async () => {
   const ui = await import("../../../../../reference-implementation/server/hosted-ui.ts");
   const { renderPendingGrantConsentHtml } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
   const pending = { request: { client: { client_id: "app" }, selection: { streams: [{ name: "tracks" }] } }, consentDisplay: { sourceName: "Spotify", streamLabels: { tracks: "Tracks" } } };
   const root = document.createElement("div");
   root.innerHTML = renderPendingGrantConsentHtml(pending, "request", null, "csrf", "DataConnect", ui, ["Spotify · person@example.com"]);
-  assert.equal(root.querySelector(".hosted-ui-consent-account")?.textContent, "person@example.com");
+  assert.equal(root.querySelector("[data-approval-reviewed-source-name]")?.textContent, "Spotify · person@example.com");
 });
 
 function fieldSearchModel(selected) {
@@ -1983,14 +1983,9 @@ test("one service with two data sources says '2 data sources' once", () => {
     reviewModel.sources.push(second);
     return reviewModel;
   });
-  // The heading says what the app wants in one phrase, the same as every approval page: two data sources of one
-  // service are "data from 2 data sources", never one of them named alone.
-  assert.match(within(view.container).getByRole("heading", { level: 1 }).textContent ?? "", /wants to read data from 2 data sources$/);
-  // Under the heading the service head names the count; the bar's summary is the only other place.
-  const outsideBar = view.container.cloneNode(true);
-  outsideBar.querySelector(".rr-g-page__submit")?.remove();
-  outsideBar.querySelector("h1")?.remove();
-  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1);
+  assert.match(within(view.container).getByRole("heading", { level: 1 }).textContent ?? "", /wants to read Spotify$/);
+  assert.equal((view.container.textContent.match(/2 data sources/g) ?? []).length, 1);
+  assert.match(view.container.querySelector("[data-approval-summary]")?.textContent ?? "", /^2 data sources/);
 });
 
 test("the editable and the fixed request draw the same who-is-asking block, with no 'not verified' line", () => {

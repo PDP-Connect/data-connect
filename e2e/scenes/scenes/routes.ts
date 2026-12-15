@@ -119,8 +119,8 @@ export const routeScenes = [
       { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
     ],
     pages: [
-      { expect: "Personal · Account", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "Personal · Account", name: "console-review", path: "/apps/approvals/{approval:reviewed}" },
+      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2, reviewAccounts: ["Steam · Account 1", "Steam · Account 2"] } },
+      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2, reviewAccounts: ["Steam · Account 1", "Steam · Account 2"] } },
       { also: ["Steam · Account 2"], expect: "Steam · Account 1", name: "sources", path: "/data-sources" },
     ],
   }),
@@ -163,7 +163,7 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "An app wants to read data from 2 data sources", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
+      { expect: "An app wants to read Steam", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
       { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
     ],

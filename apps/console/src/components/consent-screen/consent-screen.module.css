@@ -590,7 +590,7 @@
 .confirmTick { align-items: center; display: flex; font-size: var(--text-body); gap: var(--scale-8); min-height: var(--scale-44); }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
 .decision form { display: contents; }
-.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: var(--scale-3); color: var(--primary); }
+.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; align-self: flex-start; margin-top: var(--scale-2); color: var(--primary); }
 .reviewKind { margin: 0; min-width: 0; }
 .decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
