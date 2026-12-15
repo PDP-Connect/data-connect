@@ -1230,7 +1230,7 @@ function buildRangeFilterClauses(
   const operators = filter.operators ?? {};
   const cast = postgresRangeCastForField(filter.fieldSchema);
   const fieldExpr = jsonStringExpr(filter.field);
-  const lhs = `${fieldExpr}::${cast}`;
+  const lhs = cast === "timestamptz" ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
   const clauses = [`record_json ? ${postgresJsonKeyLiteral(filter.field)}`, `${fieldExpr} IS NOT NULL`];
   for (const op of ["gte", "gt", "lte", "lt"]) {
     if (!Object.hasOwn(operators, op)) {
@@ -1239,7 +1239,8 @@ function buildRangeFilterClauses(
     const operator = { gt: ">", gte: ">=", lt: "<", lte: "<=" }[op];
     const value = Object.hasOwn(rawOperatorMap, op) ? rawOperatorMap[op] : operators[op];
     params.push(value);
-    clauses.push(`${lhs} ${operator} $${params.length}::${cast}`);
+    const bound = cast === "timestamptz" ? postgresInstantExpr(`$${params.length}::text`) : `$${params.length}::${cast}`;
+    clauses.push(`${lhs} ${operator} ${bound}`);
   }
   return clauses;
 }
@@ -1404,10 +1405,24 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
+/**
+ * A text value as an instant, the same in every database session time zone.
+ * A plain `text::timestamptz` reads a value that names no zone ("2026-03-03",
+ * "2026-03-03T10:00:00") in the session's zone, so the same stored record sits
+ * on a different instant depending on where the database runs. A calendar date
+ * is the UTC midnight of that date, and a time of day with no zone is UTC: the
+ * same reading the in-process filter gives them. A value that names its zone
+ * ("Z" or an offset) is already exact and casts as before.
+ */
+export function postgresInstantExpr(textExpr: string): string {
+  const zoneless = "^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?)?$";
+  return `(CASE WHEN (${textExpr}) ~ '${zoneless}' THEN ((${textExpr})::timestamp AT TIME ZONE 'UTC') ELSE (${textExpr})::timestamptz END)`;
+}
+
 export function postgresGrantTimeExpr(field: string): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${postgresInstantExpr(value)} END)`;
 }
 
 function childResponseRecord({
@@ -3338,7 +3353,7 @@ async function computePostgresRecordWindow({
     // back UTC-normalized, so downstream new Date(...).toISOString() is correct.
     const validTimestamp = `pg_input_is_valid(${ctExpr}, 'timestamp with time zone')`;
     const boundsResult = await client.query(
-      `SELECT MIN((${ctExpr})::timestamptz) AS earliest, MAX((${ctExpr})::timestamptz) AS latest
+      `SELECT MIN(${postgresInstantExpr(ctExpr)}) AS earliest, MAX(${postgresInstantExpr(ctExpr)}) AS latest
          FROM records ${countWhere}
         AND ${ctExpr} IS NOT NULL AND ${ctExpr} <> '' AND ${validTimestamp}`,
       countParams
