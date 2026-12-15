@@ -59,6 +59,7 @@
 
 /* ─── Light mode (paper) ──────────────────────────────────────────── */
 :root {
+  color-scheme: light;
   /* Preserve the Console's established Ink Carbon typography while the
      legacy .pdpp-* classes resolve through the shared semantic token API. */
   --text-hero--font-weight: 700;
@@ -176,6 +177,7 @@
    it must out-rank the light :root block (specificity 0,0,1), otherwise the
    light values would win on <html> and dark mode would never apply. */
 [data-theme="dark"] {
+  color-scheme: dark;
   --background: oklch(0.178 0.003 80);
   --foreground: oklch(0.93 0.004 80);
   --card: oklch(0.178 0.003 80);

@@ -34,7 +34,7 @@ const GLOBALS_CSS = fileURLToPath(
 let compiled: Promise<string> | undefined;
 
 /** The stylesheet the console ships, as compiled. Compiled once per process. */
-function shippedConsoleCss(): Promise<string> {
+export function shippedConsoleCss(): Promise<string> {
 	compiled ??= postcss([tailwind()])
 		.process(readFileSync(GLOBALS_CSS, "utf8"), { from: GLOBALS_CSS })
 		.then((result) => result.css);
