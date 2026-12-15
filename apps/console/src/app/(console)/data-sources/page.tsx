@@ -140,7 +140,7 @@ export default async function RecordsIndexPage({
       <RecordroomShellWithPalette host={host}>
         <SourcesPage addAction={addSourceAction(visible)} notice={`Seeded demo · ${scenario} · fictional data`}>
           {/* The demo never reaches a live server, so its Sync and Revoke controls are read-only. */}
-          <OpenNeedOnArrival kind={openNeed}>
+          <OpenNeedOnArrival kind={openNeed} arrivalId={openNeed ? globalThis.crypto.randomUUID() : null}>
             <SourcesView
               instances={visible}
               interactive={false}

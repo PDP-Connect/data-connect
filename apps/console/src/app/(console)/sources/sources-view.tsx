@@ -9,7 +9,7 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { FilterBox } from "../components/filter-box.tsx";
-import { NeedsYou, NeedListRow, useNeedActionTone, useOpenNeedOnArrival, type NeedEntry } from "../components/needs-you.tsx";
+import { NeedsYou, NeedListRow, useNeedActionTone, useNeedArrivalId, type NeedEntry } from "../components/needs-you.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
@@ -92,7 +92,7 @@ export function SourcesView({
   updatesReadyDemo,
 }: SourcesViewProps) {
   const { language } = usePersonDate();
-  const arrival = useOpenNeedOnArrival();
+  const arrival = useNeedArrivalId();
   const [filter, setFilter] = useState({ arrival, query: "" });
   // Arriving on a named section clears a leftover search so its group is visible;
   // leaving that section keeps whatever the person typed.

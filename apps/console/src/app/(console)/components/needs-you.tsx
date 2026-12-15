@@ -23,14 +23,22 @@ export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
 };
 
 const PrimaryNeed = createContext(false);
-const InitiallyOpenNeed = createContext<NeedKind | null>(null);
+const InitiallyOpenNeed = createContext<{ kind: NeedKind | null; arrivalId: string | null }>({ kind: null, arrivalId: null });
 
-export function OpenNeedOnArrival({ kind, children }: { kind: NeedKind | null; children: ReactNode }) {
-  return <InitiallyOpenNeed.Provider value={kind}>{children}</InitiallyOpenNeed.Provider>;
+export function OpenNeedOnArrival({ kind, arrivalId = kind, children }: {
+  kind: NeedKind | null;
+  arrivalId?: string | null;
+  children: ReactNode;
+}) {
+  return <InitiallyOpenNeed.Provider value={{ kind, arrivalId }}>{children}</InitiallyOpenNeed.Provider>;
 }
 
 export function useOpenNeedOnArrival() {
-  return useContext(InitiallyOpenNeed);
+  return useContext(InitiallyOpenNeed).kind;
+}
+
+export function useNeedArrivalId() {
+  return useContext(InitiallyOpenNeed).arrivalId;
 }
 
 function needActionTone(primary: boolean) {
@@ -65,9 +73,10 @@ export function NeedsYou({ entries, label, id, beforeEntries, children, allowPri
   allowPrimary?: boolean;
 }) {
   const initiallyOpen = useOpenNeedOnArrival();
+  const arrivalId = useNeedArrivalId();
   const [open, setOpen] = useState<string | null>(initiallyOpen);
-  // The URL controls arrival and departure, but manual toggles work between navigation changes.
-  useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen]);
+  // A new server arrival can target the same named group again.
+  useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen, arrivalId]);
   const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">
