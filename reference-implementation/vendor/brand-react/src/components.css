@@ -5297,6 +5297,10 @@ a.rr-x-row {
    copy icon vertically centered on one line; no stacking.
    Mobile (≤640px): code block and copy button are a tight attached block;
    code wraps cleanly, copy icon is inline-centered (not a separate tall row). */
+[data-theme="dark"] :is(.rr-copy-row__cmd, .rr-copy-row__btn) {
+  border-color: var(--control-border);
+}
+
 @media (max-width: 640px) {
   .rr-copy-row__cmd {
     /* Keep as row on mobile: code fills left, copy icon stays right — compact block */
