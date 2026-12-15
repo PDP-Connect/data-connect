@@ -311,6 +311,12 @@ export function approvalHeadline(name: string | null | undefined, sources: reado
   return `${app} wants to read ${target}`;
 }
 
+/** A finished review names the service if it can. The data-source count belongs in the decision bar. */
+export function approvalReviewHeadline(name: string | null | undefined, sources: readonly string[]): string {
+  const services = [...new Set(sources)];
+  return approvalHeadline(name, services.length === 1 ? services : []);
+}
+
 export function approvalAllowed(app: string, source = "your data"): string {
   return `You allowed ${app} to read ${source}.`;
 }

@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { connectionAccountLabels, connectionPresentationNames, approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -100,9 +100,16 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       serviceName: sourceName,
       displayName: label?.startsWith(prefix) ? label.slice(prefix.length) : null,
       accountLabel: typeof stored === "object" ? stored?.accountLabel : undefined,
+      presentationName: typeof stored === "object" ? stored?.presentationName : undefined,
     };
   });
   const fallback = connectionAccountLabels(savedAccounts.filter(account => account.accountLabel === undefined));
+  const fallbackNames = connectionPresentationNames(savedAccounts.map(account => ({
+    connection_id: account.id,
+    connection_account_label: account.accountLabel ?? fallback.get(account.id) ?? "",
+    connector_id: artifact.source.id,
+    connector_display_name: sourceName,
+  })));
   const limits: Record<string, string> = {};
   const sources: ConsentSourceModel[] = groups.map((account, position) => {
     const key = account ? `${artifact.source.id}#${account}` : artifact.source.id;
@@ -114,15 +121,18 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       limits[model.id] = approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]);
       return model;
     });
-    const accountLabel = savedAccounts[position]?.accountLabel ?? fallback.get(account ?? accountIds[0] ?? "") ?? "";
+    const connectionId = account ?? accountIds[0] ?? null;
+    const accountLabel = savedAccounts[position]?.accountLabel ?? fallback.get(connectionId ?? "") ?? "";
+    const presentationName = savedAccounts[position]?.presentationName ?? fallbackNames.get(connectionId ?? "")?.line ?? sourceName;
     return {
       account: accountLabel,
       accountLabel,
-      connectionId: account ?? accountIds[0] ?? null,
+      connectionId,
       connectorId: artifact.source.id,
       icon: connectorIcons[artifact.source.id] ?? null,
       id: key,
       name: sourceName,
+      presentationName,
       selectionValue: key,
       streams,
     };

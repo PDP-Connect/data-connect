@@ -1249,7 +1249,11 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { margin: 0; }
 .hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
-.hosted-ui-reviewed-check { flex: 0 0 18px; }
+.hosted-ui-console-page .hosted-ui-consent-source[data-approval-type] {
+  align-items: flex-start;
+  padding-block: var(--scale-8);
+}
+.hosted-ui-reviewed-check { flex: 0 0 18px; line-height: inherit; }
 .hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
 .hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }

@@ -73,6 +73,7 @@ export {
   couldNotCheckWhy,
   localAppName,
   unknownAppName,
+  approvalReviewHeadline,
   approvalReviewNote,
   approvalSelectionLimits,
   approvalDurationChoiceLength,
