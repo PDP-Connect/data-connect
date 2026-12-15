@@ -87,7 +87,11 @@ function offsetMsAt(ms: number, timeZone: string): number {
  * the day before.
  */
 function instantOfWall(year: number, month: number, day: number, hour: number, timeZone: string): number {
-  const asIfUtc = Date.UTC(year, month - 1, day, hour);
+  return instantOfWallMs(Date.UTC(year, month - 1, day, hour), timeZone);
+}
+
+/** Resolve a written clock encoded as UTC fields, in the same way as calendar boundaries. */
+export function instantOfWallMs(asIfUtc: number, timeZone: string): number {
   const before = offsetMsAt(asIfUtc - DAY_MS, timeZone);
   const after = offsetMsAt(asIfUtc + DAY_MS, timeZone);
   const answers = [...new Set([before, after])]

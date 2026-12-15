@@ -393,18 +393,18 @@ test("groupFeedDaysNoBursts: a same-partition day over the burst threshold stays
   assert.equal(flat[0]?.singles.length, feed.length, "every loaded upcoming record is a flat single");
 });
 
-test("groupFeedDaysNoBursts: still buckets by day, preserving order", () => {
+test("groupFeedDaysNoBursts: orders days newest-first in a filtered feed", () => {
   const feed = [
     entry({ displayAt: `${TODAY}T10:00:00Z`, recordId: "a" }),
     entry({ displayAt: `${TODAY}T11:00:00Z`, recordId: "b" }),
     entry({ displayAt: `${TOMORROW}T09:00:00Z`, recordId: "c" }),
   ];
   const days = groupFeedDaysNoBursts(feed, NOW_MS, 0, "en-US");
-  assert.equal(days.length, 2, "two day buckets (today, tomorrow)");
+  assert.equal(days.length, 2, "two day buckets (tomorrow, today)");
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
-  assert.equal(days[0]?.singles.length, 2);
+  assert.equal(days[0]?.singles.length, 1);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: array/Map-lookup access under noUncheckedIndexedAccess is genuinely T | undefined; tsc rejects removing this guard (Biome's type-aware pass doesn't honor that tsconfig flag here).
-  assert.equal(days[1]?.singles.length, 1);
+  assert.equal(days[1]?.singles.length, 2);
   assert.ok(
     days.every((d) => d.bursts.length === 0),
     "no bursts in any day"
@@ -706,37 +706,20 @@ test("burst order: an undated unit sorts AFTER all dated units within the day (n
   assert.deepEqual(unitLatestAts(undatedDay?.units), [null]);
 });
 
-test("burst order SCOPE GUARD: groupFeedDaysNoBursts (Upcoming path) stays FLAT + forward-chron — no newest-first re-sort", () => {
-  // Upcoming arrives soonest-first (forward-chron). The units must MIRROR that input
-  // order verbatim — never get newest-first re-sorted like the past feed.
+test("Upcoming orders timed records soonest-first, then date-only records on that day", () => {
   const feed = [
-    entry({ connectorId: "ynab", displayAt: "2026-06-20T09:00:00Z", recordId: "soon", stream: "months" }),
-    entry({ connectorId: "ynab", displayAt: "2026-06-20T11:00:00Z", recordId: "later-same-day", stream: "months" }),
-    entry({ connectorId: "ynab", displayAt: "2026-07-01T09:00:00Z", recordId: "next-month", stream: "months" }),
+    entry({ displayAt: "2026-07-01T09:00:00Z", recordId: "next-month" }),
+    entry({ displayAt: "2026-06-20", recordId: "date-only" }),
+    entry({ displayAt: "2026-06-20T11:00:00Z", recordId: "later-same-day" }),
+    entry({ displayAt: "2026-06-20T09:00:00Z", recordId: "soon" }),
   ];
-  const days = groupFeedDaysNoBursts(feed, NOW_MS, 0, "en-US");
-  // Days stay in input (forward-chron) order, every unit a single, no bursts.
-  assert.deepEqual(
-    days.map((d) => d.day),
-    ["2026-06-20", "2026-07-01"],
-    "Upcoming day buckets stay forward-chron (soonest first)"
-  );
-  for (const d of days) {
-    assert.ok(d.bursts.length === 0, "Upcoming never bursts");
-    assert.ok(
-      d.units.every((u) => u.kind === "single"),
-      "every Upcoming unit is a single"
-    );
-  }
-  // Within 2026-06-20 the two entries keep their INPUT order (09:00 then 11:00) — a
-  // newest-first sort would have flipped them to 11:00 then 09:00. Prove it did NOT.
-  const day20 = days.find((d) => d.day === "2026-06-20");
-  assert.ok(day20, "the 2026-06-20 day group exists");
-  assert.deepEqual(
-    unitLatestAts(day20.units),
-    ["2026-06-20T09:00:00Z", "2026-06-20T11:00:00Z"],
-    "Upcoming within-day order is the forward-chron INPUT order, NOT newest-first"
-  );
+  const days = groupFeedDaysNoBursts(feed, NOW_MS, 0, "en-US", "soonest");
+  assert.deepEqual(days.map(day => day.day), ["2026-06-20", "2026-07-01"]);
+  assert.equal(days.flatMap(day => day.bursts).length, 0);
+  const [first] = days;
+  assert.ok(first);
+  assert.deepEqual(unitLatestAts(first.units),
+    ["2026-06-20T09:00:00Z", "2026-06-20T11:00:00Z", "2026-06-20"]);
 });
 
 test("burst order INVARIANT: scanning units top-to-bottom, latestAt is monotonic non-increasing (dated), undated last", () => {
@@ -800,4 +783,48 @@ test("a record just before local midnight is not 'Tomorrow' for a viewer west of
   const late = entry({ displayAt: "2026-06-19T07:30:00Z" }); // 23:30 local, same day as now
   const groups = groupFeedDaysNoBursts([late], nowMs, west, "en-US");
   assert.equal(groups[0]?.label, "Today");
+});
+
+test("Explore keeps each local day together and puts date-only records after clocks", () => {
+  const days = ["2026-12-15", "2026-12-14", "2026-12-13"];
+  for (const [zone, offset] of [
+    ["America/Chicago", "-06:00"],
+    ["America/Los_Angeles", "-08:00"],
+    ["Asia/Tokyo", "+09:00"],
+    ["Europe/Berlin", "+01:00"],
+  ] as const) {
+    for (const hour of ["08", "21"]) {
+      const now = Date.parse(`${days[0]}T${hour}:00:00${offset}`);
+      const feed = [...days].reverse().flatMap(day => [
+        entry({ recordId: `${day}-date`, displayAt: day }),
+        entry({ recordId: `${day}-instant`, displayAt: new Date(Date.parse(`${day}T01:00:00${offset}`)).toISOString() }),
+        entry({ recordId: `${day}-wall`, displayAt: `${day}T06:00:00` }),
+      ]);
+      for (const group of [groupFeedWithBursts, groupFeedDaysNoBursts]) {
+        const groups = group(feed, now, zone, "en-US");
+        const context = `${group.name}, ${zone}, ${hour}:00`;
+        assert.deepEqual(groups.map(({ day }) => day), days, context);
+        assert.deepEqual(groups.slice(0, 2).map(({ label }) => label), ["Today", "Yesterday"], context);
+        assert.deepEqual(groups.map(({ units }) => units.flatMap(unit => unit.kind === "single" ? [unit.entry.recordId] : [])),
+          days.map(day => [`${day}-wall`, `${day}-instant`, `${day}-date`]), context);
+      }
+    }
+  }
+});
+
+test("date-only burst members do not overtake timed records from another source", () => {
+  const dateOnly = burstAt({ connectionId: "cin_a", stream: "payments", isos: Array(BURST_THRESHOLD).fill(TODAY) });
+  const timed = entry({ connectionId: "cin_a", stream: "payments", displayAt: `${TODAY}T13:00:00Z` });
+  const other = entry({ connectionId: "cin_b", displayAt: `${TODAY}T12:00:00Z` });
+  const [day] = groupFeedWithBursts([...dateOnly, other, timed], NOW_MS, 0, "en-US");
+  assert.ok(day);
+  assert.deepEqual(unitLatestAts(day.units), [timed.displayAt, other.displayAt, TODAY]);
+  assert.deepEqual(day.bursts[0]?.entries, dateOnly);
+});
+
+test("a written clock after a daylight-saving change sorts by the offset at that time", () => {
+  const written = entry({ displayAt: "2026-03-08T03:00:00" });
+  const instant = entry({ displayAt: "2026-03-08T08:30:00Z" });
+  const [day] = groupFeedDaysNoBursts([written, instant], Date.parse("2026-03-08T15:00:00Z"), "America/Chicago", "en-US");
+  assert.deepEqual(day?.singles, [instant, written]);
 });
