@@ -96,12 +96,12 @@ export const routeScenes = [
   }),
   defineScene({
     id: "approval-two-sources",
-    title: "An app asks for data from Steam and Amazon",
+    title: "An app asks for Steam data and Amazon orders from a date",
     steps: [
       steam("a", steamRun(2)),
       { as: "b", connect: "amazon", first: { messages: [record("orders", "order-1", { id: "order-1", order_date: "2026-09-20" }), done(1)] }, secret: { password: "scene-password", username: "sam@example.com" } },
-      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"] } } },
-      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"] } } },
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"], since: "2026-09-01" } } },
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"], since: "2026-09-01" } } },
     ],
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
@@ -153,11 +153,11 @@ export const routeScenes = [
   }),
   defineScene({
     id: "approval-two-accounts",
-    title: "An app requests games played since a date from two Steam accounts",
+    title: "An app requests owned games from two Steam accounts",
     steps: [
       ...twoSteamAccounts,
-      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
-      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
       { picker: { as: "p", client: "Scene Assistant" } },
     ],
     pages: [
