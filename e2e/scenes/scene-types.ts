@@ -201,8 +201,8 @@ export interface ScenePage {
   readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
   /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
   readonly absent?: readonly string[]
-  /** Supply a healthy desktop host-status reply without installing a tunnel provider. */
-  readonly healthyReachability?: true
+  /** Supply healthy host status, optionally with an empty list of available ways to connect. */
+  readonly healthyReachability?: true | "no-ways"
   /** Show a non-redeemable recovery code in this invitation capture. */
   readonly practiceRecoveryCode?: true
   /**

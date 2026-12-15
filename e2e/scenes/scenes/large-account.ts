@@ -290,6 +290,7 @@ export const largeAccountRequest = defineScene({
   catalogueWithdrawn: ["github"],
   steps: [
     ...largeAccountSteps,
+    { enableEarlyFeature: "Chat" },
     { request: { as: "pics", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["games", "reading-room"] } },
   ],
   pages: [
