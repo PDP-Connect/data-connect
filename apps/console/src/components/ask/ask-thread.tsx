@@ -493,6 +493,8 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 
 const COMPOSER_ACTION_SIZE = "min-h-11 min-w-[68px]";
 const SEND_BUTTON = buttonClass({ className: COMPOSER_ACTION_SIZE, tone: "filled" });
+/** Stop is not the screen's main action (GRAMMAR.md §5), so it is outlined. */
+const STOP_BUTTON = buttonClass({ className: COMPOSER_ACTION_SIZE, tone: "outlined" });
 
 function Composer({
 	awaiting,
@@ -530,7 +532,7 @@ function Composer({
 			) : (
 				<>
 					<AuiIf condition={(s) => s.thread.isRunning}>
-						<ComposerPrimitive.Cancel className={SEND_BUTTON} data-slot="button" data-tone="filled">
+						<ComposerPrimitive.Cancel className={STOP_BUTTON} data-slot="button" data-tone="outlined">
 							Stop
 						</ComposerPrimitive.Cancel>
 					</AuiIf>
