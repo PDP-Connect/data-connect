@@ -32,7 +32,8 @@ export const sourceRowScenes = [
     [venmo("a", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] })],
     "Venmo is waiting for a security code",
     "Venmo",
-    [{ expect: "Venmo", name: "sync", path: "/sync-history/{run:a}" }]
+    [{ expect: "Venmo", name: "sync", path: "/sync-history/{run:a}" }],
+    ["Copy everything again"]
   ),
   sourceRow("row-9-setup-in-progress", "Venmo: setup started, sign-in not saved", [{ as: "a", draft: "venmo" }], "Setup unfinished", "Venmo"),
   sourceRow("row-10-paused", "Steam: paused", [ok, { on: "a", owner: "pause" }], "Paused"),
@@ -57,7 +58,9 @@ export const sourceRowScenes = [
     "Steam: first sync failed because Steam answered 503",
     [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     "Steam was not available",
-    "Steam"
+    "Steam",
+    [],
+    ["Copy everything again"]
   ),
   sourceRow(
     "row-12-scheduled-503",

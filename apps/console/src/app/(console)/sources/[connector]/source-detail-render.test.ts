@@ -554,25 +554,23 @@ test("unverified files lead the source page, with the last good sync below the f
   assert.doesNotMatch(status, /\bSynced just now\./);
 });
 
-test("a first sync that failed or awaits a code does not offer to copy everything again", async () => {
-  for (const row of [8, 16] as const) {
-    const base = buildRecoveryDemoModel(row, false);
-    const { document } = await renderModelPage({
-      ...base,
-      source: {
-        ...base.source,
-        source_kind: "account",
-        last_device_sync_at: null,
-        last_successful_run: null,
-        connection_health: { ...base.source.connection_health, last_success_at: null },
-        stream_records: [],
-      },
-    });
-    assert.ok(![...document.querySelectorAll("button .rr-g-row__name")].some(node => node.textContent?.startsWith("Copy everything")), `row ${row}`);
-    const rename = document.querySelector("[data-testid=rename-connection]");
-    assert.ok(rename);
-    assert.ok(!rename.nextElementSibling?.classList.contains("rr-g-row__more"), "closed Rename has no empty details");
-  }
+test("an uncopied account has no reset row and a closed Rename has no details", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const { document } = await renderModelPage({
+    ...base,
+    source: {
+      ...base.source,
+      source_kind: "account",
+      last_device_sync_at: null,
+      last_successful_run: null,
+      connection_health: { ...base.source.connection_health, last_success_at: null },
+      stream_records: [],
+    },
+  });
+  assert.ok(![...document.querySelectorAll("button .rr-g-row__name")].some(node => node.textContent?.startsWith("Copy everything")));
+  const rename = document.querySelector("[data-testid=rename-connection]");
+  assert.ok(rename);
+  assert.ok(!rename.nextElementSibling?.classList.contains("rr-g-row__more"), "closed Rename has no empty details");
 });
 
 test("device sources name the computer separately and say whether this is a first copy", async () => {

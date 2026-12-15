@@ -542,6 +542,10 @@
     text-align: end;
   }
 
+  .rr-g-needs-list:not(:has(.rr-s-row__last-sync)) > .rr-s-last-sync-heading {
+    display: none;
+  }
+
   .rr-s .rr-g-need-row[data-source-row] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--rr-s-action-space);
