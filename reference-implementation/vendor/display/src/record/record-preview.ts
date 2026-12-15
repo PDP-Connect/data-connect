@@ -112,6 +112,10 @@ export interface RecordPreview {
   stats?: readonly { label: string; value: string }[];
   /** Primary line: subject, title, payee, event name, …. */
   title?: string | undefined;
+  /** Lossless title inputs for rows that clip by lines, not char counts. */
+  rowTitle?: string | undefined;
+  rowTitleFields?: Readonly<Record<string, string>> | undefined;
+  rowBodyFirstLine?: string | undefined;
 }
 
 type RecordData = Record<string, unknown>;
@@ -464,6 +468,25 @@ export function buildRecordPreview(
   const actorSchema = actorField ? properties?.[actorField] : undefined;
   const rawActor = actorField ? readable[actorField] : undefined;
   const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
+  if (preview) {
+    // Rows cut titles by lines in CSS. This bound only keeps the payload small; it is far past three phone lines.
+    const ROW_TITLE_MAX = 400;
+    const titleField = fieldForRole(roles, "primary-title");
+    const titleValue = titleField ? readable[titleField] : undefined;
+    const fullTitle = typeof titleValue === "string" ? str(titleValue, ROW_TITLE_MAX) : undefined;
+    if (fullTitle && fullTitle !== preview.title) preview.rowTitle = fullTitle;
+    const values: Array<[string, string]> = [];
+    for (const field of preview.fields ?? []) {
+      if (!["title", "subject", "name", "description"].includes(field.name.toLowerCase())) continue;
+      const value = readable[field.name];
+      const full = typeof value === "string" ? str(value, ROW_TITLE_MAX) : undefined;
+      if (full !== undefined && full !== field.value) values.push([field.name, full]);
+    }
+    if (values.length) preview.rowTitleFields = Object.fromEntries(values);
+    const body = bodyField ? readable[bodyField] : undefined;
+    const firstLine = typeof body === "string" ? str(body.split(/\r?\n/u, 1)[0], ROW_TITLE_MAX) : undefined;
+    if (firstLine && firstLine !== preview.titleFallback?.bodyFirstLine) preview.rowBodyFirstLine = firstLine;
+  }
   if (preview && actorSchema && typeof actorSchema === "object" && "x_pdpp_actor_values" in actorSchema) {
     const by = typeof rawActor === "string"
       ? declaredReadingAuthor(declaredActorValues(actorSchema.x_pdpp_actor_values), rawActor)

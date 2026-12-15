@@ -122,7 +122,8 @@ function humanTitleText(value: string | undefined, strict = false, limit = TITLE
 function firstHumanField(preview: ExplorerFeedEntry["preview"], limit: number): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const text = humanTitleText(field?.value, true, limit);
+    const full = limit === Infinity && field ? preview?.rowTitleFields?.[field.name] : undefined;
+    const text = humanTitleText(full ?? field?.value, true, limit);
     if (text) return text;
   }
   return undefined;
@@ -137,7 +138,7 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_MAX_CHARS): { title: string; fromActor?: true } | undefined {
-  const named = humanTitleText(preview?.title, false, limit);
+  const named = humanTitleText((limit === Infinity ? preview?.rowTitle : undefined) ?? preview?.title, false, limit);
   const fallback = preview?.titleFallback;
   const declared = preview?.declaredAuthor;
   const legacyActor = declared === undefined && !isMessageRoleWord(fallback?.actor) ? fallback?.actor : undefined;
@@ -147,7 +148,9 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_M
     ? humanTitleText(fallbackActor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview, limit);
-  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true, limit);
+  const firstLine = (limit === Infinity ? preview?.rowBodyFirstLine : undefined) ??
+    (fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0]);
+  const bodyText = humanTitleText(firstLine, true, limit);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
   // Explicit title/body keeps the existing ordering. Files replace only the
@@ -164,7 +167,7 @@ export type TitleDates = { language: string; now?: number | undefined };
 export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates, limit = TITLE_MAX_CHARS): { fromKind: boolean; title: string; fromActor?: true } {
   const named = namedRecordTitle(preview, limit);
   if (named) return { fromKind: false, ...named };
-  const parentTitle = humanTitleText(parentFacts?.title);
+  const parentTitle = humanTitleText(parentFacts?.title, false, limit);
   if (parentTitle) return { fromKind: false, title: parentTitle };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (hideSource ? "" : connectionDisplayName?.trim());
   // Every row is from one source: name the kind, never "Untitled record".
@@ -274,7 +277,7 @@ export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "co
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
-    title: exploreRecordTitle({ ...entry, language, now, zone }),
+    title: resolveRecordTitle({ ...entry, zone }, { language, now }, Infinity).title,
     ...(subtitle ? { subtitle } : {}),
   };
 }
