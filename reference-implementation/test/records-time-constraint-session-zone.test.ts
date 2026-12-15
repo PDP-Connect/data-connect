@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { appendGrantVisibilityClauses } from "../server/postgres-records.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords as queryRecordsUntyped } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -152,13 +153,13 @@ async function seedOdd(): Promise<void> {
   }
 }
 
-async function visible(stream: string, field: string, timeConstraint: Record<string, string>): Promise<string[]> {
+async function visible(stream: string, field: string, timeConstraint: Record<string, string | null>): Promise<string[]> {
   const grant = { streams: [{ fields: ["id", field], name: stream, time_constraint: { field, ...timeConstraint } }] };
   const response = await queryRecords(target, stream, grant, { order: "asc" }, manifest);
   return response.data.map((row) => row.id).sort();
 }
 
-async function refusal(stream: string, field: string, timeConstraint: Record<string, string>): Promise<string> {
+async function refusal(stream: string, field: string, timeConstraint: Record<string, string | null>): Promise<string> {
   try {
     await visible(stream, field, timeConstraint);
     return "read";
@@ -195,6 +196,11 @@ async function readEverything(): Promise<Record<string, unknown>> {
     await refusal(DATE_STREAM, "day", { since: "2026-02-29" }),
     await refusal(DATE_STREAM, "day", { until: "March 3, 2026" }),
     await refusal(ODD_STREAM, "at", { since: "2026-03-03T10:00:00Z", until: "infinity" }),
+  ];
+  // "No bound" is only an absent member. A stored null bound refuses the read on every backend.
+  out.nullBounds = [
+    await refusal(DATE_STREAM, "day", { since: null }),
+    await refusal(ODD_STREAM, "at", { since: "2026-03-03T10:00:00Z", until: null }),
   ];
   // An offset bound on a date field is the instant it names.
   out.dateOffsetBound = await visible(DATE_STREAM, "day", { since: "2026-03-01T00:00:00+13:00" });
@@ -245,6 +251,7 @@ async function readEverything(): Promise<Record<string, unknown>> {
 
 const EXPECTED = {
   unreadableBounds: ["grant_invalid", "grant_invalid", "grant_invalid"],
+  nullBounds: ["grant_invalid", "grant_invalid"],
   zonelessBound: ["lowerCaseZ", "spaceSeparator", "subms", "zoneless"],
   dateOffsetBound: ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
   // 2026-03-01T00:00+13:00 is 2026-02-28T11:00Z: the 28th (00:00Z) is before it, the 1st (00:00Z) is after.
@@ -347,3 +354,12 @@ if (POSTGRES_URL) {
   // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional skip when no Postgres is configured.
   test("Postgres: session-zone parity (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => {});
 }
+
+test("PostgreSQL clause builder: a null bound refuses, and only an absent member means no bound", () => {
+  const build = (timeConstraint: Record<string, unknown>) =>
+    appendGrantVisibilityClauses([], [], { timeConstraint } as unknown as Parameters<typeof appendGrantVisibilityClauses>[2]);
+  for (const bound of [{ since: null }, { until: null }]) {
+    assert.throws(() => build({ field: "at", ...bound }), { code: "grant_invalid" });
+  }
+  build({ field: "at", since: "2026-03-03T10:00:00Z" });
+});

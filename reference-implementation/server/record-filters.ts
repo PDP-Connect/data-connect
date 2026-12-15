@@ -484,15 +484,18 @@ export function passesTimeRange(
   if (!val) {
     return false;
   }
-  const t = new Date(typeof val === "string" || typeof val === "number" ? val : String(val)).getTime();
-  if (Number.isNaN(t)) {
+  const t = parseDateValue(typeof val === "string" || typeof val === "number" ? val : String(val));
+  if (t === null) {
     return false;
   }
-  if (timeRange.since && t < new Date(timeRange.since).getTime()) {
-    return false;
-  }
-  if (timeRange.until && t >= new Date(timeRange.until).getTime()) {
-    return false;
+  for (const [bound, isUntil] of [[timeRange.since, false], [timeRange.until, true]] as const) {
+    if (!bound) {
+      continue;
+    }
+    const b = parseDateValue(bound);
+    if (b === null || (isUntil ? t >= b : t < b)) {
+      return false;
+    }
   }
   return true;
 }

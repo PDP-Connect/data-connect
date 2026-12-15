@@ -5728,7 +5728,7 @@ function recordWindowTime(value: unknown): number | null {
  * lock-step and we never duplicate grant/filter semantics on a divergent path.
  *
  * Timestamp source is the stream's logical `consent_time_field` — the same
- * field `passesTimeRange` filters on — never the storage ingest `emitted_at`.
+ * field the grant time constraint filters on — never the storage ingest `emitted_at`.
  *
  * Honest-omission rules (never estimate; see spec scenario "Window metadata is
  * omitted rather than estimated"):
