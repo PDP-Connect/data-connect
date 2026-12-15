@@ -159,7 +159,9 @@ if (POSTGRES_URL) {
           // A trusted metadata URL exists for this server (localhost), so the
           // rejected-token challenge carries the pointer too.
           assert.match(challenge, /resource_metadata="[^"]+"/);
-          await resp.json();
+          // Core 8.L2434b: an inactive token with no established cause is `authentication_error`.
+          const body = (await resp.json()) as ErrorEnvelope;
+          assert.equal(body.error.code, "authentication_error");
         });
       }
 
@@ -223,7 +225,7 @@ if (POSTGRES_URL) {
           assert.match(challenge, /error="invalid_token"/);
           assert.match(challenge, /resource_metadata="[^"]+"/);
           assert.equal(resp.headers.get("PDPP-Version"), null);
-          await resp.json();
+          assert.equal(((await resp.json()) as ErrorEnvelope).error.code, "authentication_error");
         });
 
         for (const [version, code] of [

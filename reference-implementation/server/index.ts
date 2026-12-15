@@ -2602,9 +2602,6 @@ async function requireTokenWithIntrospection(
     if (info.inactive_reason === "grant_invalid") {
       return pdppError(res, 401, "authentication_error", "Invalid or expired token");
     }
-    if (info.inactive_reason?.startsWith("context.")) {
-      return pdppError(res, 401, info.inactive_reason, "Token introspection failed closed");
-    }
     if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
       return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");
     }
