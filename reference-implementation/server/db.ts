@@ -2002,7 +2002,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
   consumed_at           TEXT,
-  issuer                TEXT
+  issuer                TEXT,
+  pushed_request_claimed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -3144,6 +3145,8 @@ function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
  */
 function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
+  // A pushed authorization request's request_uri is usable once at the authorization endpoint; this marks the use.
+  addColumnIfMissing(raw, "oauth_authorization_codes", "pushed_request_claimed_at", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
