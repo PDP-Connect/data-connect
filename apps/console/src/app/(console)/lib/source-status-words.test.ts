@@ -18,16 +18,25 @@ const SUCCESS = "2026-11-24T10:00:00.000Z";
 test("only recent active progress hides a reinstall need", () => {
   const run = fixture(11).last_run;
   assert.ok(run);
-  const state = (lastAt: string) => sourceStatusWords(source({
+  const atAge = (ageMs: number) => new Date(NOW.getTime() - ageMs).toISOString();
+  const state = (lastAt: string, startedAt = SUCCESS) => sourceStatusWords(source({
     connector_implementation: { connector_id: "sample", state: "not_installed" },
-    last_run: { ...run, last_at: lastAt, started_at: SUCCESS },
+    last_run: { ...run, last_at: lastAt, started_at: startedAt },
     owner_state: { ...healthyState, resolver: "collecting" },
   }), { now: NOW });
-  const fresh = state(new Date(NOW.getTime() - 2 * 60_000).toISOString());
-  assert.equal(fresh.words, "Syncing now");
-  assert.equal(fresh.needsYou, false);
-  for (const at of [SUCCESS, "not-a-date", new Date(NOW.getTime() + 1).toISOString()]) {
-    const stuck = state(at);
+  for (const [last, start] of [
+    [atAge(-5 * 60_000), SUCCESS],
+    [atAge(15 * 60_000), SUCCESS],
+    ["not-a-date", atAge(1_000)],
+    ["", atAge(1_000)],
+    [SUCCESS, atAge(1_000)],
+  ] as const) {
+    const recent = state(last, start);
+    assert.equal(recent.words, "Syncing now");
+    assert.equal(recent.needsYou, false);
+  }
+  for (const last of [atAge(-5 * 60_000 - 1), atAge(15 * 60_000 + 1), "not-a-date"]) {
+    const stuck = state(last);
     assert.equal(stuck.row, 4);
     assert.equal(stuck.action?.kind, "install");
     assert.equal(stuck.needsYou, true);

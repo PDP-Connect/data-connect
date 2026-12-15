@@ -1896,6 +1896,7 @@ test("phone order: subtitle, recent needs, new records, apps, the quiet line, th
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
+  assert.match(html, /href="[^"]*\?need=install#older-source-needs"/, "the static Home link renders without an App Router provider");
   assert.ok(!html.includes(">Orders<"), "the 40-day-old need is not a row on Home");
 });
 

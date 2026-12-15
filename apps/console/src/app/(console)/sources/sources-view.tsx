@@ -18,7 +18,7 @@ import { Menu } from "@base-ui/react/menu";
 import { IcSelect, Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useActionState, useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
+import { Suspense, useActionState, useCallback, useState, useSyncExternalStore, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RevokeConnectionFailure } from "./[connector]/actions.ts";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
@@ -94,14 +94,11 @@ export function SourcesView({
   const { language } = usePersonDate();
   const { key: arrival } = useOpenNeedOnArrival();
   const [filter, setFilter] = useState({ arrival, query: "" });
-  // Arriving on a named section clears a leftover search so its group is visible;
-  // leaving that section keeps whatever the person typed.
-  const query = arrival !== null && filter.arrival !== arrival ? "" : filter.query;
-  useEffect(() => {
-    setFilter(current => current.arrival === arrival ? current
-      : arrival !== null ? { arrival, query: "" }
-      : { arrival, query: current.query });
-  }, [arrival]);
+  // Reconcile a changed arrival before rendering, so an older filter cannot
+  // reappear when leaving a named section that cleared it.
+  const arrivalChanged = filter.arrival !== arrival;
+  const query = arrivalChanged && arrival !== null ? "" : filter.query;
+  if (arrivalChanged) setFilter({ arrival, query });
   const setQuery = (value: string) => setFilter({ arrival, query: value });
   const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);

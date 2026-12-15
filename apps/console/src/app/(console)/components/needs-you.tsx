@@ -3,8 +3,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { needGroupNameSegments, type NeedKind } from "../lib/need-groups.ts";
 import { Button, buttonClass } from "./button.tsx";
 import { Row, RowGroup } from "./row.tsx";
@@ -39,13 +39,16 @@ let nextArrival = 0;
 
 /** Use a distinct URL for each explicit visit; router.refresh() keeps that URL. */
 export function NeedArrivalLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
-  const router = useRouter();
-  return <Link href={href} className={className} onNavigate={(event) => {
+  const router = useContext(AppRouterContext);
+  return <Link href={href} className={className} onClick={(event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey) return;
     const url = new URL(href, window.location.href);
     if (url.origin !== window.location.origin || url.searchParams.get("need") !== "install") return;
     event.preventDefault();
     url.searchParams.set("need_arrival", `${Date.now().toString(36)}-${(++nextArrival).toString(36)}`);
-    router.push(`${url.pathname}${url.search}${url.hash}`);
+    if (router) router.push(`${url.pathname}${url.search}${url.hash}`);
+    else window.location.assign(url.href);
   }}>{children}</Link>;
 }
 
@@ -70,8 +73,7 @@ export function NeedListRow({ children, sourceId, menu = false }: {
   return <li className="rr-g-need-row" data-menu={menu ? "" : undefined} data-source-row={sourceId}>{children}</li>;
 }
 
-/** One filled action, and at most one group open. Expanded rows keep their own actions. */
-export function NeedsYou({ entries, label, id, beforeEntries, children, allowPrimary = true }: {
+type NeedsYouProps = {
   entries: readonly NeedEntry[];
   label: string;
   id?: string;
@@ -79,11 +81,16 @@ export function NeedsYou({ entries, label, id, beforeEntries, children, allowPri
   children?: ReactNode;
   /** Multiple visible subsets still have only one primary action on the page. */
   allowPrimary?: boolean;
-}) {
-  const { kind: initiallyOpen, key: arrival } = useOpenNeedOnArrival();
+};
+
+/** One filled action, and at most one group open. Expanded rows keep their own actions. */
+export function NeedsYou(props: NeedsYouProps) {
+  const { kind, key } = useOpenNeedOnArrival();
+  return <NeedGroups key={key ?? "plain"} initiallyOpen={kind} {...props} />;
+}
+
+function NeedGroups({ entries, label, id, beforeEntries, children, allowPrimary = true, initiallyOpen }: NeedsYouProps & { initiallyOpen: NeedKind | null }) {
   const [open, setOpen] = useState<string | null>(initiallyOpen);
-  // Same-kind arrivals reopen the group; a poll of the same URL does not.
-  useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen, arrival]);
   const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">
