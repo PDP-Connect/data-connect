@@ -105,30 +105,51 @@ test("a selected data source row shows a check; an unselected one does not", asy
   assert.doesNotMatch(row(false), /✓/);
 });
 
-test("a data source row's accessible name is the full account name", async () => {
-  const { FacetRow } = await import("./explore-canvas.tsx");
+test("real Explore source and kind buttons say each name once, with the account and count", async () => {
+  const { ConnectionFacets } = await import("./explore-canvas.tsx");
   const label = "A Very Long Account Name That Would End In An Ellipsis";
-  const html = renderToStaticMarkup(
-    createElement(FacetRow, {
-      count: 3,
-      excluded: false,
-      label,
-      on: false,
-      onToggle: () => undefined,
-      onToggleExclude: () => undefined,
-      sourceAccount: { name: "A Very Long Account Name", account: "That Would End In An Ellipsis" },
-    })
-  );
-  const kind = renderToStaticMarkup(createElement(FacetRow, {
-    count: null, countNode: createElement("span", null, "Counting records"),
-    excluded: false, label: "Messages", on: false, onToggle() {}, onToggleExclude() {},
-  }));
-  const dom = new JSDOM(html + kind);
+  const displayName = "A Very Long Account Name · That Would End In An Ellipsis";
+  const connection = { connectionId: "mail-work", connectorId: "gmail", displayName, streams: ["messages"] };
+  const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/explore" });
+  const globals = globalThis as Record<string, unknown>;
+  const old = [globals.window, globals.document, globals.IS_REACT_ACT_ENVIRONMENT];
+  globals.window = dom.window;
+  globals.document = dom.window.document;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const el = dom.window.document.getElementById("root")!;
+  const root = createRoot(el);
+  let resolveTotal!: (count: number) => void;
+  const kindTotal = new Promise<number>((resolve) => { resolveTotal = resolve; });
+  const noop = () => undefined;
   try {
-    const buttons = dom.window.document.querySelectorAll("button.rr-x-facet");
+    await act(async () => root.render(createElement(ConnectionFacets, {
+      connections: [connection],
+      connectorIcons: {},
+      groups: [{
+        ...connection, loadedTotal: 3,
+        streams: [{ stream: "messages", loadedCount: 3, selected: true, excluded: false }],
+      }],
+      selected: [connection.connectionId], excluded: [],
+      sourceTotal: { connectionId: connection.connectionId, total: 3 },
+      kindTotal,
+      onToggle: noop, onToggleExclude: noop, onToggleStream: noop, onToggleExcludeStream: noop,
+    })));
+    const page = within(el);
+    const source = page.getByRole("button", { name: `${label} 3` });
+    assert.equal(source, el.querySelector("button.rr-x-facet"));
+    assert.ok(source.querySelector(".pdpp-connector-icon"), "the real connector mark is present");
+    await act(async () => page.getByRole("button", { name: `Show types of data for ${displayName}` }).click());
+    const buttons = el.querySelectorAll("button.rr-x-facet");
     assert.equal(buttons.length, 2);
-    const page = within(dom.window.document.body);
-    assert.equal(page.getByRole("button", { name: `${label} 3` }), buttons[0]);
     assert.equal(page.getByRole("button", { name: "Messages Counting records" }), buttons[1]);
-  } finally { dom.window.close(); }
+    await act(async () => { resolveTotal(7); });
+    assert.equal(page.getByRole("button", { name: "Messages 7" }), buttons[1]);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [index, key] of ["window", "document", "IS_REACT_ACT_ENVIRONMENT"].entries()) {
+      if (old[index] === undefined) delete globals[key];
+      else globals[key] = old[index];
+    }
+    dom.window.close();
+  }
 });
