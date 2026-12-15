@@ -16,6 +16,7 @@ import {
 	type ConsentSourceNameLookup,
 	type ConsentUiRenderer,
 	createConsentSourceNameLookup,
+	resolvePendingSourceNames,
 	type PendingGrant,
 } from "../server/routes/as-consent-ui-helpers.ts";
 
@@ -375,7 +376,10 @@ test("reviewed accounts with the same display name are told apart as the console
 	const seen: Array<string | null> = [];
 	const app = mount(async ({ connectionId }) => {
 		seen.push(connectionId);
-		return "Spotify · Listening";
+		return {
+			name: "Spotify · Listening",
+			presentationName: connectionId === "first-account" ? "Spotify · Account 1" : "Spotify · Account 2",
+		};
 	}, pending);
 	const response = await invoke(app, "GET /consent", "html");
 	const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
@@ -389,6 +393,56 @@ test("reviewed accounts with the same display name are told apart as the console
 		html,
 		/What it can read[\s\S]*Spotify · Account 1/,
 	);
+});
+
+test("a review requesting only the second of three unnamed Steam accounts preserves its number or uses the service", async () => {
+	const pending = structuredClone(PENDING);
+	assert.ok(pending.review?.version === "reference.approval-review.v1");
+	pending.review.source.id = "steam";
+	pending.review.resolved_streams[0]!.instance_ids = ["cin_steam_second"];
+	const bindings = ["first", "second", "third"].map((name, index) => ({
+		connectorInstanceId: `cin_steam_${name}`,
+		createdAt: `2026-12-0${index + 1}T00:00:00Z`,
+		displayName: "Steam",
+	}));
+	const caps = {
+		canonicalConnectorKey: (id: string) => id,
+		getConnectorManifest: async () => ({
+			display_name: "Steam",
+			source_declaration: { source: { id: "steam", kind: "connector" } },
+		}),
+		listActiveBindingsForGrant: async () => [...bindings].reverse(),
+		projectBindingForWire: (binding: (typeof bindings)[number]) => ({
+			connection_id: binding.connectorInstanceId,
+			display_name: binding.displayName,
+		}),
+	} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+	const lookup = createConsentSourceNameLookup(caps);
+	for (const scenario of ["inventory", "unavailable", "subset", "renamed"] as const) {
+		if (scenario === "subset") {
+			pending.review.resolved_streams[0]!.instance_ids = ["cin_steam_second", "cin_steam_third"];
+		}
+		if (scenario === "renamed") {
+			bindings.splice(2);
+			bindings[0]!.displayName = "Steam - Home";
+			pending.review.resolved_streams[0]!.instance_ids = ["cin_steam_first", "cin_steam_second"];
+		}
+		const unavailable = scenario === "unavailable" || scenario === "subset";
+		const response = await invoke(
+			mount(unavailable ? async () => ({ name: "Steam" }) : lookup, pending),
+			"GET /consent",
+			"html",
+		);
+		assert.equal(response.statusCode, 200);
+		const lines = accountLines(String(response.body));
+		const expected = {
+			inventory: { cin_steam_second: "Steam · Account 2" },
+			unavailable: { cin_steam_second: "Steam" },
+			subset: { cin_steam_second: "Steam", cin_steam_third: "Steam" },
+			renamed: { cin_steam_first: "Steam · Home", cin_steam_second: "Steam" },
+		};
+		assert.deepEqual(lines, expected[scenario], scenario);
+	}
 });
 
 test("final default page labels one account without a name as the console does", async () => {
@@ -471,8 +525,8 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.ok(second);
 		const expected = {
 			distinct: ["Spotify · First listening", "Spotify · Second listening"],
-			same: ["Spotify · Account 1", "Spotify · Account 2"],
-			throws: ["Spotify · Account 1", "Spotify · Account 2"],
+			same: ["Spotify · Listening", "Spotify · Listening"],
+			throws: ["Spotify", "Spotify"],
 		}[scenario]!;
 		assert.deepEqual(accountLines(html), { "first-account": expected[0], "second-account": expected[1] }, scenario);
 		assert.match(first, /Saved tracks/);
@@ -508,7 +562,9 @@ test("multi-account final groups named without a service part are told apart by 
 	const response = await invoke(
 		mount(
 			async ({ connectionId }) =>
-				connectionId === "first-account" ? "Work Listening" : "Work  Listening",
+				connectionId === "first-account"
+					? { name: "Work Listening", presentationName: "Work Listening · Account 1" }
+					: { name: "Work  Listening", presentationName: "Work  Listening · Account 2" },
 			pending,
 		),
 		"GET /consent",
@@ -527,7 +583,7 @@ test("multi-account final groups named without a service part are told apart by 
 	);
 	assert.ok(first);
 	assert.ok(second);
-	// A saved name without " · " names the source; the accounts are then told apart by a stable number.
+	// The existing account numbers survive even when the older name field has no service prefix.
 	assert.match(first, /Work Listening · Account 1/);
 	assert.match(second, /Work {2}Listening · Account 2/);
 	assert.match(first, /Saved tracks/);
@@ -707,7 +763,7 @@ test("a manifest names a frozen source only when both id and kind match", async 
   pending.batch = true;
   pending.review = {...structuredClone(REVIEW), version:"reference.batch-approval-review.v1", approved_source_indexes:[0,1], source_narrowing:{}, sources:[0,1].map(index=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}))} as unknown as NonNullable<PendingGrant["review"]>;
   const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
-  const html = (renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"])).replace(/<\/?bdi>/gu, "");
+  const html = (renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,[{name:"Spotify",presentationName:"Spotify · Account 1"},{name:"Spotify",presentationName:"Spotify · Account 2"}])).replace(/<\/?bdi>/gu, "");
   const rows = [...html.matchAll(/<bdi data-approval-reviewed-source-name>([^<]*)</gu)].map(row => row[1]);
   assert.deepEqual(rows, ["Spotify · Account 1", "Spotify · Account 2"]);
  });
@@ -743,6 +799,29 @@ test("review name lookup reads accounts under the canonical storage key", async 
  const result=await createConsentSourceNameLookup(caps)({connectorId:sourceId,connectionId:"account",consentSourceName:"Amazon",matchSourceDeclaration:true,sourceKind:"connector"},"owner");
  assert.deepEqual(seen,["amazon"]);
  assert.equal(typeof result==="object"?result?.name:result,"Amazon · owner@example.com");
+});
+
+test("the retained service name formats account labels only on a frozen review", async () => {
+ const sourceId = "spotify";
+ const retained = "Listening archive";
+ const caps = {
+  canonicalConnectorKey: (id: string) => id,
+  getConnectorManifest: async () => ({
+   display_name: "Current catalog name",
+   source_declaration: { source: { id: sourceId, kind: "connector" } },
+  }),
+  listActiveBindingsForGrant: async () => [{ connectorInstanceId: "cin_spotify_1" }],
+  projectBindingForWire: () => ({
+   connection_id: "cin_spotify_1",
+   display_name: `${retained} - Household`,
+  }),
+ } as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+ const lookup = createConsentSourceNameLookup(caps);
+ const consentDisplay = { sourceName: retained, streamLabels: {} };
+ const names = await Promise.all([SINGLE_PENDING, PENDING].map(pending =>
+  resolvePendingSourceNames({ ...pending, consentDisplay }, lookup, "owner_local")));
+ const presentation = names.map(([name]) => typeof name === "object" ? name?.presentationName : undefined);
+ assert.deepEqual(presentation, ["Current catalog name · Household", "Listening archive · Household"]);
 });
 
 test("final review uses plain check marks and a required associated confirmation", async () => {

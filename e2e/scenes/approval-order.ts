@@ -71,9 +71,14 @@ async function reviewedAccountProblems(page: Page, accounts: readonly string[]) 
     const names = [...document.querySelectorAll("[data-approval-reviewed-source-name]")].map(element => element.textContent?.trim())
     if (names.join("\n") !== accounts.join("\n")) problems.push(`Expected the Data sources names, found ${names.join(", ")}`)
 
-    const summary = document.querySelector("[data-approval-summary]")
-    const countOccurrences = document.body.innerText.split(count).length - 1
-    if (countOccurrences !== 1 || !summary?.textContent?.includes(count)) problems.push(`Show "${count}" once, in the decision bar`)
+    const summaries = document.querySelectorAll("[data-approval-summary]")
+    const summary = summaries[0]
+    const duplicate = [...document.querySelectorAll("main p")].some(paragraph =>
+      !paragraph.closest("[data-approval-summary]") && paragraph.getClientRects().length > 0
+      && paragraph.textContent?.trim().split(" · ")[0] === count)
+    if (summaries.length !== 1 || summary?.textContent?.trim().split(" · ")[0] !== count || duplicate) {
+      problems.push(`Show "${count}" once, in the decision bar`)
+    }
 
     return problems
   }, { accounts, count: approvalSourceCount(accounts.length) })

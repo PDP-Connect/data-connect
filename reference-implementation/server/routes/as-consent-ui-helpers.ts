@@ -28,8 +28,8 @@ import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countOfWords } from "@pdpp/display/plain-words";
 import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import { isGrantableArchivedEntry, isRecoveredFragmentBinding } from "../recovered-fragment.ts";
+import { staticSecretVerifiedIdentityFromBinding } from "../static-secret-identity.ts";
 import {
-  connectionAccountLabels,
   connectionPresentationNames,
   unreadableReturnPlace,
   isApprovalOfferedKind,
@@ -1324,8 +1324,8 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
         const bindings = await readBindings({ connectorId: displayConnectorId, ownerSubjectId });
         // Data sources names an account against all of its siblings, even if
         // this approval only asks for one of them.
-        const listService = dataSourceServiceName(manifest, displayConnectorId);
-        const labels = labelsForConnectionBindings(displayConnectorId, listService, bindings, caps.projectBindingForWire);
+        const displayService = retainedServiceName ?? dataSourceServiceName(manifest, displayConnectorId);
+        const labels = labelsForConnectionBindings(displayConnectorId, displayService, bindings, caps.projectBindingForWire);
         accountLabel = labels.get(connectionId);
         const archivedName = archivedSourceName(manifest);
         const archivedTarget = bindings.some(binding => binding.connectorInstanceId === connectionId && isRecoveredFragmentBinding(binding.sourceBinding));
@@ -1337,12 +1337,14 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
           const id = projected?.connection_id || binding.connectorInstanceId;
           if (!id) return [];
           const archived = isRecoveredFragmentBinding(binding.sourceBinding);
+          const label = labels.get(id);
           return [{
             archive: archives?.get(id),
             connection_id: id,
-            connection_account_label: labels.get(id) ?? "",
-            // The request retains the service name. Only the account label comes from the live inventory.
-            connector_display_name: archived ? archivedName : retainedServiceName ?? listService,
+            connection_account_identity: staticSecretVerifiedIdentityFromBinding(binding.sourceBinding),
+            connection_added_at: binding.createdAt ?? null,
+            ...(label ? { connection_account_label: label } : {}),
+            connector_display_name: archived ? archivedName : displayService,
             connector_id: displayConnectorId,
             display_name: projected?.display_name,
             source_visibility: archived ? "archived" : null,
@@ -1928,7 +1930,8 @@ export async function resolvePendingSourceNames(
     streams: Array<{ instance_ids?: string[] | null }> | null | undefined,
     matchSourceDeclaration = false,
     matchSourceKind = false,
-    display?: ConsentDeclarationDisplay
+    display?: ConsentDeclarationDisplay,
+    reviewed = false
   ): Promise<ConsentSourceName> => {
     const connectorId = typeof source?.id === "string" ? source.id : "";
     if (!connectorId) return null;
@@ -1943,7 +1946,7 @@ export async function resolvePendingSourceNames(
         consentSourceName: fallbackName,
         connectorId,
         connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null,
-        ...(display?.sourceName ? { retainedServiceName: display.sourceName } : {}),
+        ...(reviewed && display?.sourceName ? { retainedServiceName: display.sourceName } : {}),
         ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}),
         ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}),
       }, ownerSubjectId);
@@ -1956,16 +1959,16 @@ export async function resolvePendingSourceNames(
   };
 
   if (pending.review?.version === "reference.batch-approval-review.v1") {
-    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, true, true, pending.cards?.find(card => card.index === entry.index)?.consentDisplay)));
+    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, true, true, pending.cards?.find(card => card.index === entry.index)?.consentDisplay, true)));
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     // Resolve display text only for the frozen identity; grant rights stay in the artifact.
     const review = pending.review;
     const ids = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
     if (ids.length > 1) {
-      return Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true, false, pending.consentDisplay)));
+      return Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true, false, pending.consentDisplay, true)));
     }
-    return [await resolveSource(review.source, review.resolved_streams, true, false, pending.consentDisplay)];
+    return [await resolveSource(review.source, review.resolved_streams, true, false, pending.consentDisplay, true)];
   }
   if (pending.batch) {
     return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams, true, true, card.consentDisplay)));
@@ -2464,50 +2467,17 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
   return name?.trim() || fallback;
 }
 
-/** If the saved binding lookup failed, label the accounts the request still knows. */
-function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; accountLabel?: string | undefined }>, reviewed = false): string[] {
-  const split = rows.map(row => {
-    const at = row.name.indexOf(" · ");
-    return { head: at > 0 ? row.name.slice(0, at) : row.name, saved: at > 0 ? row.name.slice(at + 3) : null };
-  });
-  const fallback = connectionAccountLabels(rows.flatMap((row, index) => row.accountLabel === undefined ? [{
-    id: row.id ?? `request-row-${index}`,
-    service: row.key,
-    serviceName: row.service,
-    displayName: split[index]?.saved,
-  }] : []));
-  const accounts = rows.map((row, index) => {
-    const id = row.id ?? `request-row-${index}`;
-    return {
-      connection_id: id,
-      connection_account_label: row.accountLabel ?? fallback.get(id) ?? "",
-      connector_id: row.key,
-      connector_display_name: split[index]?.head ?? row.service,
-    };
-  });
-  const names = reviewed ? connectionPresentationNames(accounts) : null;
-  return accounts.map(account => names?.get(account.connection_id)?.line ??
-    (account.connection_account_label ? `${account.connector_display_name} · ${account.connection_account_label}` : account.connector_display_name));
+// Only the lookup has all the sibling accounts needed to assign an ordinal.
+function reviewSourceName(sourceNames: ConsentSourceName[] | undefined, index: number, fallback: string): string {
+  const source = sourceNames?.[index];
+  return (typeof source === "object" ? source?.presentationName : undefined)
+    || sourceNameOrFallback(sourceNames, index, fallback);
 }
 
 function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[], reviewed = false): string[] {
-  const names = sourcesWithAccountLines(cards.map((card, index) => {
-    const label = sourceNameOrFallback(sourceNames, index, card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : `Data source ${index + 1}`));
-    const service = card.consentDisplay?.sourceName;
-    const name = !label.includes(" · ") && service && service !== label ? `${service} · ${label}` : label;
-    const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
-    const resolved = sourceNames?.[index];
-    return {
-      accountLabel: typeof resolved === "object" ? resolved?.accountLabel : undefined,
-      id: ids.length === 1 ? ids[0] : null,
-      key: card.source?.id ?? String(index),
-      name,
-      service: name.split(" · ")[0] ?? name,
-    };
-  }), reviewed);
-  return names.map((name, index) => {
-    const resolved = sourceNames?.[index];
-    return (reviewed && typeof resolved === "object" ? resolved?.presentationName : undefined) ?? name;
+  return cards.map((card, index) => {
+    const fallback = card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : `Data source ${index + 1}`);
+    return reviewed ? reviewSourceName(sourceNames, index, fallback) : sourceNameOrFallback(sourceNames, index, fallback);
   });
 }
 
@@ -2812,8 +2782,9 @@ function buildFinalBatchReviewForm(
   const csrfInput = csrfToken
     ? `<input type="hidden" name="${ui.escapeHtml(csrfFieldName)}" value="${ui.escapeHtml(csrfToken)}" />`
     : "";
+  const names = batchAccountNames(cards, sourceNames, true);
   const sourceList = cards
-    .map((card, index) => `<li><bdi>${ui.escapeHtml(batchAccountNames(cards, sourceNames)[index])}</bdi> <code><bdi>${ui.escapeHtml(card.source?.id || `source ${index + 1}`)}</bdi></code></li>`)
+    .map((card, index) => `<li><bdi>${ui.escapeHtml(names[index])}</bdi> <code><bdi>${ui.escapeHtml(card.source?.id || `source ${index + 1}`)}</bdi></code></li>`)
     .join("");
   return `<form id="${REVIEWED_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed batch decision">
   ${csrfInput}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
@@ -3180,20 +3151,11 @@ function singleSourceGroups(
   sourceNames: ConsentSourceName[] | undefined,
   sourceId: string,
   ui: ConsentUiRenderer,
+  reviewed = false,
 ): ConsentSummarySource[] {
   const accountIds = [...new Set(streams.flatMap(stream => stream.instance_ids ?? []))];
   const multiple = accountIds.length > 1;
   const groups = multiple ? accountIds : [null];
-  const names = sourcesWithAccountLines(groups.map((account, index) => {
-    const resolved = sourceNames?.[index];
-    return {
-      accountLabel: typeof resolved === "object" ? resolved?.accountLabel : undefined,
-      id: account ?? accountIds[0],
-      key: sourceId,
-      name: sourceNameOrFallback(sourceNames, index, service),
-      service,
-    };
-  }), true);
   return groups.map((account, index) => {
     const ids = account ? [account] : accountIds;
     const resolved = sourceNames?.[index];
@@ -3201,7 +3163,9 @@ function singleSourceGroups(
       display,
       icon: (typeof resolved === "object" ? resolved?.icon : undefined) ?? resolveSourceIcon(sourceId),
       evidence: ` data-source-id="${ui.escapeHtml(sourceId)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`,
-      name: (typeof resolved === "object" ? resolved?.presentationName : undefined) ?? names[index] ?? service,
+      name: reviewed || !display?.sourceName
+        ? reviewSourceName(sourceNames, index, service)
+        : sourceNameOrFallback(sourceNames, index, service),
       service,
       streams: account ? streams.filter(stream => stream.instance_ids?.includes(account)) : streams,
     };
@@ -3232,7 +3196,7 @@ function renderReviewedSingleConsentHtml(
   const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
   const title = approvalHeadline(headlineName(clientDisplay), [service]);
-  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
+  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui, true);
   const duration = approvalDuration(review.access_mode, review.expires_at);
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
