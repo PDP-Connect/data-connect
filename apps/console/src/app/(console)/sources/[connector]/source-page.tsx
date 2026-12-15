@@ -551,7 +551,7 @@ export default async function ConnectorPage({
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
   const sourceApps = practiceApps !== null
-    ? Promise.resolve(practiceApps)
+    ? Promise.resolve({ scoped: practiceApps, full: [], fullUnknown: false })
     : sourceNeverConnected(model.source) ? Promise.resolve(null) : readSourceApps(appsConnectionId, offset);
   return (
     <ConnectorPageView

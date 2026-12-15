@@ -9,18 +9,21 @@ import type { AppAccess as Registration } from "../../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { AppAccessList } from "../../apps/app-access-list.tsx";
 Object.assign(globalThis, { React });
-let hasFullAccess = true;
+let ownerClients: unknown[] = [];
+let bearers: unknown[] = [];
 before(async () => {
   const refClient = await import("../../lib/ref-client.ts");
   mock.module("../../lib/ref-client.ts", {
     namedExports: {
       ...refClient,
-      listOwnerIssuedClients: async () => ({
-        data: hasFullAccess ? [{ active_token_count: 1 }] : [],
-        has_more: false,
-      }),
+      listOwnerIssuedClients: async () => ({ data: ownerClients, has_more: false }),
     },
   });
+});
+mock.module(new URL("../../settings/owner-sessions-data.ts", import.meta.url).href, {
+  namedExports: {
+    loadOwnerSessionInventory: async () => ({ enabled: true, isAdmin: true, sessions: [], bearers }),
+  },
 });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
@@ -175,13 +178,13 @@ test("removal uses the exact source Apps rows and formatted names, excluding ano
   ];
   const appAccess = appsReadingSource(registrations, new Map([["mail", "Gmail"], ["other", "Other account"]]), "mail");
   assert.ok(appAccess);
-  const names = sourceRemovalAppNames(presentSourceApps(appAccess, "mail"));
+  const names = sourceRemovalAppNames({ scoped: presentSourceApps(appAccess, "mail"), full: [], fullUnknown: false });
   const html = renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps: appAccess, connectionId: "mail" }));
   const document = new JSDOM(html).window.document;
   assert.deepEqual(names, ["Claude"]);
   assert.deepEqual(names, [...document.querySelectorAll("a[href^='/apps/'] .rr-g-row__name")].map((row) => row.textContent));
   assert.doesNotMatch(document.body.textContent ?? "", /one-client-id|Other Reader/);
-  assert.deepEqual(sourceRemovalAppNames(presentSourceApps(appAccess, "unrelated")), []);
+  assert.deepEqual(sourceRemovalAppNames({ scoped: presentSourceApps(appAccess, "unrelated"), full: [], fullUnknown: false }), []);
   assert.equal(sourceRemovalAppNames(null), null);
 });
 
@@ -209,16 +212,66 @@ test("an archived entry's apps are listed by name, and with none it says so, wit
 });
 
 
-test("the source page checks full access before calling an empty grant list empty", async () => {
+test("a scoped approval alone is not full access, a session-only full-access key is listed, and both pages agree", async () => {
+  const { classifySourceApps, SourceAppRows } = await import("./source-apps.tsx");
+  const { groupFullAccess, loadFullAccess } = await import("../../apps/full-access.ts");
+  const registrations = [registration("scoped-client")];
+  const apps = groupGrantAccessByApp(registrations);
+  // (a) The scoped app's client holds an active (scoped) token and no
+  // full-access token: it stays a scoped row, never "full access".
+  ownerClients = [{ client_id: "scoped-client", client_name: "Claude", active_token_count: 1, full_access_tokens: [] }];
+  bearers = [];
+  let full = await loadFullAccess();
+  assert.equal(full.incomplete, false);
+  let data = classifySourceApps(apps, "mail", full.apps, full.incomplete);
+  let html = renderToStaticMarkup(React.createElement(SourceAppRows, { allowed: data.scoped, full: data.full, fullUnknown: data.fullUnknown, archived: false, connectionId: "mail", offset: 0, language: "en-US" }));
+  assert.match(html, />Claude</);
+  assert.doesNotMatch(html, /Full access|Can read everything/);
+  // (b) A full-access key known only from the session key list appears under
+  // Full access, beside the scoped app.
+  bearers = [{ id: "key-1", clientId: "backup-script", label: "Backup script", createdAt: "2026-12-01T12:00:00Z", expiresAt: null }];
+  full = await loadFullAccess();
+  data = classifySourceApps(apps, "mail", full.apps, full.incomplete);
+  html = renderToStaticMarkup(React.createElement(SourceAppRows, { allowed: data.scoped, full: data.full, fullUnknown: data.fullUnknown, archived: false, connectionId: "mail", offset: 0, language: "en-US" }));
+  assert.match(html, /Full access/);
+  assert.match(html, />Backup script</);
+  assert.match(html, /Can read everything/);
+  assert.match(html, />Claude</);
+  // (c) Same fixture through the Apps page classification: identical full
+  // rows, and the scoped rows are exactly the reading apps it does not promote.
+  bearers = [
+    { id: "key-1", clientId: "backup-script", label: "Backup script", createdAt: "2026-12-01T12:00:00Z", expiresAt: null },
+    { id: "key-2", clientId: "scoped-client", label: "Claude", createdAt: "2026-12-02T12:00:00Z", expiresAt: null },
+  ];
+  full = await loadFullAccess();
+  const appsPage = groupFullAccess(full.apps, apps);
+  data = classifySourceApps(apps, "mail", full.apps, full.incomplete);
+  assert.deepEqual(data.full.map((app) => app.name).sort(), appsPage.rows.map((app) => app.name).sort());
+  assert.deepEqual(
+    data.scoped.map((row) => row.hrefId).sort(),
+    apps.filter((app) => app.state === "reading" && !appsPage.promoted.has(app.hrefId)).map((app) => app.hrefId).sort(),
+  );
+  // The promoted app appears once, under Full access, not also as scoped.
+  html = renderToStaticMarkup(React.createElement(SourceAppRows, { allowed: data.scoped, full: data.full, fullUnknown: data.fullUnknown, archived: false, connectionId: "mail", offset: 0, language: "en-US" }));
+  assert.equal(html.match(/>Claude</g)?.length, 1);
+  ownerClients = [];
+  bearers = [];
+});
+
+test("the source page does not call a source empty while full access is unknown or present", async () => {
   const { SourceApps } = await import("./source-apps.tsx");
-  const view = async () => renderToStaticMarkup(await SourceApps({
+  const view = async (data: unknown) => renderToStaticMarkup(await SourceApps({
     connectionId: "mail",
     language: "en-US",
     offset: 0,
-    rows: Promise.resolve([]),
+    rows: Promise.resolve(data as never),
   }));
-  assert.match(await view(), /Apps with full access/);
-  assert.doesNotMatch(await view(), /No app can read your data yet/);
-  hasFullAccess = false;
-  assert.match(await view(), /No app can read your data yet/);
+  const withFull = await view({ scoped: [], full: [{ id: "backup-script", name: "Backup script", tokens: [{ id: "key-1", createdAt: "2026-12-01T12:00:00Z" }] }], fullUnknown: false });
+  assert.match(withFull, /Full access/);
+  assert.match(withFull, />Backup script</);
+  assert.doesNotMatch(withFull, /No app can read your data yet/);
+  const unknown = await view({ scoped: [], full: [], fullUnknown: true });
+  assert.match(unknown, /Couldn.t check all full-access apps/);
+  assert.doesNotMatch(unknown, /No app can read your data yet/);
+  assert.match(await view({ scoped: [], full: [], fullUnknown: false }), /No app can read your data yet/);
 });
