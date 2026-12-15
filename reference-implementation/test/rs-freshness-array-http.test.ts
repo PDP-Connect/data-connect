@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { emitSpineEvent } from "../lib/spine.ts";
+import { CLOSED_INTERVAL_MAX_PAGES, getLatestConnectorRunSummaryBefore } from "../server/connector-run-evidence.ts";
 import {
 	CLIENT_A,
 	CLIENT_B,
@@ -215,4 +216,34 @@ test("a client token that carries no instance handles gets no freshness array, a
 		assert.equal(Object.hasOwn(body, "freshness"), false, JSON.stringify(body));
 		assert.equal(JSON.stringify(body).includes(INTERNAL_A), false);
 	}
+});
+
+test("a busy open hour past the page cap answers unknown, never a time that was not found", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	const openStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+	const runs = CLOSED_INTERVAL_MAX_PAGES * 50 + 5;
+	for (let i = 0; i < runs; i += 1) {
+		await runEnded(`run_a_cap_${i}`, INTERNAL_A, new Date(openStart + i).toISOString(), "succeeded");
+	}
+	const seen = byHandle(entriesOf((await fx.client("/v1/streams/top_artists")).body));
+	assert.equal(seen.get(CLIENT_A)?.last_success_at, null, "the older success is beyond the cap: unknown");
+	assert.deepEqual([...seen.keys()].sort(), [CLIENT_A, CLIENT_B], "the entry is still there");
+});
+
+test("a cursor that does not advance ends the read with unknown instead of looping", async () => {
+	let calls = 0;
+	const stuck = (async () => {
+		calls += 1;
+		return {
+			hasMore: true,
+			nextCursor: "same",
+			summaries: [{ last_at: new Date().toISOString(), status: "succeeded" }],
+		};
+	}) as unknown as Parameters<typeof getLatestConnectorRunSummaryBefore>[5];
+	const person = { personId: OWNER_SUBJECT } as Parameters<typeof getLatestConnectorRunSummaryBefore>[1];
+	const found = await getLatestConnectorRunSummaryBefore(CONNECTOR_ID, person, "succeeded", INTERNAL_A, Date.now() - 3_600_000, stuck);
+	assert.equal(found, null);
+	assert.equal(calls, 2, "the first page, then the page whose cursor repeated: no third read");
 });

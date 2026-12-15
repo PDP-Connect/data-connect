@@ -110,28 +110,38 @@ export async function getSavingStop(
   return Number.isFinite(endedAt) ? { endedAt, tries } : null;
 }
 
+/** Spine page size of the closed-interval read, and the most pages it reads before it answers unknown. */
+const CLOSED_INTERVAL_PAGE_SIZE = 50;
+/**
+ * 10 pages of 50 = 500 runs. A connection that finishes a run every few minutes has about 30 in the open hour; 500
+ * is one every seven seconds, far beyond any schedule, so reaching the cap means something is wrong, not busy.
+ */
+export const CLOSED_INTERVAL_MAX_PAGES = 10;
+
 /**
  * Newest run of one connection with `status` that ended strictly before `beforeMs`. A run that ended inside the
  * interval still open is skipped, so the answer is the newest one in an interval that has closed. Pages newest
- * first until one ends before the bound, so any number of runs inside the open interval cannot hide an older one;
- * null when no run of that status ended before it.
+ * first until one ends before the bound, so a busy open interval cannot hide an older run. Null (unknown, never a
+ * time that was not found) when no run of that status ended before it, when the page cap is reached first, or when
+ * the cursor does not advance.
  */
 export async function getLatestConnectorRunSummaryBefore(
   connectorId: string | null | undefined,
   person: PersonScope,
   status: string,
   connectorInstanceId: string | null | undefined,
-  beforeMs: number
+  beforeMs: number,
+  readPage: typeof listSpineCorrelations = listSpineCorrelations
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
   let cursor: string | null = null;
-  for (;;) {
-    const page: SpineCorrelationPage = await listSpineCorrelations("run", {
+  for (let pageNumber = 0; pageNumber < CLOSED_INTERVAL_MAX_PAGES; pageNumber += 1) {
+    const page: SpineCorrelationPage = await readPage("run", {
       connectorInstanceId,
       cursor,
-      limit: 50,
+      limit: CLOSED_INTERVAL_PAGE_SIZE,
       sourceId: connectorId,
       sourceKind: "connector",
       status,
@@ -141,11 +151,13 @@ export async function getLatestConnectorRunSummaryBefore(
     if (found) {
       return { last_at: found.last_at, status: found.status };
     }
-    if (!page.hasMore || !page.nextCursor) {
+    // Out of runs, or a cursor that did not move (the same page would come back forever): unknown.
+    if (!page.hasMore || !page.nextCursor || page.nextCursor === cursor) {
       return null;
     }
     cursor = page.nextCursor;
   }
+  return null;
 }
 
 /** Latest run among the given connections only; none when the list is empty. */
