@@ -1532,8 +1532,8 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
   assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
 });
 
-test("Home keeps device names and the oldest copy date while sync totals are refreshed", () => {
-  const collector = (name: string, lastIngestAt: string, lastDeviceSyncAt: string | null) =>
+test("Home keeps device names and the oldest last-synced date, from the Data sources derivation", () => {
+  const collector = (name: string, lastDeviceSyncAt: string, lastIngestAt: string) =>
     statusSource(8, name, {
       last_device_sync_at: lastDeviceSyncAt,
       local_device_progress: {
@@ -1545,21 +1545,67 @@ test("Home keeps device names and the oldest copy date while sync totals are ref
       },
       source_kind: "local_device",
     });
+  // A newer accepted copy (last_ingest_at) does not move the date: Home reads the
+  // same last-successful-sync fact as the Data sources row.
   const laptop = collector("Travel laptop", "2026-11-09T12:00:00Z", SUCCESS);
-  const office = collector("Office computer", "2026-11-10T12:00:00Z", null);
+  const office = collector("Office computer", "2026-11-10T12:00:00Z", SUCCESS);
   const home = collector("Home computer", SUCCESS, SUCCESS);
   const model = (sources: RefConnectorSummary[]) => buildHomeViewModel({
     ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }),
     language: "en-US",
   }).needs.find((need) => need.kind === "group");
 
-  for (const sources of [[home, office, laptop], [{ ...laptop, last_device_sync_at: null }, home, office]]) {
+  for (const sources of [[home, office, laptop], [collector("Travel laptop", "2026-11-09T12:00:00Z", "2026-11-20T12:00:00Z"), home, office]]) {
     const group = model(sources);
     assert.ok(group?.kind === "group");
     assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
     assert.equal(group.syncNote, "Oldest: Nov 9");
     assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
   }
+});
+
+test("Home and the Data sources row name the same last synced date", () => {
+  const earlierSuccess = "2026-11-01T12:00:00Z";
+  const failedAt = "2026-11-23T12:00:00Z";
+  const run = (at: string, status: "failed" | "succeeded") => ({
+    event_count: 0,
+    failure_reason: status === "failed" ? "unclassified_failure" : null,
+    finished_at: at,
+    first_at: at,
+    last_at: at,
+    run_id: `run-${status}`,
+    started_at: at,
+    status,
+  });
+  const account = (name: string, syncedAt: string | null) => statusSource(8, name, {
+    connection_health: health({ last_success_at: syncedAt }),
+    last_device_sync_at: syncedAt,
+    last_run: run(failedAt, "failed"),
+    last_successful_run: syncedAt ? run(syncedAt, "succeeded") : null,
+    local_device_progress: {
+      last_heartbeat_at: failedAt,
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-11-20T12:00:00Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  const homeNote = (source: RefConnectorSummary) => buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }),
+    language: "en-US",
+  }).needs[0]?.syncNote ?? null;
+
+  // The latest run failed after an earlier success: both surfaces keep the earlier
+  // successful date, not the failed run's or the accepted copy's date.
+  const failedAfterSuccess = account("Travel laptop", earlierSuccess);
+  assert.match(homeNote(failedAfterSuccess) ?? "", /^Last synced Nov\s1$/);
+  assert.equal(toSourcesView([failedAfterSuccess], { now: NOW })[0]?.listSync?.at, earlierSuccess);
+
+  // No successful run yet: neither surface names a last synced date.
+  const neverSynced = account("Office computer", null);
+  assert.equal(homeNote(neverSynced), null);
+  assert.equal(toSourcesView([neverSynced], { now: NOW })[0]?.listSync?.at, null);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
