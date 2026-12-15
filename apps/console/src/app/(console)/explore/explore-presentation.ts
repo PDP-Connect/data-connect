@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { humanTitleText, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -50,8 +50,6 @@ const TITLE_MAX_CHARS = 120;
 export const ROW_TITLE_MAX_CHARS = 400;
 /** A row's longer title copies are bounded; the record page (no limit) reads its preview's own full text. */
 const usesRowCopy = (limit: number) => limit > TITLE_MAX_CHARS && Number.isFinite(limit);
-/** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
-const UNBROKEN_TOKEN_MIN_CHARS = 32;
 const OPAQUE_TOKEN_MIN_CHARS = 16;
 const HEX_MIN_CHARS = 8;
 const BASE64_WORD_MIN_CHARS = 12;
@@ -67,8 +65,6 @@ const ID_MARK_RE = /[0-9+/=_]/;
 const HEX_RE = /^[0-9a-f]+$/i;
 const LETTERS_ONLY_RE = /^\p{L}+$/u;
 const CASE_CHANGE_RE = /\p{Ll}\p{Lu}/gu;
-/** Markup, braces, a statement end, an arrow, a call with no arguments, or a declaration or import up front. */
-const CODE_LIKE_RE = /[{}]|;\s*$|=>|<\/?[a-z][^>]*>|<!|\w\(\)|^\s*(?:const|let|var)\s+[\w$]+\s*=|^\s*function\s*[\w$]*\s*\(|^\s*def\s+\w+\s*\(|^\s*import\s+.+\s+from\s+["']/i;
 /** A single plain word: letters, with a hyphen or apostrophe inside ("Hello", "McDonald", "Zoë", "well-known"). */
 const PLAIN_WORD_RE = /^\p{L}[\p{L}'’-]*$/u;
 
@@ -103,23 +99,6 @@ export function undeclaredActorPresentation(value: string): { name?: string; hid
   if (!name) return { hide };
   const first = String.fromCodePoint(name.codePointAt(0)!);
   return { hide, name: first.toUpperCase() + name.slice(first.length) };
-}
-
-/**
- * Text a person reads as a name. A declared title is the author's word, so it is screened only for
- * shapes no one would call a name (placeholders, ids, a whole address or link, hashes); it is shown as
- * text, so markup in it is harmless. Text the record only happens to carry (`strict`) must also be
- * words: no code, no address or link anywhere in it (it is refused whole, never trimmed to a
- * fragment), and a lone token has to be one plain word.
- */
-function humanTitleText(value: string | undefined, strict = false, limit = TITLE_MAX_CHARS): string | undefined {
-  const text = humanRecordTitle(value);
-  if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
-  if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
-  if (!/\s/.test(text)) {
-    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS || looksOpaque(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
-  }
-  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 }
 
 /** The first human title, subject, name or description field the record carries. */
