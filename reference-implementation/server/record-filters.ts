@@ -180,12 +180,39 @@ function parseNumberValue(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+// The one reading of a stored date or date-time that every backend must agree on. A value is withheld unless it is an
+// ISO 8601 calendar date, or a date-time with a time of day, that names a day that exists. Surrounding ASCII
+// whitespace is ignored. A date is the UTC midnight of that day. A time of day with no zone is UTC. A zone is "Z" or
+// an offset of at most 15:59. Fractions of a second are cut to milliseconds. `postgresInstantExpr` in
+// postgres-records.ts decides the same way in SQL; test/records-time-constraint-session-zone.test.ts holds them equal.
+const ASCII_EDGE_SPACE = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g;
+const ISO_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?:(Z|z)|([+-])(0\d|1[0-5])(?::?([0-5]\d))?)?)?$/;
+
 export function parseDateValue(value: unknown): number | null {
-  if (typeof value !== "string" || !value.trim()) {
+  if (typeof value !== "string") {
     return null;
   }
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  const match = ISO_INSTANT.exec(value.replace(ASCII_EDGE_SPACE, ""));
+  if (!match) {
+    return null;
+  }
+  const [, year, month, day, hour, minute, second, fraction, , sign, offsetHour, offsetMinute] = match;
+  const at = new Date(0);
+  at.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  if (Number(year) < 1 || at.getUTCMonth() !== Number(month) - 1 || at.getUTCDate() !== Number(day)) {
+    return null;
+  }
+  at.setUTCHours(
+    Number(hour ?? 0),
+    Number(minute ?? 0),
+    Number(second ?? 0),
+    fraction === undefined ? 0 : Number(fraction.slice(0, 3).padEnd(3, "0"))
+  );
+  const offsetMinutes =
+    sign === undefined ? 0 : (sign === "-" ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute ?? 0));
+  const instant = at.getTime() - offsetMinutes * 60_000;
+  return Number.isFinite(instant) ? instant : null;
 }
 
 export function requireTimeConstraint(value: unknown): TimeConstraint | null {

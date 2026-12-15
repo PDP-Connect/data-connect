@@ -41,6 +41,7 @@ const queryRecords = queryRecordsUntyped as QueryRecordsFn;
 const CONNECTOR_ID = "session-zone-window";
 const DATE_STREAM = "days";
 const INSTANT_STREAM = "moments";
+const ODD_STREAM = "odd";
 const DAYS = ["2026-02-28", "2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"];
 // Each carries an explicit offset, so its instant is the same in every zone.
 const MOMENTS: Record<string, string> = {
@@ -49,6 +50,22 @@ const MOMENTS: Record<string, string> = {
   m3: "2026-03-03T00:00:00Z",
   m4: "2026-03-03T23:59:59.999Z",
   m5: "2026-03-04T00:00:00Z",
+};
+
+// Values a person's source may hold that the two backends once read differently. Each is on a date-time field.
+const ODD: Record<string, string> = {
+  zoneless: "2026-03-03T10:00:00",
+  subms: "2026-03-03T23:59:59.9999999Z",
+  infinity: "infinity",
+  negInfinity: "-infinity",
+  noSuchDay: "2026-02-29",
+  trailingSpace: "2026-03-03 ",
+  leadingSpace: " 2026-03-03",
+  words: "March 3, 2026",
+  east14: "2026-03-03T10:00:00+14:00", // 2026-03-02T20:00Z
+  offsetNoColon: "2026-03-03T10:00:00+0530", // 2026-03-03T04:30Z
+  lowerCaseZ: "2026-03-03T10:00:00z",
+  notADate: "n/a",
 };
 
 const manifest = withFixtureSourceDeclaration(
@@ -87,6 +104,20 @@ const manifest = withFixtureSourceDeclaration(
         selection: { fields: true, resources: true },
         semantics: "mutable_state",
       },
+      {
+        consent_time_field: "at",
+        cursor_field: "at",
+        name: ODD_STREAM,
+        primary_key: ["id"],
+        query: { range_filters: { at: ["gte", "lte"] } },
+        schema: {
+          properties: { at: { format: "date-time", type: "string" }, id: { type: "string" } },
+          required: ["id", "at"],
+          type: "object",
+        },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+      },
     ],
     version: "1.0.0",
   },
@@ -104,6 +135,14 @@ async function seed(): Promise<void> {
   for (const [id, at] of Object.entries(MOMENTS)) {
     // biome-ignore lint/performance/noAwaitInLoops: seeding keeps a fixed order.
     await ingestRecord(target, { data: { at, id }, emitted_at: "2026-03-05T00:00:00.000Z", key: id, stream: INSTANT_STREAM });
+  }
+  await seedOdd();
+}
+
+async function seedOdd(): Promise<void> {
+  for (const [id, at] of Object.entries(ODD)) {
+    // biome-ignore lint/performance/noAwaitInLoops: seeding keeps a fixed order.
+    await ingestRecord(target, { data: { at, id }, emitted_at: "2026-03-05T00:00:00.000Z", key: id, stream: ODD_STREAM });
   }
 }
 
@@ -131,6 +170,27 @@ async function readEverything(): Promise<Record<string, unknown>> {
     since: "2026-03-03T00:00:00Z",
     until: "2026-03-04T00:00:00Z",
   });
+  // Values the backends once read differently.
+  out.oddGrant = await visible(ODD_STREAM, "at", { since: "2026-03-03T00:00:00Z", until: "2026-03-04T00:00:00Z" });
+  out.oddUntilOnly = await visible(ODD_STREAM, "at", { until: "2026-03-03T00:00:00Z" });
+  // An offset bound on a date field is the instant it names.
+  out.dateOffsetBound = await visible(DATE_STREAM, "day", { since: "2026-03-01T00:00:00+13:00" });
+  const oddFiltered = await queryRecords(
+    target,
+    ODD_STREAM,
+    { streams: [{ fields: ["id", "at"], name: ODD_STREAM }] },
+    { filter: { at: { gte: "2026-03-03T00:00:00Z" } }, order: "asc" },
+    manifest
+  );
+  out.oddRangeFilter = oddFiltered.data.map((row) => row.id).sort();
+  const dateOffsetFilter = await queryRecords(
+    target,
+    DATE_STREAM,
+    { streams: [{ fields: ["id", "day"], name: DATE_STREAM }] },
+    { filter: { day: { lte: "2026-03-01T00:00:00+13:00" } }, order: "asc" },
+    manifest
+  );
+  out.dateOffsetRangeFilter = dateOffsetFilter.data.map((row) => row.id).sort();
   // The window the person sees over a limited date field.
   const window = await queryRecords(
     target,
@@ -161,6 +221,12 @@ async function readEverything(): Promise<Record<string, unknown>> {
 }
 
 const EXPECTED = {
+  dateOffsetBound: ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
+  // 2026-03-01T00:00+13:00 is 2026-02-28T11:00Z: the 28th (00:00Z) is before it, the 1st (00:00Z) is after.
+  dateOffsetRangeFilter: ["2026-02-28"],
+  oddGrant: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "subms", "trailingSpace", "zoneless"],
+  oddRangeFilter: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "subms", "trailingSpace", "zoneless"],
+  oddUntilOnly: ["east14"],
   dateLegacyInstants: ["2026-03-01", "2026-03-02"],
   dateOneDay: ["2026-03-02"],
   dateRangeFilter: ["2026-03-02", "2026-03-03"],
@@ -188,6 +254,23 @@ test("SQLite: the grant reads the calendar days it names", async () => {
   }
 });
 
+test("SQLite: the server process's own time zone changes nothing", async () => {
+  const saved = process.env.TZ;
+  process.env.TZ = "Pacific/Kiritimati"; // UTC+14, the farthest east
+  initDb(":memory:");
+  try {
+    await seed();
+    assert.deepEqual(pick(await readEverything()), EXPECTED);
+  } finally {
+    closeDb();
+    if (saved === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = saved;
+    }
+  }
+});
+
 const POSTGRES_URL = configuredPostgresTestUrl;
 
 async function cleanupPostgres(): Promise<void> {
@@ -200,7 +283,7 @@ async function cleanupPostgres(): Promise<void> {
 }
 
 if (POSTGRES_URL) {
-  for (const zone of ["UTC", "Pacific/Auckland", "Asia/Kolkata", "America/Los_Angeles", "Pacific/Pago_Pago"]) {
+  for (const zone of ["UTC", "Pacific/Kiritimati", "Pacific/Auckland", "Asia/Kolkata", "America/Los_Angeles", "Pacific/Pago_Pago"]) {
     test(`Postgres session in ${zone}: the same rows as SQLite`, async () => {
       initDb(":memory:");
       // libpq's PGOPTIONS reaches every connection the pool opens: the session

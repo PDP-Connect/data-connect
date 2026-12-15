@@ -1230,7 +1230,8 @@ function buildRangeFilterClauses(
   const operators = filter.operators ?? {};
   const cast = postgresRangeCastForField(filter.fieldSchema);
   const fieldExpr = jsonStringExpr(filter.field);
-  const lhs = cast === "timestamptz" ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
+  const instantCast = cast === "timestamptz" || cast === "date";
+  const lhs = instantCast ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
   const clauses = [`record_json ? ${postgresJsonKeyLiteral(filter.field)}`, `${fieldExpr} IS NOT NULL`];
   for (const op of ["gte", "gt", "lte", "lt"]) {
     if (!Object.hasOwn(operators, op)) {
@@ -1239,7 +1240,7 @@ function buildRangeFilterClauses(
     const operator = { gt: ">", gte: ">=", lt: "<", lte: "<=" }[op];
     const value = Object.hasOwn(rawOperatorMap, op) ? rawOperatorMap[op] : operators[op];
     params.push(value);
-    const bound = cast === "timestamptz" ? postgresInstantExpr(`$${params.length}::text`) : `$${params.length}::${cast}`;
+    const bound = instantCast ? postgresInstantExpr(`$${params.length}::text`) : `$${params.length}::${cast}`;
     clauses.push(`${lhs} ${operator} ${bound}`);
   }
   return clauses;
@@ -1406,23 +1407,34 @@ function postgresJsonKeyLiteral(field: string): string {
 }
 
 /**
- * A text value as an instant, the same in every database session time zone.
- * A plain `text::timestamptz` reads a value that names no zone ("2026-03-03",
- * "2026-03-03T10:00:00") in the session's zone, so the same stored record sits
- * on a different instant depending on where the database runs. A calendar date
- * is the UTC midnight of that date, and a time of day with no zone is UTC: the
- * same reading the in-process filter gives them. A value that names its zone
- * ("Z" or an offset) is already exact and casts as before.
+ * A stored date or date-time as an instant, decided the way `parseDateValue` (record-filters.ts) decides it and the
+ * same in every database session time zone. The value is trimmed of ASCII whitespace; it must be an ISO date, or an
+ * ISO date-time with a time of day, that names a day that exists; anything else is NULL, so the row is withheld. A
+ * date is the UTC midnight of that day, a time with no zone is UTC, "Z" or an offset (at most 15:59) is exact, and
+ * fractions are cut to milliseconds. A plain `text::timestamptz` would read a zoneless value in the session's zone
+ * and would also accept "infinity" and "March 3, 2026", which the in-process reader withholds.
  */
 export function postgresInstantExpr(textExpr: string): string {
-  const zoneless = "^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?)?$";
-  return `(CASE WHEN (${textExpr}) ~ '${zoneless}' THEN ((${textExpr})::timestamp AT TIME ZONE 'UTC') ELSE (${textExpr})::timestamptz END)`;
+  // Trimmed, and cut to three fraction digits before any cast: Postgres would otherwise round "...59.9999999" up
+  // to the next second, where the in-process reader keeps the milliseconds.
+  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const time = "[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?";
+  const zone = "(Z|z|[+-](0[0-9]|1[0-5])(:?[0-5][0-9])?)";
+  const shape = `^[0-9]{4}-[0-9]{2}-[0-9]{2}(${time}${zone}?)?$`;
+  const zoned = `^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9:.]+${zone}$`;
+  return `(CASE WHEN ${trimmed} ~ '${shape}' THEN
+    CASE WHEN ${trimmed} ~ '${zoned}' THEN
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp with time zone') THEN date_trunc('milliseconds', (${trimmed})::timestamptz) END
+    ELSE
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp') THEN (date_trunc('milliseconds', (${trimmed})::timestamp) AT TIME ZONE 'UTC') END
+    END
+  END)`;
 }
 
 export function postgresGrantTimeExpr(field: string): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${postgresInstantExpr(value)} END)`;
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(value)} END)`;
 }
 
 function childResponseRecord({

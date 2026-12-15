@@ -152,6 +152,7 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
+  parseDateValue as parseInstantValue,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -3230,7 +3231,7 @@ function coerceComparableValue(
   }
 
   if (only === "string" && (fieldSchema?.format === "date" || fieldSchema?.format === "date-time")) {
-    return coerceStrictOrNull(parseDateValue(value), strict, `Invalid date value for '${String(value)}'`);
+    return coerceStrictOrNull(parseInstantValue(value), strict, `Invalid date value for '${String(value)}'`);
   }
 
   return String(value);
@@ -3977,14 +3978,15 @@ function appendSqliteGrantTimeConstraint(
 
   const timeExpr = sqliteTopLevelJsonExpr(constraint.field);
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
-  const julianExpr = `julianday(${timeExpr})`;
+  // Compared as milliseconds, read by the shared reader (see `pdpp_instant_ms` in db.ts), the way Postgres reads them.
+  const instantExpr = `pdpp_instant_ms(${timeExpr})`;
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
-  whereParts.push(`${julianExpr} IS NOT NULL`);
+  whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(parseInstantValue(constraint.since)))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(parseInstantValue(constraint.until)))}`);
   }
 }
 
