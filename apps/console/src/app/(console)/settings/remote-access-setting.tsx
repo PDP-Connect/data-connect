@@ -176,6 +176,7 @@ export function RemoteAccessSetting({
   const [host, setHost] = useState<Host>({ known: false, reason: "loading" });
   const [capabilities, setCapabilities] = useState<Capabilities>({});
   const [capabilitiesRead, setCapabilitiesRead] = useState(false);
+  const [detailsUnavailable, setDetailsUnavailable] = useState(false);
   // The last read that was answered with an error, or got no answer at all (the service is restarting or down).
   const [readError, setReadError] = useState<DisplayError | null>(null);
   const [noAnswer, setNoAnswer] = useState(false);
@@ -221,10 +222,15 @@ export function RemoteAccessSetting({
     landed.current = ticket;
     setReadAt(Date.now());
     if (hostRead?.ok) setHost(hostRead.data as Host);
+    else if (technical) setHost({ known: false, reason: "read-failed" });
     if (capabilityRead?.ok) {
       setCapabilities(capabilityRead.data as Capabilities);
       setCapabilitiesRead(true);
+    } else if (technical) {
+      setCapabilities({});
+      setCapabilitiesRead(false);
     }
+    if (technical) setDetailsUnavailable(!hostRead?.ok || !capabilityRead?.ok);
     if (!stateRead || (!stateRead.ok && gotNoAnswer(stateRead.code))) {
       setNoAnswer(true);
       setReadError(null);
@@ -258,7 +264,7 @@ export function RemoteAccessSetting({
       if (mounted.current && waysRead?.ok) setWays(waysRead.data as WaysAnswer);
       else waysCurrent.current = false;
     }
-  }, [request]);
+  }, [request, technical]);
 
   // The poll: fast while the route moves or waits for the owner, slow otherwise.
   useEffect(() => {
@@ -284,7 +290,9 @@ export function RemoteAccessSetting({
     return () => clearTimeout(timer);
   }, [validUntil]);
 
-  const checkStatus = readError || noAnswer ? "unavailable" : gettingReady || !answer ? "checking" : "complete";
+  const stayOn = stayOnForDisplay(answer);
+  const checking = gettingReady || !answer || stayOn?.state === "checking";
+  const checkStatus = readError || noAnswer || detailsUnavailable ? "unavailable" : checking ? "checking" : "complete";
   useEffect(() => {
     onCheckStatus?.(checkStatus);
   }, [onCheckStatus, checkStatus]);
@@ -443,7 +451,6 @@ export function RemoteAccessSetting({
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const lanPaused = host.known && Boolean(host.value.lanPaused);
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
-  const stayOn = stayOnForDisplay(answer);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
@@ -654,7 +661,13 @@ export function RemoteAccessSetting({
           <RecoveryContext.Provider value={recover}>
             <ErrorNotice error={error} />
           </RecoveryContext.Provider>
-        ) : technical && noAnswer ? <p role="status">{DATACONNECT_NOT_RUNNING}</p> : null}
+        ) : null}
+        {technical && !error ? (
+          noAnswer ? <p role="status">{DATACONNECT_NOT_RUNNING}</p>
+            : detailsUnavailable ? <p role="status">DataConnect couldn’t read remote access details.</p>
+            : checkStatus === "checking" ? <p role="status">Checking remote access…</p>
+            : null
+        ) : null}
         {technical ? (
           <Diagnostics label="Remote access details">
             <RemoteAccessFiles request={request} />
@@ -706,7 +719,7 @@ export function RemoteAccessSetting({
                 </div>
               </>
             ) : (
-              <p>Remote access host settings: Not known on this install.</p>
+              <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
             )}
           </Diagnostics>
         ) : null}

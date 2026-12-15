@@ -561,14 +561,48 @@ test("Troubleshooting reports an unavailable remote access check and labels the 
     "/state": fail("service_unreachable"),
     "/host-capabilities": ok({
       "host.platform": { known: true, value: "linux" },
+      "runtime.session": { known: true, value: true },
       "unknown.capability": { known: true, value: true },
     }),
   }, async ({ text }) => {
     assert.deepEqual(statuses, ["checking", "unavailable"]);
     assert.match(text(), /DataConnect can’t check remote access right now/u);
     assert.match(text(), /Operating system: linux/u);
+    assert.match(text(), /Can keep a temporary address while DataConnect runs: Yes/u);
     assert.match(text(), /Remote access host settings: Not known on this install/u);
     assert.doesNotMatch(text(), /host\.platform|unknown\.capability/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
+test("Troubleshooting reports a failed details read even when the remote access state answers", async () => {
+  const statuses: string[] = [];
+  await withScreen({
+    "/state": stateOf(null),
+    "/host-settings": fail("service_unreachable"),
+  }, async ({ text }) => {
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    assert.match(text(), /DataConnect couldn’t read remote access details/u);
+    assert.match(text(), /Remote access host settings: Could not read/u);
+    assert.match(text(), /Operating system: linux/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
+test("Troubleshooting waits for the saved remote access address check and keeps polling after a failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const statuses: string[] = [];
+  let response = stateOf(null, { stayOn: { state: "checking", routeId: null } });
+  await withScreen({ "/state": () => response }, async ({ settle, text }) => {
+    assert.deepEqual(statuses, ["checking"]);
+    assert.match(text(), /Checking remote access/u);
+    response = fail("service_unreachable");
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    response = stateOf(null);
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking", "unavailable", "complete"]);
+    assert.doesNotMatch(text(), /Checking remote access|can’t check remote access/u);
   }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
 });
 
