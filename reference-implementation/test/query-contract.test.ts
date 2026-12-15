@@ -1608,16 +1608,21 @@ test("a wrong field name gets an error that lists only the fields this caller ma
       return Object.keys(body.field_capabilities);
     };
 
-    // A parameter name used as a field: the grant's two fields, and the same two the schema lists.
+    // A parameter name used as a field is refused like any name outside the grant: Core's
+    // field_not_granted, naming only what was asked, so an invented name reveals nothing.
     const unknown = await read(approved.token, "sort%3F,expand%3F");
-    assert.equal(unknown.body.error.code, "unknown_field", JSON.stringify(unknown.body));
-    assert.deepEqual(listedReadableFields(unknown.body.error.message), ["id", "name"]);
-    assert.deepEqual(listedReadableFields(unknown.body.error.message), await schemaFields(approved.token));
+    assert.equal(unknown.status, 403, JSON.stringify(unknown.body));
+    assert.equal(unknown.body.error.code, "field_not_granted", JSON.stringify(unknown.body));
+    assert.equal(unknown.body.error.param, "fields");
+    assert.equal(unknown.body.error.message, "Fields are not in this grant: sort?, expand?.");
 
-    // A real field outside the grant is not offered back.
+    // A real field outside the grant gets the same answer and the same wording.
     const denied = await read(approved.token, "popularity");
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
     assert.equal(denied.body.error.code, "field_not_granted", JSON.stringify(denied.body));
-    assert.deepEqual(listedReadableFields(denied.body.error.message), ["id", "name"]);
+    assert.equal(denied.body.error.param, "fields");
+    assert.equal(denied.body.error.message, "Fields are not in this grant: popularity.");
+    assert.ok(await schemaFields(approved.token));
 
     // The owner is offered the declared fields, the same ones the owner's schema lists.
     const ownerUnknown = await read(ownerToken, "sort%3F", ownerScope);
@@ -1670,17 +1675,16 @@ test("fields projection on a manifest-unknown field is rejected under a restrict
     });
     assert.ok(approved.token, `expected grant token, got ${JSON.stringify(approved)}`);
 
-    // `not_a_real_field` is not declared by the manifest at all — this must be
-    // `unknown_field` (manifest validation), distinct from the grant-scope
-    // `field_not_granted` signal for a real-but-ungranted field.
+    // `not_a_real_field` is not declared at all. A client cannot tell that from a real field
+    // outside its grant (Core 449), so both get 403 `field_not_granted` naming the field.
     const url = `${rsUrl}/v1/streams/top_artists/records?fields=id,not_a_real_field`;
     const { status, body } = await fetchJson(url, {
       headers: { Authorization: `Bearer ${approved.token}` },
     });
-    assert.equal(status, 400);
-    assert.equal(body.error.code, "unknown_field");
-    // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
-    assert.match(body.error.message || "", /Unknown field: not_a_real_field/);
+    assert.equal(status, 403);
+    assert.equal(body.error.code, "field_not_granted");
+    assert.equal(body.error.param, "fields");
+    assert.equal(body.error.message, "Fields are not in this grant: not_a_real_field.");
   }, { ownerSubjectId: "restricted_fields_owner" });
 });
 

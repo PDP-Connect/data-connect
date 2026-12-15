@@ -118,7 +118,6 @@ import {
 import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "../rs-opaque-cursors.ts";
 import {
   clientReadableFieldNames,
-  fieldsNotInGrantMessage,
   ungrantedFieldsError,
   readableFieldNames,
 } from "../readable-fields.ts";
@@ -194,7 +193,7 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
   }
   for (const param of ["field", "group_by", "group_by_time"]) {
     if (typeof params[param] === "string" && !stream.fields?.includes(params[param] as string)) {
-      throw Object.assign(new Error(fieldsNotInGrantMessage(clientReadableFieldNames(stream))), {
+      throw Object.assign(new Error(`Fields are not in this grant: ${String(params[param])}.`), {
         code: "field_not_granted",
         param,
       });

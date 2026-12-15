@@ -390,9 +390,7 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	if (code === "field_not_found" || code === "field_not_granted") {
 		return Object.assign(
 			new Error("The requested record field is not available"),
-			{
-				code,
-			},
+			code === "field_not_granted" && source?.param === "fields" ? { code, param: "fields" } : { code },
 		);
 	}
 	return Object.assign(new Error("Record detail request failed"), {
