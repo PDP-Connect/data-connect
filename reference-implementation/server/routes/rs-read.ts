@@ -759,10 +759,15 @@ function withInternalConnectionId(
 }
 
 /** The request with its instance selector resolved to the stored id storage reads. Not a spread: the host's request keeps `headers` and `path` on its prototype. */
-function withClientSelector(incoming: RouteRequest, res: RouteResponse, readMap: PairwiseReadMap): RouteRequest {
+function withClientSelector(
+  incoming: RouteRequest,
+  res: RouteResponse,
+  readMap: PairwiseReadMap,
+  options?: { acceptStoredIds?: boolean }
+): RouteRequest {
   const sent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? incoming.query;
   return Object.create(incoming, {
-    query: { value: translateClientSelector(incoming.query, readMap, sent), enumerable: true },
+    query: { value: translateClientSelector(incoming.query, readMap, sent, options), enumerable: true },
   }) as RouteRequest;
 }
 
@@ -3477,7 +3482,9 @@ function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse)
   }
   const scope = clientReadScope(incoming.tokenInfo as never);
   try {
-    return withClientSelector(incoming, res, scope.all);
+    // Handles only: a file link has always been written with the app's handle, so there is no saved stored-id link to
+    // honour here. A stored id answers like an unknown instance.
+    return withClientSelector(incoming, res, scope.all, { acceptStoredIds: false });
   } catch (error) {
     if ((error as { code?: string }).code === "grant_instance_not_allowed") throw blobNotFound();
     throw error;

@@ -22,6 +22,7 @@ import {
 	type Reply,
 } from "./helpers/pairwise-rs-read-fixture.ts";
 import { findStoredIdLeaks } from "./helpers/stored-id-leak-scan.ts";
+import { assertNoStoredIds, clientReadScope, projectClientLinks, projectClientRow } from "../server/pairwise-rs-list.ts";
 
 // Core, "Get a blob": a blob id is unique only within one instance, so the `fetch_url` the server injects carries
 // `instance_id`, and the blob route takes it. A client token's value is the app's own handle; an owner's is the
@@ -72,10 +73,14 @@ function fetchUrlOf(reply: Reply): string {
 	return (rows[0] as (typeof rows)[number]).data.blob_ref.fetch_url;
 }
 
+// What distinguishes one request from another (ids, clock, trace) is not part of the answer.
+const PER_REQUEST_HEADER = /request|trace|date|etag|length/i;
+
 const withoutRequestId = (reply: Reply) => {
 	const error = { ...(reply.body.error as Record<string, unknown>) };
 	delete error.request_id;
-	return { error, status: reply.status };
+	const headers = (JSON.parse(reply.headers) as [string, string][]).filter(([name]) => !PER_REQUEST_HEADER.test(name));
+	return { error, headers, status: reply.status };
 };
 
 test("an app's record names the file's instance by the app's handle, and the link works", async (t) => {
@@ -129,12 +134,79 @@ test("the same file in two instances is read from the instance the link names", 
 	}
 });
 
-test("a saved stored id still selects the instance, and a handle works under connection_id too", async (t) => {
+test("an app names the instance by its handle, under instance_id or connection_id; a stored id is not a selector for a file", async (t) => {
 	const fx = await oneInstanceFixture(t);
-	for (const selector of [`instance_id=${CLIENT_A}`, `connection_id=${CLIENT_A}`, `connection_id=${INTERNAL_A}`]) {
+	for (const selector of [`instance_id=${CLIENT_A}`, `connection_id=${CLIENT_A}`]) {
 		const file = await fx.client(`/v1/blobs/${BLOB_ID}?${selector}`);
 		assert.equal(file.status, 200, `${selector}: ${file.text}`);
 	}
+	// A file link has only ever carried the app's handle, so a stored id (even the app's own) answers as an unknown instance.
+	const unknown = await fx.client(`/v1/blobs/${BLOB_ID}?instance_id=inst_v1_never_issued`);
+	for (const selector of [`instance_id=${INTERNAL_A}`, `connection_id=${INTERNAL_A}`, `connector_instance_id=${INTERNAL_A}`]) {
+		const file = await fx.client(`/v1/blobs/${BLOB_ID}?${selector}`);
+		assert.equal(file.status, 404, `${selector}: ${file.text}`);
+		assert.equal((file.body.error as { code: string }).code, "blob_not_found", selector);
+		assert.deepEqual(findStoredIdLeaks(file, STORED_IDS), [], `${selector}: ${file.text}`);
+		assert.deepEqual(withoutRequestId(file), withoutRequestId(unknown), `${selector}: the same answer, headers included`);
+	}
+});
+
+// A token whose source declares no instance has no bindings and a grant that names none. The server's token check
+// refuses such a grant before any route runs, so this is checked on the list projection itself, with the rows the
+// server writes: a record whose file link carries a stored id, and an expanded child that does too.
+test("a token with no instance handles gets the bare file link, and no stored id, on a row and on an expanded child", () => {
+	const scope = clientReadScope({
+		client_id: "c",
+		grant: { source: { id: "https://sources.example/x", kind: "connector" }, streams: [{ name: "attachments" }] },
+		pdpp_instance_bindings: [],
+		subject_id: "s",
+	} as unknown as Parameters<typeof clientReadScope>[0]);
+	const link = `/v1/blobs/${encodeURIComponent(BLOB_ID)}?instance_id=${INTERNAL_A}`;
+	const row = {
+		connection_id: INTERNAL_A,
+		data: { blob_ref: { blob_id: BLOB_ID, fetch_url: link }, id: "att-a" },
+		expanded: {
+			children: { data: [{ connection_id: INTERNAL_A, data: { blob_ref: { blob_id: BLOB_ID, fetch_url: link } }, object: "record" }], object: "list" },
+			one: { data: { blob_ref: { blob_id: BLOB_ID, fetch_url: link } }, object: "record" },
+		},
+		object: "record",
+	};
+	const projected = projectClientRow(row, scope.mapFor("attachments") as never);
+	const text = JSON.stringify(projected);
+	assert.equal(text.includes(INTERNAL_A), false, text);
+	assert.equal(text.includes("instance_id="), false, text);
+	assert.equal(text.split(`/v1/blobs/${encodeURIComponent(BLOB_ID)}`).length - 1, 3, "every file link is still there, bare");
+	assert.doesNotThrow(() => assertNoStoredIds({ data: [projected] }, [INTERNAL_A]));
+});
+
+test("the reply scan reads the file link the server wrote inside a record's data", () => {
+	const body = { data: [{ data: { blob_ref: { blob_id: BLOB_ID, fetch_url: `/v1/blobs/x?instance_id=${INTERNAL_A}` } }, object: "record" }] };
+	assert.throws(() => assertNoStoredIds(body, [INTERNAL_A]));
+	// The person's own content is still not scanned.
+	assert.doesNotThrow(() => assertNoStoredIds({ data: [{ data: { note: INTERNAL_A }, object: "record" }] }, [INTERNAL_A]));
+});
+
+test("a search hit whose link names an instance outside the app's set loses the link; a link naming its own is kept", () => {
+	const scope = clientReadScope({
+		client_id: "c",
+		grant: { source: { id: "https://sources.example/x", kind: "connector" }, streams: [{ instance_ids: [INTERNAL_A], name: "attachments" }] },
+		subject_id: "s",
+		pdpp_instance_bindings: [{ instance_id: CLIENT_A, rs_instance: INTERNAL_A, source_id: "https://sources.example/x", stream: "attachments" }],
+	} as unknown as Parameters<typeof clientReadScope>[0]);
+	const links = projectClientLinks(
+		{
+			foreign_handle: "/v1/blobs/b?instance_id=inst_v1_someone_elses",
+			foreign_stored: "/v1/streams/s/records?connection_id=cin_not_mine",
+			own_handle: `/v1/blobs/b?instance_id=${CLIENT_A}`,
+			own_stored: `/v1/streams/s/records?connection_id=${INTERNAL_A}`,
+		},
+		scope.all,
+		scope.storedIds,
+	);
+	assert.deepEqual(links, {
+		own_handle: `/v1/blobs/b?instance_id=${CLIENT_A}`,
+		own_stored: `/v1/streams/s/records?instance_id=${CLIENT_A}`,
+	});
 });
 
 test("owner reads without an instance are unchanged: the bare link still serves the file", async (t) => {
