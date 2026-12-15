@@ -186,7 +186,7 @@ export const routeScenes = [
       // "Pick a date" on both pickers: each starts from a day the server accepts, so Allow stays enabled.
       { expect: "For how long", name: "console-picker-pick-a-date", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "button", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker-pick-a-date", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "radio", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
-      { expect: "Nothing copied yet", name: "server-picker-open-details", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ fill: "Find a data source", text: "Library 34" }, { role: "button", name: "Library 34", exact: false }] },
+      { expect: "Nothing copied yet", name: "server-picker-open-details", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ fill: "Find a data source", text: "Library 34" }, { role: "button", name: "Show what Steam can share" }] },
     ],
   }),
 ]
