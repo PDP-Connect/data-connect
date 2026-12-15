@@ -185,6 +185,8 @@ async function pageAll(rsUrl: string, token: string, first: string, rest = first
     assert.equal(page.status, 200, JSON.stringify(page.body));
     pages.push(page.body);
     ids.push(...page.body.data.map((record: JsonObject) => record.id));
+    const limit = Number(new URL(`${rsUrl}${first}`).searchParams.get("limit"));
+    assert.ok(page.body.data.length <= limit, `a page holds at most limit=${limit} records, got ${page.body.data.length}`);
     url = page.body.has_more ? `${rsUrl}${rest}&cursor=${encodeURIComponent(page.body.next_cursor)}` : null;
     assert.ok(pages.length < 20, "paging ends");
   }
@@ -277,10 +279,23 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
       delta.body.data.map((record: JsonObject) => record.id),
       ["n6"]
     );
+    // A token saved earlier (not zero) opens a paged session over only what changed since, in key order.
+    await ingestRecord(storageTarget, { data: { id: "n7", kind: "note", title: "Title n7" }, key: "n7", stream: "notes" });
+    await ingestRecord(storageTarget, { data: { id: "n1", kind: "note", title: "Title n1 again" }, key: "n1", stream: "notes" });
+    const sinceSaved = await pageAll(
+      rsUrl,
+      token,
+      `/v1/streams/notes/records?changes_since=${encodeURIComponent(next)}&limit=1&order=desc`,
+      "/v1/streams/notes/records?limit=1&order=desc"
+    );
+    // Every change once, one per page. (A stream with no cursor field lists by write time on PostgreSQL, so the
+    // updated record's place differs by backend; the order itself is pinned above on untouched records.)
+    assert.deepEqual([...sinceSaved.ids].sort(), ["n1", "n6", "n7"], `${backend.name} saved token session`);
+    assert.equal(sinceSaved.pages.length, 3);
     const hint = Buffer.from(JSON.stringify({ kind: "changes_since", v: 0, version: 0 })).toString("base64");
     const fromHint = await list(`notes/records?changes_since=${encodeURIComponent(hint)}&limit=100`);
     assert.equal(fromHint.status, 200, JSON.stringify(fromHint.body));
-    assert.equal(fromHint.body.data.length, 6);
+    assert.equal(fromHint.body.data.length, 7);
     // A page cursor of a session is bound to the session's order.
     const sessionFirst = await list("notes/records?changes_since=beginning&limit=2&order=asc");
     const sessionCursor = encodeURIComponent(String(sessionFirst.body.next_cursor));

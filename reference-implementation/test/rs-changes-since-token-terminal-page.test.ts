@@ -250,10 +250,7 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
         "/v1/streams/notes/records?changes_since=beginning&limit=2",
         "/v1/streams/notes/records?limit=2"
       );
-      // PostgreSQL answers a one-connection session in a single page, so only SQLite pages here.
-      if (backend.name === "sqlite") {
-        assert.ok(walked.pages.length >= 3, `${backend.name} ${order}: several pages`);
-      }
+      assert.ok(walked.pages.length >= 3, `${backend.name} ${order}: several pages`);
       for (const [index, page] of walked.pages.entries()) {
         const terminal = index === walked.pages.length - 1;
         assert.equal(page.has_more, !terminal);
