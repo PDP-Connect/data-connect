@@ -97,7 +97,7 @@ import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
-import { buildGrantedAuthorizationDetail } from "./source-approved-authorization.ts";
+import { buildGrantedAuthorizationDetail, type GrantedAuthorizationDetail } from "./source-approved-authorization.ts";
 import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
@@ -12302,7 +12302,7 @@ export async function exchangeOAuthAuthorizationCode({
   baseUrl?: string | null;
   issuerBase?: string | null;
   cimdFetchDependencies?: CimdFetchDependencies;
-  /** The grant as the client may see it (its own pairwise identifiers); null leaves `grant` out of the reply. */
+  /** The grant as the client may see it (its own pairwise identifiers); a null result fails the exchange. */
   projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   const normalized = requireOAuthAuthorizationCodeExchangeInput({ clientId, code, codeVerifier, redirectUri });
@@ -12330,12 +12330,12 @@ export async function exchangeOAuthAuthorizationCode({
 
   const tokenInfo = await requireOAuthAuthorizationCodeTokenInfo(row, normalized.clientId);
   if (row.grant_id) {
-    // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant. The flat members
-    // stay for clients that read them; `grant` is added beside them.
-    const clientGrant = projectClientGrant ? await projectClientGrant(tokenInfo) : null;
-    response.authorization_details = [
-      { ...buildGrantedAuthorizationDetail(tokenInfo.grant), ...(clientGrant ? { grant: clientGrant } : {}) },
-    ];
+    // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant, built before the
+    // code is consumed so a failed projection leaves the code redeemable.
+    const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+    if (element) {
+      response.authorization_details = [element];
+    }
   }
   const refresh =
     clientSupportsOAuthRefreshToken(registeredClient) && (await authorizationCodeBindingSupportsRefresh(row, tokenInfo))
@@ -12962,6 +12962,28 @@ function reusedOAuthRefreshTokenError(): AuthError {
   return error;
 }
 
+/**
+ * The `{ type, grant }` element a token reply gives a client. Both the flat members and `grant` come from the one
+ * grant projected for this client, so every subject, grantor and instance identifier in it is that client's own
+ * pairwise handle. Core ("Every identifier for the subject, a grantor, or an instance that a client receives is
+ * pairwise") rules out a stored id in any member, and "one `authorization_details` element per covered grant in every
+ * successful ... token response" rules out a reply without the element, so a projection that fails fails the exchange.
+ * Without a projector there is nothing to show a client, and the element is left out.
+ */
+async function buildClientAuthorizationDetail(
+  tokenInfo: TokenIntrospectionResult,
+  projectClientGrant: ((info: TokenIntrospectionResult) => Promise<unknown | null>) | undefined
+): Promise<(GrantedAuthorizationDetail & { grant: Record<string, unknown> }) | null> {
+  if (!projectClientGrant) {
+    return null;
+  }
+  const clientGrant = await projectClientGrant(tokenInfo);
+  if (!clientGrant) {
+    throw buildOAuthRefreshTokenError("server_error", "The grant could not be prepared for this client");
+  }
+  return { ...buildGrantedAuthorizationDetail(clientGrant), grant: clientGrant as Record<string, unknown> };
+}
+
 export async function exchangeOAuthRefreshToken({
   refreshToken,
   clientId,
@@ -12973,7 +12995,7 @@ export async function exchangeOAuthRefreshToken({
   clientId: unknown;
   baseUrl?: string | null;
   cimdFetchDependencies?: CimdFetchDependencies;
-  /** The grant as the client may see it (its own pairwise identifiers); null leaves `grant` out of the reply. */
+  /** The grant as the client may see it (its own pairwise identifiers); a null result fails the exchange. */
   projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   if (!isNonEmptyString(refreshToken)) {
@@ -13020,10 +13042,10 @@ export async function exchangeOAuthRefreshToken({
   if (!outcome.row.package_id) {
     const tokenInfo = await introspect(outcome.accessToken);
     if (tokenInfo.active && tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant) {
-      const clientGrant = projectClientGrant ? await projectClientGrant(tokenInfo) : null;
-      response.authorization_details = [
-        { ...buildGrantedAuthorizationDetail(tokenInfo.grant), ...(clientGrant ? { grant: clientGrant } : {}) },
-      ];
+      const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+      if (element) {
+        response.authorization_details = [element];
+      }
     }
   }
   return response;

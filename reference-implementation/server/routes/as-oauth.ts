@@ -339,7 +339,12 @@ async function handleAuthCodeExchange(
     });
   } catch (err) {
     const e = err as { code?: string; message?: string };
-    return ctx.oauthError(res, 400, e.code ?? "invalid_grant", e.message ?? "Authorization code exchange failed");
+    return ctx.oauthError(
+      res,
+      e.code === "server_error" ? 500 : 400,
+      e.code ?? "invalid_grant",
+      e.message ?? "Authorization code exchange failed"
+    );
   }
 }
 
@@ -367,7 +372,7 @@ async function handleRefreshTokenExchange(
     const e = err as { code?: string; fresh_authorization_required?: boolean; message?: string };
     return ctx.oauthError(
       res,
-      400,
+      e.code === "server_error" ? 500 : 400,
       e.code ?? "invalid_grant",
       e.message ?? "Refresh token exchange failed",
       null,
