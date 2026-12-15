@@ -604,6 +604,6 @@ html:has([data-approval-page]:not([data-review])) {
 
 [data-approval-page] input[data-approval-search][data-approval-search] {
   display: block;
-  min-width: auto;
+  min-width: 0;
   font-size: var(--approval-row-size);
 }
