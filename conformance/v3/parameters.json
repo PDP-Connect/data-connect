@@ -163,30 +163,17 @@
         "content-type": "application/x-ndjson"
       },
       "body": {
-        "$lines": "records",
-        "as": "record",
-        "body": {
-          "type": "RECORD",
-          "stream": "{stream}",
-          "key": "{record.key}",
-          "emitted_at": "{record.emittedAt}",
-          "op": "delete"
-        }
+        "type": "RECORD",
+        "stream": "{stream}",
+        "key": "{record.key}",
+        "emitted_at": "{record.emittedAt}",
+        "op": "delete"
       }
     },
     "grantEnd": {
       "method": "POST",
       "url": "{as}/grants/{grantId}/revoke",
       "as": "owner"
-    },
-    "blobUpload": {
-      "method": "POST",
-      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",
-      "as": "owner",
-      "headers": {
-        "content-type": "{blob.contentType}"
-      },
-      "body": "{blob.text}"
     }
   },
   "pages": [
@@ -263,5 +250,9 @@
   ],
   "timings": {
     "startSeconds": 300
+  },
+  "sourceAliases": {
+    "https://fixture.invalid/source": "pdpp-conformance-fixture",
+    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
   }
 }

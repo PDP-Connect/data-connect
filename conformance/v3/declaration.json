@@ -120,6 +120,10 @@
     {
       "action": "owner-review.narrow",
       "reason": "The consent page offers allow or deny of the request as a whole."
+    },
+    {
+      "action": "seed.upload",
+      "reason": "The kit's blob upload route needs a record key the suite does not supply in every case that seeds; the route is left out until that is settled."
     }
   ]
 }

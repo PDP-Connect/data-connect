@@ -34,6 +34,12 @@ node --import tsx src/run/main.ts run --product /path/to/data-connect/conformanc
 - A plain boot advertises `http://localhost:<port>` as the resource and query base
   (`reference-implementation/server/index.ts:10566`) while the kit's address is `127.0.0.1`. The suite accepts the other
   loopback name for local runs only; a deployed run needs the product to advertise its own address.
-- `declarationSubmit` posts the source as a connector manifest to `POST /connectors`. DataConnect answers the suite's
-  declaration with HTTP 400 `invalid_request`, which leaves 235 records not-run. The route body needs the product team's
-  review of which manifest members the product requires (the first draft of this kit left this open as gap G6).
+- `declarationSubmit` needs the product's own name for each suite source: `sourceAliases` maps the two fixture sources
+  to `pdpp-conformance-fixture` and `pdpp-conformance-selection`; without them the suite sent a URL as `connector_id` and
+  DataConnect answered 400.
+- The suite writes two instances of its source. DataConnect's ingest route (`POST /v1/ingest/{stream}?connector_id=...`)
+  takes no instance, so the product holds the records under one handle and 235 records stay not-run
+  (`fixture:seed-not-present`). `declaration.json` answers `multi-instance` true on a weak source; the product team must
+  say whether DataConnect holds two instances of one source through ingest. The tokens family needs the same seed, so its
+  184 records stay not-run too.
+- A `blobUpload` route that uses `{record.key}` made the suite stop other cases with a template fault, so it is left out.
