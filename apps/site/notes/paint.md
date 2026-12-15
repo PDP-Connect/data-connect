@@ -1,5 +1,7 @@
 # How the Design C backdrop was made
 
+This note is not published: it lives in `apps/site/notes/`, outside `public/`.
+
 Date: 2026-12-08. Made for the site.
 
 Where the files are: the four sand paintings named below (`light.webp`, `dark.webp`, `phone-light.webp`, `phone-dark.webp`) live at the repository root in `assets/onboarding-paint/`, one copy that the site's styles import and that the app may import for its first-run screen. Everything else here (the sage, dusk and clay palettes, the ink for words) is the site's own and stays in this folder.

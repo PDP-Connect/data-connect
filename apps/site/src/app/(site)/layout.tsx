@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   title: "DataConnect: your AI, meet your life",
   // What a search result and a pasted link say under the title: the page's own opening sentence, so it names only kinds of data a service offered today holds.
   description: `${openingSentence(kindsOffered(OPENING_KINDS, BUILT_OFFERED))} Free and open source.`,
-  // The picture a pasted link shows: the page's own opening (public/shots/MAKING.md).
+  // The picture a pasted link shows: the page's own opening (apps/site/notes/shots.md).
   metadataBase: new URL("https://dataconnectapp.com"),
   openGraph: { images: [{ alt: "Your AI, meet your life. Services around one answer an AI gave from them.", height: 630, url: "/share.png", width: 1200 }], siteName: "DataConnect", type: "website" },
   twitter: { card: "summary_large_image", images: ["/share.png"] },

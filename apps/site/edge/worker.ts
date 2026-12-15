@@ -95,6 +95,29 @@ async function gate(request: Request, env: Env): Promise<Response | null> {
   return new Response("A password is needed to see this preview.", { headers: { "WWW-Authenticate": REALM }, status: 401 });
 }
 
+/**
+ * Whether a request is for the marker file. The Worker reads that file itself, through the assets binding (isPreviewBuild), to decide what to serve; the public
+ * never gets it. The path is compared as the assets would look it up: percent-escapes decoded, case ignored, repeated and trailing slashes ignored.
+ */
+function asksForMarker(request: Request): boolean {
+  let path = new URL(request.url).pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // An undecodable path is not the marker's.
+  }
+  return path.toLowerCase().replace(/\/+/g, "/").replace(/(.)\/$/, "$1") === PREVIEW_MARKER_PATH;
+}
+
+/** A path no asset has: the assets answer it with the site's own 404 page (wrangler.jsonc: not_found_handling "404-page"). */
+const NO_SUCH_PAGE = "/this-page-does-not-exist";
+
+/** The site's 404 page, as every unknown address gets it. */
+async function notFound(request: Request, env: Env): Promise<Response> {
+  const page = await env.ASSETS.fetch(new Request(new URL(NO_SUCH_PAGE, request.url).toString(), { method: request.method === "HEAD" ? "HEAD" : "GET" }));
+  return new Response(request.method === "HEAD" ? null : page.body, { headers: page.headers, status: 404 });
+}
+
 function withHeader(response: Response, name: string, value: string): Response {
   const copy = new Response(response.body, response);
   copy.headers.set(name, value);
@@ -122,9 +145,9 @@ async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchF
 export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; fetch: FetchFn }) {
   return {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-      const refused = await gate(request, env);
       const gated = env.SITE_GATE !== "open" && env.SITE_GATE !== "open-preview";
-      const answer = refused ?? (await route(request, env, ctx, gated));
+      // The marker's address is the site's 404 page under every gate value, before anything else is decided: the file is for the Worker's own reading.
+      const answer = asksForMarker(request) ? await notFound(request, env) : ((await gate(request, env)) ?? (await route(request, env, ctx, gated)));
       // Every answer while gated is for one visitor: noindex, and private so that no shared cache keeps it.
       return gated ? withHeader(withHeader(answer, "X-Robots-Tag", "noindex"), "Cache-Control", "private, no-store") : answer;
     },

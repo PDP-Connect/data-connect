@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The landing page. One painting runs through it: the opening's stage, the frame around the app, the band for
-// your own server and the closing (apps/site/public/paint/MAKING.md). Every mark is the app's own, drawn from a
+// your own server and the closing (apps/site/notes/paint.md). Every mark is the app's own, drawn from a
 // shipped connector. The page is rendered on the server; the stage, the moving paint, the download label and the
 // copy button are the only script.
 
@@ -32,7 +32,7 @@ const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
 const CONFORMANCE = `${REPO}/tree/integration/docs/pdpp-core-evidence`;
 
-/** The pages of the app the site shows, from the practice scene for Sam (public/shots/MAKING.md). */
+/** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
 const APP_VIEWS = [
   {
     alt: "DataConnect’s Today page: new records from Sam’s services in one list, beside the apps allowed to read them.",
@@ -54,7 +54,7 @@ const APP_VIEWS = [
   },
 ] as const;
 
-/** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (public/shots/MAKING.md). */
+/** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (apps/site/notes/shots.md). */
 const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688, width: 780 } } as const;
 
 /** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */

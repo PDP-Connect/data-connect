@@ -3,7 +3,7 @@
 
 /**
  * The pictures of the app say which commit of the app they show (public/shots/shots.json, written by the last
- * step of public/shots/MAKING.md), every picture the page shows is on disk, and that commit is in this branch's
+ * step of apps/site/notes/shots.md), every picture the page shows is on disk, and that commit is in this branch's
  * history, so a picture cannot claim an app the branch does not have. In CI a checkout that cannot answer the
  * history question fails; on a developer's machine it says NOT CHECKED.
  */
@@ -99,7 +99,7 @@ export function ancestryVerdict(commit: string, seen: Ancestry, ci: boolean): An
     : `there is no git history here to look for ${commit} in`;
   if (cannotTell) {
     return ci
-      ? { outcome: "fail", reason: `cannot verify shots.json app_commit ${commit}: ${cannotTell}. Deepen the checkout (fetch-depth in the workflow) until it reaches that commit, or retake the pictures (public/shots/MAKING.md).` }
+      ? { outcome: "fail", reason: `cannot verify shots.json app_commit ${commit}: ${cannotTell}. Deepen the checkout (fetch-depth in the workflow) until it reaches that commit, or retake the pictures (apps/site/notes/shots.md).` }
       : { outcome: "not-checked", reason: `NOT CHECKED: ${cannotTell}; fetch full history to check the pictures' commit` };
   }
   return seen.present
@@ -147,7 +147,7 @@ const offeredIn = (file: "public" | "pinned"): string[] => {
 export function shareProblem(recorded: readonly string[], published: readonly string[], pinned: readonly string[]): string | undefined {
   const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
   if (same(recorded, published) || same(recorded, pinned)) return undefined;
-  return `public/share.png shows the marks of [${[...recorded].sort().join(", ")}], which is neither the services the published catalog offers [${[...published].join(", ")}] nor the pinned catalog's [${[...pinned].join(", ")}]: retake the picture (public/shots/MAKING.md) and record it in shots.json`;
+  return `public/share.png shows the marks of [${[...recorded].sort().join(", ")}], which is neither the services the published catalog offers [${[...published].join(", ")}] nor the pinned catalog's [${[...pinned].join(", ")}]: retake the picture (apps/site/notes/shots.md) and record it in shots.json`;
 }
 
 // The picture is one file for both builds, so it may match either copy of the catalog, not only the one this run was built with. The picture goes public
@@ -163,7 +163,7 @@ test("the share picture check fails for a set that is neither copy's", () => {
   const pinned = ["amazon", "gmail"];
   assert.equal(shareProblem(["whatsapp", "chase", "amazon"], published, pinned), undefined);
   assert.equal(shareProblem(["gmail", "amazon"], published, pinned), undefined);
-  assert.match(shareProblem(["amazon", "gmail", "whatsapp"], published, pinned) ?? "", /retake the picture \(public\/shots\/MAKING\.md\)/);
+  assert.match(shareProblem(["amazon", "gmail", "whatsapp"], published, pinned) ?? "", /retake the picture \(apps\/site\/notes\/shots\.md\)/);
   assert.notEqual(shareProblem([], published, pinned), undefined);
 });
 

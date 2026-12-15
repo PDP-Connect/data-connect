@@ -6,7 +6,8 @@
 // Source-level where it can be: no build needed. The same words and files are searched for in a real ordinary build's export by the build checks.
 
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createElement } from "react";
@@ -16,7 +17,7 @@ import { isPinnedBuild, isPreviewMarker, PREVIEW_MARKER_PATH, pickBuiltCatalog, 
 import { readCatalog, wallState } from "./catalog.ts";
 import { OpeningCount } from "./count-lines.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
-import { previewFiles } from "../../scripts/mark-pinned-build.ts";
+import { markdownFilesUnder, previewFiles } from "../../scripts/mark-pinned-build.ts";
 
 const SITE = join(new URL(import.meta.url).pathname, "../../..");
 const read = (path: string) => readFileSync(join(SITE, path), "utf8");
@@ -114,4 +115,26 @@ test("the pinned copy is a catalog the page can read, and says where it came fro
   assert.equal(raw.source_commit, raw.pinned_from.commit);
   assert.equal(raw.pinned_from.pull_request, 822);
   assert.ok(!Number.isNaN(Date.parse(raw.pinned_from.written_at)));
+});
+
+test("no working note is published: nothing under public/ is a .md file, and the post-build step fails the export that holds one, in both modes", () => {
+  // What public/ holds is what the export serves, so a note there would be at its address.
+  assert.deepEqual(markdownFilesUnder(join(SITE, "public")), []);
+  assert.ok(existsSync(join(SITE, "notes/shots.md")) && existsSync(join(SITE, "notes/paint.md")), "the notes live beside the site, outside public/");
+  const dir = mkdtempSync(join(tmpdir(), "export-test-"));
+  try {
+    mkdirSync(join(dir, "shots"), { recursive: true });
+    writeFileSync(join(dir, "index.html"), "<html></html>");
+    assert.deepEqual(markdownFilesUnder(dir), []);
+    writeFileSync(join(dir, "shots", "MAKING.md"), "a note");
+    writeFileSync(join(dir, "README.MD"), "a note");
+    assert.deepEqual(markdownFilesUnder(dir).sort(), ["README.MD", join("shots", "MAKING.md")]);
+    assert.deepEqual(markdownFilesUnder(join(dir, "missing")), []);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+  // The step runs after every build, with or without the setting, and refuses the export.
+  const script = read("scripts/mark-pinned-build.ts");
+  assert.match(script, /markdownFilesUnder\(new URL\("\.\.\/out"/);
+  assert.match(script, /process\.exitCode = 1/);
 });

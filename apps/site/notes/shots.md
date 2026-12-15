@@ -1,5 +1,7 @@
 # How the app pictures were made
 
+This note is not published: it lives in `apps/site/notes/`, outside `public/`, and a test fails if any `.md` file reaches the build's `out` folder. The commands below are run from `apps/site/public/shots/` (file names without a folder are in it; `../share.png` is `apps/site/public/share.png`).
+
 Date: 2026-12-15 (all twelve, retaken together after the app's fixes to these three pages; first taken 2026-12-12 and 2026-12-14). The pictures are three pages of the app (Today, Explore, Data sources), each in light and dark, once for a laptop (`today-light.webp`) and once for a phone (`today-phone-light.webp`), on the practice scene `site-person`: Sam Reyes, the site's one example person, with 9 invented data sources (Amazon, Apple Contacts, ChatGPT, Gmail, GroupMe, Jellyfin, Reddit, Steam, YNAB) and about 2,100 records. No real person's data.
 
 Start from a checkout with the scene committed and nothing else changed, in the repository root. Run one build at a time: a package build deletes a `dist` folder other suites read. The scene starts its own stack on ports 18700-18749 and its own data directory under `TEST_TMPDIR`; it opens no other instance and no browser profile of yours.
@@ -57,7 +59,7 @@ Known gaps:
 
 ## The picture a pasted link shows (`../share.png`)
 
-`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from a build with `SITE_PINNED_CATALOG=1` (the picture goes public with the next release, whose catalog is the pinned one), served by any static server from the build's `out` folder:
+`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from a build with `SITE_PINNED_CATALOG=1` (the public site is built from the pinned catalog, so the picture must show the services that catalog offers), served by any static server from the build's `out` folder:
 
 - Build with the setting; a package build deletes a `dist` folder other suites read, so run one build at a time.
 - Open the page in Chrome at viewport 1200x630, device scale 1, colour scheme light, with `localStorage["site-theme"]="light"` set before the page paints; wait for the network to go quiet and 2.5 seconds more, so the first card has settled.

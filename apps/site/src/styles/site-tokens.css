@@ -124,7 +124,7 @@
   --site-dab-height: 6px;
   --site-dot: 10px;
   --site-shot-width: 215%;
-  /* The app's phone picture is taken at this width (public/shots/MAKING.md) and is shown no wider: the words in it stay the size they are in the app. */
+  /* The app's phone picture is taken at this width (apps/site/notes/shots.md) and is shown no wider: the words in it stay the size they are in the app. */
   --site-shot-phone: 390px;
   /* The window the approval example's frame gives the app's page: a phone's width, and the height that shows its tick boxes and Allow bar with the group's heading as the first line, in CSS pixels, as plain numbers (site.css, .site-approval; the example page shortens the frame itself when the page under the heading is shorter, frame-scripts.ts). */
   --site-approval-width: 390;
