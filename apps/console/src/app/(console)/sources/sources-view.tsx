@@ -4,7 +4,7 @@
 "use client";
 
 import { SourceName } from "../../../components/source-name.tsx";
-import { formatRelative } from "@pdpp/display";
+import { sourceLastSyncAge } from "../lib/schedule-words.ts";
 import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -308,8 +308,8 @@ function SourceRow({
       ? "Add an export on this data source to copy more records."
       : "Open this data source to see what it needs before it can sync."))
     : null;
-  const last = lastSyncAt(instance);
-  const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
+  const last = sourceLastSyncAge(lastSyncAt(instance), now, dates);
+  const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last.at}><span className="rr-s-row__last-sync-label">{last.label} </span>{last.age}</time> : undefined;
   return (
     <NeedListRow menu sourceId={instance.id}>
       <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={<SourceName value={instance.rowTitle} />}

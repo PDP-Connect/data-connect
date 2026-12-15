@@ -22,6 +22,7 @@ import type {
 } from "../../lib/ref-client.ts";
 import { buildSyncsViewModel } from "../../syncs/syncs-model.ts";
 import { sourceStatusWords } from "../../lib/source-status-words.ts";
+import { sourceLastSyncAge } from "../../lib/schedule-words.ts";
 import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
@@ -557,6 +558,33 @@ test("Home answers first run, one or many needs, and no need", () => {
       false,
     );
   }
+});
+
+test("Home Data sources uses the Data sources row's last-sync age at three ages", () => {
+  for (const [elapsed, expected] of [
+    [10_000, "Last synced just now"],
+    [2 * 3_600_000, "Last synced 2 hours ago"],
+    [2 * 86_400_000, "Last synced 2 days ago"],
+  ] as const) {
+    const at = new Date(NOW.getTime() - elapsed).toISOString();
+    const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+    const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "en-US" });
+    const [row] = data.dataSources;
+    assert.ok(row);
+    const display = sourceLastSyncAge(at, NOW.getTime(), PERSON);
+    assert.ok(display);
+    assert.equal(row.status.words, display.text);
+    assert.equal(row.status.words, expected);
+  }
+});
+
+test("Home Data sources uses the Data sources age for an older date in a language whose dates have periods", () => {
+  const at = new Date(NOW.getTime() - 40 * 86_400_000).toISOString();
+  const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+  const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "de-DE" });
+  const [row] = data.dataSources;
+  assert.ok(row);
+  assert.equal(row.status.words, sourceLastSyncAge(at, NOW.getTime(), { language: "de-DE", zone: 0 })?.text);
 });
 
 test("the row-22 never-synced state does not create an alarm on Home", () => {
