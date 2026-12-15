@@ -232,7 +232,7 @@ test("controls: the sign-in helper's Stop and Try again outlines are visible in 
 test("connector tiles: the darkest possible brand colour and the logo outline stay visible in dark", () => {
   const css = read(CONNECTOR_ICON);
   const letter = ".pdpp-connector-icon--letter";
-  const mix = /\[data-theme="dark"\] \.pdpp-connector-icon--letter \{[^}]*background-color:\s*color-mix\(in srgb, var\(--connector-letter-brand, var\(--foreground\)\), white (\d+)%\)/.exec(css);
+  const mix = /\.pdpp-connector-icon--letter \{[^}]*color-mix\(in srgb, var\(--connector-letter-brand, var\(--foreground\)\), white (\d+)%\)/.exec(css);
   assert.ok(mix?.[1], "the dark letter tile mixes a fixed share of white into the brand colour");
   // Black gives the minimum in every channel. All accepted brand colours are opaque sRGB hex.
   const darkestTile = compositeOver({ ...parseColor("#fff"), a: Number(mix[1]) / 100 }, parseColor("#000"));
@@ -241,7 +241,7 @@ test("connector tiles: the darkest possible brand colour and the logo outline st
   for (const surface of CONTROL_SURFACES) {
     assert.ok(contrastRatio(darkestTile, resolveColor(tokens, surface)) >= AA_CONTROL, surface);
   }
-  const logoRule = /\[data-theme="dark"\] \.pdpp-connector-icon--branded \{[^}]*outline:\s*1px solid var\(--([a-z-]+)/.exec(css);
+  const logoRule = /\.pdpp-connector-icon--branded \{[^}]*outline:\s*1px solid light-dark\(transparent, var\(--([a-z-]+)/.exec(css);
   assert.ok(logoRule?.[1]);
   assert.deepEqual(atLeast(measure("dark", CONTROL_SURFACES.map((surface) => pair(logoRule[1] as string, surface))), AA_CONTROL), []);
 });
