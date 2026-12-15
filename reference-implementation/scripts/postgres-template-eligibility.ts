@@ -227,6 +227,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-window-count-parity.test.ts",
   // Reads seeded records under different session time zones; Postgres is a fixture, not the schema-bootstrap subject.
   "test/records-time-constraint-session-zone.test.ts",
+  // Reads seeded records under different session time zones and DateStyles; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/records-time-constraint-type-and-leap.test.ts",
   // Uses PostgreSQL as a fixture for the pushed request_uri claim, not for schema bootstrap.
   "test/par-standard-request.test.ts",
   // Reads approval rows and registered clients from seeded storage, not schema bootstrap.

@@ -1487,6 +1487,15 @@ export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-t
   END)`;
 }
 
+/**
+ * A stored field as a `timestamptz` instant (`postgresInstantExpr`), for a caller that does arithmetic on it. It reads
+ * no leap second and checks no type; a grant's visibility uses `postgresGrantTimeExpr`, which returns an instant key.
+ */
+export function postgresGrantInstantExpr(field: string): string {
+  const literal = field.replace(/'/g, "''");
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(postgresTopLevelJsonExpr(field))} END)`;
+}
+
 export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
