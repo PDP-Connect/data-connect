@@ -134,6 +134,11 @@
         "content-type": "{blob.contentType}"
       },
       "body": "{blob.text}"
+    },
+    "grantEnd": {
+      "method": "POST",
+      "url": "{as}/grants/{grantId}/revoke",
+      "as": "owner"
     }
   },
   "pages": [
