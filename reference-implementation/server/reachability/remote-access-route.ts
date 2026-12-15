@@ -136,6 +136,10 @@ export class RemoteAccessRoute {
   /** Retries while an earlier process's retained session still owns the directory (see `scheduleConflictRetry`). */
   private conflictRetries = 0;
   private conflictRetryPending = false;
+  private conflictRetryEnabled = false;
+  private conflictTimer: ReturnType<typeof setTimeout> | undefined;
+  private conflictRetryDeadline: number | null = null;
+  private conflictEpoch = 0;
 
   private readonly library: ManagedRouteLibrary;
   private readonly options: RemoteAccessRouteOptions;
@@ -194,7 +198,11 @@ export class RemoteAccessRoute {
       if (this.released || this.offAsked) return this.snapshot();
       await this.waitForTarget();
       if (this.released || this.offAsked) return this.snapshot();
-      await this.open(chosen);
+      this.conflictRetryEnabled = true;
+      const snapshot = await this.open(chosen, this.conflictEpoch);
+      if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") {
+        this.scheduleConflictRetry(this.route);
+      }
     } catch (error) {
       // Shutting down, or the owner turned it off meanwhile: that decides, not this restart.
       if (this.released || this.offAsked) return this.snapshot();
@@ -260,14 +268,14 @@ export class RemoteAccessRoute {
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
     // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
-    if (this.leftOn && this.exposureCheckPending()) return { routeId: null, state: "checking" };
+    if (this.conflictRetryPending || (this.leftOn && this.exposureCheckPending())) return { routeId: null, state: "checking" };
     const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
     return offOnlyWhenKnown(status, this.exposure());
   }
 
   /** Whether the startup check is still pending, even when no way was left on. */
   exposureCheckPending(): boolean {
-    return !this.released && (this.recovering || !this.booted);
+    return !this.released && (this.recovering || !this.booted || this.conflictRetryPending);
   }
 
   /**
@@ -294,7 +302,7 @@ export class RemoteAccessRoute {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
-      if (snapshot.status === "on" || snapshot.status === "needs-you") this.conflictRetries = 0;
+      if (snapshot.status === "on" || snapshot.status === "needs-you") this.conflictRetryEnabled = false;
       // A restart can open while the earlier process's retained session still owns the directory: the
       // library reports that as off/route_conflict and never retries on its own, so try again here.
       if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") this.scheduleConflictRetry(route);
@@ -318,29 +326,56 @@ export class RemoteAccessRoute {
     };
   }
 
-  /**
-   * The earlier process is still letting go of the directory: wait briefly and open the chosen way
-   * again, bounded (about 30 s) so a directory another live install truly owns still ends off with
-   * the conflict shown. A Turn off or shutdown meanwhile wins and no retry opens anything.
-   */
+  private cancelConflictRetry(): void {
+    this.conflictEpoch++;
+    this.conflictRetryEnabled = false;
+    this.conflictRetryPending = false;
+    this.conflictRetryDeadline = null;
+    this.conflictRetries = 0;
+    if (this.conflictTimer !== undefined) clearTimeout(this.conflictTimer);
+    this.conflictTimer = undefined;
+  }
+
+  /** Retry a boot conflict only through the same queue as owner decisions. */
   private scheduleConflictRetry(failed: ManagedRoute | null): void {
-    if (this.conflictRetryPending || this.released || this.offAsked || !this.chosen || this.conflictRetries >= 120) return;
+    const chosen = this.chosen;
+    if (!this.conflictRetryEnabled || this.conflictRetryPending || this.released || this.offAsked || !chosen) return;
     if (failed && this.route !== failed) return;
+    this.conflictRetryDeadline ??= Date.now() + 20_000;
+    const delay = Math.min(250 * 2 ** this.conflictRetries, 2000);
+    if (this.conflictRetries >= 6 || Date.now() + delay > this.conflictRetryDeadline) {
+      this.conflictRetryEnabled = false;
+      if (!this.route) this.held = { cause: "route_conflict", oldAddress: chosen.address ?? null, since: new Date().toISOString() };
+      return;
+    }
+    const epoch = this.conflictEpoch;
     this.conflictRetryPending = true;
     this.conflictRetries++;
-    void (async () => {
-      await pause(250);
-      this.conflictRetryPending = false;
-      const chosen = this.chosen;
-      if (this.released || this.offAsked || !chosen || (failed && this.route !== failed)) return;
-      try {
-        // Never release the conflicted handle: the directory may belong to another live install, and
-        // releasing could take its route down. Dropping our reference is enough; open replaces it.
-        await this.open(chosen);
-      } catch (error) {
-        if (codeOf(error) === "route_conflict") this.scheduleConflictRetry(null);
-      }
-    })();
+    this.conflictTimer = setTimeout(() => {
+      this.conflictTimer = undefined;
+      let next: ManagedRoute | null | undefined;
+      void this.exclusive(async () => {
+        if (epoch !== this.conflictEpoch || (failed && this.route !== failed)) return;
+        try {
+          this.refuseOpening(epoch);
+          await this.options.gate.prepare();
+          this.refuseOpening(epoch);
+          const snapshot = await this.open(chosen, epoch);
+          if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") next = this.route;
+        } catch (error) {
+          if (epoch !== this.conflictEpoch) return;
+          const code = codeOf(error);
+          if (code === "route_conflict") next = failed;
+          else if (code !== null && REFUSALS.has(code)) await this.stopRoute();
+          else this.conflictRetryEnabled = false;
+        }
+      }, false).catch(() => {}).finally(() => {
+        if (epoch !== this.conflictEpoch) return;
+        this.conflictRetryPending = false;
+        if (next !== undefined) this.scheduleConflictRetry(next);
+      });
+    }, delay);
+    this.conflictTimer.unref?.();
   }
 
   /** The ways this install can be reached now, recommended first within each reach. Read-only. */
@@ -366,6 +401,7 @@ export class RemoteAccessRoute {
   async start(input: { way: unknown; need: unknown }): Promise<RouteSnapshot> {
     const { need, way } = input;
     if (typeof way !== "string" || !way || !isReach(need)) throw new ReachabilityError("invalid_input");
+    this.cancelConflictRetry();
     return this.exclusive(async () => {
       await this.options.gate.prepare();
       const current = this.route?.snapshot();
@@ -383,6 +419,7 @@ export class RemoteAccessRoute {
     if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
       throw new ReachabilityError("invalid_input");
     }
+    this.cancelConflictRetry();
     return this.exclusive(async () => {
       await this.options.gate.prepare();
       const current = this.route?.snapshot();
@@ -398,10 +435,11 @@ export class RemoteAccessRoute {
     return this.open(chosen);
   }
 
-  private async open(chosen: ChosenWay): Promise<RouteSnapshot> {
+  private async open(chosen: ChosenWay, retryEpoch?: number): Promise<RouteSnapshot> {
     const port = portOf(await this.options.gate.currentTarget());
-    this.refuseOpening();
-    await this.saveChosen(chosen);
+    this.refuseOpening(retryEpoch);
+    await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
+    this.refuseOpening(retryEpoch);
     this.chosen = chosen;
     this.acknowledged.clear();
     this.originProof = null;
@@ -410,7 +448,7 @@ export class RemoteAccessRoute {
     const saved = httpsOrigin(chosen.address);
     this.suppliedOrigin = saved?.origin ?? null;
     if (saved) this.acknowledged.add(saved.host);
-    this.refuseOpening();
+    this.refuseOpening(retryEpoch);
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       appName: REMOTE_ACCESS_APP_NAME,
@@ -422,6 +460,10 @@ export class RemoteAccessRoute {
       // Every gate in front of a route requires the owner's password, so the address always asks for it.
       protection: "sign-in-required",
     });
+    if (retryEpoch !== undefined && retryEpoch !== this.conflictEpoch) {
+      if (route.snapshot().error?.code !== "route_conflict") await route.stop();
+      throw new ReachabilityError("busy");
+    }
     this.route = route;
     this.held = null;
     this.follow(route);
@@ -429,9 +471,12 @@ export class RemoteAccessRoute {
   }
 
   /** Nothing opens once the app is shutting down, or while a Turn off ends a check. */
-  private refuseOpening(): void {
+  private refuseOpening(retryEpoch?: number): void {
     if (this.released) throw new ReachabilityError("host_runtime_unavailable");
-    if (this.offAsked) throw new ReachabilityError("busy");
+    if (this.offAsked || (retryEpoch !== undefined && (retryEpoch !== this.conflictEpoch ||
+      (this.conflictRetryDeadline !== null && Date.now() >= this.conflictRetryDeadline)))) {
+      throw new ReachabilityError("busy");
+    }
   }
 
   /** The owner's answer to the step shown now. The gates are checked again first. */
@@ -469,6 +514,7 @@ export class RemoteAccessRoute {
    * opens nothing more, and the route stays off.
    */
   async stop(): Promise<RouteSnapshot> {
+    this.cancelConflictRetry();
     // Before the first check starts the page already says "Checking", so Turn off in that window wins too: it
     // starts the check with `offAsked` set, which settles what was left and opens nothing.
     if ((this.recovering || !this.booted) && !this.released) {
@@ -484,7 +530,7 @@ export class RemoteAccessRoute {
   }
 
   private async stopRoute(): Promise<RouteSnapshot> {
-    this.conflictRetries = 0;
+    this.cancelConflictRetry();
     const route = this.route;
     this.unfollow?.();
     this.unfollow = null;
@@ -516,6 +562,7 @@ export class RemoteAccessRoute {
   /** The app is shutting down: the route and its intent stay for the next start. Snapshot listeners end with it. */
   async release(deadlineMs: number): Promise<RouteSnapshot | null> {
     this.released = true;
+    this.cancelConflictRetry();
     const route = this.route;
     if (!route) return this.settled;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -619,7 +666,7 @@ export class RemoteAccessRoute {
   }
 
   // Written whole or not at all: a crash leaves the earlier choice or the new one, never half of one.
-  private async saveChosen(chosen: ChosenWay): Promise<void> {
+  private async saveChosen(chosen: ChosenWay, beforePublish?: () => void): Promise<void> {
     const folder = dirname(this.options.wayFile);
     await mkdir(folder, { mode: 0o700, recursive: true });
     const pending = `${this.options.wayFile}.${randomUUID()}.pending`;
@@ -630,7 +677,13 @@ export class RemoteAccessRoute {
     } finally {
       await file.close();
     }
-    await rename(pending, this.options.wayFile);
+    try {
+      beforePublish?.();
+      await rename(pending, this.options.wayFile);
+    } catch (error) {
+      if (beforePublish) await rm(pending, { force: true });
+      throw error;
+    }
     const directory = await open(folder, "r");
     try {
       await directory.sync();
