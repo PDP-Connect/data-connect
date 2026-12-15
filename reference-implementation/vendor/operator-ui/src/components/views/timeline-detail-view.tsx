@@ -127,6 +127,7 @@ function pivotsForSubject(envelope: TimelineEnvelope, subject: TimelineSubject):
 export function TimelineDetailView({
   subject,
   id,
+  idLabel,
   envelope,
   routes,
   cliCommand,
@@ -143,6 +144,7 @@ export function TimelineDetailView({
 }: {
   subject: TimelineSubject;
   id: string;
+  idLabel?: string;
   envelope: TimelineEnvelope;
   routes: Routes;
   cliCommand: string;
@@ -174,7 +176,7 @@ export function TimelineDetailView({
         count={count}
         description={description}
         meta={metaContent}
-        title={<code className="font-sans tabular-nums">{id}</code>}
+        title={<>{idLabel ? <>{idLabel}{" "}</> : null}<code className="font-sans tabular-nums">{id}</code></>}
       />
 
       {(() => {

@@ -285,57 +285,55 @@ export default async function RunDetailPage({
         runId={runId}
       />
       <CollectedKindsSection events={events} language={language} personStopped={personStopped} />
-      <div className="mb-8 pt-4" data-testid="sync-details">
-        <div className="pt-5">
-          {detailsContent}
-          <Section title="Related pages">
-            <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-              {pivotLinks.map(({ href, id, label }) => (
-                <Link className="text-primary underline-offset-2 hover:underline" href={href} key={`${label}:${id}`}>
-                  {label} {id} →
-                </Link>
-              ))}
-              {exploreHref ? (
-                <Link className="text-primary underline-offset-2 hover:underline" href={exploreHref}>
-                  View records in Explore →
-                </Link>
-              ) : null}
-            </div>
-          </Section>
-          <Section title="Timeline">
-            <dl className="pdpp-caption mb-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
-              <dt className="text-muted-foreground">events in this page</dt>
-              <dd className="tabular-nums">{events.length}</dd>
-            </dl>
-            <div className="group/sync-timeline" data-sync-timeline="">
-              <TimelineView
-                events={events}
-                stopWording={stopped}
-                loadMoreHref={envelope.truncated && envelope.next_cursor ? runTimelineHref(runId, envelope.next_cursor) : null}
-              />
-            </div>
-          </Section>
-          <Section title="Command line">
-            <pre className="pdpp-caption overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
-              {cliCommand}
-            </pre>
-            <pre className="pdpp-caption mt-2 overflow-x-auto rounded-md border border-border/80 bg-muted/20 p-3 font-mono">
-              {noInstallCommand}
-            </pre>
-            <p className="pdpp-caption mt-2 text-muted-foreground">
-              The first command needs{" "}
-              <OpenExternalLink
-                className="underline underline-offset-2 hover:text-foreground"
-                href="https://www.npmjs.com/package/@pdpp/cli"
-                rel="noreferrer"
-                target="_blank"
-              >
-                @pdpp/cli
-              </OpenExternalLink>{" "}
-              installed. The second runs without installing it. If sign-in is on, set <code>PDPP_OWNER_SESSION_COOKIE</code>.
-            </p>
-          </Section>
-        </div>
+      <div data-testid="sync-details">
+        {detailsContent}
+        {pivotLinks.length || exploreHref ? <Section title="Related pages">
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            {pivotLinks.map(({ href, id, label }) => (
+              <Link className="text-primary underline-offset-2 hover:underline" href={href} key={`${label}:${id}`}>
+                {label} {id} →
+              </Link>
+            ))}
+            {exploreHref ? (
+              <Link className="text-primary underline-offset-2 hover:underline" href={exploreHref}>
+                View records in Explore →
+              </Link>
+            ) : null}
+          </div>
+        </Section> : null}
+        <Section title="Timeline">
+          <dl className="pdpp-caption mb-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
+            <dt className="text-muted-foreground">events in this page</dt>
+            <dd className="tabular-nums">{events.length}</dd>
+          </dl>
+          <div className="group/sync-timeline" data-sync-timeline="">
+            <TimelineView
+              events={events}
+              stopWording={stopped}
+              loadMoreHref={envelope.truncated && envelope.next_cursor ? runTimelineHref(runId, envelope.next_cursor) : null}
+            />
+          </div>
+        </Section>
+        <Section title="Command line">
+          <pre className="pdpp-caption overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
+            {cliCommand}
+          </pre>
+          <pre className="pdpp-caption mt-2 overflow-x-auto rounded-md border border-border/80 bg-muted/20 p-3 font-mono">
+            {noInstallCommand}
+          </pre>
+          <p className="pdpp-caption mt-2 text-muted-foreground">
+            The first command needs{" "}
+            <OpenExternalLink
+              className="underline underline-offset-2 hover:text-foreground"
+              href="https://www.npmjs.com/package/@pdpp/cli"
+              rel="noreferrer"
+              target="_blank"
+            >
+              @pdpp/cli
+            </OpenExternalLink>{" "}
+            installed. The second runs without installing it. If sign-in is on, set <code>PDPP_OWNER_SESSION_COOKIE</code>.
+          </p>
+        </Section>
       </div>
       </TechnicalPage>
   );
@@ -447,7 +445,7 @@ function CollectedKindsSection({ events, language, personStopped }: { events: Sp
   }
 
   return (
-    <Section title={stopped ? "Collected before it stopped" : "What it collected"}>
+    <Section className="!mb-0" title={stopped ? "Collected before it stopped" : "What it collected"}>
       {visibleKinds.length === 0 ? (
         <p>Nothing was collected.</p>
       ) : (

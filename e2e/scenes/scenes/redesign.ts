@@ -25,7 +25,7 @@ export const redesignScenes = [
     pages: [{
       ...healthyAssistantPage("No way to reach this computer is ready."),
       absent: [serviceNotRunning, "This page didn’t finish loading."],
-      also: ["Get an address ChatGPT can reach", loopbackExplanation],
+      also: ["Get an address ChatGPT can reach", loopbackExplanation, "Add DataConnect in ChatGPT first."],
       healthyReachability: "no-ways",
     }],
   }),

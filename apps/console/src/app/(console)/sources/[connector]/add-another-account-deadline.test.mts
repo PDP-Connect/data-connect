@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 
 mock.module("../add/add-source-catalog-read.ts", {
@@ -24,8 +25,9 @@ const { AddAnotherAccount } = await import("./add-another-account.tsx");
 // timeout fails a hang without racing a wall-clock bound against a busy runner.
 test("an optional catalog that never answers cannot keep the source page stream open", { timeout: 5_000 }, async () => {
   const result = await AddAnotherAccount({ connectorKey: "gmail", deadlineMs: 5 });
-  assert.match(
-    renderToStaticMarkup(result),
-    /<p role="alert">Could not check whether another account can be added\. <button[^>]*>Try again<\/button><\/p>/
-  );
+  const { document } = new JSDOM(renderToStaticMarkup(result)).window;
+  const row = document.querySelector(".rr-g-row");
+  assert.equal(row?.querySelector(".rr-g-row__name")?.textContent, "Add another account");
+  assert.equal(row?.querySelector('.rr-g-row__second [role="alert"]')?.textContent, "Could not check whether another account can be added.");
+  assert.equal(row?.querySelector(".rr-g-row__trail button")?.textContent, "Try again");
 });

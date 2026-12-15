@@ -270,10 +270,19 @@ test("real authorization-code PKCE flow preserves narrowed approval and policy t
     assert.equal(introspectionResponse.status, 200);
     assert.equal(introspected.active, true);
     const introspectionContext = resolveSourceIntrospectionContext(introspected);
-    assert.deepEqual(
-      parseResolvedGrantApprovedAuthorization(introspectionContext.grant, declaration),
-      parsedDetail.authorization
-    );
+    // The client's reply names instances by its own handles; the resource server's introspection names them by
+    // stored id. Everything else is the same approval.
+    const withoutInstanceIds = (authorization: typeof parsedDetail.authorization) => ({
+      ...authorization,
+      streams: authorization.streams.map((stream) => ({ ...stream, instance_ids: undefined })),
+    });
+    const resourceServerView = parseResolvedGrantApprovedAuthorization(introspectionContext.grant, declaration);
+    assert.deepEqual(withoutInstanceIds(resourceServerView), withoutInstanceIds(parsedDetail.authorization));
+    for (const stream of parsedDetail.authorization.streams) {
+      for (const id of stream.instance_ids ?? []) {
+        assert.match(id, /^inst_v1_/);
+      }
+    }
 
     await assert.rejects(
       () =>
