@@ -170,7 +170,11 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       const clipped = /hidden|clip/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
       // A code or address box that scrolls sideways hides part of its value from anyone who is not scrolling it.
       const scrollsCode = (el.matches("code, pre, [data-command]") || s.whiteSpace === "nowrap") && /auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
-      if ((clamped || ellipsis || clipped || scrollsCode) && !fullRecordTextAvailable(el))
+      // Explore keeps source and account names on one line. The full name is available on the filter button.
+      const fullFacetNameAvailable = ellipsis &&
+        el.matches("#explore-data-sources .rr-x-facet__identity > span, #explore-data-sources .rr-x-facet__name--source > .rr-x-facet__label") &&
+        el.closest("button.rr-x-facet > .rr-x-facet__name[title]")?.getAttribute("title")?.includes(text(el))
+      if ((clamped || ellipsis || clipped || scrollsCode) && !fullFacetNameAvailable && !fullRecordTextAvailable(el))
         add("cut-off", "high", "L1", el, `${clamped ? "line-clamped" : ellipsis ? "ellipsised" : scrollsCode ? "scrolls sideways" : "clipped"}: "${text(el).slice(0, 80)}"`)
       const size = parseFloat(s.fontSize)
       if (size < 12) add("tiny-text", "medium", "L8", el, `${size}px text: "${text(el).slice(0, 60)}"`)
