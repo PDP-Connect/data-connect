@@ -1,13 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
-import { entryDay } from "../../explore/explore-feed-grouping.ts";
-import { recordTimeValue } from "../../explore/record-calendar-day.ts";
+import { orderRecordsByDay, recordTimeValue, type ViewerTimeZone } from "../../explore/record-calendar-day.ts";
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
@@ -24,9 +22,10 @@ function sourceDayKey(entry: ExplorerFeedEntry, day: string | null): string {
 type HiddenKinds = readonly { connectionId: string; stream: string }[];
 
 /** The records Home may lead with: feed rows with a time, minus the kinds the person hid from Today. One rule for the rows and for the subtitle's count. */
-function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKinds): ExplorerFeedEntry[] {
-  const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])))
-  return entries.filter(entry => isMixedFeedRow(entry) && storedTimeSortKey(recordTimeValue(entry)) !== null && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
+function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKinds, zone: ViewerTimeZone) {
+  const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])));
+  const visible = entries.filter(entry => isMixedFeedRow(entry) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])));
+  return orderRecordsByDay(visible, zone).filter(({ day }) => day !== "");
 }
 
 /**
@@ -38,9 +37,11 @@ function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKi
  */
 export function homeTodayRecords(entries: ExplorerFeedEntry[], { offset, timeZone, hiddenKinds = [], hasMore, now }: { offset: number | null; timeZone?: string; hiddenKinds?: HiddenKinds; hasMore: boolean; now: number }): { records: number; sources: number; partial: boolean } | null {
   if (offset === null) return null;
-  const today = personDay(now, offset);
-  const eligibleToday = eligibleHomeEntries(entries, hiddenKinds).filter(entry => entryDay(entry, timeZone ?? offset) === today).length;
-  const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone).filter(row => row.day === today);
+  const zone = timeZone ?? offset;
+  const today = personDay(now, zone);
+  const eligible = eligibleHomeEntries(entries, hiddenKinds, zone);
+  const eligibleToday = eligible.filter(({ day }) => day === today).length;
+  const rows = sampleHomeRecords(eligible, true).filter(row => row.day === today);
   const records = rows.reduce((sum, row) => sum + ("run" in row && row.run ? row.run.run.length : 1) + row.more, 0);
   return {
     partial: hasMore || records < eligibleToday || rows.some(row => row.partial),
@@ -50,16 +51,19 @@ export function homeTodayRecords(entries: ExplorerFeedEntry[], { offset, timeZon
 }
 
 export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | null, hiddenKinds: HiddenKinds = [], timeZone?: string) {
-  const eligible = eligibleHomeEntries(entries, hiddenKinds)
-  const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
-    .sort((left, right) => (storedTimeSortKey(recordTimeValue(right)) ?? 0) - (storedTimeSortKey(recordTimeValue(left)) ?? 0));
+  return sampleHomeRecords(eligibleHomeEntries(entries, hiddenKinds, timeZone ?? offset ?? 0), offset !== null);
+}
+
+function sampleHomeRecords(eligible: ReturnType<typeof eligibleHomeEntries>, showDays: boolean) {
+  const sample = eligible.slice(0, HOME_RECORD_SAMPLE);
+  const days = new Map(sample.map(({ entry, day }) => [entry, day]));
   const groups = new Map<string, { total: number; shownRecords: number; shownRows: number; lastShown: ExplorerFeedEntry | null }>();
   const visible: { day: string | null; entry: ExplorerFeedEntry; key: string; run?: { label: string; run: readonly ExplorerFeedEntry[] } }[] = [];
 
-  const dayOf = (entry: ExplorerFeedEntry) => (offset === null ? null : entryDay(entry, timeZone ?? offset));
+  const dayOf = (entry: ExplorerFeedEntry) => showDays ? days.get(entry) ?? null : null;
   // A stretch of records that would all read "<Kind> from <date>" is one row, so a list never repeats it.
   // It never crosses a local day: each day is grouped on its own. Counts below are records, not rows.
-  for (const item of groupDateFallbackRuns(sample, (entry) => dayOf(entry) ?? "", undefined, carriedSourceName)) {
+  for (const item of groupDateFallbackRuns(sample.map(({ entry }) => entry), (entry) => dayOf(entry) ?? "", undefined, carriedSourceName)) {
     const entry = "run" in item ? item.run[0] as ExplorerFeedEntry : item.entry;
     const day = dayOf(entry);
     const key = sourceDayKey(entry, day);
@@ -78,11 +82,11 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
     }
   }
 
-  // The response is ordered by record time. A page-level has_more flag cannot
-  // say which source or day is missing a record. One extra eligible row can.
+  // A page-level has_more flag cannot say which source or day is missing a record.
+  // One extra eligible row from the same ordering can.
   const next = eligible[HOME_RECORD_SAMPLE];
   const incompleteKey = next
-    ? sourceDayKey(next, offset === null ? null : entryDay(next, timeZone ?? offset)) : null;
+    ? sourceDayKey(next.entry, showDays ? next.day : null) : null;
 
   return visible.map(({ day, entry, key, run }) => {
     const group = groups.get(key);
