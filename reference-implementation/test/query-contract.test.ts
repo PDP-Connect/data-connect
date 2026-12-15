@@ -1833,7 +1833,7 @@ test("changes_since=beginning starts incremental sync and returns a bookmark", a
   });
 });
 
-test("changes_since=beginning paginates with next_cursor and still returns next_changes_since", async () => {
+test("changes_since=beginning paginates with next_cursor and returns next_changes_since on the terminal page only", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
@@ -1856,7 +1856,8 @@ test("changes_since=beginning paginates with next_cursor and still returns next_
       ["page_a", "page_b"]
     );
     assert.ok(typeof first.body.next_cursor === "string" && first.body.next_cursor.length > 0);
-    assert.ok(typeof first.body.next_changes_since === "string" && first.body.next_changes_since.length > 0);
+    // Core: the next session's token is on the terminal page and on no other.
+    assert.equal(Object.hasOwn(first.body, "next_changes_since"), false);
 
     const pageCursor = JSON.parse(Buffer.from(first.body.next_cursor, "base64").toString("utf8"));
     assert.equal(pageCursor.kind, "page");
@@ -1875,7 +1876,6 @@ test("changes_since=beginning paginates with next_cursor and still returns next_
       ["page_c"]
     );
     assert.ok(typeof second.body.next_changes_since === "string" && second.body.next_changes_since.length > 0);
-    assert.equal(second.body.next_changes_since, first.body.next_changes_since);
     assert.ok(!second.body.next_cursor);
   });
 });
