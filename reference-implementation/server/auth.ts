@@ -780,7 +780,7 @@ interface OwnerDeviceCodeGuessStore {
 interface RegisteredClientStore {
   clientIdsHeldByOtherPeople: (scope: PersonScope, nowIso: string) => MaybePromise<readonly DbRow[]>;
   clientIdsHeldByPerson: (scope: PersonScope) => MaybePromise<readonly DbRow[]>;
-  countActiveTokensByClientId: (clientId: string) => MaybePromise<DbRow | null>;
+  countActiveTokensByClientId: (clientId: string, subjectId: string) => MaybePromise<DbRow | null>;
   deleteByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
   getByClientId: (clientId: string) => MaybePromise<RegisteredClientRow | null>;
   getByClientIdForOwner: (clientId: string, subjectId: string) => MaybePromise<RegisteredClientRow | null>;
@@ -3671,12 +3671,14 @@ function getOwnerDeviceAuthStore() {
 // primitive (postgresQuery/pgOne/pgExec vs getOne/exec/allowUnboundedReadAcknowledged).
 
 const postgresRegisteredClientStore: RegisteredClientStore = {
-  countActiveTokensByClientId: (clientId) =>
+  // Per person: a legacy key recorded for someone else (or for nobody this
+  // listing can name) must never inflate this person's count.
+  countActiveTokensByClientId: (clientId, subjectId) =>
     pgOne(
       `SELECT COUNT(*)::int AS active_token_count
        FROM tokens
-       WHERE client_id = $1 AND revoked = FALSE`,
-      [clientId]
+       WHERE client_id = $1 AND subject_id = $2 AND revoked = FALSE`,
+      [clientId, subjectId]
     ),
   deleteByClientId: (clientId) => pgExec("DELETE FROM oauth_clients WHERE client_id = $1", [clientId]),
   getByClientId: (clientId) =>
@@ -3756,7 +3758,8 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
 };
 
 const sqliteRegisteredClientStore: RegisteredClientStore = {
-  countActiveTokensByClientId: (clientId) => getOne(referenceQueries.authTokensCountActiveByClientId, [clientId]),
+  countActiveTokensByClientId: (clientId, subjectId) =>
+    getOne(referenceQueries.authTokensCountActiveByClientId, [clientId, subjectId]),
   deleteByClientId: (clientId) => exec(referenceQueries.authOauthClientsDeleteByClientId, [clientId]),
   getByClientId: (clientId) => getOne<RegisteredClientRow>(referenceQueries.authOauthClientsGetByClientId, [clientId]),
   getByClientIdForOwner: (clientId, subjectId) =>
@@ -6087,7 +6090,7 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
       if (!mapped) {
         return null;
       }
-      const countRow = await store.countActiveTokensByClientId(mapped.client_id);
+      const countRow = await store.countActiveTokensByClientId(mapped.client_id, subjectId);
       return {
         active_token_count: countRow ? Number(countRow.active_token_count) || 0 : 0,
         client_id: mapped.client_id,
@@ -6097,7 +6100,37 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
       };
     })
   );
-  return projected.flatMap((client) => (client ? [client] : []));
+  const clients = projected.flatMap((client) => (client ? [client] : []));
+  // Every live full-access key recorded for this person belongs in the
+  // inventory, even when its client was not issued by them (a legacy or
+  // pre-registered client, or a key with no client at all). The session
+  // inventory used to be the only place those keys appeared, and it is
+  // unavailable on older local-open servers, so they were invisible there.
+  // Bearers are already scoped to this subject; a key recorded for another
+  // person never appears here and is never counted for this person.
+  // `full_access_only` marks entries with no issued client behind them, so
+  // callers revoke the bearer itself rather than an issued client's token.
+  const issuedClientIds = new Set(clients.map((client) => client.client_id));
+  const uncovered = new Map<string, { label: string; tokens: { id: string; createdAt: string }[] }>();
+  for (const bearer of bearers) {
+    if (bearer.internal || (bearer.clientId && issuedClientIds.has(bearer.clientId))) continue;
+    const key = bearer.clientId ?? bearer.id;
+    const group = uncovered.get(key) ?? { label: bearer.label, tokens: [] };
+    group.tokens.push({ id: bearer.id, createdAt: bearer.createdAt });
+    uncovered.set(key, group);
+  }
+  for (const [clientId, group] of uncovered) {
+    const countRow = await store.countActiveTokensByClientId(clientId, subjectId);
+    clients.push({
+      active_token_count: Math.max(group.tokens.length, countRow ? Number(countRow.active_token_count) || 0 : 0),
+      client_id: clientId,
+      client_name: group.label,
+      created_at: group.tokens.reduce((earliest, token) => (token.createdAt < earliest ? token.createdAt : earliest), group.tokens[0]?.createdAt ?? ""),
+      full_access_only: true,
+      full_access_tokens: group.tokens,
+    } as (typeof clients)[number]);
+  }
+  return clients;
 }
 
 /**
