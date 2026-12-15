@@ -56,6 +56,8 @@ export interface ApprovedAuthorization {
 
 export interface GrantedAuthorizationDetail {
   access_mode: "continuous" | "single_use";
+  /** The whole grant, present in a token reply's element (Core "Client-visible authorization result"). */
+  grant?: Record<string, unknown>;
   purpose_code: string;
   purpose_description?: string;
   retention?: { max_duration: string; on_expiry: "anonymize" | "delete" };
@@ -67,6 +69,7 @@ export interface GrantedAuthorizationDetail {
 
 const RAR_DETAIL_KEYS = new Set([
   "access_mode",
+  "grant",
   "purpose_code",
   "purpose_description",
   "retention",
@@ -298,6 +301,10 @@ export function parseResolvedGrantApprovedAuthorization(
 function requireGrantedPolicy(value: JsonObject): void {
   if (value.type !== "https://pdpp.dev/data-access" || !isNonEmptyString(value.purpose_code)) {
     sourceFail("Granted authorization detail has invalid type or purpose_code");
+  }
+  // Core "Client-visible authorization result": a token reply's element carries the whole grant beside the flat members.
+  if (value.grant !== undefined && !isObject(value.grant)) {
+    sourceFail("Granted authorization detail has an invalid grant");
   }
   if (value.purpose_description !== undefined && !isNonEmptyString(value.purpose_description)) {
     sourceFail("Granted authorization detail has an invalid purpose_description");

@@ -12293,6 +12293,7 @@ export async function exchangeOAuthAuthorizationCode({
   baseUrl = null,
   issuerBase = null,
   cimdFetchDependencies,
+  projectClientGrant,
 }: {
   code: unknown;
   clientId: unknown;
@@ -12301,6 +12302,8 @@ export async function exchangeOAuthAuthorizationCode({
   baseUrl?: string | null;
   issuerBase?: string | null;
   cimdFetchDependencies?: CimdFetchDependencies;
+  /** The grant as the client may see it (its own pairwise identifiers); null leaves `grant` out of the reply. */
+  projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   const normalized = requireOAuthAuthorizationCodeExchangeInput({ clientId, code, codeVerifier, redirectUri });
   const oauthCodeStore = getOAuthCodeStore();
@@ -12327,7 +12330,12 @@ export async function exchangeOAuthAuthorizationCode({
 
   const tokenInfo = await requireOAuthAuthorizationCodeTokenInfo(row, normalized.clientId);
   if (row.grant_id) {
-    response.authorization_details = [buildGrantedAuthorizationDetail(tokenInfo.grant)];
+    // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant. The flat members
+    // stay for clients that read them; `grant` is added beside them.
+    const clientGrant = projectClientGrant ? await projectClientGrant(tokenInfo) : null;
+    response.authorization_details = [
+      { ...buildGrantedAuthorizationDetail(tokenInfo.grant), ...(clientGrant ? { grant: clientGrant } : {}) },
+    ];
   }
   const refresh =
     clientSupportsOAuthRefreshToken(registeredClient) && (await authorizationCodeBindingSupportsRefresh(row, tokenInfo))
