@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanTitleText, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { humanTitleText, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
