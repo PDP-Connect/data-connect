@@ -769,6 +769,8 @@ function computeHostedMcpPickerSnapshotDigest(
           requiredFields: [...stream.scope.requiredFields].sort(),
           supportsFieldNarrowing: stream.scope.supportsFieldNarrowing,
           timeField: stream.scope.timeField,
+          // Keep existing date-time snapshots valid. A switch to or from plain dates changes the review terms.
+          ...(stream.scope.timeFieldFormat === "date" ? { timeFieldFormat: "date" } : {}),
         })),
     }));
   const snapshot = {

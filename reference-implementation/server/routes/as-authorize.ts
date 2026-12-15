@@ -1234,7 +1234,7 @@ async function buildPackageAndRedirect(
     grantExpiry,
     grantExpiryZone: expiryResult.zone ?? null,
     sources: acc.decisionSources,
-  });
+  }, "resolved");
   // The audit-trail digest over the full resolved authorization_details —
   // richer than the decision digest (it carries resolved instance_ids and the
   // minted entries verbatim) and bound into every child grant's `grant.issued`
