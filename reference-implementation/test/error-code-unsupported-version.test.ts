@@ -101,11 +101,10 @@ if (POSTGRES_URL) {
         );
         assert.match(body.error.message, /1999-01-01/);
         assert.ok(body.error.message.includes(CORE_VERSION));
-        assert.ok(body.error.message.includes(LEGACY_VERSION));
         assert.equal(resp.headers.get("PDPP-Version"), null);
       });
 
-      for (const requestedVersion of [undefined, CORE_VERSION, LEGACY_VERSION]) {
+      for (const requestedVersion of [undefined, CORE_VERSION]) {
         await t.test(`a Core request with version ${requestedVersion ?? "omitted"} selects 0.1`, async () => {
           const headers = new Headers({ authorization });
           if (requestedVersion !== undefined) {
@@ -228,7 +227,13 @@ if (POSTGRES_URL) {
 
         for (const [version, code] of [
           ["1999-01-01", "unsupported_version"],
+          // Core: `0.1.0`, `v0.1` and `2026-04-06` are not aliases for `0.1`.
+          [LEGACY_VERSION, "unsupported_version"],
+          ["0.1.0", "unsupported_version"],
+          ["v0.1", "unsupported_version"],
           ["", "invalid_request"],
+          ['"0.1"', "invalid_request"],
+          ["0.1, 0.1", "invalid_request"],
         ] as const) {
           await t.test(`${method} ${path}: bad version ${JSON.stringify(version)}, signed in: 400 ${code}`, async () => {
             const resp = await fetch(`${rsUrl}${path}`, { method, headers: { authorization, "PDPP-Version": version } });

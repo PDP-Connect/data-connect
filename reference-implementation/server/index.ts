@@ -2695,8 +2695,6 @@ function requireClient(req: ReqLike, res: ResLike, next: () => void) {
 
 const CORE_VERSION_REFUSAL_LOCAL = "pdpp.coreVersionRefusal";
 const CORE_API_VERSION = "0.1";
-// Clients may still send the date advertised by earlier reference servers.
-const LEGACY_API_VERSION = "2026-04-06";
 // RFC 9110 5.6.2 token: Core's PDPP-Version value must be one.
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
@@ -2707,11 +2705,9 @@ const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 // version validation does not override the authentication requirements.
 function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
   const requestedVersion = req.headers?.["pdpp-version"];
-  if (
-    requestedVersion === undefined ||
-    requestedVersion === CORE_API_VERSION ||
-    requestedVersion === LEGACY_API_VERSION
-  ) {
+  // Core: `0.1.0`, `v0.1` and the earlier date `2026-04-06` are not aliases
+  // for `0.1`, so they are refused like any other unsupported identifier.
+  if (requestedVersion === undefined || requestedVersion === CORE_API_VERSION) {
     res.setHeader("PDPP-Version", CORE_API_VERSION);
     return next();
   }
@@ -2721,7 +2717,7 @@ function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
     res.locals[CORE_VERSION_REFUSAL_LOCAL] = HTTP_TOKEN.test(String(requestedVersion))
       ? {
           code: "unsupported_version",
-          message: `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION} or ${LEGACY_API_VERSION}, or omit the header.`,
+          message: `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION}, or omit the header.`,
         }
       : {
           code: "invalid_request",
