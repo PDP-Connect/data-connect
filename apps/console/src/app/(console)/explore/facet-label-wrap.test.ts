@@ -14,15 +14,14 @@ test("Explore facet names wrap instead of ending in an ellipsis", () => {
   assert.match(rule, /overflow-wrap:\s*anywhere/);
 });
 
-test("Explore left list: account whole on its own line, controls never wrap", () => {
+test("Explore source and account names each stay on one line with ellipsis", () => {
   const css = readFileSync(new URL("./explore-page.css", import.meta.url), "utf8");
-  // About 250px wide on desktop, service over account.
-  assert.match(css, /grid-template-columns:\s*250px minmax\(0, 1fr\)/);
-  const account = /\.rr-x-facet__identity > \.rr-x-facet__account\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-  assert.match(account, /white-space:\s*normal/);
-  assert.match(account, /overflow-wrap:\s*anywhere/);
-  assert.doesNotMatch(account, /text-overflow:\s*ellipsis/);
-  // The round exclude button and disclosure chevron stay on the row's line.
+  const identity = /\.rr-x-facet__identity > span,[^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(identity, /white-space:\s*nowrap/);
+  assert.match(identity, /overflow:\s*hidden/);
+  assert.match(identity, /text-overflow:\s*ellipsis/);
+  const account = /\.rr-x-facet__account\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.doesNotMatch(account, /white-space|overflow/);
   assert.match(css, /\.rr-x-facet-row\s*\{[^}]*flex-wrap:\s*nowrap/);
   assert.match(css, /\.rr-x-facet-not,\s*\.explore-page \.rr-x-source-disclosure\s*\{[^}]*flex:\s*0 0 auto/);
 });
