@@ -93,10 +93,12 @@ export function earlierConnectionTechnicalHref(hrefId: string, demo?: string): s
 
 /**
  * "Connected earlier" is said only when both registration dates are known and this one is strictly before the
- * primary's. Otherwise the line names no order.
+ * primary's. Otherwise the line names no order. An approval that has ended (expired or removed) says so in
+ * the app page's own words for ended access, "no longer has access", so the row never reads as if the
+ * earlier connection could still read.
  */
 export function earlierConnectionWords(
-  input: { readonly connectedAt: string | null; readonly lastRead: string | null; readonly primaryConnectedAt?: string | null },
+  input: { readonly connectedAt: string | null; readonly lastRead: string | null; readonly primaryConnectedAt?: string | null; readonly ended?: boolean },
   zone: PersonZone,
   language: string,
   now: number,
@@ -107,7 +109,7 @@ export function earlierConnectionWords(
   const isEarlier = connected !== null && Number.isFinite(Date.parse(input.primaryConnectedAt ?? "")) &&
     Date.parse(input.connectedAt ?? "") < Date.parse(input.primaryConnectedAt ?? "");
   const head = isEarlier ? `Connected earlier, on ${connected}` : connected ? `Connected on ${connected}` : "Connection";
-  return `${head} · ${used ? `last used ${used}` : "never used"}`;
+  return `${head} · ${used ? `last used ${used}` : "never used"}${input.ended ? " · no longer has access" : ""}`;
 }
 
 export interface AppConnectionRow {
@@ -152,6 +154,9 @@ export function projectAppConnections(
         connectedAt: connection?.since ?? null,
         lastRead: single ? registration.lastRead : (connection?.lastRead ?? registration.lastRead),
         primaryConnectedAt,
+        // Ended is the connection's real state, not the row's age: an earlier approval still in force
+        // keeps its removal action, and one out of force (activeGrantIds null below) reads as ended.
+        ended: connection ? !connection.inForce : registration.state === "stopped",
       }, zone, language, now),
       activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
         ? connection.grantIds : null,
