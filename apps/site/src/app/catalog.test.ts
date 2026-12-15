@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { byOffered, type Catalog, countsAt, fillStep, isNewer, newerWall, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
+import { AmbiguousKeyError, byOffered, type Catalog, collapseConnectors, countsAt, fillStep, isNewer, newerWall, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
 import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 import { wallAreas } from "./built-catalog.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
@@ -209,4 +209,38 @@ test("with the nine services a new person can add today, the wall puts Health an
   };
   const order = wallAreas(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers).map((area) => area.title);
   assert.deepEqual(order, ["Conversations", "Money", "Taste", "AI chats", "Social", "Days", "Health", "Work"]);
+});
+
+// ------------------------------------------------------------------------------------------ a key that is two different services
+
+test("one key under two names the wall knows as different services is never guessed: the build stops naming the key and both services, in either order", () => {
+  const wall = [{ sources: [{ id: "gmail", name: "Gmail" }, { id: "whatsapp", name: "WhatsApp" }] }];
+  const entry = (name: string) => ({ key: "zz_both", name, tier: "supported" as const });
+  for (const names of [["Gmail (Browser)", "WhatsApp (Web)"], ["WhatsApp (Web)", "Gmail (Browser)"]] as const) {
+    const catalog = { connectors: [...names.map(entry), { key: "gmail", name: "Gmail", tier: "supported" as const }], generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" };
+    for (const read of [() => wallState(catalog, wall, {}), () => collapseConnectors(catalog, wall, {})]) {
+      assert.throws(read, (error: unknown) => {
+        assert.ok(error instanceof AmbiguousKeyError);
+        const message = (error as Error).message;
+        assert.ok(message.includes("zz_both") && message.includes("gmail") && message.includes("whatsapp"), message);
+        assert.ok(message.includes(names[0]) && message.includes(names[1]), message);
+        return true;
+      });
+    }
+  }
+  // Two names for one service, or one name the wall knows and one it does not, are still one service (not ambiguous).
+  const one = { connectors: [entry("Gmail (Browser)"), entry("Gmail (Imap)")], generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" };
+  assert.deepEqual(Object.keys(wallState(one, wall, {}).tiers), ["gmail"]);
+  const known = { connectors: [entry("Mail Thing"), entry("WhatsApp (Web)")], generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" };
+  assert.deepEqual(Object.keys(wallState(known, wall, {}).tiers), ["whatsapp"]);
+});
+
+test("a newer catalog with such a key is refused whole: the page keeps what it was built with; the same catalog without that key is taken", () => {
+  const wall = [{ sources: [{ id: "gmail", name: "Gmail" }, { id: "whatsapp", name: "WhatsApp" }] }];
+  const built = { generated_at: "2026-12-01T00:00:00Z" };
+  const rows = (names: readonly string[]) => names.map((name) => ({ key: "zz_both", name, tier: "supported" as const }));
+  const base = [{ key: "gmail", name: "Gmail", tier: "supported" as const }, { key: "whatsapp", name: "WhatsApp", tier: "supported" as const }];
+  const live = (connectors: Catalog["connectors"]): Catalog => ({ connectors, generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" });
+  for (const names of [["Gmail (Browser)", "WhatsApp (Web)"], ["WhatsApp (Web)", "Gmail (Browser)"]]) assert.equal(newerWall(live([...base, ...rows(names)]), built, wall, {}, NOW), null, names.join(" / "));
+  assert.notEqual(newerWall(live(base), built, wall, {}, NOW), null);
 });

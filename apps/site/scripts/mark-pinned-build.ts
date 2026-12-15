@@ -22,18 +22,21 @@ export function previewFiles(setting: string | undefined, pinnedText: string): [
 /** The kinds of file a visitor is meant to get from the site, by extension: pictures, fonts, scripts, styles and pages. */
 const PUBLISHED_EXTENSIONS: ReadonlySet<string> = new Set([".html", ".js", ".css", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf"]);
 
-/** The only data files of the site's own, by path in the export. */
-const PUBLISHED_DATA: ReadonlySet<string> = new Set(["catalog.json", "preview-build.json", "shots/shots.json", "shots/drift-baseline.json"]);
+/** The data files the site keeps in public/, by path. `preview-build.json` is not among them: only a pinned build writes it, into the export. */
+const PUBLIC_DATA: ReadonlySet<string> = new Set(["catalog.json", "shots/shots.json", "shots/drift-baseline.json"]);
+
+/** The only data files of the site's own that may be in the export: those of public/, and the marker a pinned build writes. */
+const PUBLISHED_DATA: ReadonlySet<string> = new Set([...PUBLIC_DATA, PREVIEW_MARKER_PATH.slice(1)]);
 
 /**
  * Whether a file in the export is one the site publishes, by its path (relative, with "/") and the paths of the files beside it: a page, a picture, a font,
  * a script, a style; one of the site's data files (PUBLISHED_DATA); or one of the framework's own data files, a `.txt` that is either named `__next.*` or
  * is the data of a page (`index.txt` beside `index.html`). Anything else, a note in any format included, is not.
  */
-export function isPublishedFile(path: string, siblings: ReadonlySet<string>): boolean {
+export function isPublishedFile(path: string, siblings: ReadonlySet<string>, data: ReadonlySet<string> = PUBLISHED_DATA): boolean {
   const extension = extname(path).toLowerCase();
   if (PUBLISHED_EXTENSIONS.has(extension)) return true;
-  if (extension === ".json") return PUBLISHED_DATA.has(path);
+  if (extension === ".json") return data.has(path);
   if (extension === ".txt") return basename(path).startsWith("__next.") || siblings.has(`${path.slice(0, -extension.length)}.html`);
   return false;
 }
@@ -62,10 +65,10 @@ export function unexpectedFilesUnder(root: string): string[] {
 /**
  * Every file in the site's `public/` folder that must never be published: a `.txt` or `.md` of any name (the framework writes its own text payloads when
  * it builds, never from public/, so one found here is a note, whatever it is called, `index.txt` included), and any other file that is not a kind the site
- * publishes (isPublishedFile, with nothing beside it). Paths are relative to public/.
+ * publishes (isPublishedFile, with nothing beside it and its own list of data files, PUBLIC_DATA, which leaves out the marker). Paths are relative to public/.
  */
 export function strayFilesInPublic(publicRoot: string): string[] {
-  return listFiles(publicRoot).filter((path) => /\.(txt|md)$/i.test(path) || !isPublishedFile(path, new Set()));
+  return listFiles(publicRoot).filter((path) => /\.(txt|md)$/i.test(path) || !isPublishedFile(path, new Set(), PUBLIC_DATA));
 }
 
 /**

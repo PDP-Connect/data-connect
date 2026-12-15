@@ -130,3 +130,30 @@ test("two folders for one key (foo-bar and foo_bar) stop the run, naming both, a
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test("only 'no manifest at that commit' means no manifest: any other git error stops the run and shows what git said", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pin-test-"));
+  try {
+    // A folder with no manifest is skipped (it has none at the commit); the run goes on.
+    const commit = repository(dir, [[LISTED, LISTED]]);
+    mkdirSync(join(dir, "connectors", "zz_no_manifest"), { recursive: true });
+    writeFileSync(join(dir, "connectors", "zz_no_manifest", "README.txt"), "no manifest here");
+    execFileSync("git", ["-C", dir, "add", "connectors"]);
+    execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "note"]);
+    const withNote = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const out = join(dir, "pinned.json");
+    const fine = pin(dir, withNote, out);
+    assert.equal(fine.status, 0, fine.output);
+    rmSync(out);
+    // Damage the repository: the object of a folder's tree goes missing, so git cannot answer for that folder. The old run took that for "no manifest".
+    const tree = execFileSync("git", ["-C", dir, "rev-parse", `${withNote}:connectors/${LISTED}`], { encoding: "utf8" }).trim();
+    rmSync(join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    const broken = pin(dir, withNote, out);
+    assert.notEqual(broken.status, 0, broken.output);
+    assert.match(broken.output, /git ls-tree [^\n]* failed: [\s\S]*(fatal|error|not a valid|unable)/i);
+    assert.equal(existsSync(out), false, "nothing is written when the run stops");
+    assert.equal(commit.length, 40);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

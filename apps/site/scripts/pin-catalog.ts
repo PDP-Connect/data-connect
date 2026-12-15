@@ -100,7 +100,15 @@ export function pinCatalog(published: Catalog, readManifest: (key: string) => un
   };
 }
 
-const git = (repo: string, ...args: string[]): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+const git = (repo: string, ...args: string[]): string => {
+  try {
+    return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    // The run shows what git said, so a failure is never mistaken for an answer.
+    const said = String((error as { stderr?: unknown }).stderr ?? "").trim();
+    throw new Error(`git ${args.join(" ")} failed${said ? `: ${said}` : ""}`, { cause: error });
+  }
+};
 
 function main(): void {
   const { values } = parseArgs({ args: process.argv.slice(2).filter((arg) => arg !== "--"), options: { commit: { type: "string" }, held: { multiple: true, type: "string" }, out: { type: "string" }, "pull-request": { default: "822", type: "string" }, repo: { type: "string" } } });
@@ -116,15 +124,12 @@ function main(): void {
   const folderOf = new Map<string, string>();
   const clashes: string[] = [];
   for (const folder of git(repo, "ls-tree", "-d", "--name-only", commit, "connectors/").split("\n").filter(Boolean).map((path) => path.replace(/^connectors\//, ""))) {
-    try {
-      git(repo, "cat-file", "-e", `${commit}:connectors/${folder}/manifest.json`);
-      const key = normaliseKey(folder);
-      const other = folderOf.get(key);
-      if (other !== undefined) clashes.push(`connectors/${other} and connectors/${folder} are both manifests for the key ${key}`);
-      folderOf.set(key, other ?? folder);
-    } catch {
-      // No manifest in this folder.
-    }
+    // ls-tree lists the path when it is at the commit and prints nothing when it is not; any other git failure throws, and stops the run with its message.
+    if (git(repo, "ls-tree", "--name-only", commit, `connectors/${folder}/manifest.json`).trim() === "") continue;
+    const key = normaliseKey(folder);
+    const other = folderOf.get(key);
+    if (other !== undefined) clashes.push(`connectors/${other} and connectors/${folder} are both manifests for the key ${key}`);
+    folderOf.set(key, other ?? folder);
   }
   if (clashes.length > 0) {
     for (const clash of clashes) console.error(`stopped, nothing written: ${clash} (keep one folder)`);

@@ -213,7 +213,7 @@ test("the real LiveCatalog, given a newer catalog: one chip for each service cou
   assert.equal(twice.keys.includes("zz_mail"), false);
 });
 
-test("the real LiveCatalog leaves the page as built for a bad newer catalog: future-dated, empty, one that lists nothing the wall draws", async () => {
+test("the real LiveCatalog leaves the page as built for a bad newer catalog: future-dated, empty, one that lists nothing the wall draws, one with a key that is two services", async () => {
   const built = catalogOf("2026-12-01T00:00:00Z", [...BASE, ["zz_new_thing", "Brand New Thing", "development"]]);
   const before = await liveAfter(built, built);
   for (const bad of [
@@ -221,10 +221,35 @@ test("the real LiveCatalog leaves the page as built for a bad newer catalog: fut
     catalogOf("2026-12-14T00:00:00Z", []),
     catalogOf("2026-12-14T00:00:00Z", [["zz_only", "Only Thing", "supported"]]),
     catalogOf("2026-11-01T00:00:00Z", BASE),
+    // One key under two names the wall knows as different services (Gmail, WhatsApp), in either order: refused whole, whatever else it adds.
+    catalogOf("2026-12-14T00:00:00Z", [...BASE, ["zz_both", "Gmail (Browser)", "supported"], ["zz_both", "WhatsApp (Web)", "supported"], ["zz_added", "Added Thing", "supported"]]),
+    catalogOf("2026-12-14T00:00:00Z", [...BASE, ["zz_both", "WhatsApp (Web)", "supported"], ["zz_both", "Gmail (Browser)", "supported"], ["zz_added", "Added Thing", "supported"]]),
   ]) {
     const after = await liveAfter(built, bad);
     assert.deepEqual(after.keys.sort(), builtPage(built).keys.sort());
     assert.equal(after.hero, builtPage(built).hero);
   }
   assert.equal(before.keys.length, builtPage(built).keys.length);
+});
+
+test("page.tsx hands LiveCatalog the props the tests above mount it with, and places it inside the sources section after the wall", () => {
+  const page = readFileSync(join(import.meta.dirname, "(site)", "page.tsx"), "utf8");
+  const tag = /<LiveCatalog\s[\s\S]*?\n\s*\/>/.exec(page)?.[0].replace(/\s+/g, " ");
+  // The props the tests use: every area's sources as id and name (AREAS), the date the page was built with, follow on, and the wall's own sameService.
+  assert.equal(
+    tag,
+    "<LiveCatalog areas={LIFE_AREAS.map((area) => ({ sources: area.sources.map(({ id, name }) => ({ id, name })) }))} builtAt={BUILT_CATALOG.generated_at} follow={!PINNED_BUILD} sameService={SAME_SERVICE} />",
+  );
+  assert.equal(page.match(/<LiveCatalog\b/g)?.length, 1);
+  // Inside the section the legend, chips and New card are in: after its list of areas and before the section closes.
+  const start = page.indexOf('<section aria-labelledby="sources-title"');
+  const end = page.indexOf("</section>", start);
+  assert.ok(start > 0 && end > start);
+  const section = page.slice(start, end);
+  assert.ok(section.includes("<LiveCatalog"), "inside the sources section");
+  assert.ok(section.indexOf("<LiveCatalog") > section.lastIndexOf('<li className="site-area site-area--more"'), "after the wall's list");
+  assert.ok(section.indexOf('data-area="more"') > 0 && section.indexOf("<Legend") > 0, "the New card and the key are in the same section");
+  // And that section holds one list of areas and one New card, the ones the component reads.
+  assert.equal(section.match(/className="site-areas"/g)?.length, 1);
+  assert.equal(section.match(/data-area="more"/g)?.length, 1);
 });
