@@ -38,11 +38,11 @@ for t in light dark; do
 done
 ```
 
-Use the pictures named `…--phone-<theme>.png` (the window as the phone shows it), not the `--full.png` ones (the whole page). Do not resize them: the page relies on 780x1688. `shots.json` records them in `phone` (window size, scale and the day); `app_commit` is the commit for all twelve, so retake the laptop and the phone pictures together when the app or the scene moves. The phone Today page shows "At least 7 new records today.", the Explore page its search box and the same day's rows, and Data sources "Synced" with "Last synced just now" under each source it lists (ChatGPT first, under "You sync these yourself"; the window ends partway down the list).
+Use the pictures named `…--phone-<theme>.png` (the window as the phone shows it), not the `--full.png` ones (the whole page). Do not resize them: the page relies on 780x1688. `shots.json` records them in `phone` (window size, scale and the day); `app_commit` is the commit for all twelve, so retake the laptop and the phone pictures together when the app or the scene moves. The phone Today page shows "At least 7 new records today." and each record with its time under its words, the Explore page its search box and the same day's rows, and Data sources "Synced" with "Last synced just now" under each source it lists (ChatGPT first, under "You sync these yourself"; the window ends partway down the list).
 
 `shots.json` says which commit of the app the pictures show; `src/app/shots.test.ts` fails when that commit is not in the branch's history or a picture the page shows is missing.
 
-Look at all twelve before you commit them: on Data sources every row gives its age once under "Last synced" (on a phone, "Last synced just now") and no row says "Synced"; on Explore the list of data sources has "Exclude" at the end of each row; no error or warning banner, no source named "Needs you", no placeholder name, dates near Friday 2026-11-20.
+Look at all twelve before you commit them: on Today each data source says "Last synced just now" and, on a phone, a record's time sits under its words; on Data sources every row gives its age once under "Last synced" (on a phone, "Last synced just now") and no row says "Synced"; on Explore the list of data sources has "Exclude" at the end of each row; no error or warning banner, no source named "Needs you", no placeholder name, dates near Friday 2026-11-20.
 
 Known gaps:
 - The scene also declares the Apps and Activity pages, which are not shown. Activity is checked at `/activity?days=7`, because its first page holds only today's approvals and the reads are on the days before.
@@ -50,6 +50,10 @@ Known gaps:
 - Explore's list of data sources cuts the Gmail row to "Gmail · sam.reyes@exa…": the app shortens a long account name there.
 - The lower left corner reads "Sam Reyes": the scene saves the one person's name the way Settings, Your name does. Without that step it reads "Account" (letter A), the app's name for an owner with none.
 - Today's "Apps that can read your data" lists Claude, ChatGPT and Codex only. The scene registers the apps through the owner's session, which would make Home count their tokens as "4 scripts or tools can read everything"; a scene step takes that mark off the three registrations.
+
+### The words and signature of each picture (`drift-baseline.json`)
+
+`drift-baseline.json` holds, for each of the twelve pictures, the words the page showed (times, ages, dates and ids replaced by a mark) and a 48 by 96 grey signature of the picture, from the same run as the pictures. Keys are `site-person/<page>/<device>/<theme>`, for example `site-person/01-home/phone/dark`. The page does not read it. It is there so that the app's picture run can compare what it draws for this scene with what the site shows, and name the page that changed; that check is `e2e/scenes/site-drift.ts`, not yet on this branch. Write the file again at every retake, from the `.txt` and `.png` files `shoot` writes beside each other: once that script is here and knows this scene, with its `write` command over one folder that holds both sizes' files; until then, with its two functions (`normalizeSiteWords` and `signature`) run over the twelve.
 
 ## The picture a pasted link shows (`../share.png`)
 
