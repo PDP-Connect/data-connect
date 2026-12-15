@@ -598,7 +598,12 @@ test("Troubleshooting waits for the saved remote access address check and keeps 
     await act(async () => t.mock.timers.tick(5000));
     await settle();
     assert.deepEqual(statuses, ["checking", "unavailable"]);
-    response = stateOf(null);
+    response = stateOf(null, { exposure: "unknown", stayOn: { state: "off", routeId: null } });
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    assert.match(text(), /couldn’t confirm whether a remote access address is open/u);
+    response = stateOf(null, { exposure: "none" });
     await act(async () => t.mock.timers.tick(5000));
     await settle();
     assert.deepEqual(statuses, ["checking", "unavailable", "complete"]);

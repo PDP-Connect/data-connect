@@ -292,7 +292,10 @@ export function RemoteAccessSetting({
 
   const stayOn = stayOnForDisplay(answer);
   const checking = gettingReady || !answer || stayOn?.state === "checking";
-  const checkStatus = readError || noAnswer || detailsUnavailable ? "unavailable" : checking ? "checking" : "complete";
+  const exposure = answer?.exposure ?? answer?.route?.exposure;
+  const exposureUnconfirmed = exposure === "unknown" || stayOn?.state === "cleanup-unconfirmed";
+  const checkFailed = readError || noAnswer || detailsUnavailable || (!checking && exposureUnconfirmed);
+  const checkStatus = checkFailed ? "unavailable" : checking ? "checking" : "complete";
   useEffect(() => {
     onCheckStatus?.(checkStatus);
   }, [onCheckStatus, checkStatus]);
@@ -666,6 +669,7 @@ export function RemoteAccessSetting({
           noAnswer ? <p role="status">{DATACONNECT_NOT_RUNNING}</p>
             : detailsUnavailable ? <p role="status">DataConnect couldn’t read remote access details.</p>
             : checkStatus === "checking" ? <p role="status">Checking remote access…</p>
+            : exposureUnconfirmed ? <p role="status">DataConnect couldn’t confirm whether a remote access address is open.</p>
             : null
         ) : null}
         {technical ? (
