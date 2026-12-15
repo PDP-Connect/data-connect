@@ -34,6 +34,7 @@ import {
   grantReads,
   homeActivityApps,
   homeAppGroups,
+  sourceNeedGroup,
   type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
@@ -1562,6 +1563,33 @@ test("Home keeps device names and the oldest last-synced date, from the Data sou
     assert.equal(group.syncNote, "Oldest: Nov 9");
     assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
   }
+});
+
+test("an old failed run does not date the Home waiting group", () => {
+  const failedAt = "2026-10-25T12:00:00Z";
+  const healthyAt = "2026-11-01T12:00:00Z";
+  const never = statusSource(8, "Never synced", {
+    connection_id: "waiting-failed",
+    connection_health: health({ last_success_at: null }),
+    last_device_sync_at: null, last_successful_run: null,
+    last_run: { run_id: "failed", event_count: 0, started_at: failedAt,
+      finished_at: failedAt, first_at: failedAt, last_at: failedAt,
+      status: "failed", failure_reason: "unclassified_failure" },
+  });
+  const synced = statusSource(8, "Synced", {
+    connection_id: "waiting-synced",
+    connection_health: health({ last_success_at: healthyAt }),
+    last_device_sync_at: healthyAt, last_run: null,
+  });
+  const rows = [synced, never].map(source => ({
+    id: source.connection_id, source, name: source.connector_display_name ?? "Source",
+    href: HREFS.source(source.connection_id), actionSurface: null, sortAt: healthyAt,
+    status: sourceStatusWords(source, { now: NOW }),
+  }));
+  const [group] = sourceNeedGroup("waiting", rows, NOW, PERSON);
+  assert.ok(group?.kind === "group");
+  assert.equal(group.items[0]?.id, "waiting-failed");
+  assert.equal(group.syncNote, null, "an old failure is not a successful sync");
 });
 
 test("Home and the Data sources row name the same last synced date", () => {

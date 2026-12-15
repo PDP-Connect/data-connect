@@ -374,20 +374,17 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
   };
 }
 
-function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
-  const ageAt = (row: PreparedSource) => kind === "waiting"
-    ? row.source.last_run?.started_at ?? row.sortAt
-    : lastSuccessfulSync(row.source);
-  const sorted = kind === "waiting" ? oldestFirst(sources, ageAt) :
-    oldestFirst(sources, row => row.sortAt).sort((left, right) => {
-      // A never-synced source is oldest, but supplies no date. Stable ties retain observation order.
-      const at = (row: PreparedSource) => {
-        const success = ageAt(row);
-        return success ? Date.parse(success) : Number.NEGATIVE_INFINITY;
-      };
-      const a = at(left), b = at(right);
-      return a < b ? -1 : a > b ? 1 : 0;
-    });
+export function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
+  const ageAt = (row: PreparedSource) => lastSuccessfulSync(row.source);
+  const sorted = oldestFirst(sources, row => row.sortAt).sort((left, right) => {
+    // A never-synced source is oldest, but supplies no date. Stable ties retain observation order.
+    const at = (row: PreparedSource) => {
+      const success = ageAt(row);
+      return success ? Date.parse(success) : Number.NEGATIVE_INFINITY;
+    };
+    const a = at(left), b = at(right);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   const [first] = sorted;
   if (!first) return [];
   if (sorted.length === 1) return [sourceNeedRow(kind, first, now, person)];
