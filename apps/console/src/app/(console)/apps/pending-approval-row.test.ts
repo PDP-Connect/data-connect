@@ -55,8 +55,8 @@ test("pending approval queue renders Review and a confirmed Don’t allow action
 
 test("deny confirmation explains a claimed address without presenting it as verified", () => {
   const client = { display_name: "Notebook", registered_at: null, return_host: "notebook.example", verified_domain: null };
-  const render = (value: PendingApproval["client"], unchecked = false) =>
-    renderToStaticMarkup(React.createElement(PendingDenyAddress, { client: value, unchecked }));
+  const render = (value: PendingApproval["client"] | readonly PendingApproval["client"][], unchecked = false) =>
+    renderToStaticMarkup(React.createElement(PendingDenyAddress, { clients: Array.isArray(value) ? value : [value], unchecked }));
   assert.match(render(client), /Address included with this request: <bdi>notebook\.example<\/bdi>/);
   assert.match(render(client), /DataConnect hasn’t verified this address/);
   assert.match(render({ ...client, verified_domain: "notebook.example" }), /notebook\.example/);
@@ -64,6 +64,51 @@ test("deny confirmation explains a claimed address without presenting it as veri
   assert.equal(render(client, true), "");
   assert.equal(render({ ...client, return_host: null }), "");
   assert.equal(render({ ...client, return_host: "this computer" }), "");
+  // A verified domain for some other host does not vouch for this address.
+  assert.match(render({ ...client, verified_domain: "other.example" }), /DataConnect hasn’t verified this address/);
+  // The server records the verified domain without www. or a port; the return host keeps both, plus
+  // any trailing dot and case. Spelling alone never marks a verified address unverified.
+  for (const return_host of ["www.notebook.example", "notebook.example:8443", "www.notebook.example:443", "notebook.example.", "NOTEBOOK.EXAMPLE", "Www.Notebook.Example.:8443"]) {
+    const html = render({ ...client, return_host, verified_domain: "notebook.example" });
+    assert.ok(html.includes(return_host), return_host);
+    assert.doesNotMatch(html, /hasn’t verified/, return_host);
+  }
+  // Grouped deny refuses every grouped request, so every distinct return address is named, each
+  // with its own warning; spellings of one host are one line.
+  const grouped = render([
+    { ...client, return_host: "www.notebook.example", verified_domain: "notebook.example" },
+    { ...client, return_host: "notebook.example:8443", verified_domain: "notebook.example" },
+    { ...client, return_host: "elsewhere.example", verified_domain: null },
+  ]);
+  assert.match(grouped, /Addresses included with these requests:/);
+  assert.match(grouped, /<bdi>www\.notebook\.example<\/bdi>/);
+  assert.match(grouped, /<bdi>elsewhere\.example<\/bdi>\. DataConnect hasn’t verified this address\./);
+  assert.equal(grouped.match(/hasn’t verified/g)?.length, 1);
+});
+
+test("the waiting row names no return address; only the deny confirmation does", () => {
+  const approval: PendingApproval = {
+    approval_id: "apr_grouped",
+    batch: false,
+    client: { display_name: "Notebook", registered_at: null, return_host: "first-return.example", verified_domain: null },
+    client_id: "cli_grouped",
+    created_at: "2026-08-11T12:00:00.000Z",
+    grant_preview: null,
+    kind: "consent",
+    object: "approval",
+  };
+  const second: PendingApproval = {
+    ...approval,
+    approval_id: "apr_grouped_2",
+    client: { display_name: "Notebook", registered_at: null, return_host: "second-return.example", verified_domain: "second-return.example" },
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(PendingApprovalRow, { appName: "Notebook", approval, denyAction: noAction, requests: [approval, second] })
+  );
+  assert.doesNotMatch(html, /first-return\.example|second-return\.example/);
+  const source = readFileSync(new URL("./pending-approval-row.tsx", import.meta.url), "utf8");
+  assert.match(source, /confirming \? \(/);
+  assert.match(source, /<PendingDenyAddress clients=\{requests\.map\(\(request\) => request\.client\)\} unchecked=\{unchecked\} \/>/);
 });
 
 test("a damaged request is listed with Dismiss only: no Review, no Allow, no app name", () => {

@@ -10,7 +10,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
 import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
-import { appSourceName } from "./app-access.ts";
+import { appSourceName, canonicalReturnHost, returnHostMatchesVerifiedDomain } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Row } from "../components/row.tsx";
 import "./pending-approval-row.css";
@@ -19,19 +19,48 @@ import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.t
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
 /** Identity detail stays in the shared pending row's confirmation, not the list. */
-export function PendingDenyAddress({ client, unchecked }: {
-  client: PendingApproval["client"];
+export function PendingDenyAddress({ clients, unchecked }: {
+  clients: readonly PendingApproval["client"][];
   unchecked: boolean;
 }) {
   if (unchecked) return null;
-  const address = client?.return_host?.trim();
-  if (!address || address === "this computer") return null;
-  const verified = client?.verified_domain?.trim().toLowerCase() === address.toLowerCase();
+  // Denying a grouped row refuses every request in the group, so the confirmation names every
+  // distinct return address those requests will go back to, each with its own verified warning.
+  // Spellings of one host (www., port, trailing dot, case) are one address; it counts as verified
+  // only when every request returning there is verified, so doubt keeps the warning.
+  const addresses = new Map<string, { address: string; verified: boolean }>();
+  for (const client of clients) {
+    const address = client?.return_host?.trim();
+    if (!address || address.toLowerCase() === "this computer") continue;
+    const verified = returnHostMatchesVerifiedDomain(address, client?.verified_domain);
+    const key = canonicalReturnHost(address) ?? address.toLowerCase();
+    const seen = addresses.get(key);
+    if (seen) seen.verified = seen.verified && verified;
+    else addresses.set(key, { address, verified });
+  }
+  const lines = [...addresses.values()];
+  if (lines.length === 0) return null;
+  if (lines.length === 1) {
+    const [line] = lines;
+    return (
+      <Caption as="p" className="text-foreground">
+        Address included with this request: <bdi>{line!.address}</bdi>.
+        {!line!.verified ? " DataConnect hasn’t verified this address." : null}
+      </Caption>
+    );
+  }
   return (
-    <Caption as="p" className="text-foreground">
-      Address included with this request: <bdi>{address}</bdi>.
-      {!verified ? " DataConnect hasn’t verified this address." : null}
-    </Caption>
+    <>
+      <Caption as="p" className="text-foreground">
+        Addresses included with these requests:
+      </Caption>
+      {lines.map((line) => (
+        <Caption as="p" className="text-foreground" key={line.address}>
+          <bdi>{line.address}</bdi>.
+          {!line.verified ? " DataConnect hasn’t verified this address." : null}
+        </Caption>
+      ))}
+    </>
   );
 }
 
@@ -81,7 +110,7 @@ export function PendingApprovalRow({
             <Caption as="p" className="text-foreground">
               {deny.text}
             </Caption>
-            <PendingDenyAddress client={approval.client} unchecked={unchecked} />
+            <PendingDenyAddress clients={requests.map((request) => request.client)} unchecked={unchecked} />
             <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
               <input
                 name="requests"
