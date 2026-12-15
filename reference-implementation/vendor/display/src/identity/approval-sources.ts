@@ -84,6 +84,13 @@ export function approvalSourceMatches(shown: number, offered: number, language =
   return countOfWords(shown, offered, approvalSourceMatchWords.forms, language, approvalSourceMatchWords.tail);
 }
 
+/** Say “more” only when the search still shows a ticked source. Used in the hosted picker script too. */
+export function approvalHiddenTickedSummary(hiddenCount: number, shownCount: number): string {
+  if (hiddenCount === 0) return "";
+  const more = shownCount > 0 ? " more" : "";
+  return `${hiddenCount}${more} ticked, not shown.`;
+}
+
 /**
  * The types a closed chooser row names, as a list of labels separated by " · " (not a sentence):
  * up to four, then "1 more" / "N more".

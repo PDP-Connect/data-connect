@@ -88,6 +88,7 @@ import {
   approvalSourceMatchWords,
   approvalSourceSearchFrom,
   approvalSourceWords,
+  approvalHiddenTickedSummary,
   approvalTypeCountWords,
   approvalTypePreviewParts,
   approvalAccountRowName,
@@ -4533,6 +4534,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const summaryCounts = ${JSON.stringify(Array.from({ length: rows.length + 1 }, (_, count) => approvalSourceCount(count)))};
   const summaryCopy = ${JSON.stringify({ separator: approvalSummaryWords.separator, pending: approvalDurationWords.pending, unknown: approvalDurationWords.unknown })};
   const summaryLineFor = ${approvalSummaryLine.toString()};
+  const hiddenTickedSummaryFor = ${approvalHiddenTickedSummary.toString()};
   const hostedMcpPickerSummaryShown = ${hostedMcpPickerSummaryShown.toString()};
   const countOfWords = ${countOfWords.toString()};
   const typeCountWords = ${JSON.stringify(approvalTypeCountWords)};
@@ -4588,7 +4590,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       const durationSummary = currentSelection.showSummary
         ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
-      const hiddenSummary = hiddenTickedCount > 0 ? hiddenTickedCount + " more ticked, not shown." : "";
+      const hiddenSummary = hiddenTickedSummaryFor(hiddenTickedCount, currentSelection.count - hiddenTickedCount);
       summary.textContent = [durationSummary, hiddenSummary].filter(Boolean).join(summaryCopy.separator);
       summary.hidden = !summary.textContent;
     }

@@ -81,7 +81,7 @@ import {
   groupApprovalSources,
 } from "@pdpp/display";
 import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalAccountRowName, approvalServiceGroupKey, approvalTypePreview, approvalTypePreviewParts } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
+import { approvalAccountRowName, approvalHiddenTickedSummary, approvalServiceGroupKey, approvalTypePreview, approvalTypePreviewParts } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
@@ -929,7 +929,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     });
   }, [accountLabels, model.sources, query]);
 
-  const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
+  const hiddenTickedCount = chosenSources.filter(({ source }) => !visibleSources.includes(source)).length;
+  const hiddenTickedSummary = approvalHiddenTickedSummary(hiddenTickedCount, chosenSources.length - hiddenTickedCount);
   const activeSource = visibleSources[activeIndex];
   const technical = technicalLists(visibleSources);
   function clearSearch() {
@@ -1394,8 +1395,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
               </div>}
             </div>
             {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{formatCount(limitedAccounts.length, language)} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
-            {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
-              <span>{hiddenTickedCount} more ticked, not shown.</span>
+            {hiddenTickedSummary ? <div className={styles.hiddenTicked}>
+              <span>{hiddenTickedSummary}</span>
               <Button tone="link" type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</Button>
             </div> : null}
             {noMatch}
