@@ -156,6 +156,9 @@ if (POSTGRES_URL) {
           const challenge = resp.headers.get("WWW-Authenticate") ?? "";
           assert.match(challenge, /^Bearer\b/);
           assert.match(challenge, /error="invalid_token"/);
+          // A trusted metadata URL exists for this server (localhost), so the
+          // rejected-token challenge carries the pointer too.
+          assert.match(challenge, /resource_metadata="[^"]+"/);
           await resp.json();
         });
       }
@@ -189,6 +192,99 @@ if (POSTGRES_URL) {
           assert.equal(resp.headers.get("PDPP-Version"), null);
         });
       }
+
+      // The six Core resource operations. Each must check the credential
+      // before the version field, and answer a bad version only to a caller
+      // that is signed in.
+      const coreRoutes = [
+        ["GET", "/v1/streams"],
+        ["GET", "/v1/streams/version-test"],
+        ["GET", "/v1/streams/version-test/records"],
+        ["GET", "/v1/streams/version-test/records/rec_1"],
+        ["GET", "/v1/blobs/blob_version_test"],
+        ["DELETE", "/v1/streams/version-test/records/rec_1"],
+      ] as const;
+      for (const [method, path] of coreRoutes) {
+        await t.test(`${method} ${path}: bad version, no credential: 401 Bearer, no version field`, async () => {
+          const resp = await fetch(`${rsUrl}${path}`, { method, headers: { "PDPP-Version": "1999-01-01" } });
+          assert.equal(resp.status, 401);
+          assert.match(resp.headers.get("WWW-Authenticate") ?? "", /^Bearer\b.*resource_metadata="[^"]+"/);
+          assert.equal(resp.headers.get("PDPP-Version"), null);
+          await resp.json();
+        });
+
+        await t.test(`${method} ${path}: bad version, unknown token: 401 invalid_token with pointer`, async () => {
+          const resp = await fetch(`${rsUrl}${path}`, {
+            method,
+            headers: { authorization: "Bearer not-a-real-token", "PDPP-Version": "1999-01-01" },
+          });
+          assert.equal(resp.status, 401);
+          const challenge = resp.headers.get("WWW-Authenticate") ?? "";
+          assert.match(challenge, /error="invalid_token"/);
+          assert.match(challenge, /resource_metadata="[^"]+"/);
+          assert.equal(resp.headers.get("PDPP-Version"), null);
+          await resp.json();
+        });
+
+        for (const [version, code] of [
+          ["1999-01-01", "unsupported_version"],
+          ["", "invalid_request"],
+        ] as const) {
+          await t.test(`${method} ${path}: bad version ${JSON.stringify(version)}, signed in: 400 ${code}`, async () => {
+            const resp = await fetch(`${rsUrl}${path}`, { method, headers: { authorization, "PDPP-Version": version } });
+            assert.equal(resp.status, 400);
+            const body = (await resp.json()) as ErrorEnvelope & { error: { param?: string } };
+            assert.equal(body.error.code, code);
+            assert.equal(body.error.param, "PDPP-Version");
+            assert.equal(resp.headers.get("PDPP-Version"), null);
+          });
+        }
+      }
+
+      // Record detail checks its instance selector before authentication in
+      // the route chain (the selector rewrite must run before the token
+      // check), but must still answer in the order: sign-in, version, selector.
+      const detailUrl = `${rsUrl}/v1/streams/version-test/records/rec_1`;
+      const badSelector = "?connector_instance_id=x";
+      await t.test("record detail: bad selector, no credential: 401, not the selector 400", async () => {
+        for (const version of [undefined, "1999-01-01"]) {
+          const headers = new Headers();
+          if (version !== undefined) {
+            headers.set("PDPP-Version", version);
+          }
+          const resp = await fetch(`${detailUrl}${badSelector}`, { headers });
+          assert.equal(resp.status, 401, `version ${version ?? "omitted"}`);
+          assert.match(resp.headers.get("WWW-Authenticate") ?? "", /^Bearer\b/);
+          await resp.json();
+        }
+      });
+
+      await t.test("record detail: bad selector, unknown token, bad version: 401", async () => {
+        const resp = await fetch(`${detailUrl}${badSelector}`, {
+          headers: { authorization: "Bearer not-a-real-token", "PDPP-Version": "1999-01-01" },
+        });
+        assert.equal(resp.status, 401);
+        assert.match(resp.headers.get("WWW-Authenticate") ?? "", /error="invalid_token"/);
+        await resp.json();
+      });
+
+      await t.test("record detail: bad selector and bad version, signed in: the version 400 comes first", async () => {
+        const resp = await fetch(`${detailUrl}${badSelector}`, {
+          headers: { authorization, "PDPP-Version": "1999-01-01" },
+        });
+        assert.equal(resp.status, 400);
+        const body = (await resp.json()) as ErrorEnvelope & { error: { param?: string } };
+        assert.equal(body.error.code, "unsupported_version");
+        assert.equal(body.error.param, "PDPP-Version");
+      });
+
+      await t.test("record detail: bad selector, signed in, good version: still the selector 400", async () => {
+        const resp = await fetch(`${detailUrl}${badSelector}`, { headers: { authorization } });
+        assert.equal(resp.status, 400);
+        const body = (await resp.json()) as ErrorEnvelope & { error: { param?: string } };
+        assert.equal(body.error.code, "invalid_request");
+        assert.equal(body.error.param, "instance_id");
+      });
 
       await t.test("protected-resource discovery ignores an unknown version", async () => {
         const url = `${rsUrl}/.well-known/oauth-protected-resource`;

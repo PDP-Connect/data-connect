@@ -222,6 +222,7 @@ interface RouteResponse {
   json: (body: unknown) => unknown;
   send: (body: unknown) => unknown;
   setHeader: (name: string, value: string) => unknown;
+  locals?: Record<string, unknown>;
 }
 
 type RouteHandler = (req: RouteRequest, res: RouteResponse) => unknown | Promise<unknown>;
@@ -596,6 +597,54 @@ function pairwiseSelectorPrelude(
     } catch (error) {
       return ctx.handleError(res, projectError(error));
     }
+    return typeof next === "function" ? next() : undefined;
+  };
+}
+
+const PAIRWISE_SELECTOR_REFUSAL_LOCAL = "pdpp.pairwiseSelectorRefusal";
+const SELECTOR_QUERY_KEYS = ["instance_id", "connection_id", "connector_instance_id"] as const;
+
+/**
+ * Selector rewrite that must run before the token check (the check reads the
+ * query and must not see the public handle as a connection id), but that does
+ * not answer. A malformed selector is parked on `res.locals` and the selector
+ * keys are hidden from the token check; `rejectParkedPairwiseSelector` sends
+ * the refusal once the caller is signed in, so sign-in is always answered first.
+ */
+function deferredPairwiseSelectorPrelude(
+  ctx: MountRsReadContext,
+  projectError: (error: unknown) => Error & { code: string; param?: string },
+): MiddlewareHandler {
+  return (...args: unknown[]) => {
+    const req = args[0] as RouteRequest;
+    const res = args[1] as RouteResponse;
+    const next = args[2];
+    try {
+      const handle = parsePairwiseReadSelectorSyntax(req.query ?? {});
+      if (Object.hasOwn(req.query ?? {}, "connection_id")) {
+        const query = { ...req.query };
+        delete query.connection_id;
+        if (!Object.hasOwn(query, "instance_id")) query.instance_id = handle;
+        (req as RouteRequest & { query: Readonly<Record<string, unknown>> }).query = query;
+      }
+    } catch (error) {
+      // Without a place to park it, answer now rather than drop the refusal.
+      if (!res.locals) return ctx.handleError(res, projectError(error));
+      res.locals[PAIRWISE_SELECTOR_REFUSAL_LOCAL] = projectError(error);
+      const query = { ...req.query };
+      for (const key of SELECTOR_QUERY_KEYS) delete query[key];
+      (req as RouteRequest & { query: Readonly<Record<string, unknown>> }).query = query;
+    }
+    return typeof next === "function" ? next() : undefined;
+  };
+}
+
+function rejectParkedPairwiseSelector(ctx: MountRsReadContext): MiddlewareHandler {
+  return (...args: unknown[]) => {
+    const res = args[1] as RouteResponse;
+    const next = args[2];
+    const refusal = res.locals?.[PAIRWISE_SELECTOR_REFUSAL_LOCAL] as (Error & { code: string }) | undefined;
+    if (refusal) return ctx.handleError(res, refusal);
     return typeof next === "function" ? next() : undefined;
   };
 }
@@ -2424,10 +2473,11 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
     "/v1/streams/:stream/records/:id",
     { contract: "getRecord" },
     ctx.negotiateCoreVersion,
-    pairwiseSelectorPrelude(ctx, safePairwiseDetailError),
+    deferredPairwiseSelectorPrelude(ctx, safePairwiseDetailError),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
+    rejectParkedPairwiseSelector(ctx),
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
