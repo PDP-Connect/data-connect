@@ -131,6 +131,30 @@ test("a restart brings back only what the owner left on, through the way they ch
   }, "a new address is never silent: the one apps had is named beside it");
 });
 
+test("a restart that finds the earlier session still letting go tries again instead of staying off", async (t) => {
+  let starts = 0;
+  const world = routeOver(t, {
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: () =>
+      ++starts === 1
+        ? {
+            error: { code: "route_conflict", message: "A retained session already owns this directory" } as RouteSnapshot["error"],
+            intent: "on" as const,
+            status: "off" as const,
+          }
+        : { status: "needs-you" as const },
+  });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  await world.route.boot();
+  const end = Date.now() + 5000;
+  while (world.routes.length < 2 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(world.routes.length, 2, "the conflicted start is retried once the earlier session lets go");
+  assert.equal(world.last()!.request.way, WAY);
+  assert.equal(world.route.snapshot()?.status, "needs-you");
+  assert.equal(world.route.snapshot()?.error, null);
+});
+
 test("left on, but it cannot come back through the gates: it is taken down instead", async (t) => {
   for (const [label, setup] of [
     ["no saved way", () => undefined],

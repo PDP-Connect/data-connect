@@ -133,6 +133,9 @@ export class RemoteAccessRoute {
   private booting: Promise<unknown> | null = null;
   /** A restart could not bring the route back: it is off since then, and the owner's way is kept. */
   private held: Held | null = null;
+  /** Retries while an earlier process's retained session still owns the directory (see `scheduleConflictRetry`). */
+  private conflictRetries = 0;
+  private conflictRetryPending = false;
 
   private readonly library: ManagedRouteLibrary;
   private readonly options: RemoteAccessRouteOptions;
@@ -196,9 +199,14 @@ export class RemoteAccessRoute {
       // Shutting down, or the owner turned it off meanwhile: that decides, not this restart.
       if (this.released || this.offAsked) return this.snapshot();
       const code = codeOf(error);
+      // The earlier process's retained session has not let go yet: keep trying instead of staying off.
+      if (code === "route_conflict") {
+        this.chosen = chosen;
+        this.scheduleConflictRetry(null);
+      }
       // The password is gone or this computer's settings turned remote access off: it must not stay
       // reachable, and the choice is forgotten.
-      if (code !== null && REFUSALS.has(code)) await this.stopRoute();
+      else if (code !== null && REFUSALS.has(code)) await this.stopRoute();
       // Anything else (most often the window to share never answered) must not erase the owner's choice.
       else await this.hold(chosen, code ?? "host_supervisor_unavailable");
     }
@@ -286,6 +294,10 @@ export class RemoteAccessRoute {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
+      if (snapshot.status === "on" || snapshot.status === "needs-you") this.conflictRetries = 0;
+      // A restart can open while the earlier process's retained session still owns the directory: the
+      // library reports that as off/route_conflict and never retries on its own, so try again here.
+      if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") this.scheduleConflictRetry(route);
       const url = provenOn(snapshot) ? httpsOrigin(snapshot.address?.url) : null;
       if (!url) return;
       // The proven address is the one the server answers for from now on.
@@ -304,6 +316,31 @@ export class RemoteAccessRoute {
       following = false;
       unsubscribe();
     };
+  }
+
+  /**
+   * The earlier process is still letting go of the directory: wait briefly and open the chosen way
+   * again, bounded (about 30 s) so a directory another live install truly owns still ends off with
+   * the conflict shown. A Turn off or shutdown meanwhile wins and no retry opens anything.
+   */
+  private scheduleConflictRetry(failed: ManagedRoute | null): void {
+    if (this.conflictRetryPending || this.released || this.offAsked || !this.chosen || this.conflictRetries >= 120) return;
+    if (failed && this.route !== failed) return;
+    this.conflictRetryPending = true;
+    this.conflictRetries++;
+    void (async () => {
+      await pause(250);
+      this.conflictRetryPending = false;
+      const chosen = this.chosen;
+      if (this.released || this.offAsked || !chosen || (failed && this.route !== failed)) return;
+      try {
+        // Never release the conflicted handle: the directory may belong to another live install, and
+        // releasing could take its route down. Dropping our reference is enough; open replaces it.
+        await this.open(chosen);
+      } catch (error) {
+        if (codeOf(error) === "route_conflict") this.scheduleConflictRetry(null);
+      }
+    })();
   }
 
   /** The ways this install can be reached now, recommended first within each reach. Read-only. */
@@ -447,6 +484,7 @@ export class RemoteAccessRoute {
   }
 
   private async stopRoute(): Promise<RouteSnapshot> {
+    this.conflictRetries = 0;
     const route = this.route;
     this.unfollow?.();
     this.unfollow = null;
