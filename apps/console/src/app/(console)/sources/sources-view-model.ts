@@ -35,7 +35,8 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import { type PersonZone } from "../history/day-cut.ts";
+import { personDate, type PersonZone } from "../history/day-cut.ts";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -979,9 +980,20 @@ export function toSourcesView(
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
   const lines = sourcePresentationLines(summaries);
-  return summaries.map(summary => toSourceInstanceView(summary, {
+  const views = summaries.map(summary => toSourceInstanceView(summary, {
     ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: lines.get(summary.connection_id),
   }));
+  const accountsByConnector = new Map<string, number>();
+  for (const view of views) {
+    if (!isActiveSourceListRow(view)) continue;
+    accountsByConnector.set(view.connectorId, (accountsByConnector.get(view.connectorId) ?? 0) + 1);
+  }
+  return views.map((view, index) => {
+    if (!isActiveSourceListRow(view) || view.displayName !== view.kind || (accountsByConnector.get(view.connectorId) ?? 0) < 2) return view;
+    const addedAt = summaries[index]?.connection_added_at;
+    const added = addedAt ? personDate(addedAt, options.zone ?? options.offset ?? 0, options.language ?? "en-US", now.getTime()) : TIME_NOT_AVAILABLE;
+    return { ...view, rowLabel: added === TIME_NOT_AVAILABLE ? "Unnamed account" : `added ${added}` };
+  });
 }
 
 export type SourceListSort = "name" | "last-synced";

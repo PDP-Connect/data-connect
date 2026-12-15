@@ -8,10 +8,11 @@ const collectorKey = "codex"
 const collectorPage = `/data-sources/add/${collectorKey}`
 const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
 const localSetup = [{ role: "button", name: programCopy.localSetup }] as const
+const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
 const installedCollector = [
   { register: [collectorKey] },
   { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] },
-  { enableEarlyFeature: "Data sources that copy from your own devices" },
+  showDeviceSources,
 ] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
@@ -22,18 +23,29 @@ const retiredKind = {
 
 export const desktopWalkScenes = [
   defineScene({
+    id: "desktop-collector-feature-off",
+    title: "A direct link to a device data source while its Early feature is off",
+    steps: [{ register: [collectorKey] }, { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] }],
+    pages: [{
+      absent: ["Page not found", programCopy.copySetup],
+      also: ["Data sources that copy from your own devices"],
+      expect: "Early features",
+      path: collectorPage,
+    }],
+  }),
+  defineScene({
     id: "desktop-collector-network-setup",
     title: "Add a data source: copy a one-time setup command for the same network",
     publicOrigin: "http://192.168.23.7:7664",
     // This scene shows the setup command, not installing its package. Seed the
     // practice package so the real setup page can prepare the command on open.
-    steps: [{ register: [collectorKey] }, { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] }],
+    steps: installedCollector,
     pages: [{ also: [programCopy.sameNetwork, programCopy.copySetup], expect: programCopy.enrollmentLifetime(15), path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
-    steps: [],
+    steps: [showDeviceSources],
     pages: [{ actions: addCollector, changesWorld: true, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({
@@ -67,7 +79,7 @@ export const desktopWalkScenes = [
       },
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
-      { expect: "Synced ", path: "/data-sources" },
+      { also: [{ in: "From your devices", text: "OpenAI Codex CLI · This computer" }], expect: "just now", heardOnce: ["time: Last synced just now"], path: "/data-sources" },
       { absent: ["This computer OpenAI Codex CLI"], also: ["This computer", "Copy everything again", "Remove OpenAI Codex CLI"], expect: "Synced ", path: "/data-sources/{conn:a}" },
       { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },

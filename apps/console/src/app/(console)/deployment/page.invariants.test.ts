@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}../settings/troubleshooting/page.tsx`;
+const CHECKS_FILE = `${HERE}../settings/troubleshooting/troubleshooting-checks.tsx`;
 
 const CONNECT_AGENT_CARD_RE = /ConnectAgentCard/;
 
@@ -42,9 +43,12 @@ test("server page leads with reachability and folds diagnostics under Details", 
   // Brief settings-pages, decision 2: plain server status comes before the checks and technical details.
   // Settings repair brief, decision 1: reachability comes from the browser-side address check.
   assert.ok(src.includes('title="Troubleshooting"'));
-  assert.doesNotMatch(src, /The server is reachable/);
-  assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
-  assert.doesNotMatch(src, /<details/);
+  const checks = await readFile(CHECKS_FILE, "utf8");
+  assert.doesNotMatch(src + checks, /The server is reachable/);
+  assert.match(src, /<TroubleshootingChecks[^>]+inputs=\{extractReadinessInputs\(report\)\}/);
+  assert.match(checks, /<RemoteAccessSetting[^>]+onCheckStatus=\{setRemoteAccessCheck\}/);
+  assert.match(checks, /<ServerChecks[^>]+inputs=\{inputs\} remoteAccessCheck=\{remoteAccessCheck\} \/>/);
+  assert.doesNotMatch(src + checks, /<details/);
   // GRAMMAR.md 1: the page kind draws the Technical details foot.
   assert.match(src, /technical="\/server-checks\/technical"/);
 });

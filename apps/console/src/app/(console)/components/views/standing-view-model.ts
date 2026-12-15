@@ -362,8 +362,13 @@ function whenOlderThanAWeek(at: string | null, now: Date, person: PersonDateSett
   return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now, person) : null;
 }
 
+function lastNeedSync(kind: HomeNeedKind, source: RefConnectorSummary): string | null {
+  // Accepted device copies still have a date while the record summary refreshes.
+  return (kind === "collector" ? source.local_device_progress?.last_ingest_at : null) ?? lastSuccessfulSync(source);
+}
+
 function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, person: PersonDateSettings): HomeNeedItem {
-  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source), now, person);
+  const when = whenOlderThanAWeek(lastNeedSync(kind, row.source), now, person);
   return {
     actionHref: row.href, actionLabel: row.status.action?.label ?? HOME_REVIEW, detail: null,
     href: row.href, iconId: row.source.connector_id, id: row.id,
@@ -376,7 +381,7 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
 function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
   const ageAt = (row: PreparedSource) => kind === "waiting"
     ? row.source.last_run?.started_at ?? row.sortAt
-    : lastSuccessfulSync(row.source) ?? row.sortAt;
+    : lastNeedSync(kind, row.source) ?? row.sortAt;
   const sorted = oldestFirst(sources, ageAt);
   const [first] = sorted;
   if (!first) return [];
@@ -572,11 +577,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const placeholderTotal = typeof summaryHint === "number" && Number.isFinite(summaryHint) && (summaryHint > 0 || (summaryHint === 0 && input.summary?.projection?.state === "fresh"))
     ? summaryHint
     : sourceHint > 0 ? sourceHint : recordTotal;
-  const subtitle = dataSourceTotal
+  const subtitle = dataSourceTotal !== null && dataSourceTotal > 1
     ? [
-        dataSourceTotal === 1
-          ? connectedSources[0]?.name
-          : countWords(dataSourceTotal, { one: "data source", other: "data sources" }, language),
+        countWords(dataSourceTotal, { one: "data source", other: "data sources" }, language),
         recordTotal === null ? null : countWords(recordTotal, { one: "record", other: "records" }, language),
       ].filter(Boolean).join(" · ")
     : null;

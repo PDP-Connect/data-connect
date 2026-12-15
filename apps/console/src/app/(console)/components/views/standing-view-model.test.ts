@@ -1350,14 +1350,14 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
   }
 });
 
-test("Home groups record totals using the request language", () => {
+test("Home formats the record total but omits the counts subtitle for one source", () => {
   const source = statusSource(19, "Library", { total_records: 12_345, total_records_state: "known", stream_records: [] });
   const data = buildHomeViewModel({
     ...base({ sourcePage: { kind: "ok", hasMore: false, sources: [source] } }),
     language: "de-DE",
   });
   assert.equal(data.recordCount, "12.345");
-  assert.equal(data.subtitle, "Library · 12.345 records");
+  assert.equal(data.subtitle, null);
 });
 
 test("pending Home records use available sizing counts without changing displayed facts", () => {
@@ -1530,6 +1530,36 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
     }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
+});
+
+test("Home keeps device names and the oldest copy date while sync totals are refreshed", () => {
+  const collector = (name: string, lastIngestAt: string, lastDeviceSyncAt: string | null) =>
+    statusSource(8, name, {
+      last_device_sync_at: lastDeviceSyncAt,
+      local_device_progress: {
+        last_heartbeat_at: SUCCESS,
+        last_heartbeat_status: "blocked",
+        last_ingest_at: lastIngestAt,
+        records_pending: 1,
+        source_count: 1,
+      },
+      source_kind: "local_device",
+    });
+  const laptop = collector("Travel laptop", "2026-11-09T12:00:00Z", SUCCESS);
+  const office = collector("Office computer", "2026-11-10T12:00:00Z", null);
+  const home = collector("Home computer", SUCCESS, SUCCESS);
+  const model = (sources: RefConnectorSummary[]) => buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }),
+    language: "en-US",
+  }).needs.find((need) => need.kind === "group");
+
+  for (const sources of [[home, office, laptop], [{ ...laptop, last_device_sync_at: null }, home, office]]) {
+    const group = model(sources);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
+    assert.equal(group.syncNote, "Oldest: Nov 9");
+    assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
+  }
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {

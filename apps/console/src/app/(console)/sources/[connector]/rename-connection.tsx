@@ -94,42 +94,44 @@ export function RenameConnection({ connectionId, currentLabel, typeName }: Props
   // one field under it.
   return (
     <Row expanded={editing} label="rename" name="Rename" onClick={() => (editing ? cancel() : setEditing(true))} second="Change the name shown in DataConnect." testId="rename-connection">
-      {editing ? (
-        <form
-          className="rr-g-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <Field id="rename-connection-input" label="Data source name">
-            <IcInput
-              aria-label="Data source name"
-              disabled={isPending}
-              id="rename-connection-input"
-              maxLength={200}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  cancel();
-                }
-              }}
-              placeholder={`e.g. ${typeName} · personal`}
-              ref={inputRef}
-              value={value}
-            />
-          </Field>
-          <div className="rr-g-form__submit">
-            <Button tone="filled" disabled={isPending || !value.trim()} type="submit">
-              {isPending ? "Saving…" : "Save"}
-            </Button>
-            <Button tone="outlined" disabled={isPending} onClick={cancel} type="button">
-              Cancel
-            </Button>
-          </div>
-        </form>
-      ) : null}
-      {toast ? <Toast message={toast.message} tone={toast.tone} /> : null}
+      {editing || toast ? <>
+        {editing ? (
+          <form
+            className="rr-g-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <Field id="rename-connection-input" label="Data source name">
+              <IcInput
+                aria-label="Data source name"
+                disabled={isPending}
+                id="rename-connection-input"
+                maxLength={200}
+                onChange={(e) => setValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    cancel();
+                  }
+                }}
+                placeholder={`e.g. ${typeName} · personal`}
+                ref={inputRef}
+                value={value}
+              />
+            </Field>
+            <div className="rr-g-form__submit">
+              <Button tone="filled" disabled={isPending || !value.trim()} type="submit">
+                {isPending ? "Saving…" : "Save"}
+              </Button>
+              <Button tone="outlined" disabled={isPending} onClick={cancel} type="button">
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : null}
+        {toast ? <Toast message={toast.message} tone={toast.tone} /> : null}
+      </> : null}
     </Row>
   );
 }
