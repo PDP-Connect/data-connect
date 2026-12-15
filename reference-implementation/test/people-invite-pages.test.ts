@@ -127,10 +127,9 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
   // The recovery code is the only way this page can submit. Admin help requires an admin to send a link.
   assert.doesNotMatch(html, /Sign in with/u);
-  assert.deepEqual(
-    [...html.matchAll(/<form\b[^>]*\baction="([^"]+)"/gu)].map((match) => match[1]),
-    ["/owner/recover"],
-  );
+  const forms = html.match(/<form\b[^>]*>/gu) ?? [];
+  assert.equal(forms.length, 1, "only the recovery code form is offered");
+  assert.match(forms[0]!, /\saction="\/owner\/recover"/u);
   assert.match(
     html,
     /<p class="pdpp-body">If you turned on “Let an admin help me get back in”, ask your admin for a link to choose a new password\.<\/p>/u,
