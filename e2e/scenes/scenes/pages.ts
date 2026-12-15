@@ -344,7 +344,7 @@ export const pageScenes = [
   defineScene({
     id: "add-key-submitted-accepted",
     journey: "add-source",
-    pages: [{ expect: "Steam records were copied", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "Your owned games", heading: "Steam records were copied", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 5,
     steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in and accepted, landing on the first sync",
