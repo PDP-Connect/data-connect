@@ -1,0 +1,258 @@
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "data-connect",
+    "pins": {
+      "suite": "e12bad607e0873dff8454a72cc96d4812135471a",
+      "product": "0405a2e2730bcc514d3b61f2a124d3a2aef64d00"
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": [
+      "./launch"
+    ],
+    "verbs": [
+      "prepare",
+      "up",
+      "down",
+      "release"
+    ],
+    "envNames": [
+      "OWNER_TOKEN",
+      "OWNER_PASSWORD"
+    ]
+  },
+  "configurations": {
+    "builds": [
+      "lifetimes"
+    ]
+  },
+  "listeners": [
+    "AS",
+    "RS"
+  ],
+  "addresses": {
+    "authorizationServer": "{listener.AS}",
+    "resourceServer": "{listener.RS}",
+    "health": "{as}/.well-known/oauth-authorization-server",
+    "signIn": "{as}/owner/login?method=password"
+  },
+  "peers": {
+    "needs": [
+      "client"
+    ]
+  },
+  "identities": {
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      },
+      "login": "owner",
+      "secret": "${OWNER_PASSWORD}",
+      "signIn": "page"
+    }
+  },
+  "clients": [
+    {
+      "name": "client",
+      "type": "public",
+      "registration": "route"
+    }
+  ],
+  "ownerReadScope": {
+    "connector_id": "{sourceAlias}"
+  },
+  "authorizationEntry": {
+    "flow": "authorization-code",
+    "pkce": true
+  },
+  "routes": {
+    "clientRegister": {
+      "method": "POST",
+      "url": "{as}/oauth/register",
+      "as": "none",
+      "body": {
+        "client_name": "{client.name}",
+        "redirect_uris": [
+          "{peer.client}/callback"
+        ],
+        "token_endpoint_auth_method": "none"
+      },
+      "returns": {
+        "clientId": "$.client_id"
+      }
+    },
+    "declarationSubmit": {
+      "method": "POST",
+      "url": "{as}/connectors",
+      "as": "owner",
+      "body": {
+        "protocol_version": "0.1.0",
+        "connector_id": "{sourceAlias}",
+        "source": {
+          "id": "{source}"
+        },
+        "connector_key": "{sourceAlias}",
+        "manifest_uri": "{source}",
+        "version": "1.0.0",
+        "display_name": "{declaration.source.name}",
+        "runtime_requirements": {
+          "bindings": {
+            "network": {
+              "required": false
+            }
+          }
+        },
+        "capabilities": {},
+        "streams": {
+          "$each": "streams",
+          "as": "stream",
+          "body": {
+            "name": "{stream.name}",
+            "semantics": "mutable_state",
+            "schema": {
+              "type": "object",
+              "properties": "{stream.properties}",
+              "required": "{stream.required}"
+            },
+            "primary_key": "{stream.primaryKey}",
+            "cursor_field": "{stream.cursorField?}",
+            "consent_time_field": "{stream.consentTimeField?}",
+            "selection": {
+              "fields": true,
+              "resources": true
+            },
+            "coverage_strategy": "full_inventory",
+            "freshness_strategy": "manual_as_of",
+            "incremental": true
+          }
+        }
+      }
+    },
+    "ingest": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&collection_mode=full_refresh",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/x-ndjson"
+      },
+      "body": {
+        "$lines": "records",
+        "as": "record",
+        "body": {
+          "type": "RECORD",
+          "stream": "{stream}",
+          "key": "{record.key}",
+          "data": "{record.data}",
+          "emitted_at": "{record.emittedAt}",
+          "op": "{record.op?}"
+        }
+      }
+    },
+    "ingestDelete": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&collection_mode=full_refresh",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/x-ndjson"
+      },
+      "body": {
+        "$lines": "records",
+        "as": "record",
+        "body": {
+          "type": "RECORD",
+          "stream": "{stream}",
+          "key": "{record.key}",
+          "emitted_at": "{record.emittedAt}",
+          "op": "delete"
+        }
+      }
+    },
+    "grantEnd": {
+      "method": "POST",
+      "url": "{as}/grants/{grantId}/revoke",
+      "as": "owner"
+    }
+  },
+  "pages": [
+    {
+      "task": "sign-in",
+      "match": "{as}/owner/login*",
+      "commands": [
+        [
+          "text",
+          "css",
+          "input[name='password']",
+          "{actor.secret}"
+        ],
+        [
+          "click",
+          "css",
+          "form[action='/owner/login'] button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "show",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "form[action='/consent/review'], form[action='/consent/approve']"
+        ]
+      ]
+    },
+    {
+      "task": "approve",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "input[name='confirm_reviewed_decision']"
+        ],
+        [
+          "click",
+          "css",
+          "#hosted-ui-request-allow button[type='submit']"
+        ],
+        [
+          "wait",
+          "css",
+          "#hosted-ui-final-review button[type='submit']"
+        ],
+        [
+          "click",
+          "css",
+          "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
+        ],
+        [
+          "click",
+          "css",
+          "#hosted-ui-final-review button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "deny",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "form[action='/consent/deny'] button[type='submit']"
+        ]
+      ]
+    }
+  ],
+  "timings": {
+    "startSeconds": 300
+  }
+}

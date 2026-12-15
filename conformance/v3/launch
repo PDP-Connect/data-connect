@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The launcher of DataConnect's version 3 conformance kit (adapter contract, section 6.4): a throwaway DataConnect
+# server (reference-implementation/server/index.ts) with its authorization server and resource server on two loopback
+# ports and a fresh SQLite store under $PDPP_STATE_DIR.
+#
+#   launch prepare                check that the repository is installed; exits 0
+#   launch up [--config <json>]   boot the server, write $PDPP_ENV_FILE once ready, stay in the foreground
+#   launch down                   stop the server of $PDPP_STATE_DIR
+#   launch release                nothing left to remove after down; exits 0
+#
+# The suite sets PDPP_STATE_DIR, PDPP_ENV_FILE and one port per listener (PDPP_LISTEN_AS, PDPP_LISTEN_RS).
+# `up` loads no records: the suite seeds its own through the declaration and ingest routes. The server runs in the
+# deployed posture: an owner password is set, public client registration needs no initial access token. The owner's
+# bearer comes through the deployed owner-agent entry (sign in, approve a device code), as the product's own pages do.
+# The server is a child of this process and shares its process group, so a SIGKILL of the group stops it too.
+# Exit 3 means "not offered" (contract section 3.2).
+set -euo pipefail
+
+HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
+REPO="$(cd -- "$HERE/../.." && pwd)"
+RI="$REPO/reference-implementation"
+
+die() { printf '[launch] %s\n' "$*" >&2; exit 1; }
+not_offered() { printf '[launch] not offered: %s\n' "$*" >&2; exit 3; }
+port() {
+  local name="PDPP_LISTEN_$1" new="PDPP_PORT_$1"
+  if [ -n "${!name:-}" ]; then printf '%s' "${!name}"; elif [ -n "${!new:-}" ]; then printf '%s' "${!new}"; else die "no port for listener $1"; fi
+}
+
+verb="${1:-}"
+[ $# -gt 0 ] && shift
+config='{}'
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --config) config="${2:?--config needs a value}"; shift 2 ;;
+  *) die "unknown option $1" ;;
+  esac
+done
+
+case "$verb" in
+prepare)
+  [ -f "$RI/server/index.ts" ] || die "no reference-implementation/server/index.ts under $REPO"
+  [ -d "$REPO/node_modules" ] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
+  exit 0
+  ;;
+release) exit 0 ;;
+down)
+  : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+  if [ -f "$PDPP_STATE_DIR/server.pid" ]; then
+    pid="$(cat -- "$PDPP_STATE_DIR/server.pid")"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  exit 0
+  ;;
+up) ;;
+*) not_offered "verb ${verb:-<none>}" ;;
+esac
+
+: "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+: "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
+unknown="$(CONFIG="$config" python3 -I -c '
+import json, os
+c = json.loads(os.environ["CONFIG"] or "{}")
+print(",".join(sorted(k for k, v in c.items() if v)))')"
+[ -z "$unknown" ] || not_offered "configuration $unknown (the server has no setting for it)"
+
+AS_PORT="$(port AS)"
+RS_PORT="$(port RS)"
+mkdir -p -- "$PDPP_STATE_DIR/data"
+STATE="$PDPP_STATE_DIR"
+OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+AS="http://127.0.0.1:$AS_PORT"
+JAR="$STATE/owner.cookies"
+
+cd -- "$RI"
+env -i PATH="$PATH" HOME="$STATE" \
+  PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
+  AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
+  PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
+  PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
+  node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
+pid=$!
+echo "$pid" > "$STATE/server.pid"
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 0' TERM INT
+
+for _ in $(seq 1 240); do
+  kill -0 "$pid" 2>/dev/null || { tail -40 "$STATE/server.log" >&2; die "the server exited during start"; }
+  curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
+    curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource" && break
+  sleep 0.5
+done
+curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" ||
+  { tail -40 "$STATE/server.log" >&2; kill "$pid" 2>/dev/null || true; die "the server did not answer its discovery documents within 120 s"; }
+
+csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
+json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+curl_() { curl --disable --noproxy '*' -fsS "$@"; }
+
+# The owner's bearer, through the deployed owner-agent entry: sign in with the password, register a public client,
+# ask for a device code, approve it as the signed-in owner, redeem it.
+page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
+csrf="$(printf '%s' "$page" | csrf_of)"
+[ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
+code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
+  --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
+grep -q pdpp_owner_session "$JAR" || die "the sign-in set no owner session cookie"
+client="$(curl_ -X POST "$AS/oauth/register" -H 'Content-Type: application/json' \
+  --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' | json_of client_id)" ||
+  die "public client registration failed"
+device="$(curl_ -X POST "$AS/oauth/device_authorization" --data-urlencode "client_id=$client")" || die "device authorization failed"
+user_code="$(printf '%s' "$device" | json_of user_code)"
+device_code="$(printf '%s' "$device" | json_of device_code)"
+page="$(curl_ -c "$JAR" -b "$JAR" "$AS/device?user_code=$user_code")" || die "GET /device failed"
+csrf="$(printf '%s' "$page" | csrf_of)"
+[ -n "$csrf" ] || die "the device page carried no _csrf field"
+code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/device/approve" \
+  --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")"
+case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
+OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
+  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token)" || die "owner token redemption failed"
+rm -f -- "$JAR"
+
+# The env file holds only the names in parameters.json launcher.envNames (contract section 6.4).
+OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" python3 -I -c '
+import json, os
+print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD")}))' > "$PDPP_ENV_FILE.tmp"
+chmod 600 -- "$PDPP_ENV_FILE.tmp"
+mv -- "$PDPP_ENV_FILE.tmp" "$PDPP_ENV_FILE"
+
+wait "$pid" || true
+die "the server (PID $pid) stopped"
