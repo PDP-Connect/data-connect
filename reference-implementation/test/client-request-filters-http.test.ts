@@ -19,7 +19,6 @@ import { buildReadRequest } from "../vendor/cli/src/read/commands.ts";
 import { createPdppMcpServer } from "../vendor/mcp-server/src/server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
-import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface Body {
