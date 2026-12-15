@@ -152,6 +152,7 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
+  parseDateValue as parseInstantValue,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -3230,7 +3231,7 @@ function coerceComparableValue(
   }
 
   if (only === "string" && (fieldSchema?.format === "date" || fieldSchema?.format === "date-time")) {
-    return coerceStrictOrNull(parseDateValue(value), strict, `Invalid date value for '${String(value)}'`);
+    return coerceStrictOrNull(parseInstantValue(value), strict, `Invalid date value for '${String(value)}'`);
   }
 
   return String(value);
@@ -3964,6 +3965,14 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
+function requireBoundMs(bound: string): number {
+  const ms = parseInstantValue(bound);
+  if (ms === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return ms;
+}
+
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
@@ -3977,14 +3986,15 @@ function appendSqliteGrantTimeConstraint(
 
   const timeExpr = sqliteTopLevelJsonExpr(constraint.field);
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
-  const julianExpr = `julianday(${timeExpr})`;
+  // Compared as milliseconds, read by the shared reader (see `pdpp_instant_ms` in db.ts), the way Postgres reads them.
+  const instantExpr = `pdpp_instant_ms(${timeExpr})`;
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
-  whereParts.push(`${julianExpr} IS NOT NULL`);
+  whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundMs(constraint.since)))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundMs(constraint.until)))}`);
   }
 }
 
@@ -5718,7 +5728,7 @@ function recordWindowTime(value: unknown): number | null {
  * lock-step and we never duplicate grant/filter semantics on a divergent path.
  *
  * Timestamp source is the stream's logical `consent_time_field` — the same
- * field `passesTimeRange` filters on — never the storage ingest `emitted_at`.
+ * field the grant time constraint filters on — never the storage ingest `emitted_at`.
  *
  * Honest-omission rules (never estimate; see spec scenario "Window metadata is
  * omitted rather than estimated"):
