@@ -317,7 +317,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.ok(JSON.stringify(droppedField.body.meta?.warnings).includes("fetched_at"));
       const droppedOnlyField = await request(`${base}/records?fields=fetched_at`, modern.token);
       assert.equal(droppedOnlyField.status, 200, JSON.stringify(droppedOnlyField.body));
-      assert.deepEqual(droppedOnlyField.body.data[0]?.data, {});
+      assert.deepEqual(droppedOnlyField.body.data[0]?.data, { id: "c" }, "only the required key member remains");
       assert.ok(JSON.stringify(droppedOnlyField.body.meta?.warnings).includes("fetched_at"));
       const defaultFields = await request(`${base}/records`, modern.token);
       assert.equal(defaultFields.status, 200, JSON.stringify(defaultFields.body));

@@ -615,11 +615,11 @@ test("rs.records.list leaves an owner read without fields unprojected", async ()
   assert.deepEqual(result.result.data[0].data, { channel_id: "C1", id: "r1", optional: "o", ts: "123.456" });
 });
 
-test("rs.records.list does not widen a client sparse read with current schema-required fields", async () => {
-  // A client grant freezes its field set at issuance (spec-core §7). Current
-  // schema requiredness must not add fields the request did not select, even
-  // when the driver returns them.
-  const result = await executeRecordsList(
+test("rs.records.list adds a required field to a client sparse read only when the grant holds it", async () => {
+  // spec-core "Effective projection": a sparse client request carries the required fields (the key among them), and
+  // never a field outside the grant. The grant froze its field set at issuance (spec-core §7), so the current
+  // schema's required list can only select among fields the grant already holds.
+  const held = await executeRecordsList(
     {
       actor: clientActor,
       rawQueryFields: "id",
@@ -630,6 +630,20 @@ test("rs.records.list does not widen a client sparse read with current schema-re
       getGrant: () => ({ streams: [{ fields: ["id", "channel_id"], instance_ids: ["account-a"], name: "pay_statements" }] }),
     })
   );
-  assert.ok(result.result.data[0]);
-  assert.deepEqual(result.result.data[0].data, { id: "r1" });
+  assert.ok(held.result.data[0]);
+  assert.deepEqual(held.result.data[0].data, { channel_id: "C1", id: "r1" });
+
+  const notHeld = await executeRecordsList(
+    {
+      actor: clientActor,
+      rawQueryFields: "id",
+      requestParams: { fields: ["id"] },
+      streamName: "pay_statements",
+    },
+    requiredFieldDeps({
+      getGrant: () => ({ streams: [{ fields: ["id"], instance_ids: ["account-a"], name: "pay_statements" }] }),
+    })
+  );
+  assert.ok(notHeld.result.data[0]);
+  assert.deepEqual(notHeld.result.data[0].data, { id: "r1" });
 });
