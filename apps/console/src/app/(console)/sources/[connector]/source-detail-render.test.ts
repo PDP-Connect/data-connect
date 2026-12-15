@@ -135,6 +135,12 @@ mock.module(new URL("../../components/source-status-text.tsx", import.meta.url).
 mock.module("../../components/server-unreachable.tsx", {
   namedExports: { ServerUnreachable: () => null },
 });
+mock.module(new URL("../../syncs/[runId]/pending-run-code.tsx", import.meta.url).href, {
+  namedExports: {
+    PendingRunCode: ({ runId, fallback }: { runId: string; fallback: React.ReactNode }) =>
+      runId === "run-active-with-code" ? createElement("button", { "data-run": runId }, "Submit code") : fallback,
+  },
+});
 mock.module(new URL("../actions.ts", import.meta.url).href, {
   namedExports: { runConnectorNowAction: async () => ({ ok: true }) },
 });
@@ -233,6 +239,27 @@ test("an archived entry’s page names it, says where it came from, offers no sy
   assert.ok(dom.window.document.querySelector('a[href="/connect-an-app"]'), "it offers to connect an app");
   assert.match(text, /Apps that can read this ?No app can read this\./, "it says which apps can read it: here, none");
   assert.doesNotMatch(text, /No app can read this yet/, "no \"yet\" on an archived entry’s page");
+});
+
+test("an archived source shows what was saved without early or unchecked notices", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const { definitionOriginNote } = await import("../../lib/connector-definition.ts");
+  const base = buildRecoveryDemoModel(1, false);
+  const model = {
+    ...base,
+    manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
+    source: {
+      ...base.source,
+      manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const,
+      source_visibility: "archived" as const,
+    },
+  };
+  const originNote = definitionOriginNote({ origin: "added_on_server", removal: "available" });
+  const updateDemo = { confirmed: true, connectorKey: model.connectorId, currentVersion: "1.0.0", otherSources: [], targetDigest: "next", targetVersion: "2.0.0" };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo }));
+  const text = visibleOutsideDetails(new JSDOM(html));
+  assert.match(text, /Saved from a data source that was removed\./);
+  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it|Install it again|Update available|2\.0\.0/);
 });
 
 test("unresolved device commands do not offer an empty steps panel", async () => {
@@ -508,6 +535,88 @@ test("an install the server will not run is worded on the technical page, and un
   }
 });
 
+test("unverified files lead the source page, with the last good sync below the fault", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  const lastSuccess = "2026-11-24T11:50:00.000Z";
+  const manual_start = { admitted: false, reason: "connector_install_invalid", until: null } as const;
+  const model = {
+    ...base,
+    manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
+    source: { ...base.source, manual_start, connection_health: { ...base.source.connection_health, last_success_at: lastSuccess } },
+  };
+  const { document } = await renderModelPage(model);
+  const status = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
+  assert.match(status, /^DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./);
+  assert.match(status, /Last synced 10 minutes ago/);
+  assert.doesNotMatch(document.querySelector("header")?.textContent ?? "", /is an early data source/);
+  assert.match(document.body.textContent ?? "", /About.*is an early data source/);
+  assert.ok(![...document.querySelectorAll("button .rr-g-row__name")].some(node => node.textContent === "Copy everything again"));
+  assert.doesNotMatch(status, /\bSynced just now\./);
+});
+
+test("device sources name the computer separately and say whether this is a first copy", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  for (const [copied, displayName] of [[false, "this-computer"], [true, "This computer Claude Code"]] as const) {
+    const source = {
+      ...base.source,
+      display_name: displayName,
+      source_kind: "local_device" as const,
+      last_successful_run: copied ? base.source.last_successful_run : null,
+      connection_health: { ...base.source.connection_health, last_success_at: copied ? NOW.toISOString() : null },
+      stream_records: [],
+    };
+    const { document } = await renderModelPage({ ...base, completeAccountCount: 2, source });
+    assert.equal(document.querySelector(".rr-g-page__source-account")?.textContent, "This computer");
+    const rows = [...document.querySelectorAll("button .rr-g-row__name")].map(node => node.textContent);
+    assert.ok(rows.includes(copied ? "Copy everything again" : "Copy everything"));
+    assert.ok(rows.includes(`Remove ${document.querySelector("h1")?.textContent}`));
+    assert.ok(!rows.some(label => label?.startsWith("Remove This computer")));
+  }
+});
+
+test("file verification keeps the pending code and Stop for a sync already running", async () => {
+  const base = buildRecoveryDemoModel(11, false);
+  const lastRun = base.source.last_run;
+  assert.ok(lastRun);
+  const runId = "run-active-with-code";
+  const model = {
+    ...base,
+    source: {
+      ...base.source,
+      last_run: { ...lastRun, run_id: runId },
+      manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const,
+      owner_state: { ...base.source.owner_state!, resolver: "needs_owner" as const },
+      rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [{
+        affects: [], audience: "owner", cta: "Enter the code", kind: "add_info",
+        satisfied_when: { kind: "attention_resolved" }, surface: { kind: "provider_interaction" },
+        target: { kind: "sync", run_id: runId }, terminal: false, urgency: "now",
+      }] } as RefConnectorSummary["rendered_verdict"],
+      connection_health: { ...base.source.connection_health, conditions: [{
+        expires_at: null, id: "AttentionClear:otp_required", message: "Enter the code", observed_at: null,
+        origin: "runtime", reason: "otp_required", remediation: null, sensitivity: "owner" as const,
+        severity: "blocked" as const, status: "false" as const, type: "AttentionClear",
+      }] },
+    },
+  };
+  const { document } = await renderModelPage(model);
+  const status = document.querySelector("header .rr-g-page__state");
+  assert.match(status?.textContent ?? "", /^DataConnect couldn’t check/);
+  assert.equal(status?.querySelector("button[data-run]")?.getAttribute("data-run"), runId);
+  assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
+});
+
+test("unverified files withhold the controls that would start an import", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  const model = {
+    ...base,
+    manualUploadHref: "/connect/manual-upload/example",
+    source: { ...base.source, source_kind: "manual" as const, manual_start: { admitted: false, reason: "connector_install_invalid", until: null } as const },
+  };
+  const { document, text } = await renderModelPage(model);
+  assert.equal(document.querySelector('a[href="/connect/manual-upload/example"]'), null);
+  assert.doesNotMatch(text, /Read the files again/);
+});
+
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
@@ -633,7 +742,7 @@ test("a sync that finished with a recognised gap while cooling off still offers 
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);
-    assert.doesNotMatch(visibleOutsideDetails(dom), /Recent syncs|No syncs yet|Recent syncs are not listed here/);
+    assert.doesNotMatch(visibleOutsideDetails(dom), /Sync history|No syncs yet|Sync history are not listed here/);
   }
 });
 
@@ -694,7 +803,7 @@ test("the technical practice route has its heading, explanation and way back", a
   const html = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "technical" }) });
   const document = new JSDOM(renderToStaticMarkup(html)).window.document;
   assert.equal(document.querySelector("h1")?.textContent, "Technical details for Claude Code workstation");
-  assert.match(document.body.textContent ?? "", /Ids, logs and measurements for whoever is helping you with a problem\./);
+  assert.match(document.body.textContent ?? "", /Where nothing has been measured, this page says “not measured”\. It never guesses\./);
   assert.ok(document.querySelector('nav a[href="/data-sources/cin_demo_claude_code_workstation"]'));
   assert.doesNotMatch(document.body.textContent ?? "", /Back to/);
 });
@@ -1152,7 +1261,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
   }
 });
 
- test("archives carry no sync timeline", async () => { assert.doesNotMatch(visibleOutsideDetails(await renderDemo("archive-leftover")), /Last updated|Recent syncs/); });
+ test("archives carry no sync timeline", async () => { assert.doesNotMatch(visibleOutsideDetails(await renderDemo("archive-leftover")), /Last updated|Sync history/); });
 
 test("polished controls give disconnected setup one filled action and device navigation one home", async () => {
   const disconnected = (await renderDemo("status-3")).window.document;
@@ -1326,11 +1435,11 @@ test("the reason comes before its action on the source page", async (t) => {
   assert.ok(checked > 0);
 });
 
-test("while a sync runs, Recent syncs lists it first and the page offers Stop", async (t) => {
+test("while a sync runs, Sync history lists it first and the page offers Stop", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("status-11")).window.document;
-  const section = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
-  assert.ok(section, "Recent syncs is listed");
+  const section = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Sync history");
+  assert.ok(section, "Sync history is listed");
   assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /In progress/);
   assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Stop"), "Stop is offered");
 });
@@ -1340,8 +1449,8 @@ test("a sync that waits for the person reads Needs you, never In progress", asyn
   const running = buildRecoveryDemoModel(11);
   const waiting = { ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: true })) };
   const page = await renderModelPage(waiting);
-  const section = [...page.document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
-  assert.ok(section, "Recent syncs is listed");
+  const section = [...page.document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Sync history");
+  assert.ok(section, "Sync history is listed");
   assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /Needs you/);
   assert.doesNotMatch(section.textContent ?? "", /In progress/);
   const moving = await renderModelPage({ ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: false })) });
@@ -1383,6 +1492,13 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
 // kinds, so the event-time filter matches nothing — but the source HAS records, so Newest
 // records shows them (newest first, in the order the read returned) instead of saying
 // "No records yet." Only a source with zero records is empty.
+// Sweep 12-14 row 40: on a data source's own page, "Newest records" rows do not repeat the source.
+test("newest records rows do not repeat the source on its own page", async () => {
+  const source = (await import("node:fs")).readFileSync(new URL("./source-page.tsx", import.meta.url), "utf8");
+  assert.match(source, /groupDateFallbackRuns\(model\.newestRecords, undefined, language, \(\) => null\)/);
+  assert.equal(source.match(/hideMark hideSource sourceList/g)?.length, 2, "single rows and run members both hide the source");
+});
+
 test("newest records keeps a source’s undated records when the timed kinds hold none", async () => {
   const { selectNewestRecords } = await import("./newest-records.ts");
   const declarations = [
@@ -1410,6 +1526,7 @@ test("kept older kinds are disclosed only in the source’s technical details", 
   const technical = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() }));
   assert.match(technical, /2 older records of types this source no longer provides are kept and are not shown\./);
   assert.match(technical, /previous_messages/);
+  assert.doesNotMatch(technical, /<[^>]*class="[^"]*rr-g-row__name[^"]*"[^>]*>previous_messages<\//);
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
 });
@@ -1532,6 +1649,8 @@ test("the schedule section words its times in the page’s zone and language", a
   const device = [{ device_display_name: "Home laptop", device_id: "d1", last_heartbeat_at: "2026-11-14T03:00:00.000Z" }] as never;
   assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov\u00a013\./);
   assert.match(text({ person: PERSON, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov\u00a014\./);
+  const defaultDevice = [{ device_display_name: "This computer Steam", device_id: "d2", last_heartbeat_at: "2026-11-14T03:00:00.000Z" }] as never;
+  assert.match(text({ person: PERSON, schedule: null, sourceInstances: defaultDevice }), /It runs on This computer, last heard from Nov\u00a014\./);
 });
 
 test("recovery times are worded in the page’s zone and language", async (t) => {
@@ -1602,14 +1721,14 @@ test("the source page says No records yet only when every count on the page is a
 });
 
 // Row 36: one place to open the history of syncs, whether or not a sync is running.
-test("Recent syncs appears once on the source page, running or not", async (t) => {
+test("Sync history appears once on the source page, running or not", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   for (const demo of ["status-11", "status-17", "status-16"]) {
     const text = (await renderDemo(demo)).window.document.body.textContent ?? "";
-    assert.ok((text.match(/Recent syncs/g) ?? []).length <= 1, `${demo}: Recent syncs is said at most once`);
+    assert.ok((text.match(/Sync history/g) ?? []).length <= 1, `${demo}: Sync history is said at most once`);
   }
-  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a running sync still lists the history");
-  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Recent syncs/g) ?? []).length, 1, "a source with past syncs offers the history once");
+  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a running sync still lists the history");
+  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a source with past syncs offers the history once");
 });
 
 // Row 37: the panel's heading is the row's own name; the question under it is a different sentence.
@@ -1656,6 +1775,10 @@ test("a data source DataConnect has not checked says so on its own page, once, a
   const notes = render(yours).querySelectorAll('[data-testid="definition-origin"]');
   assert.equal(notes.length, 1);
   assert.equal(notes[0]?.textContent, yours);
-  assert.equal(render(definitionOriginNote({ origin: "added_on_server" })).querySelector('[data-testid="definition-origin"]')?.textContent, "An admin added this data source. DataConnect has not checked it.");
+  const admin = render(definitionOriginNote({ origin: "added_on_server" }));
+  const adminNote = admin.querySelector('[data-testid="definition-origin"]');
+  assert.equal(adminNote?.textContent, "An admin added this kind of data source to this server. It is not from DataConnect’s own list.");
+  assert.equal(adminNote?.closest("section")?.querySelector("h2")?.textContent, "About");
+  assert.ok(!adminNote?.closest("header"));
   assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
 });

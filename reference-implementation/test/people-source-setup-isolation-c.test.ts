@@ -40,7 +40,7 @@ before(async () => {
 	while (Date.now() < deadline) {
 		const state = await artifactStatus("B", stagedByB);
 		if (state === "staged") return;
-		assert.ok(state === "validating" || state === "uploading", `B's file reached ${state}`);
+		assert.ok(state === "validating" || state === "uploaded", `B's file reached ${state}`);
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 	assert.fail("B's file never finished validating");

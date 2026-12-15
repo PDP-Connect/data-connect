@@ -23,6 +23,11 @@ export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
 };
 
 const PrimaryNeed = createContext(false);
+const InitiallyOpenNeed = createContext<NeedKind | null>(null);
+
+export function OpenNeedOnArrival({ kind, children }: { kind: NeedKind | null; children: ReactNode }) {
+  return <InitiallyOpenNeed.Provider value={kind}>{children}</InitiallyOpenNeed.Provider>;
+}
 
 function needActionTone(primary: boolean) {
   return primary ? "filled" : "outlined";
@@ -54,7 +59,8 @@ export function NeedsYou({ entries, label, id, children, allowPrimary = true }: 
   /** Multiple visible subsets still have only one primary action on the page. */
   allowPrimary?: boolean;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const initiallyOpen = useContext(InitiallyOpenNeed);
+  const [open, setOpen] = useState<string | null>(initiallyOpen);
   const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">

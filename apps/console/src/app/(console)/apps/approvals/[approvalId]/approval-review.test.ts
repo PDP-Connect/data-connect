@@ -127,7 +127,6 @@ test("the two approval renderers show one saved review in the same order", () =>
     approvalHeldDataLabel,
     approvalLabels.read,
     approvalReviewNote,
-    "1 data source",
     "Top artists",
     approvalLabels.technical,
     // Until the person ticks, both pages say why Allow waits; the line that sums up what Allow does comes after the tick.
@@ -136,6 +135,8 @@ test("the two approval renderers show one saved review in the same order", () =>
     `>${approvalLabels.deny}</button>`,
   ];
   for (const markup of [hosted, console]) {
+    // One data source needs no "1 data source" caption above its list (the summary line still counts it).
+    assert.doesNotMatch(markup, />1 data source</);
     let after = 0;
     for (const block of blocks) {
       const at = markup.indexOf(block, after);
@@ -487,7 +488,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug 11, 2026, 12:10 UTC\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug\s11,\s2026,\s12:10\sPM\sUTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);
@@ -534,8 +535,9 @@ test("a request for one named account shows that account under the source name",
   try {
     const doc = dom.window.document;
     const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
-    assert.ok(label, "the visible account name remains intact with word-break hints");
-    assert.equal(label.querySelectorAll("wbr").length, 2);
+    assert.ok(label, "the visible account name remains intact");
+    assert.equal(label.querySelector("[data-source-address]")?.textContent, "work@example.com");
+    assert.equal(label.querySelectorAll("wbr").length, 0);
     // React adds an inline script for forms; the check is on what a person can read, so script elements are left out.
     for (const script of doc.querySelectorAll("script")) script.remove();
     assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);

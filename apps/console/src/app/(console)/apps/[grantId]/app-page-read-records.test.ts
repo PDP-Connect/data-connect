@@ -55,7 +55,7 @@ test("app detail shows latest records above the day rows under one heading", asy
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 
-const dayReadLine = /<p>([^<]+) · 1 time · 8 records<\/p>/;
+const dayReadLine = /<p>([^<]+) · 8\u00a0records<\/p>/;
 
 test("app detail uses the shared relative time for recently removed access", async () => {
   const [app] = buildAppPractice("several").apps;
@@ -103,6 +103,8 @@ for (const [sourceId, expectedName] of [
 
     const html = await renderApp({ app, recent });
     assert.ok(html.includes(">Field journal</a>"));
+    assert.match(html, /read your data once/);
+    assert.doesNotMatch(html, /1\s+time/);
     const dayLine = html.match(dayReadLine)?.[1];
     assert.equal(dayLine, expectedName);
   });
@@ -137,6 +139,8 @@ test("the sentence about what removing access does is in the confirm step, not s
   const open = await renderApp({ app, demo: "app-remove-question" });
   assert.match(open, /will no longer be able to read your data\. It keeps anything it already read\./);
   assert.match(open, /role="alertdialog"/);
+  assert.match(open, /<strong>Remove [^<]+access\?<\/strong>/, "the question is in heading weight");
+  assert.equal(open.match(/>Remove access</g)?.length, 1, "only the question's own Remove access button shows");
 });
 
 test("an unverified app says so once in plain text, with no warning mark", async () => {

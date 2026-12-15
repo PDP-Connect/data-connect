@@ -142,7 +142,8 @@ export interface ConsentReviewFacts {
 
 export type ConsentActionResult =
   | { readonly ok: true; readonly redirectUrl: string }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly message: string; readonly terminal?: true; readonly retryable?: never }
+  | { readonly ok: false; readonly message: string; readonly retryable: true; readonly terminal?: never };
 
 /** One source's decision: the source, and which of its streams the owner chose. */
 export interface ConsentSelectedSource {

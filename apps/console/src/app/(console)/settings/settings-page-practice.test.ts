@@ -44,8 +44,9 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
       assert.equal(text.includes('Quit DataConnect'), false);
     }
     if (demo === 'desktop-fresh') {
+      // Quit and start-at-login moved to the This computer page; Settings links to it.
       assert.equal(text.includes('This computer'), true);
-      assert.equal(text.includes('Quit DataConnect'), true);
+      assert.equal(text.includes('Quit DataConnect'), false);
     }
 
     assert.doesNotMatch(text, /\b(?:exporter|heartbeat|stale|bearer|enrollment|revoked|VAPID|jitter|PDPP|Personal Server|keychain|connector|readiness|deployment|origin)\b/i);

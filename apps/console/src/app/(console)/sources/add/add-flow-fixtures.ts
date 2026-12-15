@@ -20,7 +20,6 @@ function entry(overrides: Partial<ConnectorCatalogEntry> & Pick<ConnectorCatalog
     proofGate: null,
     publicTier: "supported",
     readiness: null,
-    refreshPolicyRationale: null,
     registrationStatus: "registered",
     runbookPath: null,
     setupDescription: null,

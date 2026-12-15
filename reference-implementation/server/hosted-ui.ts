@@ -502,9 +502,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   box-shadow: 0 0 0 1px var(--primary);
 }
 
+:is(.hosted-ui-option, .hosted-ui-stream-option, .hosted-ui-source-toggle) > :where(input[type="checkbox"]) {
+  width: var(--scale-18);
+  height: var(--scale-18);
+  flex: none;
+  accent-color: var(--primary);
+}
 .hosted-ui-option input {
   margin: 0.2rem 0 0;
-  accent-color: var(--primary);
 }
 
 .hosted-ui-option-body {
@@ -640,7 +645,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-stream-option input {
   margin: 0.2rem 0 0;
-  accent-color: var(--primary);
 }
 .hosted-ui-stream-option-body {
   min-width: 0;
@@ -938,13 +942,17 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   .hosted-ui-access-mode-option {
     min-height: 44px;
   }
-  .hosted-ui-option,
-  .hosted-ui-stream-option,
   .hosted-ui-access-mode-option {
     align-items: center;
   }
+  /* A source row's tick box stays level with its first line, as on desktop,
+     instead of centring against the whole multi-line entry. */
+  .hosted-ui-option {
+    align-items: start;
+  }
   .hosted-ui-option input,
   .hosted-ui-stream-option input,
+  .hosted-ui-source-toggle input,
   .hosted-ui-access-mode-option input {
     width: 20px;
     height: 20px;
@@ -1232,7 +1240,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
 .hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
-.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { margin: 0; }
 .hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
 .hosted-ui-reviewed-check { flex: 0 0 18px; }
 .hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
@@ -1268,6 +1276,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-consent-source-mark > svg {
   width: 60%;
   height: 60%;
+}
+/* ConnectorMark's letter tile, matched exactly (server HTML cannot reuse
+   the React component): foreground tile, background letter, rounded tile. */
+.hosted-ui-consent-source-letter {
+  border-radius: 25%;
+  background: var(--foreground);
+  color: var(--background);
+  font-weight: 600;
 }
 [data-approval-field-limit]:empty { display: none; }
 .hosted-ui-approval-copies {
@@ -1368,9 +1384,17 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-consent-kinds > :is([data-approval-note], [data-approval-source-count]) { margin: 0; }
 .hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
-.hosted-ui-consent-source-mark[src] {
-  padding: 4px;
-  object-fit: contain;
+.hosted-ui-consent-source-glyph {
+  border-radius: 26%;
+  overflow: hidden;
+  box-shadow: var(--shadow-tile);
+}
+.hosted-ui-consent-source-glyph > svg:not([fill]) { fill: currentColor; }
+.hosted-ui-consent-source-mask {
+  background: var(--foreground);
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: 60% 60%;
 }
 
 /* Approval-only type roles. Other hosted pages retain their existing size scale. */
@@ -1397,7 +1421,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: var(--approval-row-size);
   line-height: var(--approval-row-leading);
 }
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-surface > h2.pdpp-title {
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-surface, .hosted-ui-picker-duration, .hosted-ui-picker-sources) > h2.pdpp-title {
   margin: 0 0 var(--gap-label);
   font-size: var(--text-label);
   font-weight: var(--weight-label);
@@ -1442,9 +1466,9 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border: 1.5px solid var(--control-border);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head .hosted-ui-client-monogram {
-  color: oklch(0.55 0.12 var(--pdpp-monogram-hue));
+  color: oklch(var(--monogram-text-lightness, 0.55) 0.12 var(--pdpp-monogram-hue));
   background: oklch(0.55 0.12 var(--pdpp-monogram-hue) / 12%);
-  box-shadow: inset 0 0 0 1px oklch(0.55 0.12 var(--pdpp-monogram-hue) / 42%);
+  box-shadow: inset 0 0 0 1px oklch(var(--monogram-edge-lightness, 0.55) 0.12 var(--pdpp-monogram-hue) / var(--monogram-edge-opacity, 42%));
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-account {
   display: block;

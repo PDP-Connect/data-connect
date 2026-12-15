@@ -120,6 +120,14 @@
   display: inline-flex;
   gap: var(--gap-tight);
 }
+.rr-g-page__trail-back { display: none; }
+@media (max-width: 600px) {
+  /* Phone: the trail is one line, the parent alone with a back chevron. */
+  .rr-g-page__trail { flex-wrap: nowrap; }
+  .rr-g-page__trail > span:not([data-parent]) { display: none; }
+  .rr-g-page__trail-sep { display: none; }
+  .rr-g-page__trail-back { display: inline; }
+}
 .rr-g-page__trail a {
   color: inherit;
   text-underline-offset: var(--underline-offset-tight);
@@ -157,14 +165,8 @@
 .rr-g-page__title {
   margin: 0;
   min-width: 0;
-  /* A title is at most two lines; a record titled by its first sentence ends in an ellipsis. */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   overflow-wrap: anywhere;
-  /* The box clips what overhangs it: a title set with negative tracking lost the last stroke of its last letter on a
-     phone. The padding gives that stroke room and the margin takes the room back, so nothing else moves. */
+  /* Keep the last stroke of a tightly tracked title inside the clipping edge. */
   padding-inline-end: var(--title-overhang);
   margin-inline-end: calc(-1 * var(--title-overhang));
   font-size: var(--text-title);
@@ -176,11 +178,11 @@
 .rr-g-page__source-name {
   min-width: 0;
 }
-.rr-g-page__source-name .rr-g-page__title {
-  display: block;
-  -webkit-line-clamp: initial;
-  overflow: visible;
-  overflow-wrap: anywhere;
+.rr-g-page__head[data-record-title] .rr-g-page__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 .rr-g-page__source-account {
   margin: 0;
@@ -239,6 +241,31 @@
 .rr-g-page__body > * {
   min-width: 0;
 }
+
+[data-trace-pivots] a {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the event, time and report visible on narrow activity pages. */
+.rr-trace-timeline .pdpp-table__row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .rr-trace-timeline .pdpp-table__hrow {
+    display: none;
+  }
+  .rr-trace-timeline .pdpp-table__row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--gap-tight);
+  }
+  .rr-trace-timeline .pdpp-table__row > :first-child,
+  .rr-trace-timeline .pdpp-table__row > :nth-child(2) {
+    grid-column: 1 / -1;
+  }
+}
+
 /* biome-ignore lint/correctness/noUnknownFunction: Tailwind v4 resolves theme() during processing. */
 @media (min-width: theme(--breakpoint-sm)) {
   .rr-g-label-value-grid {
@@ -409,6 +436,10 @@
 :not(.rr-g-page__body) > .rr-g-group + .rr-g-group {
   margin-top: var(--group-gap);
 }
+/* A block that is not a row group but stands among groups keeps the same space above it. */
+.rr-g-group-gap {
+  margin-top: var(--group-gap);
+}
 .rr-g-group__head {
   display: flex;
   flex-wrap: wrap;
@@ -423,6 +454,12 @@
   font-weight: var(--weight-label);
   line-height: var(--leading-second);
   color: var(--muted-foreground);
+}
+/* A heading's action ("Explore", "Connect an app", "Add a data source") is a link, drawn as one. */
+.rr-g-group__label a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: var(--underline-offset-tight);
 }
 .rr-g-group__note {
   margin: 0 0 var(--gap-label);
@@ -661,17 +698,19 @@ button.rr-g-row {
   background: var(--muted);
 }
 .rr-g-switch[aria-checked="true"] {
-  border-color: var(--primary);
-  background: var(--primary);
+  border-color: var(--switch-on-track, var(--primary));
+  background: var(--switch-on-track, var(--primary));
 }
 .rr-g-switch::after {
   content: "";
   position: absolute;
+  top: 50%;
   left: var(--switch-inset);
+  transform: translateY(-50%);
   width: var(--switch-knob);
   height: var(--switch-knob);
   border-radius: var(--pill);
-  background: var(--background);
+  background: var(--switch-on-knob, var(--background));
   transition: transform var(--duration-press) var(--ease-enter);
 }
 .rr-g-switch:not([aria-checked="true"])::after {
@@ -679,7 +718,7 @@ button.rr-g-row {
   background: var(--control-border);
 }
 .rr-g-switch[aria-checked="true"]::after {
-  transform: translateX(var(--switch-travel));
+  transform: translate(var(--switch-travel), -50%);
 }
 .rr-g-switch:disabled {
   opacity: 0.6;
@@ -825,7 +864,15 @@ button.rr-g-row {
 }
 .rr-g-check input[type="radio"]:checked {
   border-color: var(--primary);
-  background: radial-gradient(circle, var(--primary) 0 40%, transparent 45%);
+  background: radial-gradient(circle, var(--radio-selected-mark, var(--primary)) 0 40%, transparent 45%);
+}
+.rr-g-check:where([data-theme="dark"], [data-theme="dark"] *):has(> input[type="radio"]:disabled) {
+  color: var(--disabled-control-text);
+  opacity: 1;
+}
+.rr-g-check:where([data-theme="dark"], [data-theme="dark"] *) input[type="radio"]:disabled {
+  --radio-selected-mark: var(--disabled-control-border);
+  border-color: var(--disabled-control-border);
 }
 .rr-g-check input[type="radio"]:focus-visible {
   outline: var(--focus-width) solid var(--ring);
@@ -988,8 +1035,31 @@ code.rr-g-copy__value {
   font-size: var(--text-button);
   color: var(--foreground);
 }
+.rr-g-filters > .rr-g-history-date-trigger {
+  min-height: var(--button-regular);
+  font-size: var(--text-button);
+  font-weight: var(--weight-label);
+  text-decoration: underline;
+  white-space: nowrap;
+}
 .rr-g-filters .rr-g-select {
   max-width: 100%;
+}
+
+@media (max-width: 600px) {
+  /* The selected source can truncate to leave room for the other two filters. */
+  .rr-g-filters:has(> .rr-g-history-date-trigger) {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) max-content max-content;
+    column-gap: var(--gap-tight);
+  }
+  .rr-g-filters:has(> .rr-g-history-date-trigger) > .rr-g-chip {
+    min-width: 0;
+    padding-inline: var(--gap-tight);
+  }
+  .rr-g-filters > .rr-g-history-date-trigger + span {
+    grid-column: 1 / -1;
+  }
 }
 /* A select beside a filter's Apply: the regular button's height. */
 .rr-g-select {
@@ -1054,12 +1124,13 @@ button.rr-g-chip:focus-visible {
 /* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */
 .rr-g-steps-path { list-style: none; padding: 0; margin: 0; }
 .rr-g-steps-path > li { display: grid; grid-template-columns: var(--row-mark) minmax(0, 1fr); gap: var(--row-gap); position: relative; padding-bottom: var(--group-gap); }
-.rr-g-steps-path > li:not(:last-child)::before { content: ""; position: absolute; left: calc(var(--row-mark) / 2); top: calc(var(--row-mark) + var(--step-line-gap)); bottom: var(--step-line-gap); width: var(--hairline); background: var(--border); }
+.rr-g-steps-path > li:not(:last-child)::before { content: ""; position: absolute; left: calc(var(--row-mark) / 2); top: calc(var(--row-mark) + var(--step-line-gap)); bottom: var(--step-line-gap); width: var(--hairline); background: var(--step-outline, var(--border)); }
 .rr-g-steps-path__number { width: var(--row-mark); height: var(--row-mark); border: var(--hairline) solid var(--border); border-radius: var(--pill); display: grid; place-items: center; font-size: var(--text-second); font-variant-numeric: tabular-nums; }
 .rr-g-steps-path__number svg { width: var(--text-row); height: var(--text-row); }
 .rr-g-steps-path [data-state="current"] > .rr-g-steps-path__number { background: var(--foreground); color: var(--background); }
 .rr-g-steps-path__title { font-size: var(--text-intro); font-weight: var(--weight-title); line-height: var(--row-mark); }
 .rr-g-steps-path [data-state="later"] { color: var(--muted-foreground); }
+.rr-g-steps-path [data-state="later"] > .rr-g-steps-path__number { border-color: var(--step-outline, var(--border)); }
 /* A failure said inside a step keeps the step's text size; its colour still sets it apart from the step's own lines. */
 .rr-g-steps-path .rr-g-verdict { font-size: var(--text-second); line-height: var(--leading-second); }
 .rr-g-record-figure { display: block; color: var(--foreground); font-size: var(--text-row); }
@@ -1089,10 +1160,11 @@ button.rr-g-chip:focus-visible {
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
   .rr-g-record-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    /* A record title wraps on a phone; it is never cut with an ellipsis. */
+    overflow: visible;
+    text-overflow: clip;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .rr-g-row.rr-g-add-way[data-mark] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(45%);
@@ -1108,6 +1180,13 @@ button.rr-g-chip:focus-visible {
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+  .rr-g-record-second--source {
+    display: inline;
+    overflow: visible;
+  }
+  .rr-g-record-preview-separator {
+    display: none;
+  }
   /* A currency figure or long date must not take the record title's entire
      column. Scope this to record rows: action and switch trails keep their size. */
   .rr-g-row:has(> .rr-g-row__text .rr-g-record-name) {
@@ -1122,6 +1201,38 @@ button.rr-g-chip:focus-visible {
     overflow-wrap: anywhere;
     white-space: normal;
     text-align: end;
+  }
+  /* Keep a source address and its time side by side when both fit. Let the
+     time wrap first, and then let an address wider than the row itself wrap. */
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text {
+    display: block;
+    flex: 1 1 min-content;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text > :is(.rr-g-row__name, .rr-g-row__second) {
+    display: block;
+  }
+  .rr-g-row[data-mark]:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text {
+    max-width: calc(100% - var(--row-mark) - var(--row-gap));
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]):has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__mark {
+    flex: none;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail:has(.rr-g-row__time) {
+    flex: none;
+    margin-inline-start: auto;
+    max-width: 40%;
+  }
+  .rr-g-row:has(> .rr-g-row__text [data-source-address]) > .rr-g-row__trail .rr-g-row__time {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: end;
+  }
+  .rr-g-row:has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text .rr-source-name__part[data-source-address] {
+    inline-size: max-content;
   }
 }
 
@@ -1180,6 +1291,15 @@ button.rr-g-chip:focus-visible {
 .rr-s-filter__note {
   margin: 0;
   font-size: var(--text-second);
+}
+
+.rr-g-developer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-stack);
+  padding-block: var(--gap-tight);
+  border-bottom: var(--hairline) solid var(--border);
 }
 
 /* One line of filters over a technical list (FilterLine in components/filter-line.tsx). */
@@ -1270,4 +1390,20 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   overflow-wrap: break-word;
   text-overflow: clip;
   white-space: normal;
+}
+
+.rr-source-name__part {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+/* Schedules: the cadence menu and Pause sit on one line; on a phone the name and its line
+   take the row's first line at full width and the controls sit under them. */
+.rr-g-row--schedule .rr-g-buttons { flex-wrap: nowrap; }
+@media (max-width: 600px) {
+  .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
+  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; }
+  .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
 }

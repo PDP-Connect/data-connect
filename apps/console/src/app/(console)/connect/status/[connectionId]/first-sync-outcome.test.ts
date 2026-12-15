@@ -3,6 +3,8 @@
 // biome-ignore-all lint/performance/useTopLevelRegex: Keep copy assertions beside the states they exercise.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
 import test, { mock } from "node:test";
 import * as navigation from "next/navigation";
 import * as React from "react";
@@ -150,12 +152,27 @@ test("a verified empty result, missing evidence, and a failed result read each h
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
-    ["DataConnect couldn’t confirm that any Amazon records were saved.", { action: "retry", label: "Sync again" }],
+    ["DataConnect couldn’t confirm that any Amazon records were saved.", { action: "retry", label: "Try again" }],
     ["We couldn’t show the Amazon result right now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true, hasRetainedRecords: true }).secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true }).secondary, undefined);
+});
+
+test("the unverified result heading shows the whole sentence without clipping", async (t) => {
+  const outcome = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
+  const css = readFileSync(new URL("../../../../../styles/grammar.css", import.meta.url), "utf8");
+  const { window } = new JSDOM(`<style>${css}</style>${await markup(outcome)}`);
+  t.after(() => window.close());
+  const heading = window.document.querySelector("h1");
+  assert.ok(heading);
+  assert.equal(heading.textContent, "DataConnect couldn’t confirm that any Amazon records were saved");
+  const style = window.getComputedStyle(heading);
+  assert.equal(style.display, "block");
+  assert.equal(style.overflowWrap, "anywhere");
+  assert.notEqual(style.overflow, "hidden");
+  assert.equal(style.getPropertyValue("-webkit-line-clamp"), "");
 });
 
 test("zero counts, legacy zero yield and missing counts stay unverified without evidence of gaps", () => {
@@ -167,7 +184,7 @@ test("zero counts, legacy zero yield and missing counts stay unverified without 
     }
   }
   const retry = firstSyncOutcome(status({ setup_kind: "static_secret", setup_state: "first_sync_unverified_zero", credential: presentCredential }), "Amazon", noCounts);
-  assert.deepEqual(retry.primary, { action: "retry", label: "Sync again" });
+  assert.deepEqual(retry.primary, { action: "retry", label: "Try again" });
 });
 
 test("an empty export can be replaced for the same connection", () => {
@@ -351,6 +368,23 @@ test("a rejected saved key says key and what to check; a rejected password says 
   }
 });
 
+test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
+  const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
+  // Both shapes the failed first sign-in arrives in. Only the connector's own
+  // refusal says "didn't accept"; a needs-reauth stop claims no cause.
+  for (const [facts, title] of [
+    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept the sign-in."],
+    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with the username and password."],
+  ] as const) {
+    const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
+    assert.equal(outcome.title, title);
+    assert.equal(outcome.note, "Check the username and password.");
+    // Back to the filled form for this connection, not a fresh sign-in.
+    assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });
+    assert.doesNotMatch(`${outcome.title} ${outcome.note}`, /asked for a new sign-in|Sign in again/);
+  }
+});
+
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {
   for (const failureReason of ["owner_cancelled", "owner_cancel_forced"]) {
     const outcome = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason });
@@ -486,7 +520,7 @@ test("a connection waiting on its browser sign-in is told apart from one that is
 
 test("a browser sign-in only shows a step while the person must act", async () => {
   const needSignIn = firstSyncOutcome(status({ setup_state: "awaiting_browser_login" }), "Amazon", noCounts);
-  assert.match(await markup(needSignIn), /Step 1 of 2: sign in/);
+  assert.match(await markup(needSignIn), /Step 1 of 2: Sign in/);
 
   const running = status({ running: true, setup_state: "first_sync_running" });
   const copying = firstSyncOutcome(running, "Amazon", { ...noCounts, signedIn: true });
@@ -524,14 +558,14 @@ test("a failure after some records leads with what was copied; one before any sa
   assert.equal(unproven.title, "Couldn’t sync Amazon.");
 });
 
-test("an unproven first sync says what is known, and its button says it syncs again", () => {
+test("an unproven first sync says what is known, and its button uses the list row word Try again", () => {
   const zero = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const noCount = firstSyncOutcome(status({ setup_state: "first_sync_unverified_missing_counts" }), "Amazon", noCounts);
   assert.deepEqual([zero.title, noCount.title], ["DataConnect couldn’t confirm that any Amazon records were saved.", "DataConnect couldn’t confirm that any Amazon records were saved."]);
   for (const outcome of [zero, noCount]) {
     // The button is the offer; no sentence tells the person what trying again would do.
     assert.doesNotMatch(outcome.note ?? "", /Trying again|syncs once more/);
-    assert.deepEqual(outcome.primary, { action: "retry", label: "Sync again" });
+    assert.deepEqual(outcome.primary, { action: "retry", label: "Try again" });
     assert.equal(outcome.technical?.label, "Technical details");
   }
 });
@@ -746,7 +780,8 @@ test("a repair the stop needs stays the one button, and an install that must be 
   const rejected = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
   const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
   const invalid = withRefusal("connector_install_invalid");
-  assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
+  assert.equal((invalid.primary as { label?: string }).label, "Check and try again", "the key repair stays the one button");
+  assert.match(String((invalid.primary as { href?: string }).href), /static-secret/, "the repair opens the key form");
   assert.match(`${invalid.title} ${invalid.note}`, /didn’t accept (that|the) key/, "the cause stays on the page");
   assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
   assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");

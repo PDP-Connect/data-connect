@@ -32,7 +32,7 @@ export const routeScenes = [
   defineScene({
     id: "routes-one-source-detail",
     pages: [
-      { expect: "Technical details for this activity", name: "audit-trace", path: "/activity/{trace:g}" },
+      { expect: "Trace information", heading: "An app: access request", name: "audit-trace", path: "/activity/{trace:g}" },
       { expect: "Scene Assistant, today", name: "audit-day", path: "/activity/day?app={grant:g}&day={date}" },
       { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/apps/{grant:g}/technical" },
       { expect: "Technical details for Steam", name: "source-technical", path: "/data-sources/{conn:a}/technical" },
@@ -82,8 +82,9 @@ export const routeScenes = [
       { expect: "Exact reviewed artifact", name: "approval-technical", path: "/apps/approvals/{approval:reviewed}?technical=1" },
       { expect: "An app wants to read Steam", name: "console-confirmation", path: "/apps/approvals/{approval:reviewed}?confirm=1" },
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
-      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam" }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", failSubmit: true, approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam", exact: true }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", approvalSubmitRetryable: false, also: ["Go back to this app and try again."] },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed. Try again.", name: "console-picker-submit-retry", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam", exact: true }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", approvalSubmitRetryable: true },
     ],
     steps: [
       steam("a", steamRun(2)),
@@ -179,6 +180,7 @@ export const routeScenes = [
     pages: [
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
+      { expect: "1 more ticked, not shown.", name: "server-picker-filtered-selection", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { fill: "Find a data source", text: "Library 33" }, { role: "checkbox", name: "This is what I want to share." }] },
       // "Pick a date" on both pickers: each starts from a day the server accepts, so Allow stays enabled.
       { expect: "For how long", name: "console-picker-pick-a-date", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "button", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker-pick-a-date", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "radio", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },

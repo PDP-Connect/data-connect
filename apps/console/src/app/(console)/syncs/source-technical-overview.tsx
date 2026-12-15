@@ -15,7 +15,7 @@
  * preserved (a held invariant: the peek redirect must run before any fetch and
  * the page must never pull an inline run timeline).
  *
- * Recent syncs is a real cursor-paginated view over the runs feed (`run_cursor`),
+ * Sync history is a real cursor-paginated view over the runs feed (`run_cursor`),
  * with two honest server-side filters — `status` and `connector_id`. `_ref/runs`
  * applies both (see `listRuns`'s `ListQuery`), so every returned row genuinely
  * matches, and the two compose. The source options are projected from the

@@ -64,10 +64,11 @@ test("finished history sentences start with a capital", () => {
   assert.match(html, /Copied 5 records/);
 });
 
+// Under its day heading a row ends with the time alone, not the date again.
 for (const [at, offset, expectedDay, expectedWords] of [
-  ["2026-11-29T00:30:00Z", -480, "2026-11-28", "Nov\u00a028"],
-  ["2026-11-01T09:30:00Z", -420, "2026-11-01", "Nov\u00a01"],
-  ["2026-11-01T09:30:00Z", -480, "2026-11-01", "Nov\u00a01"],
+  ["2026-11-29T00:30:00Z", -480, "2026-11-28", "4:30\u00a0PM"],
+  ["2026-11-01T09:30:00Z", -420, "2026-11-01", "2:30\u00a0AM"],
+  ["2026-11-01T09:30:00Z", -480, "2026-11-01", "1:30\u00a0AM"],
 ] as const) test(`history date and destination share offset ${offset} at ${at}`, () => {
   const history = syncDayPractice("three", 0);
   if (history.mode !== "syncs") throw Error("mode");
@@ -78,10 +79,10 @@ for (const [at, offset, expectedDay, expectedWords] of [
 });
 
 for (const [zone, now, at, offset, day, heading, words, records] of [
-  ["America/Los_Angeles", "2026-03-08T08:05:00Z", "2026-03-08T07:55:00Z", -480, "2026-03-07", "Yesterday", "10 minutes ago", 5],
-  ["America/Los_Angeles", "2026-03-08T08:05:00Z", "2026-03-08T08:15:00Z", -480, "2026-03-08", "Today", "Mar\u00a08", 0],
-  ["America/New_York", "2026-03-08T16:00:00Z", "2026-03-08T04:30:00Z", -240, "2026-03-07", "Yesterday", "yesterday", 0],
-  ["America/Los_Angeles", "2026-11-01T16:00:00Z", "2026-11-01T07:30:00Z", -480, "2026-11-01", "Today", "8 hours ago", 0],
+  ["America/Los_Angeles", "2026-03-08T08:05:00Z", "2026-03-08T07:55:00Z", -480, "2026-03-07", "Yesterday", "11:55\u00a0PM", 5],
+  ["America/Los_Angeles", "2026-03-08T08:05:00Z", "2026-03-08T08:15:00Z", -480, "2026-03-08", "Today", "12:15\u00a0AM", 0],
+  ["America/New_York", "2026-03-08T16:00:00Z", "2026-03-08T04:30:00Z", -240, "2026-03-07", "Yesterday", "11:30\u00a0PM", 0],
+  ["America/Los_Angeles", "2026-11-01T16:00:00Z", "2026-11-01T07:30:00Z", -480, "2026-11-01", "Today", "12:30\u00a0AM", 0],
 ] as const) test(`a sync at ${at} belongs under ${heading} in ${zone}`, () => {
   const history = syncDayPractice("three", 0)
   if (history.mode !== "syncs") throw Error("mode")

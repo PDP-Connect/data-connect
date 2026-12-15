@@ -14,20 +14,15 @@ import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
 import { AppearanceSetting } from "./appearance-setting.tsx"
 import { loadSettingsSummary } from "./settings-summary-data.ts"
-import { QuitDesktop } from "./quit-desktop.tsx"
-import { readRunningSyncs } from "./quit-desktop-actions.ts"
 import { AboutSection } from "./about-section.tsx"
 import { EarlyFeatureRows } from "./early-feature-rows.tsx"
 import { readEarlyFeatures } from "../lib/ref-client.ts"
-import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
-import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
-import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
+import { ThisComputerRow } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { signedInDevices } from "./signed-in-model.ts"
 import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
-import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
 import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
@@ -54,7 +49,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const ownerPasswordSource = ownerPasswordState?.source
 
   const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
-  const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
+  const signInWords = ownerPasswordSource ? technicalPasswordState(ownerPasswordSet) : undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
 
@@ -75,11 +70,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
             {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
-            <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
-            <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+            <Row href="/settings/data-source-updates" name="Updates" second={`DataConnect ${identity.version} · ${updates === null ? "Could not check" : updates ? `${updates} available` : "all up to date"}`} />
 
-            <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong." />
-            {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
+            <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong" />
+            {managedDesktopHost && inDesktopApp ? <>{practice ? <Row href="/settings/this-computer" name="This computer" second="Keeps running when the window is closed" /> : <ThisComputerRow />}<Row href="/settings/recovery-code" name="Recovery code" /></> : null}
           </RowGroup>
         ) : null}
         <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
@@ -88,18 +82,9 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />
           {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" /> : null}
           <Row href="/webhooks" name="Webhooks" />
-          {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" /> : null}
+          {flags?.deviceSources ? <Row href="/device-exporters" name="Copy from your own devices · Early" /> : null}
           <Row href="/settings/for-developers" name="More developer settings" />
         </RowGroup>
-        {managedDesktopHost && inDesktopApp && canManageServer ? (
-          <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
-            <QuitDesktop readRunning={readRunningSyncs} />
-            {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
-            <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.severalPeople === true} />}
-            </Row>
-          </RowGroup>
-        ) : null}
         <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>

@@ -98,7 +98,7 @@ function SetupScreen({
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
-  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, tested: settings.tested });
+  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, testFailed: settings.testFailed, tested: settings.tested });
 
   function onTest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -119,8 +119,8 @@ function SetupScreen({
         </Field>
       ) : active ? null : (
         <p role="status">
-          This server has no address people can reach it at yet, so there is no return address to copy. Set one in{" "}
-          <Link href={REMOTE_ACCESS_PATH}>Remote access</Link> first.
+          This server has no address people can reach it at yet, so there is no return address to copy.{" "}
+          <Link href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
         </p>
       )}
 
@@ -218,12 +218,11 @@ function SetupScreen({
             // The service is on, but a sign-in service elsewhere cannot send anyone back to this server: say so here, not beside "on".
             <p role="status">
               {active.label} is on, but this server has no address people can reach it at yet, so no one can sign in with it
-              from another device. Set one in <Link href={REMOTE_ACCESS_PATH}>Remote access</Link>.
+              from another device. <Link href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
             </p>
           )}
           <WhoCanJoin />
           <section aria-label="Turn off" className="rr-g-prose">
-            <p>Passwords remain available.</p>
             <TurnOff busy={settings.busy} label={active.label} people={providerOnlyPeople} turnOff={settings.turnOff} />
           </section>
         </>
@@ -259,17 +258,22 @@ function saveBlockedReason({
   canTest,
   fields,
   registrationBlocked,
+  testFailed,
   tested,
 }: {
   canTest: boolean;
   fields: Record<"issuer" | "clientId" | "label", string>;
   registrationBlocked: boolean;
+  testFailed: boolean;
   tested: boolean;
 }): string | null {
   const empty = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
   if (empty.length === REQUIRED_BOXES.length) return "Fill in the three boxes above first.";
   if (empty.length) return `Fill in ${empty.map(({ name }) => name).join(" and ")} first.`;
-  if (!tested) return canTest ? "Run Test sign-in first." : null;
+  if (!tested) {
+    if (!canTest) return null;
+    return testFailed ? "Test sign-in must pass before you can save." : "Run Test sign-in first.";
+  }
   return registrationBlocked ? "Give these people a password, or remove them, first." : null;
 }
 
@@ -374,12 +378,12 @@ function ProviderFormActions({
         <Button aria-describedby={showReason ? reasonId : undefined} disabled={busy || !canSave} onClick={save}>
           {saveLabel}
         </Button>
+        {showReason ? (
+          <p className="rr-g-second" id={reasonId}>
+            {saveReason}
+          </p>
+        ) : null}
       </div>
-      {showReason ? (
-        <p className="rr-g-second" id={reasonId}>
-          {saveReason}
-        </p>
-      ) : null}
     </>
   );
 }

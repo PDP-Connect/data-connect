@@ -730,7 +730,7 @@ test("a partial sync with a known cause gives that cause and next step, as the f
 test("a partial sync with no known cause gives no cause and does not say it stopped", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([{ kind: "skip_result", stream: "transactions", reason: "unknown_thing" }]), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
-  assert.equal(result.words, "Synced 2 hours ago.");
+  assert.equal(result.words, "Synced 2 hours ago");
 });
 
 test("a partial sync with a known cause reads it when the server says only that something stopped", () => {
@@ -1058,8 +1058,8 @@ function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary
 test("an older gap with a scheduled retry stays out of Needs you", () => {
   const value = sourceWithOlderGap("pending");
   const answer = sourceAnswer(value, { now: NOW });
-  assert.equal(answer.words, "Last synced 2 hours ago.", "a small backlog is in Details once, not on the main line");
-  assert.equal(answer.sentence.text, answer.words);
+  assert.equal(answer.words, "Last synced 2 hours ago", "a small backlog is in Details once, not on the main line");
+  assert.equal(answer.sentence.text, `${answer.words}.`);
   assert.equal(answer.row, 12);
   assert.equal(answer.tone, "plain");
   assert.equal(answer.needsYou, false);
@@ -1110,7 +1110,7 @@ test("a past dispatch time leaves a waiting older item off the main line", () =>
   const { schedule } = value;
   assert.ok(schedule);
   const answer = sourceAnswer({ ...value, schedule: { ...schedule, next_due_at: SUCCESS } }, { now: NOW, scheduleConfirmed: true });
-  assert.equal(answer.words, "Last synced 2 hours ago.", "a waiting older item is in Details, not on the main line");
+  assert.equal(answer.words, "Last synced 2 hours ago", "a waiting older item is in Details, not on the main line");
   assert.equal(answer.tone, "plain");
   assert.equal(answer.needsYou, false);
   assert.equal(answer.action, null);
@@ -1118,7 +1118,7 @@ test("a past dispatch time leaves a waiting older item off the main line", () =>
 
 test("a failed fresh schedule read leaves a waiting older item off the main line", () => {
   const answer = sourceAnswer(sourceWithOlderGap("pending"), { now: NOW, scheduleConfirmed: false });
-  assert.equal(answer.words, "Last synced 2 hours ago.", "a waiting older item is in Details, not on the main line");
+  assert.equal(answer.words, "Last synced 2 hours ago", "a waiting older item is in Details, not on the main line");
   assert.equal(answer.tone, "plain");
   assert.equal(answer.needsYou, false);
   assert.equal(answer.action, null);
@@ -1132,7 +1132,7 @@ test("an explicit owner retry remains actionable until a future retry is confirm
   assert.equal(unconfirmed.needsYou, true);
   assert.ok(unconfirmed.action);
   const scheduled = sourceAnswer(value, { now: NOW, scheduleConfirmed: true });
-  assert.equal(scheduled.words, "Last synced 2 hours ago.");
+  assert.equal(scheduled.words, "Last synced 2 hours ago");
   assert.equal(scheduled.needsYou, false);
   assert.equal(scheduled.action, null);
 });
@@ -1292,7 +1292,7 @@ test("a source whose newest sync succeeded with a permanent gap says what was no
     assert.doesNotMatch(answer.sentence.text, STOP_WORDS, resolver);
     assert.doesNotMatch(answer.words, STOP_WORDS, resolver);
     assert.equal(answer.sentence.text, "Not copied: attachments. Last synced 2 hours ago.", resolver);
-    assert.equal(answer.words, answer.sentence.text, resolver);
+    assert.equal(answer.words, answer.sentence.text.replace(/\.$/u, ""), `${resolver}: the row line drops only the closing full stop`);
     assert.equal(answer.action, null, `${resolver}: the fix belongs to a maintainer, so no filled step is offered`);
     assert.equal(answer.needsYou, false, resolver);
   }
@@ -1329,6 +1329,59 @@ test("a source that reports a refused sign-in, with its own prefix on the code, 
   const row = sourceStatusWords(failedAfterSource(JELLYFIN_FAILURE), { now: NOW });
   assert.equal(row.action?.label, "Sign in again");
   assert.equal(row.needsYou, true);
+});
+
+test("a rejected credential before any completed run reads as wrong details; after one, as a new sign-in", () => {
+  const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
+  const neverCompleted = failedAfterSource(expired, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 0,
+  });
+  const first = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  // A needs-reauth stop does not say the details were refused, only that the sign-in did not work.
+  assert.equal(first.words, "Jellyfin couldn’t sign in with the username and password.");
+  assert.deepEqual(first.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
+  const refusedFirst = failedAfterSource(JELLYFIN_FAILURE, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 0,
+  });
+  assert.equal(sourceStatusWords(refusedFirst, { now: NOW, credentialKind: "username_password" }).words, "Jellyfin didn’t accept the sign-in.");
+  // The same rejection after an earlier successful run keeps the sign-in-again words.
+  const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" });
+  const later = sourceStatusWords(workedBefore, { now: NOW, credentialKind: "username_password" });
+  assert.equal(later.words, "Jellyfin asked for a new sign-in.");
+  assert.deepEqual(later.action, { kind: "repair_sign_in", label: "Sign in again", filled: true });
+});
+
+test("a first sync whose saved sign-in details were not found keeps its own words", () => {
+  const missing = { code: "static_secret_credential_unavailable", message: "no saved secret", origin: null, retryable: false };
+  const neverCompleted = failedAfterSource(missing, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 0,
+  });
+  const row = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  assert.doesNotMatch(row.words, /didn’t accept|couldn’t sign in with/);
+});
+
+test("a first sync that copied records before its sign-in ended is not worded as wrong details", () => {
+  const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
+  const copied = failedAfterSource(expired, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 12,
+  });
+  assert.doesNotMatch(sourceStatusWords(copied, { now: NOW, credentialKind: "username_password" }).words, /couldn’t sign in with|didn’t accept the sign-in/);
 });
 
 test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
@@ -1666,7 +1719,7 @@ test("a finished sync with a known timeout gap says what was not copied and name
     const answer = sourceAnswer(timeoutGapSource(status), { now: NOW });
     assert.match(answer.sentence.text, /^Not copied: friends\./, status);
     assert.doesNotMatch(answer.sentence.text, /stop|took too long|did not finish|know why/i, status);
-    assert.equal(answer.words, answer.sentence.text, status);
+    assert.equal(answer.words, answer.sentence.text.replace(/\.$/u, ""), status);
   }
 });
 
@@ -1697,7 +1750,7 @@ test("a finished sync under an unrecognised system_degraded verdict reads Synced
       rendered_verdict: verdict("Missing data"),
     }), { now: NOW });
     assert.equal(answer.sentence.text, "Synced 2 hours ago.", status);
-    assert.equal(answer.words, answer.sentence.text, status);
+    assert.equal(answer.words, "Synced 2 hours ago", status);
     assert.equal(answer.action, null, `${status}: no retry for a sync that finished`);
     assert.equal(answer.problem, false, status);
     assert.equal(answer.needsYou, false, status);
@@ -1801,7 +1854,7 @@ test("Gmail with 3 attachments lost and 2 items waiting says only when it last s
   const value = gmailCase(false);
   const answer = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
   assert.equal(answer.sentence.text, "Last synced 2 hours ago.");
-  assert.equal(answer.words, "Last synced 2 hours ago.");
+  assert.equal(answer.words, "Last synced 2 hours ago");
   assert.equal(answer.needsYou, false);
   assert.equal(answer.problem, false);
   assert.equal(answer.action, null);

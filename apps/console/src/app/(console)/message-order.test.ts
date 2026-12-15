@@ -13,7 +13,7 @@ Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Explore opens ordinary record rows without a Details fold or boxed chevron", () => {
   const source = read("./explore/explore-canvas.tsx");
-  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading zone={zone} />"));
   assert.ok(!source.includes("<summary>Details</summary>"));
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });
@@ -52,7 +52,7 @@ const homeHrefs = {
 for (const { sources, apps, primaryHref, primaryLabel } of [
   { sources: false, apps: false, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
   { sources: false, apps: true, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
-  { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect your assistant" },
+  { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect an app" },
   { sources: true, apps: true, primaryHref: null, primaryLabel: null },
 ]) {
   test(`Today message order with sources=${sources} and apps=${apps}`, async () => {

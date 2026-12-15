@@ -2503,12 +2503,16 @@ if (POSTGRES_URL) {
       await postgresQuery("VACUUM (ANALYZE) spine_events", []);
       const scan = scans.at(-1);
       assert.ok(scan, "the connection's newest runs came from a newest-first scan");
-      // The test table is small enough that reading it whole always wins; rule that out so the plan shows the index choice.
+      // The test table is small enough that reading it whole, or reading another index and sorting, can win on its
+      // statistics at that moment (seen once on hosted CI: Limit over Sort). Rule those out so the plan shows whether
+      // the newest-first index serves the order on its own.
       const client = await pool.connect();
       let plan: string;
       try {
         await client.query("BEGIN");
         await client.query("SET LOCAL enable_seqscan = off");
+        await client.query("SET LOCAL enable_bitmapscan = off");
+        await client.query("SET LOCAL enable_sort = off");
         plan = JSON.stringify((await client.query(`EXPLAIN (FORMAT JSON) ${scan.sql}`, scan.params)).rows);
         await client.query("ROLLBACK");
       } finally {

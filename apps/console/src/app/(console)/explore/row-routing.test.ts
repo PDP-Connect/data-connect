@@ -97,7 +97,8 @@ test("LIVE FeedRow: shows a single kind/source context line without a match exce
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
   assert.match(src, SHARED_FEED_ROW_RE);
   const row = await readFile(SHARED_RECORD_ROW_FILE, "utf8");
-  assert.match(row, /exploreRecordSecond\(entry, \{ account: hideSource \? undefined :/);
+  assert.match(row, /const sourceName = hideSource \? undefined :/);
+  assert.match(row, /exploreRecordSecondParts\(entry, \{ account: sourceName,/);
   assert.doesNotMatch(row, /rr-x-row__snippet-text|entry\.snippet/);
 });
 

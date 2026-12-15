@@ -77,7 +77,11 @@ export const importantViewScenes = [
     ],
     pages: [
       { path: "/sync-history/{run:a}", expect: "You started this sync and stopped it before it finished." },
-      { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
+      {
+        path: "/sync-history/{run:a}/technical",
+        expect: "It was stopped before it finished.",
+        absent: ["This sync was cancelled.", "Known source gaps"],
+      },
     ],
   }),
   defineScene({
@@ -93,6 +97,7 @@ export const importantViewScenes = [
       also: [
         { in: notCopiedHeading, text: steamFriends },
         { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+        { in: notCopiedHeading, text: "A later sync can try to copy these records again." },
       ],
     }],
   }),

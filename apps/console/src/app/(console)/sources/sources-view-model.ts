@@ -1,5 +1,5 @@
 import { compareNames, countForm, countWords, formatCount } from "@pdpp/display/plain-words";
-import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
+import { isFailedRunStatus, isUnsuccessfulSyncTimelineStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
 import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
@@ -35,7 +35,7 @@ import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import type { PersonZone } from "../history/day-cut.ts";
+import { type PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -50,7 +50,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { archivedEntryName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, sourceAccountLabels, sourceConnectionDisplayName, sourcePresentationLines } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -70,12 +70,12 @@ import {
   isSetupFailedSource,
   isSetupInProgressConnector,
   projectSourceActionability,
-  sourceInventoryLiveness,
   type SourceOwnerActionCue,
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -170,6 +170,8 @@ export interface SourceInstanceView {
   connectorNotInstalled: boolean;
   /** The server refused a manual start or could not say (`manual_start` refused or `null`); the one fact that hides the menu's "Sync now". */
   manualStartWithheld: boolean;
+  manualStartNote?: string | null;
+  unmeasuredCompleteness?: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -189,6 +191,8 @@ export interface SourceInstanceView {
   isLocalDevicePush: boolean;
   /** True when the latest run is active, so reprocessing should not start again. */
   isRunning: boolean;
+  /** When the running sync started, so its row can say how long; null when not running or unknown. */
+  runningStartedAt?: string | null;
   /** Connector type label (mono kind line in the list). */
   kind: string;
   /** Quiet connector type tag for the list row; omitted when it repeats the name. */
@@ -217,10 +221,13 @@ export interface SourceInstanceView {
   setupFailed: boolean;
   /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
   setupUnfinished: boolean;
+  /** First run failed, no run ever completed, and no records are held. */
+  neverCompletedRun?: boolean;
   /** What the person must do, for grouping the "Needs you" lines the way Home does. */
   needKind: NeedKind;
   /** The last run ended in failure, so "stopped" is known and not guessed. */
   lastRunFailed: boolean;
+  lastRunStopped?: boolean;
   /** The service name, the row title. */
   rowTitle: string;
   /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
@@ -374,12 +381,16 @@ export function formatSourceRowRecords(totalRecords: number, state?: RefCountSta
 export { formatSourceRowSchedule };
 
 export type SourceRowMenuItem =
-  | { kind: "sync"; label: "Sync now" }
+  | { kind: "sync"; label: ReturnType<typeof sourceRowSyncLabel> }
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Reprocess all exports" }
   | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
+
+export function sourceRowSyncLabel(instance: SourceInstanceView): "Sync now" | typeof RETRY_AFTER_FAILURE_LABEL {
+  return instance.lastRunStopped || instance.lastRunFailed ? RETRY_AFTER_FAILURE_LABEL : "Sync now";
+}
 
 /** Only actions and destinations belong in the row menu; status words stay on the row. */
 export function sourceRowMenuItems(instance: SourceInstanceView, interactive = true): SourceRowMenuItem[] {
@@ -387,14 +398,20 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
   const rowStartsSync = action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
     (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
-  const serverActionBelongsElsewhere = instance.primaryVerdictAction !== null || instance.nextAction !== null;
+  // Disregard the measurement advisory while keeping any step the owner still needs to take.
+  const primaryAction = instance.primaryVerdictAction;
+  const measurementAdvisory = instance.unmeasuredCompleteness && primaryAction?.kind === "code_fix" && primaryAction.audience === "maintainer";
+  const serverActionBelongsElsewhere = instance.nextAction !== null || action?.label === ENTER_THE_CODE ||
+    (primaryAction !== null && !measurementAdvisory);
+  // The server starts only active and draft connections (it never asks the controller about a paused one), so a
+  // paused row offers Resume, not Sync now.
   const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
     !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
     instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
   if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
-    items.push({ kind: "sync", label: "Sync now" });
+    items.push({ kind: "sync", label: sourceRowSyncLabel(instance) });
   }
   if (instance.manualUploadHref) {
     items.push({ kind: "add_export", href: instance.manualUploadHref, label: "Add another export" });
@@ -651,6 +668,8 @@ export function toSourceInstanceView(
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
     singleton?: boolean;
+    /** The one presentation line naming this source everywhere; absent only for a lone-row caller. */
+    presentationName?: string;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
@@ -680,6 +699,9 @@ export function toSourceInstanceView(
   const sourceScope = sourceScopeForSummary(summary, revoked);
   const archived = isArchivedSource(summary);
   const setupFailed = isSetupFailedSource(summary);
+  const neverCompletedRun =
+    !revoked && !archived && summary.status !== "paused" &&
+    summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
   // Modality is persisted server authority. A missing heartbeat must not
   // resurrect remote Sync controls for a local-device connection.
   const isLocalDevicePush = summary.source_kind === "local_device";
@@ -713,7 +735,7 @@ export function toSourceInstanceView(
   // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
   const displayName = archived
     ? archivedEntryName(service, accountLabel)
-    : options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
+    : options.presentationName ?? (options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel));
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -804,6 +826,8 @@ export function toSourceInstanceView(
     connectorInstanceId,
     connectorNotInstalled,
     manualStartWithheld: manualStartWithheld(summary),
+    manualStartNote: manualStartWithheldWords(summary, { now: listNow, language, zone: options.zone ?? options.offset }, service),
+    unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
@@ -827,12 +851,17 @@ export function toSourceInstanceView(
     fusedStatus,
     setupFailed,
     // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
-    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
+    // A first sync that failed before anything was ever copied has not set the source up either: it is listed
+    // under "Setup unfinished", not counted as an account that needs you.
+    setupUnfinished: !setupFailed && ((isSetupInProgressSource(summary) && !summary.last_run) || neverCompletedRun),
+    neverCompletedRun,
     needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
+    lastRunStopped: isUnsuccessfulSyncTimelineStatus(summary.last_run?.status),
+    runningStartedAt: isRunning ? summary.last_run?.started_at ?? null : null,
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
-    rowTitle: archived || options.singleton ? displayName : kind,
-    rowLabel: archived || options.singleton ? null : accountLabel || null,
+    rowTitle: displayName,
+    rowLabel: null,
     archiveLine: archived
       ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
       : null,
@@ -949,9 +978,9 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  const singletons = soleLiveConnectionIds(summaries, options.inventoryComplete === true, sourceInventoryLiveness);
+  const lines = sourcePresentationLines(summaries);
   return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id), singleton: singletons.has(summary.connection_id),
+    ...viewOptions, accountLabel: labels.get(summary.connection_id), presentationName: lines.get(summary.connection_id),
   }));
 }
 
@@ -980,7 +1009,8 @@ export function groupSourcesForList(instances: readonly SourceInstanceView[], so
   groups.needs.sort(name);
   groups.running.sort(name);
   groups.manual.sort((a, b) => (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b));
-  groups.scheduled.sort((a, b) => Number(b.listSync?.overdue ?? false) - Number(a.listSync?.overdue ?? false) || (sort === "last-synced" ? newest(a, b) : name(a, b)));
+  // The group keeps the order the person chose, regardless of lateness.
+  groups.scheduled.sort((a, b) => sort === "last-synced" ? newest(a, b) : name(a, b));
   groups.device.sort(name);
   return groups;
 }

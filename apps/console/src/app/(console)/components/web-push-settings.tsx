@@ -916,7 +916,8 @@ export function WebPushSettings({
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
 
   const syncOfferMade = useSyncExternalStore(subscribeBrowser, readSyncOfferMadeBeforeLoad, syncOfferMadeOnServer);
-  const offerShown = offerOnWait && canOfferSyncNotifications({
+  // Practice previews the offer regardless of this browser's eligibility.
+  const offerShown = offerOnWait && (practice === "offer" || canOfferSyncNotifications({
     checked: swState === "registered" || swState === "absent",
     canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
     subscribed: endpoint !== null,
@@ -924,22 +925,23 @@ export function WebPushSettings({
     // keep the offer so "Finish setting up notifications" shows.
     permission: permission === "granted" ? "default" : permission,
     offered: syncOfferMade,
-  });
+  }));
+  const rememberOffer = offerShown && !practice;
   useEffect(() => {
-    if (!offerShown) return;
+    if (!rememberOffer) return;
     try {
       localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
     } catch {
       // Storage refused the write; the offer may show again on a later visit.
     }
-  }, [offerShown]);
+  }, [rememberOffer]);
 
   if (offerOnWait) {
     if (!offerShown) return null;
     return <div className="rr-g-stack">
       <p>{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
-      <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
-      {!busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
+      <Button tone="outlined" disabled={busy || Boolean(practice)} onClick={enable} type="button">Turn on notifications</Button>
+      {!practice && !busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
     </div>;
   }
   // These two Settings presentations never coexist; enable is the same action.
@@ -969,7 +971,7 @@ export function WebPushSettings({
       {unavailable === "permission_denied" ? <>
         <p>{describeWebPushUnavailable(unavailable).sentence}</p>
         <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
-        <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
+        <Button className="w-fit" tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <BoundedLoading><p role="status">Checking this device…</p></BoundedLoading> : on ? <>
         <div>
           <p>On for this browser.</p>

@@ -3452,6 +3452,8 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
 
 /** Operator-issued OAuth client (one per dashboard-issued bearer). */
 export interface OwnerIssuedClient {
+  /** Live, subject-scoped owner bearers. The identifiers are public revoke handles. */
+  full_access_tokens?: readonly { id: string; createdAt: string }[];
   active_token_count: number;
   client_id: string;
   client_name: string | null;

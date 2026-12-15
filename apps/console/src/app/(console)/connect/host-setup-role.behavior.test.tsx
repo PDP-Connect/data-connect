@@ -71,7 +71,7 @@ test("a person whose role could not be read is shown no host setup either", asyn
 // Row 22: one cause (DataConnect is not running) is said once, in place of the steps, never as a failure per step.
 test("when DataConnect is not running the page says so once, in place of the steps, with Try again", async () => {
   const seen = await connectOnDesktop({ ...base }, { ok: false, code: "host_supervisor_unavailable", message: "x" });
-  const sentence = "DataConnect isn’t running on this computer. Quit DataConnect and open it again.";
+  const sentence = "DataConnect can’t check remote access right now. Quit DataConnect and open it again.";
   assert.equal(seen.text.split(sentence).length - 1, 1, "the cause is said once");
   assert.match(seen.text, /Connect ChatGPT/);
   assert.match(seen.text, /Try again/);
@@ -82,5 +82,5 @@ test("when DataConnect is not running the page says so once, in place of the ste
 test("a failed read that is not the service being down keeps the steps and the password step's own words", async () => {
   const seen = await connectOnDesktop({ ...base }, { ok: false, code: "internal_error", message: "x" });
   assert.match(seen.text, /could not check whether a password is set/);
-  assert.doesNotMatch(seen.text, /isn’t running on this computer/);
+  assert.doesNotMatch(seen.text, /can’t check remote access right now/);
 });

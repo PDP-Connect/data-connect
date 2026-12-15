@@ -3,15 +3,22 @@
 import { Fragment } from "react";
 import { sourceNameBreakParts } from "../app/(console)/lib/connection-display-name.ts";
 
-/**
- * A data source's name as every page draws it: never cut with "…", wrapping after "@", "." and "-"
- * first, and a word with none of them breaking anywhere only when it would overflow (grammar.css,
- * `.rr-source-name`). The name read or copied is unchanged: the break points are `<wbr>` and hold no text.
- */
+const SOURCE_ADDRESS = /\S+@\S+/u;
+
+export function hasSourceAddress(value: string | undefined): boolean {
+  return value !== undefined && SOURCE_ADDRESS.test(value);
+}
+
+/** Keep addresses together when they fit, and joined names break between parts first. */
 export function SourceName({ value }: { value: string }) {
+  const parts = value.split(/(?<=·) /u);
   return (
     <bdi className="rr-source-name">
-      {sourceNameBreakParts(value).map((part, index) => (
+      {parts.length > 1 || hasSourceAddress(value) ? parts.map((part, index) => (
+        <Fragment key={`${index}:${part}`}>
+          {index > 0 ? " " : null}<span className="rr-source-name__part" data-source-address={hasSourceAddress(part) || undefined}>{part}</span>
+        </Fragment>
+      )) : sourceNameBreakParts(value).map((part, index) => (
         <Fragment key={`${index}:${part}`}>{part}{/[@.-]$/u.test(part) ? <wbr /> : null}</Fragment>
       ))}
     </bdi>

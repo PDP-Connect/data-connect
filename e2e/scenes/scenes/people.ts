@@ -13,6 +13,7 @@
 
 import { defineScene, missingBackgroundReachability, type SceneStep } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
+import { PRACTICE_RECOVERY_CODE } from "../practice-recovery-code.ts"
 
 /** Passwords for the made-up people: long and uncommon, as the join form asks. */
 const MAYA_PASSWORD = "lantern-orchard-maya-2026"
@@ -191,11 +192,11 @@ export const peopleScenes = [
       },
       {
         // The check gave the removed data source back on its own: last, in the archived group, never offered a sync.
-        // It is named by its service alone, never by a date or a number, and gives no live Steam account a number. A live
-        // account may still show its own date, so only numbers are forbidden page-wide. Its line under the name says
-        // where it came from, then what it saved.
-        absent: ["Sync now", "Account 1", "Account 2"],
+        // Both current unnamed accounts need distinct labels. The removed source has its own group and service name.
+        absent: ["Sync now"],
         also: [
+          "Steam · Account 1",
+          "Steam · Account 2",
           "These data sources no longer sync.",
           { in: "Removed · 1", text: "Steam" },
           { in: "Removed · 1", text: "Saved from a data source that was removed." },
@@ -207,7 +208,7 @@ export const peopleScenes = [
       },
       {
         // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
-        absent: ["Sync now", "No app can read this yet."],
+        absent: ["Sync now", "No app can read your data yet.", "Account 1", "Account 2"],
         also: ["No app can read this.", "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
@@ -215,9 +216,9 @@ export const peopleScenes = [
       },
       {
         // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
-        // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
-        absent: ["Removed ·", "Saved from a data source that was removed.", "Account 1", "Account 2"],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan\u00a01", "Steam (removed)"],
+        // and the feed names them "Steam (removed)" alongside the named current accounts.
+        absent: ["Removed ·", "Saved from a data source that was removed."],
+        also: ["6 new records today from 2 data sources.", "Steam · Account 1", "Steam · Account 2", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",
@@ -262,7 +263,7 @@ export const peopleScenes = [
     pages: [{
       name: "before-invite-password",
       path: "/settings/people/before-invite",
-      expect: "Choose a password before inviting someone.",
+      expect: "You need a password before you invite someone.",
       expectedConsole: [missingBackgroundReachability],
     }],
   }),
@@ -284,7 +285,7 @@ export const peopleScenes = [
       signedOut: true,
       actions: [{ name: "What that means", role: "button" }],
       expect: "The sign-in service you use to get in could also get at what is stored here.",
-      also: ["It can unlock the saved sign-ins for everyone’s sources here."],
+      also: ["It can unlock the sign-ins saved for everyone’s data sources here."],
     }],
   }),
   defineScene({
@@ -317,6 +318,7 @@ export const peopleScenes = [
     steps: [admin, invite("maya", "Maya Rivera")],
     pages: [{
       name: "recovery", path: inviteLink("maya"),
+      practiceRecoveryCode: true,
       signedOut: true,
       actions: [
         // No sign-in service is set up in this world, so Continue goes straight to the password step.
@@ -326,7 +328,7 @@ export const peopleScenes = [
       ],
       press: "Continue",
       // Continue is greyed until the code is saved, and says so above itself.
-      also: ["Tick “I saved it” first."],
+      also: [PRACTICE_RECOVERY_CODE, "Tick “I saved it” first."],
       expect: "Save your recovery code",
     }],
   }),
@@ -416,7 +418,7 @@ export const peopleScenes = [
       path: "/settings/how-people-sign-in",
       heading: "How people sign in",
       expect: "Provider address",
-      also: ["Set one in Remote access first.", "as “Continue with the name you type”."],
+      also: ["Set one in Remote access.", "as “Continue with the name you type”."],
       absent: ["Set one first.", "<name>"],
     }],
   }),
@@ -610,7 +612,15 @@ export const peopleScenes = [
     id: "apps-member",
     title: "Apps, for an invited person with one app",
     steps: memberWithApp,
-    pages: [{ path: "/apps", signedInAs: "maya", heading: "Apps", expect: "Practice Assistant" }],
+    pages: [{
+      path: "/apps", signedInAs: "maya", heading: "Apps", expect: "Practice Assistant",
+      also: [
+        { in: "Can read your data", text: "Practice Assistant" },
+        { in: "Full access", text: "DataConnect console" },
+      ],
+      heardOnce: ["Practice Assistant", "Can read everything"],
+      absent: ["Practice Assistant on this computer"],
+    }],
   }),
   defineScene({
     id: "activity-member",

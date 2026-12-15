@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanizeFieldLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { humanRecordTitle, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -80,6 +80,9 @@ function looksOpaque(text: string): boolean {
 }
 
 const HIDDEN_ACTOR_MARK = /[\p{Cc}\p{Cf}]/u;
+/** A message's raw role word ("assistant") is not a sender's name and never names a row. */
+const MESSAGE_ROLE_WORDS = new Set(["assistant", "system", "tool", "user"]);
+const isMessageRoleWord = (value: string | undefined) => value !== undefined && MESSAGE_ROLE_WORDS.has(value.trim().toLowerCase());
 const SPACED_HEX_ID = /^(?=[\da-f ]*\d)(?=(?: *[\da-f]){12})[\da-f]+(?: +[\da-f]+)+$/iu;
 
 /** An undeclared actor may be readable as a field even when it cannot name a sender. */
@@ -105,21 +108,21 @@ export function undeclaredActorPresentation(value: string): { name?: string; hid
  * words: no code, no address or link anywhere in it (it is refused whole, never trimmed to a
  * fragment), and a lone token has to be one plain word.
  */
-function humanTitleText(value: string | undefined, strict = false): string | undefined {
+function humanTitleText(value: string | undefined, strict = false, limit = TITLE_MAX_CHARS): string | undefined {
   const text = humanRecordTitle(value);
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
   if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
   if (!/\s/.test(text)) {
     if (text.length >= UNBROKEN_TOKEN_MIN_CHARS || looksOpaque(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
   }
-  return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
+  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 }
 
 /** The first human title, subject, name or description field the record carries. */
-function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefined {
+function firstHumanField(preview: ExplorerFeedEntry["preview"], limit: number): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const text = humanTitleText(field?.value, true);
+    const text = humanTitleText(field?.value, true, limit);
     if (text) return text;
   }
   return undefined;
@@ -133,13 +136,18 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
-function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: string; fromActor?: true } | undefined {
-  const named = humanTitleText(preview?.title);
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_MAX_CHARS): { title: string; fromActor?: true } | undefined {
+  const named = humanTitleText(preview?.title, false, limit);
   const fallback = preview?.titleFallback;
-  const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
+  const declared = preview?.declaredAuthor;
+  const legacyActor = declared === undefined && !isMessageRoleWord(fallback?.actor) ? fallback?.actor : undefined;
+  const fallbackActor = declared && declared.who !== "service" ? readingAuthorLabel(declared, "") : legacyActor;
+  const actor = fallbackActor && !/[@<>]/u.test(fallbackActor) &&
+    !HIDDEN_ACTOR_MARK.test(fallbackActor) && !SPACED_HEX_ID.test(fallbackActor)
+    ? humanTitleText(fallbackActor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
-  const fieldText = firstHumanField(preview);
-  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
+  const fieldText = firstHumanField(preview, limit);
+  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true, limit);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
   // Explicit title/body keeps the existing ordering. Files replace only the
@@ -153,8 +161,8 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: strin
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number | undefined };
 
-export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
-  const named = namedRecordTitle(preview);
+export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates, limit = TITLE_MAX_CHARS): { fromKind: boolean; title: string; fromActor?: true } {
+  const named = namedRecordTitle(preview, limit);
   if (named) return { fromKind: false, ...named };
   const parentTitle = humanTitleText(parentFacts?.title);
   if (parentTitle) return { fromKind: false, title: parentTitle };
@@ -435,24 +443,53 @@ export function exploreAccountLabel(savedName: string | null | undefined, connec
   return name.toLowerCase() === connector ? undefined : connectionDisplayName(name, exploreKindLabel(connectorId), connectorId);
 }
 
+type RecordSecondEntry = Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined };
+type RecordSecondOptions = { account?: string | undefined; hideKind?: boolean };
+
 /**
- * A row's one second line. It names the account only when the person has more than one account for
- * the source (`account`), the kind only when the page does not already say it (`hideKind`), and
- * otherwise the record's own second fact; nothing when there is none.
+ * A row's one second line, the same on every surface (Home, Explore, a type's page, search,
+ * approval and answer rows). Who a record is from — the declared `actor`, carried as
+ * `preview.author` — comes first, then the kind (unless the page or the title already says it),
+ * then the source/account the caller passes. With no declared actor, the record's own second
+ * fact stands where it did; nothing when there is none.
  */
-export function exploreRecordSecond(
-  entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined},
-  options: { account?: string | undefined; hideKind?: boolean } = {}
-): string | undefined {
+export function exploreRecordSecond(entry: RecordSecondEntry, options: RecordSecondOptions = {}): string | undefined {
+  const { context, preview } = exploreRecordSecondParts(entry, options);
+  return [context, preview].filter(Boolean).join(" · ") || undefined;
+}
+
+/** Keep sender and source labels apart from the preview so record rows can wrap them independently. */
+export function exploreRecordSecondParts(entry: RecordSecondEntry, options: RecordSecondOptions) {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
   // Only whether the record has a name of its own matters here; the date a nameless one is "from" is not used.
   const named = namedRecordTitle(entry.preview);
   const fromKind = named === undefined;
   const title = named?.title ?? "";
-  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
+  const own = secondary && secondary !== title ? secondary : undefined;
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
+  // Who it is from first ("Cedar Workshop · Messages · Gmail"), unless the title already
+  // names them ("From Cedar Workshop"). The body snippet does not displace the sender.
+  const declared = entry.preview?.declaredAuthor;
+  const rawActor = entry.preview?.author?.replace(/\s+/g, " ").trim();
+  const source = entry.sourceName ?? (entry.connectionDisplayName ?? options.account)?.split(" · ", 1)[0] ?? "Data source";
+  // A record can name its sender with a short number or a whole email address.
+  // Other legacy values must pass the reader's sender-name check.
+  const legacyActor = declared === undefined && !isMessageRoleWord(rawActor) ? rawActor : undefined;
+  const legacyName = legacyActor && (
+    (EMAIL_RE.test(legacyActor) && !/[<>]/u.test(legacyActor)) ||
+    (legacyActor.length < HEX_MIN_CHARS && /^\p{Nd}+$/u.test(legacyActor))
+      ? legacyActor
+      : undeclaredActorPresentation(legacyActor).name
+  );
+  const actor = declared ? readingAuthorLabel(declared, source) : legacyName;
+  if (actor && actor !== title && !named?.fromActor) {
+    const account = options.account === actor ? undefined
+      : declared?.who === "service" && options.account?.startsWith(`${actor} · `)
+        ? options.account.slice(actor.length + 3) : options.account;
+    return { context: joined([actor, options.hideKind || fromKind ? undefined : kind, account]) };
+  }
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
-  if (options.hideKind || fromKind || own) return joined([options.account, own]);
-  return joined([kind, options.account]);
+  if (options.hideKind || fromKind || own) return { context: options.account, preview: own };
+  return { context: joined([kind, options.account]) };
 }

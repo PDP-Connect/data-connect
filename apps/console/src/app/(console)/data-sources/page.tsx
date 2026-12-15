@@ -62,6 +62,7 @@ import { readAddSourceCatalog } from "../sources/add/add-source-catalog-read.ts"
 import { RecordsPagePoller } from "../sources/records-page-poller.tsx";
 import { actionEmphasis } from "../lib/action-emphasis.ts";
 import { SourcesView } from "../sources/sources-view.tsx";
+import { OpenNeedOnArrival } from "../components/needs-you.tsx";
 import {
   buildSourcesRuntimeAdvisory,
   isActiveSourceListRow,
@@ -109,6 +110,7 @@ export default async function RecordsIndexPage({
 }: {
   searchParams?: Promise<{
     source_connector?: string | string[];
+    need?: string | string[];
     demo?: string;
     error?: string;
     message?: string;
@@ -120,6 +122,7 @@ export default async function RecordsIndexPage({
   const connectorKeys = Array.isArray(params.source_connector) ? params.source_connector : params.source_connector ? [params.source_connector] : [];
   const afterAccountFilter = (instances: ReturnType<typeof toSourcesView>) => connectorKeys.length === 0 ? instances :
     instances.filter((instance) => connectorKeys.includes(instance.connectorId) && !instance.revoked && !instance.archived && !instance.setupUnfinished);
+  const openNeed = params.need === "install" ? "install" : null;
   const host = await resolveHost();
   const pageState = parseConnectorSummaryPageState(params);
 
@@ -136,18 +139,19 @@ export default async function RecordsIndexPage({
     return (
       <RecordroomShellWithPalette host={host}>
         <SourcesPage addAction={addSourceAction(visible)} notice={`Seeded demo · ${scenario} · fictional data`}>
-        {/* interactive=false: the demo never reaches a live server, so the
-            mutating Sync/Revoke controls are read-only here. */}
-        <SourcesView
-            instances={visible}
-          interactive={false}
-          reactivateAction={reactivateConnectionAction}
-          resumeAction={resumeConnectionAction}
-          resumeScheduleAction={resumeConnectorScheduleAction}
-          revokeAction={revokeConnectionAction}
-          runNowAction={runConnectorNowAction}
-          updatesReadyDemo={updatesReadyDemo}
-        />
+          {/* The demo never reaches a live server, so its Sync and Revoke controls are read-only. */}
+          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+            <SourcesView
+              instances={visible}
+              interactive={false}
+              reactivateAction={reactivateConnectionAction}
+              resumeAction={resumeConnectionAction}
+              resumeScheduleAction={resumeConnectorScheduleAction}
+              revokeAction={revokeConnectionAction}
+              runNowAction={runConnectorNowAction}
+              updatesReadyDemo={updatesReadyDemo}
+            />
+          </OpenNeedOnArrival>
         </SourcesPage>
       </RecordroomShellWithPalette>
     );
@@ -208,18 +212,20 @@ export default async function RecordsIndexPage({
       <SourcesPage addAction={addSourceAction(visible)} error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
         <RecordsPagePoller readAt={requestTime()} running={runningCount > 0}>
           {connectorKeys.length > 0 ? <p>Showing connected accounts for this data source. <Link href={SOURCES_PATH}>Show all data sources</Link></p> : null}
-          <SourcesView
-            instances={visible}
-            interactive={true}
-            pagingInPlay={isPagedRequest(pageState) || page.hasMore}
-            reactivateAction={reactivateConnectionAction}
-            resumeAction={resumeConnectionAction}
-            resumeScheduleAction={resumeConnectorScheduleAction}
-            revokeAction={revokeConnectionAction}
-            runNowAction={runConnectorNowAction}
-            runtimeAdvisory={runtimeAdvisory}
-            updatesReady={updatesReady}
-          />
+          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+            <SourcesView
+              instances={visible}
+              interactive={true}
+              pagingInPlay={isPagedRequest(pageState) || page.hasMore}
+              reactivateAction={reactivateConnectionAction}
+              resumeAction={resumeConnectionAction}
+              resumeScheduleAction={resumeConnectorScheduleAction}
+              revokeAction={revokeConnectionAction}
+              runNowAction={runConnectorNowAction}
+              runtimeAdvisory={runtimeAdvisory}
+              updatesReady={updatesReady}
+            />
+          </OpenNeedOnArrival>
           <ConnectorSummaryPager
             basePath={SOURCES_PATH}
             currentParams={params}

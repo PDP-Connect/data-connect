@@ -521,6 +521,8 @@ export interface MountRsMutationContext {
     err: Error & { code?: string; trace_id?: string; scenario_id?: string }
   ) => Promise<unknown>;
   readonly requireClient: MiddlewareHandler;
+  readonly negotiateCoreVersion: MiddlewareHandler;
+  readonly rejectUnsupportedCoreVersion: MiddlewareHandler;
   readonly requireCoreEndpointToken: MiddlewareHandler;
   readonly requireOwner: MiddlewareHandler;
   // POST /v1/blobs auth: a live run-scoped upload credential for its bound
@@ -1053,8 +1055,10 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
 export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext): void {
   app.delete(
     "/v1/streams/:stream/records/:id",
+    ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireOwner,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
       const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);

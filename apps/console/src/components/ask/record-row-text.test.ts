@@ -16,16 +16,16 @@ const ref: RecordRef = {
 	stream: "comments",
 };
 
-test("a row reads title, then Source · Kind of data, with no date", () => {
+test("a row reads title, then Kind of data · Source, with no date", () => {
 	assert.deepEqual(recordRowText(ref, undefined, { language: "en-US" }), {
-		line: "Reddit · Comments",
+		line: "Comments · Reddit",
 		title: "Great protocol post",
 	});
 });
 
 test("the sheet adds the record's own date in words, never a raw time", () => {
 	const { line } = recordRowText(ref, "2024-03-05T10:00:00.000Z", { language: "en-US" });
-	assert.match(line, /^Reddit · Comments · \S/);
+	assert.match(line, /^Comments · Reddit · \S/);
 	assert.doesNotMatch(line, /2024-03-05T|\.000Z/);
 });
 

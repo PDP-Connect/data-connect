@@ -19,7 +19,7 @@ export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }, { expect: "Claude Code", path: "/data-sources/add" }],
+    pages: [{ expect: "Set up DataConnect", path: "/" }, { absent: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
     step: 1,
     steps: [],
     title: "Home: nothing connected",
@@ -28,9 +28,9 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { expect: "1 data source", path: "/" },
+      { also: homeReadyRows, expect: "Steam", heading: "Today", heardOnce: ["paragraph: Steam"], path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
     step: 2,
     steps: [
@@ -51,7 +51,7 @@ export const pageScenes = [
     journey: "home",
     // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -80,9 +80,25 @@ export const pageScenes = [
     title: "Home: one healthy source, one waiting for a security code",
   }),
   defineScene({
+    id: "home-notifications-offer",
+    // Preview the offer below the seeded source's security check.
+    pages: [{
+      also: ["Needs you", "Turn on notifications"],
+      expect: "Want a message on this device the next time a data source needs you?",
+      heading: "Today",
+      path: "/?demo=offer",
+    }],
+    steps: [
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
+    title: "Home: a source waiting, with the offer to turn on notifications",
+  }),
+  defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect", "1 data source"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",
@@ -206,7 +222,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Steam", role: "link" }],
-      expect: "Steam API Key",
+      expect: "Steam Web API key",
       path: "/data-sources/add?source_q=Steam",
       press: gettingReadyCopy.add("Steam"),
     }],
@@ -315,7 +331,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 5,
-    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam profile number or custom name": "76561198000000000", "Steam Web API key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in and accepted, landing on the first sync",
   }),
   defineScene({
@@ -323,7 +339,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 6,
-    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam profile number or custom name": "76561198000000000", "Steam Web API key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in with a key Steam rejects",
   }),
   defineScene({
@@ -337,7 +353,7 @@ export const pageScenes = [
   defineScene({
     id: "add-signin-form-submitted",
     journey: "add-source",
-    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: Sign in", "Use the page above."], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 8,
     steps: [
       { register: ["venmo"] },
@@ -423,12 +439,17 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
+    // Open the removed-app list and see the revoked app with no active readers.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["No app can read your data now.", { in: "No longer have access", text: "Scene Assistant" }],
+      also: ["No app can read your data yet.", "Connect an app"],
+      absent: ["No longer have access"],
       expect: "Scene Assistant",
       path: "/apps",
+    }, {
+      absent: ["Connected apps"],
+      expect: "Technical details for connecting an app",
+      path: "/connect-an-app/technical",
     }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],

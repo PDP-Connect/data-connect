@@ -14,9 +14,9 @@ import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/display";
+import { approvalIdentity, approvalLabels, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
-import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
+import { appIdentityLine, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
 import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
 import { askSentence, keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -155,8 +155,8 @@ export function ConnectView({
     return (
       <Row
         key={app.hrefId}
-        name={local ? localAppName(app.name) : accessSummary(app) || "Review access"}
-        second={appSecondLine(app, appIdentityLine(app))}
+        name={local ? app.name : accessSummary(app) || "Review access"}
+        second={appSecondLine(app, [appIdentityLine(app), local ? RETURNS_TO_THIS_COMPUTER : ""].filter(Boolean).join(" · "))}
         href={`/apps/${encodeURIComponent(app.hrefId)}`}
       />
     );

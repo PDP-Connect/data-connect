@@ -85,15 +85,15 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		"20:div||alignItems,display,height,justifyContent,width",
 	],
 	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": [
-		'4885:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
-		'5070:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
+		'4957:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
+		'5142:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
 	"app/(console)/activity/[traceId]/page.tsx": [
 		'178:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
 		'227:ol|"mt-2"|listStyle,padding',
-		'398:div|"mb-6"|display,flexWrap,gap',
-		'404:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'422:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'396:div|"mb-6"|display,flexWrap,gap',
+		'402:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'420:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
 		'468:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
 	"app/(console)/activity/technical-page.tsx": [

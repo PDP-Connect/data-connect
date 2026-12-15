@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildRecordPreview } from "@pdpp/display";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -47,20 +48,20 @@ test("Today gives dated records their declared names, author or source subtitles
   const html = show([message, order, payment, named("Game night", "09:00", "Games")]);
   assert.ok(html.includes('href="/data-sources/Library/messages/Shelf%20delivery"'));
   assert.ok(html.includes("Shelf delivery"));
-  assert.match(html, /title="Practice sender">Practice sender</);
+  assert.match(html, /title="Practice sender · Messages · Library">Practice sender · Messages · Library</);
   assert.ok(html.includes("Workshop deposit") && html.includes("Fern Street Studio"));
   assert.ok(html.includes("Market pickup") && html.includes("Cedar Market"));
   assert.ok(html.includes("Game night") && html.includes("Owned games · Games"));
   assert.match(html, FIGURE);
-  assert.ok(html.includes("12:00") && html.includes("10:15"));
+  assert.match(html, /12:00\sPM/); assert.match(html, /10:15\sAM/);
   assert.match(html, TODAY);
   assert.match(html, YESTERDAY);
 });
 
 test("Home clocks use the person’s offset from the server", () => {
   const rows = [named("Shelf delivery", "12:00")];
-  assert.match(show(rows, 360), />06:00</);
-  assert.match(show(rows, 0), />12:00</);
+  assert.match(show(rows, 360), />6:00\sAM</);
+  assert.match(show(rows, 0), />12:00\sPM</);
 });
 
 test("day headings use the viewer’s timezone near midnight", () => {
@@ -147,10 +148,15 @@ test("'and N more from' uses the shared account label with any number of account
     React.createElement(NewRecords, { language: "en-US", entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
-  assert.ok(one.includes("and 1 more from Gmail<"), one);
   const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
-  assert.ok(several.includes("and 1 more from Gmail · avery.rivera-with-a-long-account-name@example.com"), several);
-  // The name stays whole in the page; the row trims it on screen with CSS.
+  for (const markup of [one, several]) {
+    const { window } = new JSDOM(markup);
+    try {
+      assert.equal(window.document.querySelector("a.rr-g-row__more")?.textContent, "and 1 more from Gmail · avery.rivera-with-a-long-account-name@example.com");
+    } finally {
+      window.close();
+    }
+  }
 });
 
 test("a long timeline source label keeps its full text available", () => {
@@ -167,7 +173,7 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   const dateOnly = { ...named("Park ride", "00:00", "Rides"), displayAt: "2026-11-25" };
   const html = show([ride, dateOnly], 360);
   assert.match(html, />Friday, November\u00a027</);
-  assert.match(html, />08:00</);
+  assert.match(html, />8:00\sAM</);
   assert.match(html, />Wednesday, November\u00a025</);
   assert.doesNotMatch(html, />Thursday, November\u00a026<|>Tuesday, November\u00a024<|>18:00</);
 });

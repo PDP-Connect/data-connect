@@ -19,8 +19,8 @@ const rows: Row[] = [
   { code: "candidate_stale", status: "off", message: /Something changed while we were connecting\. Try again\./, buttons: ["Try again"] },
   { code: "unsafe_state_path", status: "needs-action", message: /A DataConnect folder can be changed by other accounts on this computer\. Fix its permissions to continue\./, buttons: ["Fix permissions"] },
   { code: "host_home_unusable", status: "needs-action", message: /can’t use the folder it keeps remote access files in\./, buttons: ["Copy diagnostics"] },
-  { code: "host_supervisor_unavailable", status: "needs-action", message: /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
-  { code: "host_runtime_unavailable", status: "needs-action", message: /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
+  { code: "host_supervisor_unavailable", status: "needs-action", message: /DataConnect can’t check remote access right now\. Quit DataConnect and open it again\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
+  { code: "host_runtime_unavailable", status: "needs-action", message: /DataConnect can’t check remote access right now\. Quit DataConnect and open it again\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
   { code: "route_reconciliation_required", status: "needs-action", message: /We lost track of the address\. It may still be on\./, buttons: ["Turn off"] },
   // RAISE rule 4: the warning names the address plainly and ends with an action.
   { code: "cleanup_unconfirmed", status: "needs-action", message: /couldn’t confirm that your address closed\. Turn it off again to check\./i, buttons: ["Try again"] },

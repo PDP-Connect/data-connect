@@ -36,6 +36,16 @@ test("the visible inventory does not print a connection identifier or duplicate 
   assert.equal(names.get("cin_fixture_2")?.line, "Example Mail · casey.reader@example.test");
 });
 
+test("unnamed accounts added on the same day remain distinguishable", () => {
+  const source = { connector_id: "mail", connector_display_name: "Example Mail", display_name: "Example Mail" };
+  const names = connectionPresentationNames([
+    { ...source, connection_id: "first", connection_added_at: "2026-11-07T12:00:00Z" },
+    { ...source, connection_id: "second", connection_added_at: "2026-11-07T14:00:00Z" },
+  ], format);
+  assert.equal(names.get("first")?.line, "Example Mail · Account 1");
+  assert.equal(names.get("second")?.line, "Example Mail · Account 2");
+});
+
 test("a connection's account label takes precedence over its combined display name", () => {
   const names = connectionPresentationNames([{
     connection_id: "cin_fixture_1",

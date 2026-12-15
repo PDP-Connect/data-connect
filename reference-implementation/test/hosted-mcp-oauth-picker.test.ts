@@ -160,14 +160,14 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         const reviewedAfter = await approveReviewed(asUrl, client, spotify, `rnew-${choice.id}`, newFields);
         assert.deepEqual(reviewedAfter.grants, reviewedBefore.grants, "two-step: the same grant as the old two fields");
         assert.deepEqual(reviewedAfter.grants, after, "both paths issue the same grant");
-        const text = reviewedAfter.page.replace(/<[^>]+>/g, " ");
+        const text = reviewedAfter.page.replace(/<[^>]+>/g, " ").replace(/\u00a0/gu, " ");
         if (choice.id === "24h") {
           assert.ok(text.includes("For 24 hours."), "the no-script review states the duration before issuance");
           assert.ok(typeof reviewedAfter.expiresAt === "string", "the 24-hour grant has a cutoff once issued");
         } else if (choice.expiresInMs !== null) {
           assert.ok(typeof reviewedAfter.expiresAt === "string", "the continuous grant has a stored cutoff");
           const cutoff = new Intl.DateTimeFormat("en-US", {
-            day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+            day: "numeric", hour: "numeric", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
           }).format(new Date(reviewedAfter.expiresAt));
           assert.ok(text.includes(`Until ${cutoff} UTC.`), `the review states the stored cutoff ${cutoff} in UTC`);
         } else {
@@ -566,7 +566,8 @@ test("hosted MCP picker renders collapsed source summaries with per-stream contr
         assert.equal(stream.selected, false, `${manifest.connector_id}::${stream.name} must not start selected`);
         assert.equal(stream.id, `${source.id}:${stream.name}`, "each stream is addressable under its own source");
         assert.ok(stream.label.length > 0, `${stream.name} must carry an owner-readable label`);
-        assert.ok(stream.sentence.length > 0, `${stream.name} must carry an owner-readable sentence`);
+        // The one line about a type is display.detail; none, no line (never the engineers' description).
+        assert.equal(typeof stream.sentence, "string", `${stream.name} carries its line, or none`);
         assert.equal(typeof stream.fieldsTotal, "number", `${stream.name} must state how many fields it covers`);
         assert.ok(stream.selectionValue.length > 0, `${stream.name} must carry its own opaque selection value`);
       }

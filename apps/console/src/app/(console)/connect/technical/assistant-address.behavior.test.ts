@@ -70,7 +70,7 @@ test("technical details copy the shown address unchanged in every command", asyn
     const quoted = `'${address}'`;
     assert.ok(html.includes(`>${address}</code>`));
     assert.equal(html.includes("This address works only on this computer."), kind === "this-computer");
-    assert.equal(html.includes("Add a custom app and paste"), kind === "public");
+    assert.equal(html.includes("Add custom MCP server"), kind === "public");
     assert.equal(copied.get("Copy Instructions URL"), `${new URL(address).origin}/llms.txt`);
     for (const label of ["Copy Claude Code command", "Copy Claude Code default command"]) {
       assert.equal(copied.get(label), `claude mcp add --transport http 'dataconnect' ${quoted}`);
@@ -91,7 +91,7 @@ test("technical details explain an unusable Same Wi-Fi address without offering 
   assert.ok(
     html.includes("“Same Wi-Fi only” works only with an address on your own network. The address DataConnect found is not one.")
   );
-  assert.doesNotMatch(html, /public address|Add a custom app and paste/);
+  assert.doesNotMatch(html, /public address|Add custom MCP server/);
   assert.deepEqual([...copied], []);
 });
 

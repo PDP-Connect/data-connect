@@ -12,7 +12,7 @@
 
 import { IcInput } from "@pdpp/brand-react";
 import { NEW_PASSWORD_HINT } from "@pdpp/display/new-password";
-import { type InputHTMLAttributes, useState } from "react";
+import { type InputHTMLAttributes, type ReactNode, useState } from "react";
 import { Button } from "./button.tsx";
 import { Field } from "./field.tsx";
 import styles from "./new-password-field.module.css";
@@ -24,23 +24,27 @@ type Props = {
   hint?: boolean;
 } & Omit<InputHTMLAttributes<HTMLInputElement>, "autoComplete" | "id" | "type">;
 
-export function NewPasswordField({ id, label, hint = true, ...input }: Props) {
+/** A password box with its Show control inside the field's right edge, on the field's line. */
+export function PasswordField({ id, label, help, autoComplete, ...input }: {
+  id: string; label: string; help?: ReactNode; autoComplete: string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, "autoComplete" | "id" | "type">) {
   const [shown, setShown] = useState(false);
-  const hintId = `${id}-hint`;
   return (
-    <Field
-      help={
-        <span className={styles.underBox}>
-          <span id={hint ? hintId : undefined}>{hint ? NEW_PASSWORD_HINT : null}</span>
+    <Field help={help} id={id} label={label}>
+      <span className={styles.box}>
+        <IcInput {...input} autoComplete={autoComplete} className={styles.input} id={id} type={shown ? "text" : "password"} />
+        <span className={styles.show}>
           <Button aria-controls={id} aria-pressed={shown} onClick={() => setShown(!shown)} tone="quiet">
             {shown ? "Hide" : "Show"}
           </Button>
         </span>
-      }
-      id={id}
-      label={label}
-    >
-      <IcInput {...input} aria-describedby={hint ? hintId : undefined} autoComplete="new-password" id={id} type={shown ? "text" : "password"} />
+      </span>
     </Field>
   );
+}
+
+export function NewPasswordField({ id, label, hint = true, ...input }: Props) {
+  const hintId = `${id}-hint`;
+  return <PasswordField {...input} aria-describedby={hint ? hintId : undefined} autoComplete="new-password"
+    help={hint ? <span id={hintId}>{NEW_PASSWORD_HINT}</span> : undefined} id={id} label={label} />;
 }

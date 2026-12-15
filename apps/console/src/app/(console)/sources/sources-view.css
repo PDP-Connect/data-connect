@@ -3,13 +3,19 @@
  */
 
 .rr-s-row__last-sync {
-  white-space: nowrap;
+  /* Wraps rather than running over the status beside it at phone width. */
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
-.rr-s-row__last-sync[data-overdue] {
-  color: var(--destructive);
-  font-weight: var(--weight-label);
+.rr-s-count-row .rr-g-row__time {
+  white-space: normal;
+}
+
+/* Wide, "Last synced" is written once as the column heading and each row
+   carries the age alone; on a phone the row keeps the words as its one line. */
+.rr-s-last-sync-heading {
+  display: none;
 }
 
 @media (min-width: 900px) {
@@ -526,8 +532,26 @@
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
 
-/* Keep the desktop count in the usual right-hand Row slot without a second copy. */
 @media (width > 600px) {
+  .rr-s-last-sync-heading {
+    display: block;
+    margin-bottom: calc(0px - var(--scale-12));
+    color: var(--foreground-faint);
+    font-size: var(--text-small);
+    text-align: end;
+  }
+
+  /* Hidden from sight only: the heading above is aria-hidden, so a screen reader still hears "Last synced" on each row. */
+  .rr-s-row__last-sync-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Keep the desktop count in the usual right-hand Row slot without a second copy. */
   .rr-s-count-row[data-time-flow] {
     grid-template-rows: auto auto;
     align-content: center;
@@ -559,16 +583,24 @@
     grid-template-columns: var(--row-mark) minmax(0, 1fr);
   }
 
+  /* The age sits in the same place on every row: its own line under the
+     status line, never crammed beside it when the words happen to fit. */
   .rr-s-count-row[data-time-flow] .rr-g-row__details {
     display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    column-gap: var(--gap-inline);
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .rr-s-count-row[data-time-flow] .rr-g-row__trail {
     justify-content: flex-start;
     line-height: var(--leading-second);
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .rr-g-need-row .rr-s-row__status-when {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .rr-s-update-notice {

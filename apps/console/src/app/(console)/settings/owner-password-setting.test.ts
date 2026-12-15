@@ -71,7 +71,7 @@ test("a desktop with no chosen password offers Choose a password and shows no pa
   assert.match(none, />Choose a password</)
   assert.doesNotMatch(none, /Show password|Reveal|Change password|made/)
   const chosen = await render({ inDesktopApp: true, passwordSet: true, source: "desktop" })
-  assert.match(chosen, /You chose this password/)
+  assert.match(chosen, /Password set/)
   assert.match(chosen, /Change password/)
   assert.doesNotMatch(chosen, /Show password|Reveal/)
 })
@@ -85,14 +85,14 @@ test("a browser reaching the desktop gets directions without unusable controls",
 })
 test("environment passwords say where to change them without technical names or folds", async () => {
   const html = await render({ source: "env" })
-  assert.match(html, /This password is set where DataConnect was installed/)
+  assert.match(html, /This password was set where DataConnect was installed/)
   assert.doesNotMatch(html, /<details|PDPP_|DATACONNECT_|<button/)
 })
 test("setup passwords keep the current, new and confirmation form", async () => {
   const html = await render({ source: "app" })
   for (const label of ["Current password", "New password", "Confirm new password", "Change password"]) assert.ok(html.includes(label))
   const words = html.replace(/\s+/g, " ")
-  assert.match(words, /This browser stays signed in\. Your other devices are signed out\./)
+  assert.match(words, /Changing your password signs out your other devices\. This browser stays signed in\./)
   assert.doesNotMatch(words, /other sessions are ended/)
 })
 test("a person's own password form does not repeat the per-person sentence; the admin's desktop state keeps it", async () => {

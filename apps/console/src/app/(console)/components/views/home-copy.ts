@@ -65,7 +65,8 @@ export function newRecordsBadge(count: number): string {
 export function homeRecordsTodayLine(records: number, sources: number, partial: boolean, language = "en-US"): string {
 	const count = `${formatCount(records, language)} new record${records === 1 ? "" : "s"}`;
 	if (partial) return `At least ${count} today.`;
-	return `${count} today from ${formatCount(sources, language)} data source${sources === 1 ? "" : "s"}.`;
+	if (sources === 1) return `${count} today.`;
+	return `${count} today from ${formatCount(sources, language)} data sources.`;
 }
 
 export function homeLastSyncedLine(when: string): string {
@@ -83,7 +84,5 @@ export function homeFullAccessLine(count: number): string {
 
 export const HOME_RECORD_ROW_LIMIT = 6;
 
-/** The Home summary could not be read and none is on screen. */
-export const HOME_SUMMARY_NOT_LOADED = "Couldn’t load the Home summary.";
-/** A refresh failed while the summary it replaces is still on screen: that summary is not lost, only out of date. */
+/** The summary read failed while Today can still show its other sections. */
 export const HOME_SUMMARY_NOT_UPDATED = "Couldn’t update this.";
