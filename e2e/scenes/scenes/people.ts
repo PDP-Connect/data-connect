@@ -417,7 +417,7 @@ export const peopleScenes = [
     pages: [{
       path: "/settings/how-people-sign-in",
       heading: "How people sign in",
-      expect: "Provider address",
+      expect: "Sign-in service address",
       also: ["Set one in Remote access.", "as “Continue with the name you type”."],
       absent: ["Set one first.", "<name>"],
     }],
@@ -449,7 +449,7 @@ export const peopleScenes = [
     pages: [{
       path: "/settings/how-people-sign-in",
       actions: [
-        { fill: "Provider address", text: "https://sign-in.hearth.invalid" },
+        { fill: "Sign-in service address", text: "https://sign-in.hearth.invalid" },
         { fill: "Client ID", text: "dataconnect" },
         { fill: "Client secret", text: "scene-app-secret-0001" },
         { fill: "Name on the button", text: SERVICE.label },
@@ -457,7 +457,7 @@ export const peopleScenes = [
         { fill: "Current password", text: "{password}" },
       ],
       press: "Continue",
-      expect: "The provider’s address didn’t answer.",
+      expect: "The sign-in service’s address didn’t answer.",
     }],
   }),
   defineScene({
@@ -466,7 +466,7 @@ export const peopleScenes = [
     steps: [...household, serviceOn(["jo"])],
     pages: [{
       path: "/settings/how-people-sign-in",
-      actions: [{ open: `Change ${SERVICE.label} settings` }, { fill: "Provider address", text: "https://new-sign-in.hearth.example" }],
+      actions: [{ open: `Change ${SERVICE.label} settings` }, { fill: "Sign-in service address", text: "https://new-sign-in.hearth.example" }],
       also: [`${SERVICE.label} is on, but this server has no address people can reach it at yet`],
       expect: "Before you change these settings, each of these people needs to add a password or be removed.",
     }],

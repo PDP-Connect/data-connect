@@ -413,6 +413,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   flex-direction: column;
   gap: 0.5rem;
 }
+.hosted-ui-recovery-intro > :is(h2, p) { margin: 0; }
 .hosted-ui-intro .pdpp-body-lg {
   color: var(--muted-foreground);
   max-width: 50ch;

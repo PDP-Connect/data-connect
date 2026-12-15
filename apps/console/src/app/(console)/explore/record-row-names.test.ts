@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { dateFallbackRunLabel, exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
+import { dateFallbackRunLabel, exploreSourceName, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -314,7 +314,7 @@ test("records saved from a removed data source name it once, whole, next to a li
   // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
   const named = Object.fromEntries(entries.map(entry => [entry.connectionId, {
     home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
-    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+    explore: exploreSourceName(entry),
     source: entry.sourceName,
   }]));
   assert.deepEqual(named, {
@@ -355,7 +355,7 @@ test("every lens names a removed data source's records once, whole: the timeline
   // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
   const lines = (feed: readonly ExplorerFeedEntry[]) => Object.fromEntries(feed.map(entry => [entry.connectionId, {
     home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
-    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+    explore: exploreSourceName(entry),
   }]));
   const removed = { home: "Steam (removed)", explore: "Steam (removed)" };
   const named = { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)" };
@@ -404,7 +404,7 @@ test("a row on a paged view is named from its own connection, never a sibling of
     searchRecordsHybrid: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown], "hybrid"),
     searchRecordsLexical: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown]),
   }, { get: (target, name) => target[name as keyof typeof target] }) as never;
-  const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ")]));
+  const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, exploreSourceName(entry)]));
   const expected = {
     "steam-live": "Steam · added Jan 1",
     "steam-named": "Steam · scene-account (removed)",

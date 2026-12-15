@@ -161,6 +161,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     route: service().snapshot(),
     // What may be reachable now: "unknown" until the first startup check succeeds, so no page says safely off before it.
     exposure: service().exposure(),
+    exposurePending: service().exposureCheckPending(),
     // The same status in the words every page shows for an address that stays on (settings/stay-on-status.ts).
     stayOn: service().stayOn(),
   }));

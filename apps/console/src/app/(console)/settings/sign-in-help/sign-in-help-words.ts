@@ -29,7 +29,7 @@ export function joinHelpLabel(admin: string): string {
 export const JOIN_HELP_FAILED = "Couldn’t turn on sign-in help. You can turn it on later in Settings, under My sign-in.";
 
 /** Settings › My sign-in. */
-export const SETTING_LABEL = "Let an admin help me get back in";
+export { ADMIN_HELP_SETTING_LABEL as SETTING_LABEL } from "pdpp-reference-implementation/forgot-password-words";
 /**
  * What help does once on (design lead, #1418), in Settings after "On." and on the invite step's recovery-code
  * page. The link works in that browser for whoever is using it, so nothing here says an admin cannot use it.
