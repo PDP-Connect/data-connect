@@ -402,11 +402,11 @@ async function runScenario(backend: Backend): Promise<void> {
     assert.equal(ownerFull.status, 200);
     assert.deepEqual(Object.keys(ownerFull.body.data[0].data).sort(), ["id", "kind", "secret", "title"]);
 
-    // Client sparse reads stay inside the request and the frozen grant.
+    // Client sparse reads carry the grant's frozen required fields, and nothing outside the grant.
     const clientSparse = await fetchJson(`${rsUrl}/v1/streams/notes/records?fields=title`, bearer(clientToken));
     assert.equal(clientSparse.status, 200, `${backend.name}: ${JSON.stringify(clientSparse.body)}`);
     for (const record of clientSparse.body.data) {
-      assert.deepEqual(Object.keys(record.data), ["title"], backend.name);
+      assert.deepEqual(Object.keys(record.data).sort(), ["id", "kind", "title"], backend.name);
     }
 
     await assertLimitContract(rsUrl, ownerToken, `${backend.name} owner`);
