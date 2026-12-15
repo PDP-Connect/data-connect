@@ -48,3 +48,67 @@ test("a reply that already carries connection_id is left alone", async () => {
 	assert.ok(reply.ok);
 	assert.equal(reply.body.connection_id, "cin_x");
 });
+
+// The assistant surface keeps the stored connection ids its users saved. Only a handle the caller's own token names
+// is turned back; any other handle is passed through exactly as the server sent it.
+test("a handle in this token's map becomes its stored id everywhere; a handle outside the map is never translated", async () => {
+	const fetchImpl = (() =>
+		Promise.resolve(
+			new Response(
+				JSON.stringify({
+					data: [
+						{ id: "r1", instance_id: "inst_v1_mine", links: { self: "/v1/streams/x/records/r1?instance_id=inst_v1_mine" } },
+						{ id: "r2", instance_id: "inst_v1_other", links: { self: "/v1/streams/x/records/r2?instance_id=inst_v1_other" } },
+					],
+				}),
+				{ headers: { "content-type": "application/json" }, status: 200 },
+			),
+		)) as unknown as typeof fetch;
+	const rs = new RsClient({
+		accessToken: "t",
+		fetch: fetchImpl,
+		providerUrl: "https://rs.example",
+		storedIdByHandle: new Map([["inst_v1_mine", "cin_mine"]]),
+	});
+	const reply = await rs.getJson<{ data: Record<string, unknown>[] }>("/v1/streams/x/records");
+	assert.ok(reply.ok);
+	const [mine, other] = reply.body.data;
+	assert.equal(mine?.instance_id, "cin_mine");
+	assert.equal(mine?.connection_id, "cin_mine");
+	assert.equal(mine?.connector_instance_id, "cin_mine");
+	assert.match(JSON.stringify(mine), /instance_id=cin_mine/);
+	assert.equal(other?.instance_id, "inst_v1_other", "a handle this token does not name is left as sent");
+	assert.equal(JSON.stringify(other).includes("cin_"), false);
+});
+
+// Record content is the person's own. A field there named `instance_id`, or a string shaped like a handle, is served as stored.
+test("the alias and the stored-id restore never touch a record's own content", async () => {
+	const fetchImpl = (() =>
+		Promise.resolve(
+			new Response(
+				JSON.stringify({
+					data: [
+						{
+							id: "r1",
+							object: "record",
+							instance_id: "inst_v1_mine",
+							data: { instance_id: "theirs", note: "inst_v1_mine", nested: { instance_id: "x" } },
+						},
+					],
+				}),
+				{ headers: { "content-type": "application/json" }, status: 200 },
+			),
+		)) as unknown as typeof fetch;
+	const rs = new RsClient({
+		accessToken: "t",
+		fetch: fetchImpl,
+		providerUrl: "https://rs.example",
+		storedIdByHandle: new Map([["inst_v1_mine", "cin_mine"]]),
+	});
+	const reply = await rs.getJson<{ data: Record<string, unknown>[] }>("/v1/streams/x/records");
+	assert.ok(reply.ok);
+	const [row] = reply.body.data;
+	assert.equal(row?.instance_id, "cin_mine");
+	assert.equal(row?.connection_id, "cin_mine");
+	assert.deepEqual(row?.data, { instance_id: "theirs", note: "inst_v1_mine", nested: { instance_id: "x" } });
+});

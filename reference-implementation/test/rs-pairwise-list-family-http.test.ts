@@ -210,3 +210,56 @@ test("a search hit and its links name the instance by handle and drop the stored
 	assert.equal(row?.instance_id, CLIENT_A);
 	assert.match(String((row?.links as Record<string, string>).record), new RegExp(`instance_id=${CLIENT_A}`));
 });
+
+// Another app's handle is not in this token's bindings: it is answered exactly as a value that never existed.
+test("a handle outside this token's bindings is refused like an unknown value, and is never translated", async (t) => {
+	const fx = await makeFixture(t);
+	const foreign = await fx.client("/v1/streams/top_artists/records?instance_id=inst_v1_notThisTokensHandle0000000000000000000000");
+	const unknown = await fx.client("/v1/streams/top_artists/records?instance_id=inst_v1_neverIssued000000000000000000000000000");
+	assert.equal(foreign.status, 403, foreign.text);
+	assert.equal(foreign.status, unknown.status);
+	const bare = (error: unknown) => {
+		const copy = { ...(error as Record<string, unknown>) };
+		delete copy.request_id;
+		if (typeof copy.param === "string") copy.param = "";
+		return copy;
+	};
+	assert.deepEqual(
+		JSON.stringify(bare(foreign.body.error)).replaceAll("notThisTokensHandle0000000000000000000000", "X"),
+		JSON.stringify(bare(unknown.body.error)).replaceAll("neverIssued000000000000000000000000000", "X"),
+	);
+});
+
+// A person's own data can hold any text. Only what the server writes is checked for a stored id.
+test("a record whose content holds a stored-id-shaped string is served; an envelope that holds a stored id is refused", async () => {
+	const { clientReadScope, projectClientPlainEnvelope, projectClientRow } = await import("../server/pairwise-rs-list.ts");
+	const scope = clientReadScope({
+		client_id: "c",
+		grant: {
+			source: { id: "https://sources.example/records/pairwise-detail-fixture" },
+			streams: [{ instance_ids: [INTERNAL_A], name: "top_artists" }],
+		},
+		pdpp_instance_bindings: [
+			{ instance_id: CLIENT_A, rs_instance: INTERNAL_A, source_id: "https://sources.example/records/pairwise-detail-fixture", stream: "top_artists" },
+		],
+		subject_id: "s",
+	});
+	const nested = "%25".repeat(8);
+	const row = {
+		connection_id: INTERNAL_A,
+		connector_instance_id: INTERNAL_A,
+		data: { instance_id: INTERNAL_A, note: `copied ${INTERNAL_A} and ${nested}41`, other: "cin_0123456789abcdef01234567" },
+		id: "r1",
+		object: "record",
+		stream: "top_artists",
+	};
+	const served = projectClientPlainEnvelope({ data: [row] }, scope, (item) => projectClientRow(item, scope.all));
+	const [out] = served.data as Record<string, unknown>[];
+	assert.equal(out?.instance_id, CLIENT_A, "the envelope names the instance by handle");
+	assert.equal(out?.connection_id, undefined);
+	assert.deepEqual(out?.data, row.data, "the person's own content is served exactly as stored");
+	assert.throws(
+		() => projectClientPlainEnvelope({ data: [], next_cursor: `pdc_${INTERNAL_A}` }, scope),
+		/Authenticated instance bindings are invalid/,
+	);
+});

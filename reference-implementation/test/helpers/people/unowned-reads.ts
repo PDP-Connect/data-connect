@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
+import { instanceHandle } from "../instance-handle.ts";
 import { getDb } from "../../../server/db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../../../server/postgres-storage.ts";
 import { rpc } from "./mcp-calls.ts";
@@ -154,16 +155,24 @@ export function worldReads(world: PeopleWorld | SoloOwnerWorld) {
 		return names;
 	}
 
-	/** The connections an app is offered for its streams by schema discovery (`GET /v1/schema`, granted_connections). */
+	/** The handle `id`'s app reads one of its connections by (read from the token's own instance bindings). */
+	function handleOf(id: PersonId, connectionId: string): Promise<string> {
+		return instanceHandle(world.asUrl, person(id).app.accessToken, connectionId);
+	}
+
+	/**
+	 * The connections an app is offered for its streams by schema discovery (`GET /v1/schema`, granted_connections),
+	 * as the app sees them: by handle. A stored id in an offer is returned too, so it can never pass as absent.
+	 */
 	async function offered(id: PersonId): Promise<string[]> {
 		const response = await fetch(`${world.rsUrl}/v1/schema`, { headers: { Authorization: `Bearer ${person(id).app.accessToken}` } });
 		assert.equal(response.status, 200, "schema discovery answers");
-		const body = (await response.json()) as { connectors?: { streams?: { granted_connections?: { connection_id: string }[] }[] }[] };
+		const body = (await response.json()) as { connectors?: { streams?: { granted_connections?: { connection_id?: string; instance_id?: string }[] }[] }[] };
 		const ids = (body.connectors ?? []).flatMap((connector) =>
-			(connector.streams ?? []).flatMap((stream) => (stream.granted_connections ?? []).map((connection) => connection.connection_id)),
+			(connector.streams ?? []).flatMap((stream) => (stream.granted_connections ?? []).flatMap((connection) => [connection.instance_id, connection.connection_id].filter((value): value is string => typeof value === "string"))),
 		);
 		return [...new Set(ids)].sort();
 	}
 
-	return { found, ingestMarker, offered, person };
+	return { found, handleOf, ingestMarker, offered, person };
 }

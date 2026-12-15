@@ -51,11 +51,33 @@ export function holdsAnyStoredId(text: string, storedIds: readonly string[]): bo
 }
 
 /**
- * Last line of defence, applied to every converted reply: the serialized body (and so every key, value, link,
- * warning and cursor-looking string in it) must not hold a stored id. Fails closed with `grant_invalid`.
+ * What the server itself wrote into a reply: every member except a person's own content (the `data` of a record,
+ * a search hit's snippet and excerpt text). A person's data can hold any string, a stored-id-shaped one included,
+ * and must never make a reply be refused.
+ */
+function serverWrittenText(body: unknown): string {
+	return (
+		JSON.stringify(body, (key, value: unknown) => {
+			if (key === "snippet") return undefined;
+			if (value && typeof value === "object" && !Array.isArray(value)) {
+				const member = value as Record<string, unknown>;
+				if (member.object === "record" && member.data && typeof member.data === "object" && !Array.isArray(member.data)) {
+					return { ...member, data: undefined };
+				}
+				if (member.object === "evidence_excerpt") return { ...member, preview_text: undefined };
+			}
+			return value;
+		}) ?? ""
+	);
+}
+
+/**
+ * Last line of defence, applied to every converted reply: what the server wrote into it (every key, id, link,
+ * warning and cursor-looking string, but not a person's own record content) must not hold a stored id. Fails
+ * closed with `grant_invalid`.
  */
 export function assertNoStoredIds(body: unknown, storedIds: readonly string[]): void {
-	if (holdsAnyStoredId(JSON.stringify(body) ?? "", storedIds)) {
+	if (holdsAnyStoredId(serverWrittenText(body), storedIds)) {
 		throw identityError("grant_invalid", "Authenticated instance bindings are invalid");
 	}
 }
@@ -317,8 +339,9 @@ export function safeClientListError(error: unknown, storedIds: readonly string[]
 	const source = error as { code?: unknown; message?: unknown; param?: unknown } | null;
 	const code = typeof source?.code === "string" ? source.code : "";
 	const message = typeof source?.message === "string" ? source.message : "";
-	if (code === "connection_not_found" || code === "connector_instance_not_found") {
-		return Object.assign(new Error(CODE_TEXT.not_found), { code: "not_found", param: "instance_id" });
+	if ((code === "connection_not_found" || code === "connector_instance_not_found") && /\bcin_[A-Za-z0-9_-]+/.test(message)) {
+		// Same code and kind as ever; only the text that named a stored id is replaced.
+		return Object.assign(new Error("No active connection is available under this grant."), { code });
 	}
 	const unsafe = holdsAnyStoredId(message, storedIds) || /\bcin_[A-Za-z0-9_-]+/.test(message);
 	if (!unsafe) return error;
