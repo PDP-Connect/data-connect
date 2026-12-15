@@ -129,3 +129,12 @@ test("a stored grant with date-time bounds on a date field reads as before", asy
     ]);
   });
 });
+
+test("a grant that carries the field's date type reads the same rows", async () => {
+  await withDays(async () => {
+    assert.deepEqual(await visibleDays({ since: "2026-03-01", type: "date", until: "2026-03-03" }), [
+      "2026-03-01",
+      "2026-03-02",
+    ]);
+  });
+});

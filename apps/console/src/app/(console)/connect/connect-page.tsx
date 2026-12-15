@@ -293,6 +293,7 @@ export function ConnectView({
   const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
   const steps: SetupStep[] = [];
   const passwordMissing = passwordGate?.status === "missing";
+  const setupBlocked = blocked || passwordMissing;
   if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
       title: CHOOSE_PASSWORD,
@@ -369,8 +370,8 @@ export function ConnectView({
   }
   steps.push({
     title: `Add DataConnect in ${inlineName}`,
-    state: blocked || passwordMissing ? "later" : "current",
-    content: blocked || passwordMissing || !mcpUrl ? (
+    state: setupBlocked ? "later" : "current",
+    content: setupBlocked || !mcpUrl ? (
       <p className="rr-g-second">{awaitingCopyValue(assistant.commandForAddress ? "command" : "address", steps.length)}</p>
     ) : (
       <>
@@ -410,8 +411,10 @@ export function ConnectView({
   }
   steps.push({
     title: `Choose what ${inlineName} may read`,
-    state: pending.length ? "current" : blocked ? "later" : "waiting",
-    content: blocked && !pending.length ? undefined : requestStatus,
+    state: pending.length ? "current" : setupBlocked ? "later" : "waiting",
+    content: setupBlocked && !pending.length
+      ? <p className="rr-g-second">Add DataConnect in {inlineName} first. Then {inlineName} can ask to read your data.</p>
+      : requestStatus,
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
