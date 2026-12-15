@@ -1278,7 +1278,7 @@ export function consentPickerServiceName(manifest: ConsentPickerManifest, connec
 
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */
 export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): ConsentSourceNameLookup {
-  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName }, ownerSubjectId) => {
+  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName, retainedServiceName }, ownerSubjectId) => {
     const declares = (candidate: { source_declaration?: unknown } | null | undefined): boolean => {
       const declared = (candidate?.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source;
       return declared?.id === connectorId && (!sourceKind || declared.kind === sourceKind);
@@ -1341,7 +1341,8 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
             archive: archives?.get(id),
             connection_id: id,
             connection_account_label: labels.get(id) ?? "",
-            connector_display_name: archived ? archivedName : listService,
+            // The request retains the service name. Only the account label comes from the live inventory.
+            connector_display_name: archived ? archivedName : retainedServiceName ?? listService,
             connector_id: displayConnectorId,
             display_name: projected?.display_name,
             source_visibility: archived ? "archived" : null,
@@ -1907,6 +1908,7 @@ export type ConsentSourceName = string | { name: string | null; accountLabel?: s
 export type ConsentSourceNameLookup = (
   source: {
     consentSourceName?: string;
+    retainedServiceName?: string;
     matchSourceDeclaration?: boolean;
     sourceKind?: string | null;
     connectorId: string;
@@ -1937,7 +1939,14 @@ export async function resolvePendingSourceNames(
     ))];
     try {
       const fallbackName = display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
-      const resolved = await resolve({ consentSourceName: fallbackName, connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) }, ownerSubjectId);
+      const resolved = await resolve({
+        consentSourceName: fallbackName,
+        connectorId,
+        connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null,
+        ...(display?.sourceName ? { retainedServiceName: display.sourceName } : {}),
+        ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}),
+        ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}),
+      }, ownerSubjectId);
       return typeof resolved === "object" && resolved !== null
         ? { ...resolved, name: resolved.name || fallbackName }
         : resolved || fallbackName;
