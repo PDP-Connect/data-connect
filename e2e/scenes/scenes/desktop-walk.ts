@@ -23,6 +23,17 @@ const retiredKind = {
 
 export const desktopWalkScenes = [
   defineScene({
+    id: "desktop-collector-feature-off",
+    title: "A direct link to a device data source while its Early feature is off",
+    steps: [{ register: [collectorKey] }, { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] }],
+    pages: [{
+      absent: ["Page not found", programCopy.copySetup],
+      also: ["Data sources that copy from your own devices"],
+      expect: "Early features",
+      path: collectorPage,
+    }],
+  }),
+  defineScene({
     id: "desktop-collector-network-setup",
     title: "Add a data source: copy a one-time setup command for the same network",
     publicOrigin: "http://192.168.23.7:7664",

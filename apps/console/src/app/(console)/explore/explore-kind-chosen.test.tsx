@@ -72,6 +72,33 @@ test("no kind filter is active: the repeated date-fallback records fold into one
   assert.match(html, /2 messages from ChatGPT work profile/, "the run row carries the group label");
 });
 
+test("an Explore record names its device account even when it is the only account", async () => {
+  const { JSDOM } = await import("jsdom");
+  const service = "OpenAI Codex CLI";
+  const name = `${service} · This computer`;
+  const entry: ExplorerFeedEntry = {
+    ...FEED[0]!,
+    accountLabel: "This computer",
+    connectionDisplayName: name,
+    connectionId: "codex",
+    connectorId: "openai-codex-cli",
+    preview: { kind: "generic", title: "The library book drop closes at 6 p.m." },
+    sourceName: service,
+  };
+  const html = await render([], {
+    connections: [{ connectionId: "codex", connectorId: entry.connectorId, displayName: name, streams: ["messages"] }],
+    feed: [entry],
+    selectedConnectionIds: [],
+  });
+  const { window } = new JSDOM(html);
+  try {
+    const row = window.document.querySelector('a[href="/data-sources/codex/messages/msg_a"] .rr-g-record-second');
+    assert.ok(row?.textContent?.includes(name), row?.textContent ?? "Record source is missing");
+  } finally {
+    window.close();
+  }
+});
+
 test("source facets start closed even for included sources, with a separate account and named exclusion", async () => {
   const { ConnectionFacets } = await import("./explore-canvas.tsx");
   const id = "amazon-account";

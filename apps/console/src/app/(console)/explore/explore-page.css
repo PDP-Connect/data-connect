@@ -474,6 +474,41 @@
   font-size: var(--text-small);
 }
 
+@media (max-width: 600px) {
+  .explore-page .rr-g-chosen {
+    flex-wrap: wrap;
+  }
+
+  /* The time follows the text on a phone, including when the source has an email address. */
+  .explore-page .rr-g-row:has(> .rr-g-row__text .rr-g-record-name):has(> .rr-g-row__trail .rr-g-row__time) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+
+    &[data-mark] {
+      grid-template-columns: var(--row-mark) minmax(0, 1fr);
+    }
+
+    &[data-mark] > .rr-g-row__text {
+      max-width: none;
+    }
+
+    & > .rr-g-row__mark {
+      align-self: start;
+    }
+
+    & > .rr-g-row__trail {
+      grid-column: -2 / -1;
+      justify-content: start;
+      max-width: none;
+      margin-inline-start: 0;
+    }
+
+    & .rr-g-row__time {
+      text-align: start;
+    }
+  }
+}
+
 /* Let the name shrink so the disclosure and Exclude controls stay on the row. */
 .explore-page .rr-x-facet-row {
   display: flex;

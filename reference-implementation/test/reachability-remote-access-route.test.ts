@@ -249,6 +249,7 @@ test("a check that cannot settle takes precedence over an earlier Off since", as
   await assert.rejects(world.route.boot(), { code: "cleanup_debt" });
   await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "cleanup_debt" });
   assert.equal(world.route.exposure(), "unknown");
+  assert.equal(world.route.exposureCheckPending(), false);
   assert.deepEqual(world.route.stayOn(), { routeId: null, state: "cleanup-unconfirmed" });
   assert.equal(world.routes.length, 0);
 });
@@ -533,7 +534,6 @@ test("the one stay-on status, from the library's status object", () => {
 
 test("the owner routes: state, ways, start, answer and stop, each answered with data or a public code", async (t) => {
   const world = routeOver(t, { ways: (reach) => (reach === "internet" ? [wayOf(WAY)] : []) });
-  await world.route.boot();
   const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
   const app = {
     get: (path: string, ...args: unknown[]) => handlers.set(`GET ${path}`, args.at(-1) as never),
@@ -574,7 +574,11 @@ test("the owner routes: state, ways, start, answer and stop, each answered with 
   };
   mount(true);
   assert.deepEqual((await call("GET /v1/owner/reachability/state")).body, {
-    data: { exposure: "none", passwordSet: null, route: snapshotOf(), stayOn: { routeId: null, state: "off" } },
+    data: { exposure: "unknown", exposurePending: true, passwordSet: null, route: null, stayOn: { routeId: null, state: "off" } },
+  });
+  await world.route.boot();
+  assert.deepEqual((await call("GET /v1/owner/reachability/state")).body, {
+    data: { exposure: "none", exposurePending: false, passwordSet: null, route: snapshotOf(), stayOn: { routeId: null, state: "off" } },
   });
   const ways = (await call("GET /v1/owner/reachability/ways")).body.data as unknown as { ways: { id: string; need: string }[] };
   assert.deepEqual(ways.ways.map((way) => [way.id, way.need]), [[WAY, "internet"]]);

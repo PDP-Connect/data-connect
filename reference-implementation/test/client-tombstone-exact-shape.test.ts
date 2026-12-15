@@ -192,8 +192,9 @@ test("served client tombstone is exactly Core; the owner tombstone also describe
     assert.ok(ownerTombstone, `owner delta has repo-1: ${JSON.stringify(ownerDelta.body)}`);
 
     // (a) the client tombstone is exactly the Core member set, with
-    // instance_id equal to the instance in the client's grant (the default
-    // account instance seeded for this owner/connector).
+    // instance_id the app's handle for the instance in its grant (the default
+    // account instance seeded for this owner/connector); the stored id stays
+    // with the owner.
     const expectedInstanceId = makeDefaultAccountConnectorInstanceId(
       OWNER_SUBJECT,
       canonicalConnectorKey(CONNECTOR_ID) ?? CONNECTOR_ID
@@ -201,12 +202,13 @@ test("served client tombstone is exactly Core; the owner tombstone also describe
     assert.deepEqual(clientTombstone, {
       deleted: true,
       id: "repo-1",
-      instance_id: expectedInstanceId,
+      instance_id: clientTombstone.instance_id,
       object: "record",
       stream: STREAM,
     });
-    // (b) the client instance_id names the same binding the owner sees.
-    assert.equal(clientTombstone.instance_id, ownerTombstone.connector_instance_id);
+    assert.match(String(clientTombstone.instance_id), /^inst_v1_/, "the app sees its handle");
+    // (b) the handle is not the owner's stored id for that binding.
+    assert.notEqual(clientTombstone.instance_id, ownerTombstone.connector_instance_id);
     // (c) the leaking members are absent.
     for (const key of CLIENT_TOMBSTONE_FORBIDDEN) {
       assert.equal(key in clientTombstone, false, `client tombstone must not carry "${key}"`);

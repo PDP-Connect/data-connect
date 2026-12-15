@@ -170,7 +170,6 @@ import {
 import { useOwnerPreferencesScope } from "../components/owner-account-context.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
-  exploreAccountLabel,
   exploreSourceName,
   exploreCountLine,
   exploreDataSourceRows,
@@ -1863,13 +1862,12 @@ export function ConnectionFacets({
 
 // ─── Feed row ─────────────────────────────────────────────────────
 
-/** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; language: string; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
+/** The visible filters and time settings shared by the feed's rows. */
+const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; language: string; singleSource: boolean; zone: ViewerTimeZone }>({
   kindChosen: false,
   kindOf: (stream) => exploreKindLabel(stream),
   language: DEFAULT_LANGUAGE,
   singleSource: false,
-  multiAccountConnectors: new Set(),
   zone: 0,
 });
 
@@ -1892,12 +1890,9 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  const { kindChosen, multiAccountConnectors, singleSource, zone } = useContext(ExploreRowContext);
+  const { kindChosen, singleSource, zone } = useContext(ExploreRowContext);
   const { language } = usePersonDate();
-  const account = multiAccountConnectors.has(entry.connectorId)
-    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || undefined)
-    : undefined;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading zone={zone} />;
+  return <RecordRow account={exploreSourceName(entry)} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -2549,20 +2544,13 @@ function FeedBody({
     () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone, language) : groupFeedWithBursts([...visibleFeed], now, zone, language)),
     [kindChosen, now, visibleFeed, zone, language]
   );
-  const rowContext = useMemo(() => {
-    const perConnector = new Map<string, number>();
-    for (const connection of data.connections) {
-      perConnector.set(connection.connectorId, (perConnector.get(connection.connectorId) ?? 0) + 1);
-    }
-    return {
-      kindChosen,
-      kindOf: kindLabeler(data.connections),
-      language,
-      multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
-      singleSource: oneChosenSourceShown(data.selectedConnectionIds, [...data.feed, ...data.upcoming]),
-      zone,
-    };
-  }, [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
+  const rowContext = useMemo(() => ({
+    kindChosen,
+    kindOf: kindLabeler(data.connections),
+    language,
+    singleSource: oneChosenSourceShown(data.selectedConnectionIds, [...data.feed, ...data.upcoming]),
+    zone,
+  }), [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);

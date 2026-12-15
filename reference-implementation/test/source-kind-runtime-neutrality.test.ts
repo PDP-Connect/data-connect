@@ -267,12 +267,13 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
     });
     assert.equal(schema.status, 200, JSON.stringify(schema.body));
     assert.deepEqual(schema.body.connectors[0].source, { id: sourceId, kind });
-    assert.deepEqual(schema.body.connectors[0].streams[0].granted_connections, [
-      {
-        connection_id: connectorInstanceId,
-        display_name: `Runtime neutrality ${kind}`,
-      },
-    ]);
+    const grantedConnections = schema.body.connectors[0].streams[0].granted_connections;
+    assert.equal(grantedConnections.length, 1);
+    assert.match(grantedConnections[0].instance_id, /^inst_v1_/, "the app's handle names the connection");
+    assert.deepEqual(grantedConnections[0], {
+      display_name: `Runtime neutrality ${kind}`,
+      instance_id: grantedConnections[0].instance_id,
+    });
     assert.equal(
       schema.body.connectors[0].streams[0].freshness.last_attempted_at,
       runAt,
