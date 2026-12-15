@@ -1072,8 +1072,7 @@ async function buildConnectorPickerRows(
   if (!manifest) {
     return [];
   }
-  const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
-  const connectorLabel = ownerFacingConnectorLabel(manifest.source?.display?.name || manifest.display_name || manifest.name, connectorMetaToken);
+  const connectorLabel = consentPickerServiceName(manifest, connectorId, caps);
   const archivedLabel = archivedSourceName(manifest);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
   const { icon } = await resolveManifestDisplayMark(
@@ -1267,6 +1266,10 @@ function ownerFacingConnectorLabel(label: string | null | undefined, fallbackKey
   } catch {
     return trimmed;
   }
+}
+
+export function consentPickerServiceName(manifest: ConsentPickerManifest, connectorId: string, caps: ConsentPickerCapabilities): string {
+  return ownerFacingConnectorLabel(manifest.source?.display?.name || manifest.display_name || manifest.name, ownerFacingConnectorKey(connectorId, caps));
 }
 
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */

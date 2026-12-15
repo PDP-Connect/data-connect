@@ -242,6 +242,7 @@ test("both approval pages note a type with nothing copied, keep it selectable an
     const checkboxDescriptions = boxes.map(box => box.match(/aria-describedby="([^"]+)"/)?.[1]?.split(" ") ?? []);
     assert.equal(emptyNotes.length, 2);
     for (const id of emptyNotes) {
+      assert.ok(id);
       assert.ok(checkboxDescriptions.some(ids => ids.includes(id)), `${name}: the checkbox announces its empty status`);
     }
   }

@@ -27,6 +27,7 @@ import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import { personLanguage } from "@pdpp/display/date-words";
+import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
@@ -64,6 +65,7 @@ import {
   computeHostedMcpPickerReviewDigest,
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
+  consentPickerServiceName,
   consentSentenceName,
   parseAuthorizeAuthorizationDetails,
   prefersHtmlErrorPage,
@@ -561,7 +563,7 @@ async function accumulateSourceEntry(
     streams: digestStreams.streams,
   });
   acc.sourceMetadata.push({
-    connector_display_name: manifest.display_name || manifest.name || connectorId,
+    connector_display_name: archivedChoice ? archivedSourceName(manifest) : consentPickerServiceName(manifest, connectorId, caps),
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
   });
   acc.archivedWords.push(archivedChoice ? await archivedChoiceWords(connectorId, manifest, inventory, archivedChoice, caps) : null);
