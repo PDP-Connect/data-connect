@@ -3955,6 +3955,7 @@ export async function renderHostedMcpSourceSelection(
       ? `
         <div class="hosted-ui-picker-filter">
           <input id="hosted-mcp-filter" type="search" class="hosted-ui-picker-filter-input" data-approval-search aria-label="${approvalSourceWords.find}" placeholder="${approvalSourceWords.find}" autocomplete="off" data-hosted-mcp-filter />
+          <button type="button" class="hosted-ui-picker-filter-clear" data-hosted-mcp-filter-clear aria-label="Clear search" hidden>×</button>
           <div class="pdpp-caption" data-hosted-mcp-filter-count role="status" aria-live="polite" hidden></div>
           <p class="hosted-ui-picker-filter-empty" data-hosted-mcp-filter-empty hidden></p>
         </div>
@@ -3967,6 +3968,12 @@ export async function renderHostedMcpSourceSelection(
           <span aria-hidden="true">·</span>
           <button type="button" class="hosted-ui-picker-link" data-hosted-mcp-clear-sources>Clear</button>
         </div>`
+    : "";
+
+  // As on the app's page: ticked sources the search hides are named above
+  // the list, with "Show all" clearing the search, not in the foot line.
+  const hiddenTickedLine = rows.length
+    ? `<div class="hosted-ui-picker-hidden-ticked" data-approval-hidden-ticked hidden><span data-hosted-mcp-hidden-ticked-text></span><button type="button" class="hosted-ui-picker-link" data-hosted-mcp-show-all>Show all</button></div>`
     : "";
 
   // One question, one list. Each choice names the (access mode, expiry) pair it
@@ -4229,12 +4236,43 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 }
 .hosted-ui-picker-filter {
   margin: 0 0 0.75rem;
+  position: relative;
+}
+.hosted-ui-picker-filter-clear {
+  position: absolute;
+  top: 0;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.hosted-ui-picker-filter-clear[hidden] {
+  display: none;
+}
+.hosted-ui-picker-hidden-ticked {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--scale-8, 0.5rem);
+}
+.hosted-ui-picker-hidden-ticked[hidden] {
+  display: none;
+}
+.hosted-ui-picker-hidden-ticked > button {
+  min-height: 44px;
 }
 .hosted-ui-picker-filter-input {
   width: 100%;
   font: inherit;
   font-size: 0.875rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 3rem 0.5rem 0.75rem;
   min-height: 44px;
   border: 1px solid var(--input);
   border-radius: var(--radius-control);
@@ -4441,9 +4479,18 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Filtering keeps the decision intact. The summary next to Allow tells the
+  // Filtering keeps the decision intact. The line above the list tells the
   // owner how many checked sources the current search hides.
   const filterInput = form.querySelector("[data-hosted-mcp-filter]");
+  const filterClear = form.querySelector("[data-hosted-mcp-filter-clear]");
+  const clearSearch = () => {
+    if (!filterInput) return;
+    filterInput.value = "";
+    filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    filterInput.focus();
+  };
+  filterClear?.addEventListener("click", clearSearch);
+  form.querySelector("[data-hosted-mcp-show-all]")?.addEventListener("click", clearSearch);
   const filterEmpty = form.querySelector("[data-hosted-mcp-filter-empty]");
   const filterCount = form.querySelector("[data-hosted-mcp-filter-count]");
   const noMatchWords = ${JSON.stringify(approvalSourceWords.noMatch)};
@@ -4472,6 +4519,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       filterCount.hidden = !needle;
       filterCount.textContent = needle ? approvalSourceMatches(shown, sources.length) : "";
     }
+    if (filterClear) filterClear.hidden = !filterInput.value;
     if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
     if (clearSources) clearSources.textContent = needle ? "Clear shown" : "Clear";
     refreshDurationPreview();
@@ -4592,8 +4640,14 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
         ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
       const hiddenSummary = hiddenTickedSummaryFor(hiddenTickedCount, currentSelection.count - hiddenTickedCount);
-      summary.textContent = [durationSummary, hiddenSummary].filter(Boolean).join(summaryCopy.separator);
+      summary.textContent = durationSummary;
       summary.hidden = !summary.textContent;
+      const hiddenLine = form.querySelector("[data-approval-hidden-ticked]");
+      const hiddenText = form.querySelector("[data-hosted-mcp-hidden-ticked-text]");
+      if (hiddenLine && hiddenText) {
+        hiddenText.textContent = hiddenSummary;
+        hiddenLine.hidden = !hiddenSummary;
+      }
     }
     if (reasonLine) {
       reasonLine.textContent = currentSelection.reason;
@@ -4906,7 +4960,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     .join("\n");
   const requestDetails = detailContent ? renderConsentDetails(detailContent) : "";
   const sourceSelection = rows.length
-    ? `${sourceFilter}${bulkControls}<div class="hosted-ui-option-group">${options}</div>`
+    ? `${sourceFilter}${bulkControls}${hiddenTickedLine}<div class="hosted-ui-option-group">${options}</div>`
     : options;
   const introduction = clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui);
   const identity = renderSingleConsentIdentity(
