@@ -35,7 +35,7 @@ const CASES: ReadonlyArray<[WebPushUnavailableCause, WebPushConfig, Browser]> = 
   ["permission_denied", READY, { ...CAPABLE, notification: { permission: "denied" } }],
 ];
 
-async function renderNotificationsPage(config: WebPushConfig, browser: Browser) {
+async function renderNotificationsPage(config: WebPushConfig, browser: Browser, offerOnWait = false) {
   const dom = new JSDOM("<!doctype html><body></body>", { url: "https://example.test/notifications" });
   const registration = { update: async () => {}, pushManager: { getSubscription: async () => null } };
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -54,7 +54,7 @@ async function renderNotificationsPage(config: WebPushConfig, browser: Browser) 
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(React.createElement(WebPushSettings, { plain: true, config, subscriptions: [] })));
+  await act(async () => root.render(React.createElement(WebPushSettings, { plain: true, config, offerOnWait, subscriptions: [] })));
   return {
     container,
     async close() {
@@ -92,6 +92,28 @@ test("a capable browser with a ready server offers setup", async () => {
   try {
     const buttons = [...page.container.querySelectorAll("button")].map((node) => node.textContent);
     assert.ok(buttons.includes("Turn on notifications"));
+  } finally {
+    await page.close();
+  }
+});
+
+test("Home leaves out the whole notification offer when setup is unavailable", async () => {
+  for (const [cause, config, browser] of CASES) {
+    const page = await renderNotificationsPage(config, browser, true);
+    try {
+      assert.equal(page.container.textContent, "", cause);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test("Home offers an enabled notification button on a capable browser", async () => {
+  const page = await renderNotificationsPage(READY, CAPABLE, true);
+  try {
+    const button = page.container.querySelector("button");
+    assert.equal(button?.textContent, "Turn on notifications");
+    assert.equal(button?.disabled, false);
   } finally {
     await page.close();
   }
