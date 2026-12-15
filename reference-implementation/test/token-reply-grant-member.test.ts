@@ -13,6 +13,8 @@ import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
 import test from "node:test";
 import { introspect } from "../server/auth.ts";
+import { __setCrashPointHookForTest } from "../server/crash-point.ts";
+import { getDb } from "../server/db.ts";
 import {
   closeServer,
   fetchJson,
@@ -194,6 +196,48 @@ test("a refresh reply carries the same grant element, with the app's own handles
     assert.doesNotMatch(JSON.stringify(grant), /"cin_/);
     await assertNoStoredIdAnywhere(refreshed.body);
   } finally {
+    await closeServer(server);
+  }
+});
+
+test("a refresh whose grant ends after the tokens rotate is refused, not answered with tokens", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const manifest = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { code, verifier } = await prepareOauthCodeFlow({ asUrl, client, manifest });
+    const post = (params: Record<string, string>) =>
+      fetchJson(`${asUrl}/oauth/token`, {
+        body: new URLSearchParams(params).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+    const first = await post({
+      client_id: client.client_id,
+      code,
+      code_verifier: verifier,
+      grant_type: "authorization_code",
+      redirect_uri: "https://client.example/callback",
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    // The owner ends the grant after the new tokens are committed and before the reply is built.
+    __setCrashPointHookForTest((name) => {
+      if (name === "oauth-refresh:after-rotation") {
+        getDb().prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ?").run(first.body.grant_id as string);
+      }
+    });
+    const refreshed = await post({
+      client_id: client.client_id,
+      grant_type: "refresh_token",
+      refresh_token: mustExist(first.body.refresh_token as string | undefined, "a refresh token"),
+    });
+    assert.equal(refreshed.status, 400, JSON.stringify(refreshed.body));
+    assert.equal(refreshed.body.error, "invalid_grant");
+    assert.equal(refreshed.body.access_token, undefined);
+    assert.equal(refreshed.body.refresh_token, undefined);
+  } finally {
+    __setCrashPointHookForTest(null);
     await closeServer(server);
   }
 });

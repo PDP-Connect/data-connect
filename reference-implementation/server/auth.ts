@@ -13028,6 +13028,7 @@ export async function exchangeOAuthRefreshToken({
   if (outcome.kind !== "rotated") {
     throw buildOAuthRefreshTokenError("invalid_grant", "Refresh token is invalid");
   }
+  crashPoint("oauth-refresh:after-rotation");
 
   const response: Record<string, unknown> = {
     access_token: outcome.accessToken,
@@ -13040,12 +13041,15 @@ export async function exchangeOAuthRefreshToken({
   // one `{ type, grant }` element per covered grant as the code-exchange reply. A package token covers no single
   // grant element and gets none.
   if (!outcome.row.package_id) {
+    // Rotation has committed. A reply must not hand out tokens whose grant ended in the meantime, so an inactive
+    // result fails the exchange instead of returning tokens without an element.
     const tokenInfo = await introspect(outcome.accessToken);
-    if (tokenInfo.active && tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant) {
-      const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
-      if (element) {
-        response.authorization_details = [element];
-      }
+    if (!(tokenInfo.active && tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant)) {
+      throw buildOAuthRefreshTokenError("invalid_grant", "The grant behind this refresh token is no longer active");
+    }
+    const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+    if (element) {
+      response.authorization_details = [element];
     }
   }
   return response;
