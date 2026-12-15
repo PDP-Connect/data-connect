@@ -2684,7 +2684,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             ? ctx.buildOwnerQuerySourceDescriptor(req, ctx.opts)
             : ctx.buildClientSourceDescriptor(tokenInfo);
         const streamName = req.params.stream as string;
-        const requestedRecordId = decodeURIComponent(req.params.id as string);
+        const requestedRecordId = req.params.id as string;
         queryContext = {
           actorId,
           actorType,
@@ -2868,7 +2868,7 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
         ctx.setReferenceTraceId(res, traceId);
 
         const streamName = req.params.stream as string;
-        const requestedRecordId = decodeURIComponent(req.params.id as string);
+        const requestedRecordId = req.params.id as string;
         const rawField = req.query.field;
         const fieldPath = typeof rawField === "string" ? rawField : "";
 

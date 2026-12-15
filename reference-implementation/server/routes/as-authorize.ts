@@ -27,6 +27,7 @@ import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import { personLanguage } from "@pdpp/display/date-words";
+import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
@@ -64,8 +65,11 @@ import {
   computeHostedMcpPickerReviewDigest,
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
+  consentPickerServiceName,
   consentSentenceName,
   parseAuthorizeAuthorizationDetails,
+  prefersHtmlErrorPage,
+  renderHostedErrorPage,
   renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
   requireAuthorizeString,
@@ -363,6 +367,8 @@ export interface MountAsAuthorizeContext {
     redirectUri: string;
     state: string | null;
   }) => Promise<void>;
+  /** Uses a pushed request's request_uri once; returns the consent address, or null when it cannot be used. */
+  claimPushedAuthorizationRequest?: (args: { baseUrl?: string; clientId: string; requestUri: string }) => Promise<string | null>;
 }
 
 // ─── Per-source entry builder (extracted to reduce POST handler complexity) ──
@@ -559,7 +565,7 @@ async function accumulateSourceEntry(
     streams: digestStreams.streams,
   });
   acc.sourceMetadata.push({
-    connector_display_name: manifest.display_name || manifest.name || connectorId,
+    connector_display_name: archivedChoice ? archivedSourceName(manifest) : consentPickerServiceName(manifest, connectorId, caps),
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
   });
   acc.archivedWords.push(archivedChoice ? await archivedChoiceWords(connectorId, manifest, inventory, archivedChoice, caps) : null);
@@ -1077,7 +1083,7 @@ type HostedMcpPkce = Parameters<MountAsAuthorizeContext["stageOAuthAuthorization
 type HostedMcpRedirect = Pick<HostedMcpPkce, "clientId" | "codeChallenge" | "codeChallengeMethod" | "redirectUri" | "state">;
 type HostedMcpIssuingContext = Pick<MountAsAuthorizeContext,
   "createHostedMcpGrantPackage" | "issueOAuthAuthorizationCodeForPackageDeviceCode"
-  | "oauthError" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
+  | "consentUi" | "oauthError" | "providerName" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
 >;
 interface HostedMcpApprovalLifecycle {
   consumeChallenge: () => Promise<boolean>;
@@ -1230,7 +1236,7 @@ async function buildPackageAndRedirect(
     grantExpiry,
     grantExpiryZone: expiryResult.zone ?? null,
     sources: acc.decisionSources,
-  });
+  }, "resolved");
   // The audit-trail digest over the full resolved authorization_details —
   // richer than the decision digest (it carries resolved instance_ids and the
   // minted entries verbatim) and bound into every child grant's `grant.issued`
@@ -1312,6 +1318,9 @@ async function issueHostedMcpDecision(
     if (!packageId) {
       // A failed mint can be retried only after the store confirms that it reopened the request.
       const retryable = await approval.releaseChallenge();
+      if (!retryable && !req.wantsJson && prefersHtmlErrorPage(req.headers?.accept)) {
+        return res.status(500).send(renderHostedErrorPage({ code: "interrupted", providerName: ctx.providerName, ui: ctx.consentUi }));
+      }
       if (!req.wantsJson) throw err;
       return ctx.oauthError(
         res,
@@ -1328,6 +1337,9 @@ async function issueHostedMcpDecision(
       } catch {
         // Cleanup is best effort. The challenge remains accepted.
       }
+    }
+    if (!req.wantsJson && prefersHtmlErrorPage(req.headers?.accept)) {
+      return res.status(500).send(renderHostedErrorPage({ code: "interrupted", providerName: ctx.providerName, ui: ctx.consentUi }));
     }
     return ctx.oauthError(
       res,
@@ -1798,6 +1810,22 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   //      build authorization_details synthetically and take path 2.
   app.get("/oauth/authorize", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
+      // RFC 9126 Section 4: a request that names a pushed request carries the client_id and the request_uri; the rest
+      // of the request is what the client pushed. The request_uri works once, for the client that pushed it, until it
+      // expires. Every other outcome is the same refusal.
+      if (typeof req.query?.request_uri === "string") {
+        const pushedClientId = requireAuthorizeString(req.query, "client_id");
+        const explicitBase = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
+        const consentUrl = await ctx.claimPushedAuthorizationRequest?.({
+          baseUrl: ctx.resolvePublicUrl(req, explicitBase),
+          clientId: pushedClientId,
+          requestUri: req.query.request_uri,
+        });
+        if (!consentUrl) {
+          return ctx.oauthError(res, 400, "invalid_request", "request_uri is not valid for this client");
+        }
+        return res.redirect(302, consentUrl);
+      }
       const clientId = requireAuthorizeString(req.query, "client_id");
       const redirectUri = requireAuthorizeString(req.query, "redirect_uri");
       const responseType = requireAuthorizeString(req.query, "response_type");

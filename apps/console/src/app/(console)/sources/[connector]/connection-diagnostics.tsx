@@ -434,7 +434,6 @@ function sourceBadgeVocabulary(status: RenderedSourceStatus, pill: RefRenderedVe
 
 function RenderedVerdictSummary({ verdict }: { verdict: RefRenderedVerdict }) {
   const primaryAction = primaryRequiredAction(verdict);
-  const status = deriveRenderedSourceStatus(verdict, false);
   return (
     <div className="mb-3 flex flex-col gap-2 border-border/70 border-y px-3 py-3" data-testid="rendered-verdict">
       <p className="pdpp-caption text-muted-foreground" data-testid="rendered-verdict-forward">
@@ -452,14 +451,6 @@ function RenderedVerdictSummary({ verdict }: { verdict: RefRenderedVerdict }) {
           ))}
         </ul>
       ) : null}
-      <p className="pdpp-caption flex flex-wrap items-center gap-1.5 text-muted-foreground">
-        <span>Status:</span>
-        <span>
-          <StatusBadge status={status.kind} vocabulary={sourceBadgeVocabulary(status, verdict.pill)} />
-        </span>
-        <span aria-hidden>·</span>
-        <span data-testid="rendered-verdict-channel">{verdict.channel}</span>
-      </p>
       {primaryAction ? (
         <p
           className="pdpp-caption text-muted-foreground"

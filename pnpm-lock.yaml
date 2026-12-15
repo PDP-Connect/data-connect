@@ -2376,7 +2376,7 @@ packages:
     hasBin: true
 
   '@pdpp/reference-contract@file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz':
-    resolution: {integrity: sha512-NXM46tqNH+RhdmG0LTmAKe27jrkrtpTrbjEvT0j33n0lKAA56AkUZIAHqb4SG2mqzGsLcSNu2cc3fR84I3w/uQ==, tarball: file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz}
+    resolution: {integrity: sha512-a0dKpX5M8EFyH/38ZB4L2jgflYD0QHxmlpHDvTDYkFCa940o2KtHuSIURjWOFgUO4mi9ncRh00ZJabd/7cZmEw==, tarball: file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz}
     version: 0.1.0
 
   '@pinojs/redact@0.4.0':

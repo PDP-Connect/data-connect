@@ -194,6 +194,7 @@ import {
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
+  claimPushedAuthorizationRequest,
   seedPreRegisteredClients,
   stageOAuthAuthorizationCodeRequest,
   updateRegisteredClientName,
@@ -5677,6 +5678,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     stageOAuthAuthorizationCodeRequest: stageOAuthAuthorizationCodeRequest as unknown as Parameters<
       typeof mountAsAuthorize
     >[1]["stageOAuthAuthorizationCodeRequest"],
+    claimPushedAuthorizationRequest,
   });
   // POST /oauth/device_authorization and POST /oauth/token extracted to
   // `server/routes/as-oauth.ts` per OpenSpec change
@@ -5771,6 +5773,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       exchangeOAuthRefreshToken({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        ...(opts.pairwiseBindingProducer
+          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
+          : {}),
       }),
     oauthError,
     resolveBaseUrl: (req: unknown) => {
@@ -7583,6 +7588,33 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     setReferenceTraceId,
+    // The standard (RFC 9126) request shape: judged like a request at the authorization endpoint.
+    authenticateOAuthTokenClient: (args: Parameters<typeof authenticateOAuthTokenClient>[0]) =>
+      authenticateOAuthTokenClient({
+        ...args,
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+      }),
+    getRegisteredClient: (clientId: string, correlation: { requestId: string | null; traceId: string | null }) =>
+      resolveOAuthClient(clientId, {
+        ...(explicitAsBaseUrl ? { baseUrl: explicitAsBaseUrl } : {}),
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        onCimdTransportFailure,
+        requestId: correlation.requestId,
+        traceId: correlation.traceId,
+      }),
+    oauthError: (res: unknown, status: number, code: string, message: string) =>
+      oauthError(res as ResLike, status, code, message, null, null),
+    parseRequestUri: (requestUri: string) => consentStore.parseRequestUri(requestUri),
+    resolveClientAssertionAudiences: (req: unknown) => {
+      const explicitIssuer =
+        opts.asIssuer ||
+        opts.asPublicUrl ||
+        (opts.ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL);
+      const origins = [explicitIssuer || resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], null), ...publishedOrigins()];
+      return [...new Set(origins.map((origin) => origin.replace(/\/+$/, "")))];
+    },
+    resolveIssuer: resolveAsIssuer,
+    stageOAuthAuthorizationCodeRequest,
   } as unknown as Parameters<typeof mountAsPar>[1]);
 
   // Consent route family (GET /consent, POST /consent/approve, POST /consent/deny,

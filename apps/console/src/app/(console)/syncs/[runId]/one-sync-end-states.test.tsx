@@ -57,19 +57,21 @@ test("finished: who started it and that it finished, what it copied, and one lin
   assertQuiet(page, "finished");
 });
 
-test("the only breadcrumb is Sync history; the open-source link still goes to the scoped account", async () => {
+test("Sync history is the back link, and the open-source link goes to the scoped account", async () => {
   const source = { id: "work account", connector: "northwind", name: "Northwind - Work" };
   const finished = { outcome: "finished", trigger: "scheduled", missing: [], kinds: KINDS, total: 3, name: source.name, connector: source.connector, connection: source.id };
   const page = await render({ ...finished, currentSource: source }, false);
   const trail = page.document.querySelector('nav[aria-label="Breadcrumb"]');
   assert.ok(trail);
-  assert.equal(page.text(trail), "Sync history");
-  assert.deepEqual([...trail.querySelectorAll("a")].map(link => link.getAttribute("href")), ["/sync-history"]);
+  const back = trail.querySelector("[data-parent] a");
+  assert.equal(page.text(back), "Sync history");
+  assert.equal(back?.getAttribute("href"), "/sync-history");
+  assert.equal(trail.querySelectorAll("a").length, 1);
   const sourceLinks = [...page.document.querySelectorAll("a")].filter(link => page.text(link) === "Open Northwind - Work");
   assert.deepEqual(sourceLinks.map(link => link.getAttribute("href")), ["/data-sources/work%20account"]);
 
   const noSource = await render({ ...finished, currentSource: undefined }, false);
-  assert.equal(noSource.text(noSource.document.querySelector('nav[aria-label="Breadcrumb"]')), "Sync history");
+  assert.equal(noSource.text(noSource.document.querySelector('nav[aria-label="Breadcrumb"] [data-parent] a')), "Sync history");
   assert.deepEqual(noSource.foot, []);
 });
 

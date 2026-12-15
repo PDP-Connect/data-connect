@@ -94,6 +94,23 @@ re-vendor drops it:
      client_id: { type: ["string", "null"] },
 ```
 
+**Update (2026-12-14): time bounds may be a full-date.** `TimeRangeSchema` and
+`TimeConstraintSchema` in `src/public/source.ts` and `dist/public/source.js` took only a
+`date-time` for `since` and `until`. They now take a `date-time` or a `date`
+(`TimeBoundSchema`); the server holds each bound to its stream's `consent_time_field`
+type (`server/core-source-authorization.ts`). Nothing else changed. Repacked from the
+previous snapshot. The same change is needed upstream in `PDP-Connect/pdpp`
+`packages/reference-contract/src/public/source.ts`, or the next re-vendor drops it.
+
+**Update (2026-12-14, second repack): the grant time constraint carries a `type`.**
+`TimeConstraintSchema` in `src/public/source.ts` and `dist/public/source.js` gains an optional
+`type` (`date` or `date-time`), and the `time_constraint` interface in `src/public/source.ts`
+and `dist/public/source.d.ts` gains the same member. Core sets it at issuance from the
+field's format; it stays optional so grants stored before this change still validate. The
+inferred schema literal types in `dist` are not regenerated. Repacked from the previous
+snapshot (`npm pack`); `pnpm-lock.yaml` and `SHA256SUMS` carry the new digests. The same
+change is needed upstream in `PDP-Connect/pdpp` `packages/reference-contract/src/public/source.ts`.
+
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 
 The tarball remains in this repository for host-side conformance tests

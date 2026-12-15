@@ -114,6 +114,7 @@ test("wildcard time_range is kept when every expanded stream has consent_time_fi
 		assert.deepEqual(stream.time_constraint, {
 			field: declared.consent_time_field,
 			since: SINCE,
+			type: "date-time",
 		});
 	}
 });
