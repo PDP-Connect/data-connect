@@ -134,15 +134,15 @@ test("the same file in two instances is read from the instance the link names", 
 	}
 });
 
-test("an app names the instance by its handle, under instance_id or connection_id; a stored id is not a selector for a file", async (t) => {
+test("an app names the instance by its handle under instance_id; a stored id is not a selector for a file", async (t) => {
 	const fx = await oneInstanceFixture(t);
-	for (const selector of [`instance_id=${CLIENT_A}`, `connection_id=${CLIENT_A}`]) {
+	for (const selector of [`instance_id=${CLIENT_A}`, `instance_id=${CLIENT_A}&connection_id=${CLIENT_A}`]) {
 		const file = await fx.client(`/v1/blobs/${BLOB_ID}?${selector}`);
 		assert.equal(file.status, 200, `${selector}: ${file.text}`);
 	}
 	// A file link has only ever carried the app's handle, so a stored id (even the app's own) answers as an unknown instance.
 	const unknown = await fx.client(`/v1/blobs/${BLOB_ID}?instance_id=inst_v1_never_issued`);
-	for (const selector of [`instance_id=${INTERNAL_A}`, `connection_id=${INTERNAL_A}`, `connector_instance_id=${INTERNAL_A}`]) {
+	for (const selector of [`instance_id=${INTERNAL_A}`]) {
 		const file = await fx.client(`/v1/blobs/${BLOB_ID}?${selector}`);
 		assert.equal(file.status, 404, `${selector}: ${file.text}`);
 		assert.equal((file.body.error as { code: string }).code, "blob_not_found", selector);
@@ -240,4 +240,16 @@ test("the missing-instance refusal comes before any lookup: an unknown blob with
 	const unknown = await fx.client(`/v1/blobs/blob_sha256_${"0".repeat(64)}`);
 	assert.equal(unknown.status, 400, unknown.text);
 	assert.equal((unknown.body.error as { code: string }).code, "invalid_request");
+});
+
+test("another selector key does not stand in for instance_id: connection_id or connector_instance_id alone is 400", async (t) => {
+	const fx = await oneInstanceFixture(t);
+	for (const selector of [`connection_id=${CLIENT_A}`, `connection_id=${INTERNAL_A}`, `connector_instance_id=${INTERNAL_A}`]) {
+		const file = await fx.client(`/v1/blobs/${BLOB_ID}?${selector}`);
+		assert.equal(file.status, 400, `${selector}: ${file.text}`);
+		const error = file.body.error as { code: string; param: string };
+		assert.equal(error.code, "invalid_request", selector);
+		assert.equal(error.param, "instance_id", selector);
+		assert.deepEqual(findStoredIdLeaks(file, STORED_IDS), [], `${selector}: ${file.text}`);
+	}
 });
