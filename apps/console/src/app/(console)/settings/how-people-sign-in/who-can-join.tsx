@@ -127,7 +127,10 @@ export function WhoCanJoin() {
             ))}
           </div>
         ) : null}
-        <p className="rr-g-prose">{WHO_CAN_JOIN.standing}</p>
+        <p className="rr-g-prose">
+          People who already have a DataConnect here keep it. To end someone’s access, pause or remove them in{" "}
+          <Link className="underline" href="/settings/people">People</Link>.
+        </p>
         <Disclosure label={WHO_CAN_JOIN.claimName}>
           <Field help={WHO_CAN_JOIN.claimNameHelp(service)} id="who-can-join-claim" label={WHO_CAN_JOIN.claimName}>
             <Input
