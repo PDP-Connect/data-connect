@@ -3190,12 +3190,13 @@ export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
   dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & ExactConnectionReader & Partial<Pick<DashboardDataSource, "queryRecords">>,
+  formatSourceDate?: (date: string) => string,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
   const identities = await withShownConnectionFacts(sources, entries, dataSource);
-  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities), meta, dataSource);
+  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities, formatSourceDate), meta, dataSource);
 }
 
 function resolvePeekConnection(

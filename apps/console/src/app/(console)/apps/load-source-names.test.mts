@@ -24,7 +24,7 @@ mock.module("../lib/ref-client.ts", {
             connection_id: cursor ? "personal" : "work",
             connector_id: "gmail",
             connector_display_name: "Gmail",
-            connection_added_at: cursor ? "2026-12-12T12:00:00Z" : "2026-01-01T12:00:00Z",
+            connection_added_at: cursor ? "2026-12-12T12:00:00Z" : "2026-01-02T02:00:00Z",
             display_name: duplicateLabels || (unnamedFirst && !cursor) ? "Gmail" : cursor ? "Gmail (personal)" : "Gmail (work)",
             ...(archivedSecond && cursor ? { display_name: "gmail", source_visibility: "archived" } : {}),
           },
@@ -36,7 +36,7 @@ mock.module("../lib/ref-client.ts", {
   },
 });
 mock.module("../history/server-day.ts", {
-  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: "America/Chicago" }) },
 });
 const { loadSourceNames } = await import("./load-source-names.ts");
 test("account names include every inventory page", async () => {

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDate, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+import { TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 export interface SourcePresentationInput {
   id: string;
@@ -47,11 +47,11 @@ export function shortestAccountLabel(account: string, siblingAccounts: readonly 
   return parts.join(" · ");
 }
 
-/** Use an account name first, or an added date when the service name alone is ambiguous. */
+/** Use an account name first, or an added date when the caller knows the viewer’s calendar and the service name is ambiguous. */
 export function sourcePresentationName(
   source: SourcePresentationInput,
   siblings: readonly SourcePresentationInput[] = [],
-  formatDate: (date: string) => string = date => personDate(date, 0, "en-US", Date.now()),
+  formatDate?: (date: string) => string,
 ): SourcePresentationName {
   const title = source.service.trim() || "Data source";
   const stated = source.account?.trim() || null;
@@ -64,7 +64,7 @@ export function sourcePresentationName(
   if (account) return { line: `${title} · ${account}`, title, under: account };
   const hasSibling = source.hasSibling ?? siblings.some(other =>
     other.id !== source.id && other.serviceId === source.serviceId);
-  if (!hasSibling) return { line: title, title, under: null };
+  if (!hasSibling || !formatDate) return { line: title, title, under: null };
   const date = source.connectedAt && Number.isFinite(Date.parse(source.connectedAt))
     ? formatDate(source.connectedAt).trim() : "";
   const label = date && date !== TIME_NOT_AVAILABLE ? `added ${date}` : "Unnamed account";

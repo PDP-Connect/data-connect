@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { personDate } from "@pdpp/display/date-words";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -431,7 +432,8 @@ test("a row on a paged view is named from its own connection, never a sibling of
 });
 
 test("Explore names an unnamed account by its added date even when its sibling is on another page", async () => {
-  const unnamed = { ...gmailSource, connection_added_at: "2026-11-29T12:00:00Z", connection_has_sibling: true };
+  const unnamed = { ...gmailSource, connection_added_at: "2026-11-30T02:00:00Z", connection_has_sibling: true };
+  const formatSourceDate = (date: string) => personDate(date, "America/Chicago", "en-US", NOW_ROW);
   const named = { ...gmailSource, connection_id: "gmail-2", connector_instance_id: "gmail-2", display_name: "Gmail · Household" };
   for (const rows of [[unnamed, named], [unnamed]]) {
     const world = {
@@ -439,8 +441,8 @@ test("Explore names an unnamed account by its added date even when its sibling i
       listConnectorManifests: async () => [],
       listExploreTimeline: async () => ({ data: [], has_more: false, next_cursor: null, object: "list", snapshot_at: "2026-12-05T12:00:00Z" }),
     } as never;
-    const { connections } = await assembleExplorerData({}, world, "https://rs.test");
-    assert.match(connections.find(row => row.connectionId === unnamed.connection_id)?.displayName ?? "", /^Gmail, added Nov\s29(?:,\s2026)?$/u);
+    const { connections } = await assembleExplorerData({}, world, "https://rs.test", formatSourceDate);
+    assert.equal(connections.find(row => row.connectionId === unnamed.connection_id)?.displayName, "Gmail, added Nov\u00a029");
     if (rows.includes(named)) assert.equal(connections.find(row => row.connectionId === named.connection_id)?.displayName, "Gmail · Household");
   }
 });
