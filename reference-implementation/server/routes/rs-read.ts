@@ -2144,7 +2144,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
               stream: name,
               tokenInfo,
             });
-            return ctx.buildStreamMetadataEntry({
+            const entry = ctx.buildStreamMetadataEntry({
               freshness,
               grantStreams: tokenInfo.grant?.streams || [],
               manifestStream,
@@ -2157,6 +2157,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
               moneyFields,
               streamGrant,
             });
+            return streamGrant ? withoutCurrentCapabilities(entry as Record<string, unknown>) : entry;
           },
           getSourceDescriptor: () => sourceDescriptor,
           hasManifestStream: async (name: string) =>
@@ -2214,6 +2215,19 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
       }
     })
   );
+}
+
+// Core "Stream metadata" for a client token: a closed projection of the granted stream and its frozen grant facts.
+// Current query, expansion and field capabilities and the current primary key are the declaration's, not the grant's,
+// and are left to the owner response. `GET /v1/schema` is a separate document and keeps its own members.
+const CURRENT_DECLARATION_MEMBERS = ["primary_key", "field_capabilities", "expand_capabilities"] as const;
+
+function withoutCurrentCapabilities(entry: Record<string, unknown>): Record<string, unknown> {
+  const closed = { ...entry };
+  for (const member of CURRENT_DECLARATION_MEMBERS) {
+    delete closed[member];
+  }
+  return closed;
 }
 
 // GET /v1/streams/:stream/aggregate
