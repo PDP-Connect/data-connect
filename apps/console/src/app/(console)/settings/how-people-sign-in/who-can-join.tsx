@@ -115,8 +115,8 @@ export function WhoCanJoin() {
           {option("anyone", WHO_CAN_JOIN.anyone(service), !ready)}
           {join.choice === "anyone" ? <p role="note">{WHO_CAN_JOIN.anyoneWarning(service)}</p> : null}
           {ready ? null : (
-            <div className="rr-g-prose">
-              <p id="who-can-join-not-ready">
+            <div className="rr-g-prose" id="who-can-join-not-ready">
+              <p>
                 You can choose these after you invite your first person. <Link className="underline" href="/settings/people">Go to People</Link>
               </p>
             </div>
