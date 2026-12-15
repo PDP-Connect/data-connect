@@ -76,7 +76,7 @@ test("source facets start closed even for included sources, with a separate acco
   const { ConnectionFacets } = await import("./explore-canvas.tsx");
   const id = "amazon-account";
   const label = "Amazon · family@example.test";
-  const html = renderToStaticMarkup(createElement(ConnectionFacets, {
+  const renderFacets = (excluded: string[]) => renderToStaticMarkup(createElement(ConnectionFacets, {
     connectorIcons: {},
     connections: [{ connectionId: id, connectorId: "amazon", displayName: label, streams: ["orders"] }],
     groups: [{
@@ -87,16 +87,18 @@ test("source facets start closed even for included sources, with a separate acco
       streams: [{ excluded: false, loadedCount: 3, selected: true, stream: "orders" }],
     }],
     selected: [id],
-    excluded: [],
+    excluded,
     sourceTotal: { connectionId: id, total: 3 },
     onToggle: () => undefined,
     onToggleExclude: () => undefined,
     onToggleStream: () => undefined,
     onToggleExcludeStream: () => undefined,
   }));
+  const html = renderFacets([]);
   assert.match(html, /rr-x-facet__account">family@example\.test</u);
   assert.match(html, /title="Amazon · family@example\.test"/u);
-  assert.match(html, /title="Exclude Amazon · family@example\.test"/u);
+  assert.match(html, /title="Exclude Amazon · family@example\.test"[^>]*>Exclude<\/button>/u);
+  assert.match(renderFacets([id]), /aria-label="Excluded Amazon · family@example\.test" aria-pressed="true"[^>]*>Excluded<\/button>/u);
   assert.match(html, /aria-expanded="false" aria-label="Show types of data for Amazon/u);
   assert.doesNotMatch(html, /rr-x-source-group/u);
 });

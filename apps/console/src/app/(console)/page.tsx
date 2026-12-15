@@ -117,10 +117,7 @@ function listFallback<T>(): ListResponse<T> {
   return { data: [], has_more: false, object: "list" };
 }
 
-async function WaitingSyncNotificationOffer({ practice = false }: { practice?: boolean }) {
-  if (practice) {
-    return <WebPushSettings config={{ object: "web_push_config", enabled: true, public_key: "practice", unavailable_reason: null }} subscriptions={[]} offerOnWait practice="offer" />;
-  }
+async function WaitingSyncNotificationOffer() {
   // An optional offer can never keep Needs you from rendering.
   const config = await getWebPushConfig().catch(() => null);
   return config?.enabled ? <WebPushSettings config={config} subscriptions={[]} offerOnWait /> : null;
@@ -369,13 +366,12 @@ async function readServerChecksHeadline(language: string): Promise<string | null
   return serverReadinessHeadline(extractReadinessInputs(result.value), address, language);
 }
 
-async function HomeBody({ contextRead, timeline, day, timeZone, skipped, notificationOfferPractice = false }: {
+async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   contextRead: Promise<HomeContext>;
   timeline: Promise<HomeTimeline>;
   day?: string;
   timeZone?: string;
   skipped: boolean;
-  notificationOfferPractice?: boolean;
 }) {
   const { inputs: standingInputs, notice, apps: appsRead, summaryRead } = await contextRead;
   const { language, zone } = await readPersonDateSettings();
@@ -426,7 +422,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped, notific
     <DayCut />
     <StayOnNotice />
     {notice ? null : <Suspense fallback={null}><HomeSignInHelpNotice /></Suspense>}
-    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notificationOffer={<Suspense fallback={null}><WaitingSyncNotificationOffer practice={notificationOfferPractice} /></Suspense>} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
+    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notificationOffer={<Suspense fallback={null}><WaitingSyncNotificationOffer /></Suspense>} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
   </>;
 }
 
@@ -438,10 +434,7 @@ export default async function DashboardPage({
   const params = await searchParams;
   const demoValue = typeof params.demo === "string" ? params.demo : undefined;
   const development = process.env.NODE_ENV !== "production";
-  // Scenes serve a production build against seeded sources. Allow only the
-  // offer preview there, and keep loading Home from those sources.
-  const notificationOfferPractice = demoValue === "offer" && (development || process.env.PDPP_SCENE_WORLD === "1");
-  const demoInputs = development && !notificationOfferPractice ? demoValue : undefined;
+  const demoInputs = development ? demoValue : undefined;
   const timeline: Promise<HomeTimeline> = demoInputs ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
     : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 }), null)
       .then(read => ({ kind: "data" as const, read }), error => ({ kind: "error" as const, error }));
@@ -461,7 +454,6 @@ export default async function DashboardPage({
         day={cookieStore.get(DAY_COOKIE)?.value}
         timeZone={cookieStore.get(TIME_ZONE_COOKIE)?.value}
         skipped={cookieStore.get("dc-setup-skipped")?.value === "1"}
-        notificationOfferPractice={notificationOfferPractice}
         timeline={timeline}
       />
     </Suspense>

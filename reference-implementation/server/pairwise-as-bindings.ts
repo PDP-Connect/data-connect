@@ -74,6 +74,12 @@ export interface PairwiseBindingProducer {
    */
   attach(info: IntrospectionInfo): Promise<IntrospectionInfo>;
   /**
+   * The grant of an active client token as its app may see it: the subject, grantors and instances named by the
+   * app's own pairwise identifiers, never a stored id. Returns null when it cannot be built, for any reason, and
+   * `onAttachError` is told; the caller then leaves the grant out rather than showing a stored id.
+   */
+  clientGrant(info: IntrospectionInfo): Promise<ResolvedGrant | null>;
+  /**
    * Record the instance authority every existing instance needs. Each owner and each instance is tried on its own, so
    * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry. When
    * `signal` aborts, it stops before the next owner and the next instance, so nothing is read or written after the
@@ -326,6 +332,19 @@ export function createPairwiseBindingProducer(
   }
 
   return {
+    async clientGrant(info) {
+      if (info.active !== true || info.pdpp_token_kind !== "client") {
+        return null;
+      }
+      try {
+        await context.ensureClientSector(info.client_id as string);
+        await repairAuthorityForGrant(info);
+        return await projectPairwiseGrant(info.grant as ResolvedGrant, info.subject_id as string, context);
+      } catch (error) {
+        reportAttachError(info, error, { stage: "attach" });
+        return null;
+      }
+    },
     async attach(info) {
       if (info.active !== true) {
         return info;

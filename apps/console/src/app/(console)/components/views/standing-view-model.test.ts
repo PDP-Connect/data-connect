@@ -1350,14 +1350,14 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
   }
 });
 
-test("Home groups record totals using the request language", () => {
+test("Home formats the record total but omits the counts subtitle for one source", () => {
   const source = statusSource(19, "Library", { total_records: 12_345, total_records_state: "known", stream_records: [] });
   const data = buildHomeViewModel({
     ...base({ sourcePage: { kind: "ok", hasMore: false, sources: [source] } }),
     language: "de-DE",
   });
   assert.equal(data.recordCount, "12.345");
-  assert.equal(data.subtitle, "Library · 12.345 records");
+  assert.equal(data.subtitle, null);
 });
 
 test("pending Home records use available sizing counts without changing displayed facts", () => {
