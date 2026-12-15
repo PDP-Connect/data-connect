@@ -250,10 +250,12 @@ function SourceRow({
   statusShown = true,
   manual = false,
   inSyncingGroup = false,
+  inPausedGroup = false,
 }: {
   continueSetup?: boolean;
   manual?: boolean;
   inSyncingGroup?: boolean;
+  inPausedGroup?: boolean;
   /** False where the group's own label already says the state (the Disconnected group). */
   statusShown?: boolean;
   instance: SourceInstanceView;
@@ -314,7 +316,7 @@ function SourceRow({
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inPausedGroup={inPausedGroup} inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
         time={syncAge} />
       {manualStartShown ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : statusAction?.retryOlderItems ? statusAction.label : sourceRowSyncLabel(instance)}</Button> : null}
@@ -535,7 +537,7 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
       <LastSyncHeading instances={instances} />
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
-          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
+          <SourceRow continueSetup={continueSetup} inPausedGroup={label === "Paused"} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
         ))}
       </ul>
     </RowGroup>

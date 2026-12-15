@@ -732,9 +732,10 @@ export function toSourceInstanceView(
   });
   const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
+  // A removed entry is named by the one shared naming function, like every other place, so beside live
+  // siblings ("Steam · Account 1") it reads "Steam (removed)", not plain "Steam".
   const displayName = archived
-    ? archivedEntryName(service, accountLabel)
+    ? options.presentationName ?? archivedEntryName(service, accountLabel)
     : options.presentationName ?? (options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel));
 
   const listKind = listKindForDisplayName(displayName, kind);
