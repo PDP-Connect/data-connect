@@ -9,11 +9,13 @@
 // With no script the first moment shows. With reduced motion nothing advances on its own; the tabs still work.
 // With two cards or more the tabs and their progress lines turn the cards; one card is shown alone, with no tabs and nothing that
 // advances; no card, and nothing is drawn. When the browser learns of a newer catalog (stage-live.ts), a card that draws on a service it
-// no longer offers is taken away, with its tab, and so is that service's mark; the stage then follows the same rules for the cards left.
+// no longer lists at all is taken away, with its tab, and so is that service's mark; the stage then follows the same rules for the cards left.
+// The mark at position i of `tiles` rests at place i (stage-spots.ts); a mark past the last place has none on a laptop. On a phone the marks are one
+// block above the card, the first PHONE_MARKS of markOrder.
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { cardShowing, liveOffered, noLiveOffered, stageNow, subscribeLiveOffered, tabColumns } from "./stage-live.ts";
-import { markOrder, spotsFor } from "./stage-spots.ts";
+import { cardShowing, liveServices, noLiveServices, stageNow, subscribeLiveServices, tabColumns } from "./stage-live.ts";
+import { markOrder, PHONE_MARKS, spotsFor } from "./stage-spots.ts";
 
 export interface StageTile {
   readonly id: string;
@@ -34,7 +36,7 @@ export function Stage({
 }: {
   /** One card per moment, already drawn. */
   readonly cards: readonly ReactNode[];
-  /** For each moment, every service it draws on: the tiles it wakes, and what a newer catalog must still offer for the card to stay. */
+  /** For each moment, every service it draws on: the tiles it wakes, and what a newer catalog must still list for the card to stay. */
   readonly drawnFrom: readonly (readonly string[])[];
   readonly label: string;
   readonly tabs: readonly string[];
@@ -48,9 +50,9 @@ export function Stage({
   const card = useRef<HTMLDivElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
 
-  // The cards that stay: all of them as built, fewer once a newer catalog no longer offers a service one of them draws on.
-  const newer = useSyncExternalStore(subscribeLiveOffered, liveOffered, noLiveOffered);
-  const now = stageNow(drawnFrom, tiles.map((tile) => tile.id), newer);
+  // The cards that stay: all of them as built, fewer once a newer catalog no longer lists a service one of them draws on.
+  const newer = useSyncExternalStore(subscribeLiveServices, liveServices, noLiveServices);
+  const now = stageNow(drawnFrom, tiles.map((tile) => tile.id), newer?.onWall ?? null);
   // When the card showing is the one that went, the first of those left shows (state set during render, so no frame shows a card that has gone).
   const first = cardShowing(now.cards, chosen);
   if (first !== chosen) {
@@ -60,9 +62,9 @@ export function Stage({
   const active = chosen;
   const position = now.cards.indexOf(active);
   const awake = drawnFrom[active] ?? [];
-  // The marks take the stage's places in turn, those of services a card draws on first; with more marks than places, only the places are shown.
+  // Each mark rests at the place of its own position in `tiles`; the phone shows the marks of services a card draws on first, then the rest, up to PHONE_MARKS.
+  const spots = spotsFor(tiles.length);
   const placed = markOrder(tiles, drawnFrom);
-  const spots = spotsFor(placed.length);
 
   const show = (index: number) => {
     setChosen(index);
@@ -137,18 +139,20 @@ export function Stage({
           ))}
         </svg>
         <div aria-hidden="true" className="site-stage__tiles">
-          {placed.slice(0, spots.length).map((tile, index) => {
-            const spot = spots[index];
-            if (!spot) return null;
+          {placed.map((tile, rank) => {
+            const own = tiles.indexOf(tile);
+            const spot = spots[own];
             return (
               <span
                 className="site-tile"
                 data-awake={awake.includes(tile.id)}
                 data-gone={now.gone.includes(tile.id) ? "true" : undefined}
-                data-size={spot.size}
+                data-phone={rank < PHONE_MARKS ? undefined : "off"}
+                data-size={spot?.size}
+                data-spot={spot ? undefined : "none"}
                 data-tile={tile.id}
                 key={tile.id}
-                style={{ "--drift": (index * 37) % 11, "--x": spot.x, "--y": spot.y } as CSSProperties}
+                style={{ "--drift": (own * 37) % 11, "--x": spot?.x, "--y": spot?.y } as CSSProperties}
               >
                 <span className="site-tile__body">{tile.mark}</span>
               </span>

@@ -33,7 +33,7 @@ const pixels = width * height
 const shotName = /^(.+?)--01-[^-].*--(phone|desktop)-(light|dark)\.txt$/u
 const sitePersonName = /^site-person--(\d\d-[a-z]+)--(phone|desktop)-(light|dark)\.txt$/u
 
-/** The twelve pictures the site shows, from scene site-person (see MAKING.md). */
+/** The twelve pictures the site shows, from scene site-person (see apps/site/notes/shots.md). */
 export const sitePictures = [
   { page: "01-home", label: "Today" },
   { page: "02-sources", label: "Data sources" },

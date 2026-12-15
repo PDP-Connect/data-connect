@@ -10,13 +10,11 @@
 // in once as it comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
 
 import { useEffect, useRef } from "react";
-import { byOffered, countsAt, fillStep, hiddenAt, IN_DEVELOPMENT, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
-import { offeredIds, setLiveOffered } from "./stage-live.ts";
+import { byOffered, countOf, countsAt, fillStep, hiddenAt, IN_DEVELOPMENT, isCountName, isNewer, readCatalog, type WallArea, wallState, type WallTier } from "./catalog.ts";
+import { setLiveServices } from "./stage-live.ts";
 
 /** A chip for a service the page was built without: a letter for a mark. Filled in and cloned by the script. */
 const CHIP = `<li class="site-chip" data-key="" data-tier="development"><span aria-hidden="true" class="site-chip__letter"></span><span class="site-chip__name"></span><span class="sr-only site-chip__status">, ${IN_DEVELOPMENT}</span></li>`;
-
-const isTier = (value: string | undefined): value is WallTier => value === "offered" || value === "development";
 
 /** A CSS time token ("1.1s", "400ms") in milliseconds. */
 function millis(value: string): number {
@@ -27,8 +25,8 @@ function millis(value: string): number {
 
 function setCounts(spans: Iterable<HTMLElement>, counts: Record<WallTier, number>) {
   for (const span of spans) {
-    const tier = span.dataset.count;
-    if (isTier(tier)) span.textContent = String(counts[tier]);
+    const name = span.dataset.count;
+    if (isCountName(name)) span.textContent = String(countOf(counts, name));
   }
 }
 
@@ -130,8 +128,9 @@ export function LiveCatalog({
         const live = readCatalog(raw);
         if (!isNewer(live, { generated_at: builtAt })) return;
         const state = wallState(live, areas, sameService);
-        // The opening's stage learns of the same catalog from this one fetch: it hides a card, and a mark, the catalog no longer offers.
-        setLiveOffered(offeredIds(state.tiers));
+        // The opening's stage and the wall's sentence learn of the same catalog from this one fetch: the stage hides a card, and a mark, whose service the
+        // catalog no longer lists at all; the sentence leaves out a kind no service of which the catalog still offers.
+        setLiveServices(state.tiers);
         // The wall shows only what the catalog lists: a chip for a service the live catalog lacks goes, and an area left
         // with no chip goes with it. The "New" card's own chips are not the wall's and stay.
         for (const chip of chips()) {

@@ -2,44 +2,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Which cards and marks the opening's stage shows, and how the browser's newer catalog reaches it. One rule decides the cards, at
-// build time (life.ts, momentsOffered) and in the browser (stage.tsx): a card shows only when every service it draws on is offered.
-// A newer catalog can only take cards and marks away from the page as it was built; it never adds one.
+// build time (life.ts, momentsOnWall) and in the browser (stage.tsx): a card shows only when every service it draws on is on the wall,
+// offered or in development, and a mark shows when its service is. A newer catalog can only take cards and marks away from the page as it was
+// built (a service it no longer lists at all); it never adds one, and a service moving between "offered" and "in development" changes nothing here.
 
 import type { WallTier } from "./catalog.ts";
 
-/** The services a catalog offers: the ids of the wall's services whose tier is "offered". The one reading of "offered" for cards and marks alike. */
+/** The services a catalog offers: the ids of the wall's services whose tier is "offered". What the wall's own sentence is held to (sentences.ts). */
 export const offeredIds = (tiers: Readonly<Record<string, WallTier>>): string[] => Object.keys(tiers).filter((id) => tiers[id] === "offered");
 
-/** The cards to show: the positions of those whose every service is offered, in the order given. `drawnFrom` is each card's services. */
-export const offeredCards = (drawnFrom: readonly (readonly string[])[], offered: ReadonlySet<string>): number[] =>
-  drawnFrom.flatMap((services, index) => (services.every((id) => offered.has(id)) ? [index] : []));
+/** The services on the wall: the ids of every service the catalog lists, whatever its tier. The one reading of "on the wall" for cards and marks alike. */
+export const onWallIds = (tiers: Readonly<Record<string, WallTier>>): string[] => Object.keys(tiers);
+
+/** The cards to show: the positions of those whose every service is on the wall, in the order given. `drawnFrom` is each card's services. */
+export const cardsOnWall = (drawnFrom: readonly (readonly string[])[], onWall: ReadonlySet<string>): number[] =>
+  drawnFrom.flatMap((services, index) => (services.every((id) => onWall.has(id)) ? [index] : []));
 
 /**
- * What the stage shows once the browser knows the offered services of a newer catalog (`live`): the positions of the cards that
+ * What the stage shows once the browser knows the services on the wall of a newer catalog (`live`): the positions of the cards that
  * stay, in order, and the marks that go. Without one, the page as built: every card and every mark.
  */
 export function stageNow(drawnFrom: readonly (readonly string[])[], marks: readonly string[], live: ReadonlySet<string> | null): { readonly cards: number[]; readonly gone: string[] } {
   if (live === null) return { cards: drawnFrom.map((_, index) => index), gone: [] };
-  return { cards: offeredCards(drawnFrom, live), gone: marks.filter((id) => !live.has(id)) };
+  return { cards: cardsOnWall(drawnFrom, live), gone: marks.filter((id) => !live.has(id)) };
 }
 
 /** The card showing: the one chosen, or, when that card has gone, the first of those left. */
 export const cardShowing = (cards: readonly number[], chosen: number): number => (cards.includes(chosen) ? chosen : (cards[0] ?? 0));
 
-// The newer catalog's offered services, kept for the stage. live-catalog.tsx fetches the catalog once and sets this; the stage reads it,
-// whichever of the two is ready first.
-let live: ReadonlySet<string> | null = null;
+/** What a newer catalog says: which services are offered (for the wall's own sentence) and which are on the wall at all (for the opening's cards and marks). */
+export interface LiveServices {
+  readonly offered: ReadonlySet<string>;
+  readonly onWall: ReadonlySet<string>;
+}
+
+// The newer catalog's services, kept for the page. live-catalog.tsx fetches the catalog once and sets this; the stage and the wall's sentence
+// read it, whichever of them is ready first.
+let live: LiveServices | null = null;
 const listeners = new Set<() => void>();
 
-export const liveOffered = (): ReadonlySet<string> | null => live;
-export const noLiveOffered = (): null => null;
+export const liveServices = (): LiveServices | null => live;
+export const noLiveServices = (): null => null;
 
-export function setLiveOffered(ids: readonly string[]): void {
-  live = new Set(ids);
+export function setLiveServices(tiers: Readonly<Record<string, WallTier>>): void {
+  live = { offered: new Set(offeredIds(tiers)), onWall: new Set(onWallIds(tiers)) };
   for (const listener of listeners) listener();
 }
 
-export function subscribeLiveOffered(listener: () => void): () => void {
+export function subscribeLiveServices(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

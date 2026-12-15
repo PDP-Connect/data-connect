@@ -1,27 +1,25 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The two places the page says how many services there are: the line under the opening sentence, and the legend above the wall. Each is
-// written for "some services offered" and, beside it, for none (a line that counts none as a number of services is wrong), and only one shows
-// (hiddenAt). The build chooses by the catalog it is built with; live-catalog.tsx chooses again when the browser learns of a newer one.
+// The places the page says how many services there are: the opening paragraph (every service the wall shows) and the legend above the wall
+// (how many are offered and how many are in development). The legend is written for "some services offered" and, beside it, for none, and only
+// one shows (hiddenAt). The build chooses by the catalog it is built with; live-catalog.tsx chooses again when the browser learns of a newer one.
 
 import type { WallTier } from "./catalog.ts";
 import { hiddenAt, IN_DEVELOPMENT } from "./catalog.ts";
 import { BUILT_WALL, Count } from "./built-catalog.tsx";
+import { OPENING } from "./sentences.ts";
 
 type Counts = Readonly<Record<WallTier, number>>;
 
-/** The line under the opening sentence. */
-export function OpeningCount({ counts = BUILT_WALL.counts }: { counts?: Counts }) {
+/** The opening paragraph: the kinds of data in fixed words, and how many services the wall shows (offered and in development together). */
+export function OpeningParagraph({ counts = BUILT_WALL.counts }: { counts?: Counts }) {
   return (
-    <span className="site-open__count">
-      <span data-counts="some" hidden={hiddenAt("some", counts.offered)}>
-        It works with <Count counts={counts} tier="offered" /> services today; <Count counts={counts} tier="development" /> more are {IN_DEVELOPMENT}.
-      </span>
-      <span data-counts="none" hidden={hiddenAt("none", counts.offered)}>
-        <Count counts={counts} tier="development" /> services are {IN_DEVELOPMENT}.
-      </span>
-    </span>
+    <>
+      {OPENING.before}
+      <Count counts={counts} tier="total" />
+      {OPENING.after}
+    </>
   );
 }
 

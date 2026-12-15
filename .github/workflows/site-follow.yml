@@ -4,11 +4,11 @@ name: site-follow
 # pictured pages show lands on that branch, the twelve site pictures are retaken from the
 # practice scene site-person, sanity-checked, the site is rebuilt and deployed with exactly
 # the password gate that is live now. Nothing is committed back. See
-# apps/site/public/shots/MAKING.md. A failure before deploy leaves the live site as it was.
+# apps/site/notes/shots.md. A failure before deploy leaves the live site as it was.
 #
 # Which branch: repository variable SITE_FOLLOWS (integration while the site previews the
 # next release, main after); integration when the variable is unset.
-# Credential: repository secret CLOUDFLARE_API_TOKEN (see MAKING.md for its permissions).
+# Credential: repository secret CLOUDFLARE_API_TOKEN (see apps/site/notes/shots.md for its permissions).
 # A manual run defaults to a dry run: it takes the gate from the input, needs no credential,
 # and uploads the built site instead of deploying.
 
@@ -293,7 +293,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           cd apps/site
-          pnpm dlx wrangler@4.54.0 deploy --var "SITE_GATE:$GATE"
+          pnpm dlx wrangler@4.173.1 deploy --var "SITE_GATE:$GATE"
 
       - name: Dry-run the deploy
         if: inputs.dry_run == true
@@ -301,7 +301,7 @@ jobs:
           GATE: ${{ steps.gate.outputs.gate }}
         run: |
           cd apps/site
-          pnpm dlx wrangler@4.54.0 deploy --dry-run --outdir "$RUNNER_TEMP/site-dry" --var "SITE_GATE:$GATE"
+          pnpm dlx wrangler@4.173.1 deploy --dry-run --outdir "$RUNNER_TEMP/site-dry" --var "SITE_GATE:$GATE"
 
       - name: Upload the dry-run site
         if: inputs.dry_run == true

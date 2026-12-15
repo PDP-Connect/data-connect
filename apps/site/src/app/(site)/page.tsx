@@ -2,28 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The landing page. One painting runs through it: the opening's stage, the frame around the app, the band for
-// your own server and the closing (apps/site/public/paint/MAKING.md). Every mark is the app's own, drawn from a
+// your own server and the closing (apps/site/notes/paint.md). Every mark is the app's own, drawn from a
 // shipped connector. The page is rendered on the server; the stage, the moving paint, the download label and the
 // copy button are the only script.
 
 import { buttonVariants, type ConnectorIconLike } from "@pdpp/brand-react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ConnectorMark } from "../../../../console/src/app/(console)/components/connector-mark.tsx";
 import { assistantInstructions } from "../../../../console/src/app/(console)/connect/assistant-instructions.ts";
 import { approvalExampleHeadline, approvalExampleModel } from "../approval-example.ts";
 import { CLIENT_MARKS, CLIENT_PICTURES } from "../client-marks.ts";
 import { CopyButton } from "../copy-button.tsx";
 import { DownloadLink } from "../download-link.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
-import { Legend, OpeningCount } from "../count-lines.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_ON_WALL, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
+import { Legend, OpeningParagraph } from "../count-lines.tsx";
 import { IN_DEVELOPMENT } from "../catalog.ts";
-import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "../life.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "../life.ts";
 import { KindsSentence } from "../kinds-sentence.tsx";
 import { LiveCatalog } from "../live-catalog.tsx";
 import { stageMoments } from "../moments.ts";
 import { kindsOffered, listOf } from "../sentences.ts";
 import { PaintCanvas } from "../paint-canvas.tsx";
-import { PreviewLine } from "../preview-line.tsx";
 import { ServiceMark } from "../service-mark.tsx";
 import { Stage } from "../stage.tsx";
 import { ThemeToggle } from "../theme-toggle.tsx";
@@ -33,7 +32,7 @@ const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
 const CONFORMANCE = `${REPO}/tree/integration/docs/pdpp-core-evidence`;
 
-/** The pages of the app the site shows, from the practice scene for Sam (public/shots/MAKING.md). */
+/** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
 const APP_VIEWS = [
   {
     alt: "DataConnect’s Today page: new records from Sam’s services in one list, beside the apps allowed to read them.",
@@ -55,12 +54,8 @@ const APP_VIEWS = [
   },
 ] as const;
 
-/** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (public/shots/MAKING.md). */
+/** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (apps/site/notes/shots.md). */
 const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688, width: 780 } } as const;
-// LF Decentralized Trust's own horizontal logo, as supplied (public/lfdt/MAKING.md), in colour by day and white by night; its drawn size is the stylesheet's.
-const LFDT_LOGO = { height: 39, width: 699 } as const;
-// The legal text carries the year the page was built; LF Decentralized Trust asks for it to be kept current.
-const BUILD_YEAR = new Date().getFullYear();
 
 /** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */
 const EXAMPLE_ADDRESS = "https://your-address/mcp";
@@ -114,6 +109,21 @@ function MomentCard({ moment }: { moment: StageMoment }) {
       <p className="site-moment__who">{moment.who}</p>
       {moment.ask ? <p className="site-moment__ask">{moment.ask}</p> : null}
       <p className="site-moment__message">{moment.message}</p>
+      {moment.nights ? (
+        <figure className="site-nights">
+          <div aria-hidden="true" className="site-nights__bars">
+            {moment.nights.map((night, index) => (
+              // Bars only tell nights apart; the sentence above carries the finding.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the nights are a fixed, ordered list
+              <span className="site-nights__bar" data-late={night.late} key={index} style={{ "--hours": night.hours, "--n": index } as CSSProperties} />
+            ))}
+          </div>
+          <figcaption className="site-nights__key">
+            <span>Sleep, last 14 nights</span>
+            <span className="site-nights__late">Ordered after 10 pm</span>
+          </figcaption>
+        </figure>
+      ) : null}
       {moment.stats ? (
         <dl className="site-stats">
           {moment.stats.map((stat) => (
@@ -164,14 +174,17 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
 }
 
 export default async function Page() {
-  // The cards are drawn from the practice person's records (moments.ts). A card shows only when every service it draws on is offered in
-  // the catalog the page is built with: the same services that have marks on the stage.
-  const moments = momentsOffered(await stageMoments(), STAGE_SERVICES);
+  // Four cards are the hand-written ones of 9 December and two are drawn from the practice person's records (moments.ts). A card shows only when
+  // every service it draws on is on the wall of the catalog the page is built with, in either tier.
+  const moments = momentsOnWall(await stageMoments(), BUILT_ON_WALL);
+  // The opening's marks: the thirty (STAGE_SERVICES), then any service a card draws on that has none of them (it has no place on a laptop; a phone shows it).
+  const marked = new Set(STAGE_SERVICES.map((source) => source.id));
+  const drawnOn = moments.flatMap((moment) => [...moment.sources, ...(moment.rows ?? []).map((row) => ({ id: row.id, name: row.source })), ...(moment.stats ?? []).map((stat) => stat.source)]);
+  const marks: Source[] = [...STAGE_SERVICES, ...drawnOn.filter((source, index) => !marked.has(source.id) && drawnOn.findIndex((other) => other.id === source.id) === index)];
   const approvalModel = await approvalExampleModel();
 
   return (
     <div className="site-page">
-      <PreviewLine pinned={PINNED_BUILD} />
       <header className="site-bar">
         <a className="site-bar__home" href="#top">
           <Mark />
@@ -208,8 +221,7 @@ export default async function Page() {
               Your AI, meet <span className="site-ink">your life.</span>
             </h1>
             <p className="site-lede site-open__lede">
-              <KindsSentence kinds={kindsOffered(OPENING_KINDS, BUILT_OFFERED)} which="opening" />{" "}
-              <OpeningCount />
+              <OpeningParagraph />
             </p>
             <p className="site-open__acts">
               <DownloadLink className={buttonVariants({ className: "site-cta" })} />
@@ -233,7 +245,7 @@ export default async function Page() {
                   drawnFrom={moments.map(servicesOf)}
                   label="Things an AI can do with your life as context"
                   tabs={moments.map((moment) => moment.tab)}
-                  tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
+                  tiles={marks.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
                 />
               </figure>
               <p className="site-open__star">
@@ -563,29 +575,19 @@ export default async function Page() {
             </a>
           </nav>
         </div>
-        {/* What LF Decentralized Trust asks of a lab's site (its Project & Lab Website Guidelines): its logo in the footer, unaltered, by the
-            legal text; the line that says whose lab this is; and the legal text in its exact words, with this year's date. */}
+        {/* The first two paragraphs are the words LF Decentralized Trust asked PDP-Connect to put on pdpp.dev in August 2026; this site says the same. */}
         <div className="site-footer__legal">
-          <a className="site-footer__lfdt" href="https://www.lfdecentralizedtrust.org">
-            {(["light", "dark"] as const).map((theme) => (
-              <img
-                alt="LF Decentralized Trust"
-                className="site-footer__lfdt-logo"
-                data-for={theme}
-                height={LFDT_LOGO.height}
-                key={theme}
-                loading="lazy"
-                src={theme === "light" ? "/lfdt/lfdt-horizontal-color.svg" : "/lfdt/lfdt-horizontal-white.svg"}
-                width={LFDT_LOGO.width}
-              />
-            ))}
-          </a>
-          <p>DataConnect is part of PDP-Connect, an LF Decentralized Trust Lab.</p>
           <p>
-            © {BUILD_YEAR} The Linux Foundation. All rights reserved. The Linux Foundation has registered trademarks and uses trademarks. For a list of trademarks
-            of The Linux Foundation, please see our{" "}
-            <a className="site-inline" href="https://www.linuxfoundation.org/trademark-usage">
-              Trademark Usage page
+            DataConnect is part of PDP-Connect, an{" "}
+            <a className="site-inline" href="https://www.lfdecentralizedtrust.org/">
+              LF Decentralized Trust
+            </a>{" "}
+            Lab.
+          </p>
+          <p>
+            Copyright © LF Decentralized Trust Labs a Series of LF Projects, LLC. For web site terms of use, trademark policy and other project policies please see{" "}
+            <a className="site-inline" href="https://lfprojects.org">
+              lfprojects.org
             </a>
             .
           </p>

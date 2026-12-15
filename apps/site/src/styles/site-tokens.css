@@ -101,9 +101,12 @@
   --site-tile-awake: 1.16;
   /* The opening's marks (stage-spots.ts): all of them are data sources a person can add today, so they rest clearly
      and in full colour, and drift slowly. On paper they stay clear, at night they dim. */
-  --site-tile-1: 64px;
-  --site-tile-2: 84px;
-  --site-tile-rest: 0.92;
+  --site-tile-0: 40px;
+  --site-tile-1: 52px;
+  --site-tile-2: 68px;
+  --site-tile-rest-far: 0.84;
+  --site-tile-rest: 0.9;
+  --site-tile-rest-near: 0.96;
   --site-tile-rest-colour: 1;
   --site-tile-drift: 2;
   /* On a phone, below 1100px, the marks an answer did not use are faded so the ones it used stand out. */
@@ -119,12 +122,13 @@
   --site-drift: -9px;
   --site-rise: 28px;
   --site-moment-time: 7.5s;
+  --site-bars-height: 4.75rem;
   --site-bubble-share: 88%;
   --site-dab-width: 28px;
   --site-dab-height: 6px;
   --site-dot: 10px;
   --site-shot-width: 215%;
-  /* The app's phone picture is taken at this width (public/shots/MAKING.md) and is shown no wider: the words in it stay the size they are in the app. */
+  /* The app's phone picture is taken at this width (apps/site/notes/shots.md) and is shown no wider: the words in it stay the size they are in the app. */
   --site-shot-phone: 390px;
   /* The window the approval example's frame gives the app's page: a phone's width, and the height that shows its tick boxes and Allow bar with the group's heading as the first line, in CSS pixels, as plain numbers (site.css, .site-approval; the example page shortens the frame itself when the page under the heading is shorter, frame-scripts.ts). */
   --site-approval-width: 390;
@@ -134,8 +138,6 @@
   /* The wall of services: the dashed edge of a service still in development; the wall fills in once on arrival. */
   --site-chip-line: var(--border-strong);
   --site-chip-dev-line: color-mix(in oklab, var(--muted-foreground) 55%, var(--background));
-  /* The footer's LF Decentralized Trust logo: its width; the height follows the artwork. */
-  --site-lfdt-width: 280px;
   --site-swatch-width: 18px;
   --site-swatch-height: 12px;
   --site-fill-time: 1.1s;
@@ -166,7 +168,9 @@
   --site-paint-image-4: url("/paint/phone-dark-clay.webp");
   --site-ink-image: url("/paint/ink-dark.webp");
   --site-ink-colour: 1;
-  --site-tile-rest: 0.8;
+  --site-tile-rest-far: 0.66;
+  --site-tile-rest: 0.74;
+  --site-tile-rest-near: 0.84;
   --site-tile-phone-rest: 0.4;
 
   /* Dark: the hairline and one fill step carry the frame. */

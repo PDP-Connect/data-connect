@@ -11,15 +11,36 @@
   "share": {
     "offered": [
       "amazon",
-      "apple_contacts",
+      "apple_health",
+      "apple_photos",
+      "chase",
       "chatgpt",
+      "claude_code",
+      "discord_browser",
+      "doordash",
+      "github",
       "gmail",
-      "groupme",
-      "jellyfin",
+      "google_calendar",
+      "google_maps",
+      "imessage",
+      "linkedin",
+      "meta",
+      "netflix_export",
+      "notion",
+      "oura",
+      "perplexity",
       "reddit",
+      "spotify",
       "steam",
-      "ynab"
+      "strava",
+      "uber",
+      "venmo",
+      "whatsapp",
+      "whoop",
+      "x_browser",
+      "ynab",
+      "youtube"
     ],
-    "taken": "2026-12-14"
+    "taken": "2026-12-15"
   }
 }

@@ -15,6 +15,11 @@ export const IN_DEVELOPMENT = "in development";
 /** How a service shows on the wall: a person can add it today, or it is still being built. */
 export type WallTier = "offered" | "development";
 
+/** What a count on the page can be of: the services offered, those in development, or every service the wall shows (the two together). */
+export type CountName = WallTier | "total";
+export const isCountName = (value: string | undefined): value is CountName => value === "offered" || value === "development" || value === "total";
+export const countOf = (counts: Readonly<Record<WallTier, number>>, name: CountName): number => (name === "total" ? counts.offered + counts.development : counts[name]);
+
 export interface CatalogEntry {
   /** The connector key, hyphens made underscores to match the wall's ids. */
   readonly key: string;
@@ -135,16 +140,19 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
   };
 }
 
-/** Whether a fetched catalog may replace the built one: never an older one. */
+/**
+ * Whether a fetched catalog may replace the built one: only when both can be dated and it is not older. A date that does not parse on either side is
+ * "cannot tell", and the page keeps the catalog it was built with rather than swap to one it cannot show to be newer.
+ */
 export function isNewer(live: Catalog, built: { readonly generated_at: string }): boolean {
   const at = Date.parse(live.generated_at);
   const was = Date.parse(built.generated_at);
-  return Number.isNaN(was) || (!Number.isNaN(at) && at >= was);
+  return !Number.isNaN(at) && !Number.isNaN(was) && at >= was;
 }
 
 /**
  * Whether a piece of copy is hidden for a number of offered services. Copy that counts what is offered ("when" some) reads wrongly at zero
- * ("It works with 0 services today"), so a second wording for none sits beside it and only one shows. The build and the browser both ask this.
+ * ("0 data sources today"), so a second wording for none sits beside it and only one shows. The build and the browser both ask this.
  */
 export const hiddenAt = (when: "some" | "none", offered: number): boolean => (when === "none") === offered > 0;
 

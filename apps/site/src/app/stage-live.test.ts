@@ -1,72 +1,90 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// What the stage does when the browser learns of a newer catalog: hide the cards that draw on a service it no longer offers, and that
-// service's mark, by the same rule the build used; never add a card or a mark.
+// What the stage does when the browser learns of a newer catalog: hide the cards that draw on a service the catalog no longer lists at all, and
+// that service's mark, by the same rule the build used; never add a card or a mark. A service that moves between "offered" and "in development"
+// stays on the wall, so its card and mark stay.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stageServices } from "./built-catalog.tsx";
 import { type Catalog, wallState } from "./catalog.ts";
-import { LIFE_AREAS, momentsOffered, SAME_SERVICE, servicesOf } from "./life.ts";
-import { catalogOffering, NINE } from "./made-up-catalogs.ts";
+import { LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf } from "./life.ts";
+import { catalogShowing } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
-import { cardShowing, offeredCards, offeredIds, stageNow, tabColumns } from "./stage-live.ts";
+import { cardShowing, cardsOnWall, onWallIds, stageNow, tabColumns } from "./stage-live.ts";
 
 const tiersOf = (catalog: Catalog) => wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
 
-/** The page built with the nine: its cards' services, and the marks on its stage. */
-async function builtWithNine() {
-  const offered = stageServices(LIFE_AREAS, tiersOf(catalogOffering(NINE)));
-  const cards = momentsOffered(await stageMoments(), offered);
-  return { cards, drawnFrom: cards.map(servicesOf), marks: offered.map((source) => source.id) };
+/** The services the six cards draw on, and the part of them the app offers today (the rest are in development): a catalog is made from the two lists. */
+const CARDS_DRAW_ON = ["google_calendar", "whatsapp", "venmo", "netflix_export", "oura", "doordash", "ynab", "amazon", "chatgpt", "gmail", "strava", "github", "spotify", "claude_code"];
+const OFFERED_OF_THEM = ["whatsapp", "ynab", "amazon", "chatgpt", "gmail", "strava"];
+const listing = (without: readonly string[] = [], moved: readonly string[] = []) =>
+  catalogShowing(
+    OFFERED_OF_THEM.filter((id) => !without.includes(id) && !moved.includes(id)),
+    [...CARDS_DRAW_ON.filter((id) => !OFFERED_OF_THEM.includes(id) && !without.includes(id)), ...moved.filter((id) => !without.includes(id))],
+  );
+const newerListing = (without: readonly string[] = [], moved: readonly string[] = []): ReadonlySet<string> => new Set(onWallIds(tiersOf(listing(without, moved))));
+
+/** The page built with the listing: its cards' services, and the marks on its stage. */
+async function builtWith(catalog: Catalog) {
+  const tiers = tiersOf(catalog);
+  const marks = stageServices(LIFE_AREAS, tiers).map((source) => source.id);
+  const cards = momentsOnWall(await stageMoments(), new Set(Object.keys(tiers)));
+  return { cards, drawnFrom: cards.map(servicesOf), marks };
 }
 
-const newerOffering = (keys: readonly string[]): ReadonlySet<string> => new Set(offeredIds(tiersOf(catalogOffering(keys, "2027-01-01T00:00:00.000Z"))));
+test("a newer catalog that drops Amazon altogether hides the card that draws on Amazon and Amazon's mark, and nothing else", async () => {
+  const built = await builtWith(listing());
+  assert.deepEqual(built.cards.map((card) => card.tab), ["Friends", "Health", "Money", "Memory", "Your year", "Work"]);
+  const now = stageNow(built.drawnFrom, built.marks, newerListing(["amazon"]));
+  assert.deepEqual(now.cards.map((index) => built.cards[index]?.tab), ["Friends", "Health", "Memory", "Your year", "Work"]);
+  assert.deepEqual(now.gone, ["amazon"]);
+});
 
-test("a newer catalog that drops Steam hides the cards that draw on Steam and Steam's mark, and nothing else", async () => {
-  const built = await builtWithNine();
-  const now = stageNow(built.drawnFrom, built.marks, newerOffering(NINE.filter((key) => key !== "steam")));
-  assert.deepEqual(now.cards.map((index) => built.cards[index]?.tab), ["Friends", "Money", "Memory", "Your year", "Work"]);
-  assert.deepEqual(now.gone, ["steam"]);
+test("a newer catalog that lists a service as in development keeps its card and its mark: development is on the wall too", async () => {
+  const built = await builtWith(listing());
+  const all = built.cards.map((_, index) => index);
+  // Offered in the build, in development in the newer catalog (a few, then all of them): nothing goes.
+  assert.deepEqual(stageNow(built.drawnFrom, built.marks, newerListing([], ["ynab", "amazon", "gmail"])), { cards: all, gone: [] });
+  assert.deepEqual(stageNow(built.drawnFrom, built.marks, newerListing([], OFFERED_OF_THEM)), { cards: all, gone: [] });
 });
 
 test("a newer catalog that drops nothing hides nothing, and one that adds a service changes nothing", async () => {
-  const built = await builtWithNine();
+  const built = await builtWith(listing());
   const all = built.cards.map((_, index) => index);
-  assert.deepEqual(stageNow(built.drawnFrom, built.marks, newerOffering(NINE)), { cards: all, gone: [] });
-  assert.deepEqual(stageNow(built.drawnFrom, built.marks, newerOffering([...NINE, "oura", "doordash", "claude_code", "github"])), { cards: all, gone: [] });
+  assert.deepEqual(stageNow(built.drawnFrom, built.marks, newerListing()), { cards: all, gone: [] });
+  assert.deepEqual(stageNow(built.drawnFrom, built.marks, new Set([...newerListing(), "slack", "steam"])), { cards: all, gone: [] });
   // With no newer catalog the page stands as built.
   assert.deepEqual(stageNow(built.drawnFrom, built.marks, null), { cards: all, gone: [] });
 });
 
 test("a newer catalog never adds a card the build left out", async () => {
-  const offered = stageServices(LIFE_AREAS, tiersOf(catalogOffering(NINE.filter((key) => key !== "steam"))));
-  const cards = momentsOffered(await stageMoments(), offered);
-  assert.deepEqual(cards.map((card) => card.tab), ["Friends", "Money", "Memory", "Your year", "Work"]);
-  // Steam arrives in the newer catalog: the stage has no Play card to show, and no Steam mark to unhide.
-  const now = stageNow(cards.map(servicesOf), offered.map((source) => source.id), newerOffering(NINE));
+  const catalog = listing(["oura"]);
+  const built = await builtWith(catalog);
+  assert.deepEqual(built.cards.map((card) => card.tab), ["Friends", "Money", "Memory", "Your year", "Work"]);
+  // Oura arrives in the newer catalog: the stage has no Health card to show.
+  const now = stageNow(built.drawnFrom, built.marks, newerListing());
   assert.deepEqual(now, { cards: [0, 1, 2, 3, 4], gone: [] });
 });
 
 test("the browser applies the build's own rule: the cards it keeps are the ones the build would show for the newer catalog", async () => {
-  const built = await builtWithNine();
-  for (const drop of NINE) {
-    const keys = NINE.filter((key) => key !== drop);
-    const now = stageNow(built.drawnFrom, built.marks, newerOffering(keys));
-    const rebuilt = momentsOffered(await stageMoments(), stageServices(LIFE_AREAS, tiersOf(catalogOffering(keys))));
+  const built = await builtWith(listing());
+  for (const drop of CARDS_DRAW_ON) {
+    const now = stageNow(built.drawnFrom, built.marks, newerListing([drop]));
+    const rebuilt = momentsOnWall(await stageMoments(), new Set(Object.keys(tiersOf(listing([drop])))));
     assert.deepEqual(now.cards.map((index) => built.cards[index]?.key), rebuilt.map((card) => card.key), `without ${drop}`);
-    assert.deepEqual(now.gone, [drop]);
+    assert.ok(now.gone.includes(drop) === built.marks.includes(drop), `without ${drop}: its mark goes exactly when it had one`);
   }
 });
 
 test("few cards left: two, one, or none", () => {
   const drawnFrom = [["a"], ["b"], ["c"]];
-  assert.deepEqual(offeredCards(drawnFrom, new Set(["a", "c"])), [0, 2]);
-  assert.deepEqual(offeredCards(drawnFrom, new Set(["b"])), [1]);
-  assert.deepEqual(offeredCards(drawnFrom, new Set()), []);
+  assert.deepEqual(cardsOnWall(drawnFrom, new Set(["a", "c"])), [0, 2]);
+  assert.deepEqual(cardsOnWall(drawnFrom, new Set(["b"])), [1]);
+  assert.deepEqual(cardsOnWall(drawnFrom, new Set()), []);
   // A card needs all its services.
-  assert.deepEqual(offeredCards([["a", "b"]], new Set(["a"])), []);
+  assert.deepEqual(cardsOnWall([["a", "b"]], new Set(["a"])), []);
 });
 
 test("when the card showing goes, the first card left shows; otherwise the same one", () => {

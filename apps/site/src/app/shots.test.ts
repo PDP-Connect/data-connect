@@ -3,7 +3,7 @@
 
 /**
  * The pictures of the app say which commit of the app they show (public/shots/shots.json, written by the last
- * step of public/shots/MAKING.md), every picture the page shows is on disk, and that commit is in this branch's
+ * step of apps/site/notes/shots.md), every picture the page shows is on disk, and that commit is in this branch's
  * history, so a picture cannot claim an app the branch does not have. In CI a checkout that cannot answer the
  * history question fails; on a developer's machine it says NOT CHECKED.
  */
@@ -13,9 +13,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { stageServices } from "./built-catalog.tsx";
 import { readCatalog, wallState } from "./catalog.ts";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
-import { offeredIds } from "./stage-live.ts";
 
 const APP = dirname(new URL(import.meta.url).pathname);
 const SHOTS = join(APP, "..", "..", "public", "shots");
@@ -25,7 +25,7 @@ interface ShotsRecord {
   scene: string;
   /** The phone pictures (`<page>-phone-<theme>.webp`): taken in the same scene and app commit, at this window size and scale, on this day. */
   phone: { height: number; scale: number; taken: string; width: number };
-  /** public/share.png, the picture a pasted link shows: the services offered by the page it was taken from, and the day. */
+  /** public/share.png, the picture a pasted link shows: the ids of the marks the opening it was taken from draws (the thirty), and the day. */
   share: { offered: string[]; taken: string };
   taken: string;
 }
@@ -99,7 +99,7 @@ export function ancestryVerdict(commit: string, seen: Ancestry, ci: boolean): An
     : `there is no git history here to look for ${commit} in`;
   if (cannotTell) {
     return ci
-      ? { outcome: "fail", reason: `cannot verify shots.json app_commit ${commit}: ${cannotTell}. Deepen the checkout (fetch-depth in the workflow) until it reaches that commit, or retake the pictures (public/shots/MAKING.md).` }
+      ? { outcome: "fail", reason: `cannot verify shots.json app_commit ${commit}: ${cannotTell}. Deepen the checkout (fetch-depth in the workflow) until it reaches that commit, or retake the pictures (apps/site/notes/shots.md).` }
       : { outcome: "not-checked", reason: `NOT CHECKED: ${cannotTell}; fetch full history to check the pictures' commit` };
   }
   return seen.present
@@ -137,25 +137,25 @@ test("the pictures' app commit is in this branch's history", (t) => {
   assert.equal(verdict.outcome, "pass", verdict.outcome === "fail" ? verdict.reason : undefined);
 });
 
-/** The ids offered by one copy of the catalog, by the one definition the page uses (wallState tiers, as built-catalog.tsx reads them). */
-const offeredIn = (file: "public" | "pinned"): string[] => {
+/** The marks the opening draws for one copy of the catalog (the services it shows on its stage), by the one definition the page uses (wallState tiers, then stageServices, as built-catalog.tsx reads them). */
+const marksIn = (file: "public" | "pinned"): string[] => {
   const catalog = readCatalog(JSON.parse(readFileSync(join(APP, "..", "..", file, "catalog.json"), "utf8")));
-  return offeredIds(wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers).sort();
+  return stageServices(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers).map((source) => source.id).sort();
 };
 
 /** The share picture's recorded set against the two copies a build can use. Pure, so the failure message can be tested. */
 export function shareProblem(recorded: readonly string[], published: readonly string[], pinned: readonly string[]): string | undefined {
   const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
   if (same(recorded, published) || same(recorded, pinned)) return undefined;
-  return `public/share.png shows the marks of [${[...recorded].sort().join(", ")}], which is neither the services the published catalog offers [${[...published].join(", ")}] nor the pinned catalog's [${[...pinned].join(", ")}]: retake the picture (public/shots/MAKING.md) and record it in shots.json`;
+  return `public/share.png shows the marks of [${[...recorded].sort().join(", ")}], which is neither the opening's marks for the published catalog [${[...published].join(", ")}] nor for the pinned catalog [${[...pinned].join(", ")}]: retake the picture (apps/site/notes/shots.md) and record it in shots.json`;
 }
 
 // The picture is one file for both builds, so it may match either copy of the catalog, not only the one this run was built with. The picture goes public
 // with the next release, whose catalog is the pinned one; the published copy still matches until the catalog the site publishes moves on.
-test("the picture a pasted link shows is of the services offered in the published or the pinned catalog", () => {
+test("the picture a pasted link shows is of the opening's marks for the published or the pinned catalog", () => {
   assert.ok(existsSync(join(SHOTS, "..", "share.png")), "public/share.png is missing");
   assert.match(record.share.taken, /^\d{4}-\d{2}-\d{2}$/, "shots.json share.taken: not a YYYY-MM-DD date");
-  assert.equal(shareProblem(record.share.offered, offeredIn("public"), offeredIn("pinned")), undefined);
+  assert.equal(shareProblem(record.share.offered, marksIn("public"), marksIn("pinned")), undefined);
 });
 
 test("the share picture check fails for a set that is neither copy's", () => {
@@ -163,7 +163,7 @@ test("the share picture check fails for a set that is neither copy's", () => {
   const pinned = ["amazon", "gmail"];
   assert.equal(shareProblem(["whatsapp", "chase", "amazon"], published, pinned), undefined);
   assert.equal(shareProblem(["gmail", "amazon"], published, pinned), undefined);
-  assert.match(shareProblem(["amazon", "gmail", "whatsapp"], published, pinned) ?? "", /retake the picture \(public\/shots\/MAKING\.md\)/);
+  assert.match(shareProblem(["amazon", "gmail", "whatsapp"], published, pinned) ?? "", /retake the picture \(apps\/site\/notes\/shots\.md\)/);
   assert.notEqual(shareProblem([], published, pinned), undefined);
 });
 

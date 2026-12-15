@@ -1,5 +1,7 @@
 # How the app pictures were made
 
+This note is not published: it lives in `apps/site/notes/`, outside `public/`, and a test fails if any `.md` file reaches the build's `out` folder. The commands below are run from `apps/site/public/shots/` (file names without a folder are in it; `../share.png` is `apps/site/public/share.png`).
+
 The twelve pictures are retaken and the site is rebuilt and deployed by `.github/workflows/site-follow.yml`, with no person in the loop: when a change that can change the pictured pages lands on the branch the site follows, it shoots scene `site-person`, checks the twelve pictures are sane (`e2e/scenes/site-drift.ts check`), converts them, records `shots.json` and `drift-baseline.json`, reads the gate that is live now, builds for that gate, runs the site tests and deploys re-setting exactly that gate. Nothing is committed back; the retaken pictures and records are the run's `site-live-pictures` artifact, to copy into the repo when wanted.
 
 - Switch the followed branch with the repository variable `SITE_FOLLOWS` (`integration` while the site previews the next release, `main` after; `integration` when unset).
@@ -66,10 +68,10 @@ Known gaps:
 
 ## The picture a pasted link shows (`../share.png`)
 
-`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from a build with `SITE_PINNED_CATALOG=1` (the picture goes public with the next release, whose catalog is the pinned one), served by any static server from the build's `out` folder:
+`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from a build with `SITE_PINNED_CATALOG=1` (the public site is built from the pinned catalog, so the picture must show the marks that catalog gives the opening), served by any static server from the build's `out` folder:
 
 - Build with the setting; a package build deletes a `dist` folder other suites read, so run one build at a time.
 - Open the page in Chrome at viewport 1200x630, device scale 1, colour scheme light, with `localStorage["site-theme"]="light"` set before the page paints; wait for the network to go quiet and 2.5 seconds more, so the first card has settled.
-- Hide, with a style tag in the capture script only (the page itself is unchanged): `.site-preview, .site-open__lede, .site-open__acts, .site-open__note, .site-open__star, .site-bar__links, .site-bar__acts { display: none !important; }`. That leaves the preview line out (the public page has no such line), the paragraph, the buttons and the bar's links and buttons.
-- Take one screenshot of the viewport. Look at it: no preview line, no paragraph or button, the first card is "Dinner with Maya at 7...", the marks are the services offered (not a service in development), nothing is cut off mid-letter in the headline.
-- Record it in `shots.json`: `share.offered` is the ids of every service the built catalog offers (the same ids `pinned/catalog.json` gives through the page's own tiers), `share.taken` is the date. Not every offered mark fits in the frame; the record is of the page the picture was taken from. `src/app/shots.test.ts` fails when that set is neither the set offered in `public/catalog.json` nor the set offered in `pinned/catalog.json`, so retake the picture when either file moves on.
+- Hide, with a style tag in the capture script only (the page itself is unchanged): `.site-open__lede, .site-open__acts, .site-open__note, .site-open__star, .site-bar__links, .site-bar__acts { display: none !important; }`. That leaves out the paragraph, the buttons and the bar's links and buttons.
+- Take one screenshot of the viewport. Look at it: no paragraph or button, the first card is "Dinner with Maya at 7...", the marks are the opening's thirty, nothing is cut off mid-letter in the headline.
+- Record it in `shots.json`: `share.offered` is the ids of the opening's marks (the thirty; `stageServices` over the built catalog's tiers, the same ids the page draws), `share.taken` is the date. Not every mark fits in the frame; the record is of the page the picture was taken from. `src/app/shots.test.ts` fails when that set is neither the opening's marks for `public/catalog.json` nor for `pinned/catalog.json`, so retake the picture when either file moves on.

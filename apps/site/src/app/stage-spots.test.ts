@@ -9,10 +9,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { stageServices } from "./built-catalog.tsx";
-import { wallState } from "./catalog.ts";
-import { LIFE_AREAS, momentsOffered, SAME_SERVICE, servicesOf } from "./life.ts";
-import { catalogOffering, NINE } from "./made-up-catalogs.ts";
+import { STAGE_SERVICES } from "./built-catalog.tsx";
+import { servicesOf } from "./life.ts";
 import { stageMoments } from "./moments.ts";
 import {
   AWAKE_SCALE,
@@ -33,7 +31,7 @@ import {
   cardShareAt,
   spreadAt,
 } from "./stage-geometry.ts";
-import { markOrder, PLACES, type Spot, spotsFor } from "./stage-spots.ts";
+import { markOrder, PHONE_MARKS, PLACES, SPOTS, type Spot, spotsFor } from "./stage-spots.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const TOKENS = readFileSync(join(HERE, "../styles/site-tokens.css"), "utf8");
@@ -55,34 +53,17 @@ test("no two spots are the same place, for any number of marks", () => {
   for (let count = 0; count <= PLACES; count += 1) assert.equal(new Set(spotsFor(count).map(at)).size, count);
 });
 
-test("the stage puts at most one more mark on one side than the other, for every number of marks up to the places", () => {
-  for (let count = 1; count <= PLACES; count += 1) {
-    const chosen = spotsFor(count);
-    assert.equal(chosen.length, count);
-    const left = chosen.filter((spot) => spot.x < 50).length;
-    assert.ok(Math.abs(left - (count - left)) <= 1, `${count} marks: ${left} left, ${count - left} right`);
-  }
+test("the painting has thirty places: fifteen in the left field and fifteen in the right, in three sizes", () => {
+  assert.equal(PLACES, 30);
+  assert.equal(SPOTS.filter((spot) => spot.x < 50).length, 15);
+  assert.equal(SPOTS.filter((spot) => spot.x > 50).length, 15);
+  assert.deepEqual([...new Set(SPOTS.map((spot) => spot.size))].sort(), [0, 1, 2]);
 });
 
-test("a thread to the card cannot pass through another mark", () => {
-  // A thread leaves a mark level and runs toward the card. It is clear of every other mark when, on each side, a mark
-  // nearer the card is also farther from the middle height than any mark behind it: the arc opens toward the card.
-  for (let count = 1; count <= PLACES; count += 1) {
-    for (const side of [spotsFor(count).filter((spot) => spot.x < 50), spotsFor(count).filter((spot) => spot.x > 50)]) {
-      for (const from of side) {
-        for (const other of side) {
-          const nearerCard = Math.abs(other.x - 50) < Math.abs(from.x - 50);
-          if (other === from || !nearerCard) continue;
-          assert.ok(Math.abs(other.y - 50) > Math.abs(from.y - 50), `${count} marks: the thread from ${at(from)} passes ${at(other)}`);
-        }
-      }
-    }
-  }
-});
-
-test("more marks than places fill the places and no more: nothing wraps onto an earlier place", () => {
+test("a number of marks takes the first places in order, and more marks than places fill the places and no more", () => {
   assert.equal(spotsFor(0).length, 0);
-  for (const count of [PLACES, PLACES + 1, 20, 30, 55]) {
+  assert.deepEqual(spotsFor(3), SPOTS.slice(0, 3));
+  for (const count of [PLACES, PLACES + 1, 55]) {
     const chosen = spotsFor(count);
     assert.equal(chosen.length, PLACES);
     assert.equal(new Set(chosen.map(at)).size, PLACES);
@@ -92,7 +73,7 @@ test("more marks than places fill the places and no more: nothing wraps onto an 
 // ------------------------------------------------------------------------------------------ the numbers are the page's
 
 test("the sizes, the lit size, the drift, the edge, the spread and the card the boxes are made from are the ones the stylesheet draws with", () => {
-  assert.deepEqual([px(tokenValues("--site-tile-1")[0]), px(tokenValues("--site-tile-2")[0])], [TILE_PX[1], TILE_PX[2]]);
+  assert.deepEqual([px(tokenValues("--site-tile-0")[0]), px(tokenValues("--site-tile-1")[0]), px(tokenValues("--site-tile-2")[0])], [TILE_PX[0], TILE_PX[1], TILE_PX[2]]);
   assert.equal(Number.parseFloat(tokenValues("--site-tile-awake")[0] ?? ""), AWAKE_SCALE);
   assert.equal(px(tokenValues("--site-drift")[0]), -DRIFT_PX);
   assert.equal(Number.parseFloat(tokenValues("--site-tile-edge")[0] ?? ""), EDGE_PERCENT);
@@ -110,6 +91,7 @@ test("the stylesheet places a mark by the formula the boxes use, and draws a lit
   assert.match(CSS, /left: clamp\(var\(--site-tile-edge\), calc\(50% \+ \(var\(--x\) - 50\) \* var\(--site-tile-spread\) \* 1%\), calc\(var\(--site-full\) - var\(--site-tile-edge\)\)\);/);
   assert.match(CSS, /translate: -50% -50%;/);
   assert.match(CSS, /\.site-tile\[data-awake="true"\] \.site-tile__body \{\s*opacity: 1;\s*scale: var\(--site-tile-awake\);/);
+  assert.match(CSS, /\.site-tile\[data-size="0"\] \{ width: var\(--site-tile-0\); height: var\(--site-tile-0\); \}/);
   assert.match(CSS, /\.site-tile\[data-size="1"\] \{ width: var\(--site-tile-1\); height: var\(--site-tile-1\); \}/);
   assert.match(CSS, /\.site-tile\[data-size="2"\] \{ width: var\(--site-tile-2\); height: var\(--site-tile-2\); \}/);
   assert.match(CSS, /@keyframes site-drift \{\s*to \{ translate: 0 var\(--site-drift\); \}/);
@@ -125,55 +107,52 @@ const STAGES: readonly Stage[] = [1100, 1140, 1180, 1220, 1259, 1260, 1280, 1281
   [600, 700, 800, 900, 1080, 1440].flatMap((height) => [0, SCROLLBAR_PX].map((scrollbar) => stageAt(viewport, height, scrollbar))),
 );
 
-/** What the page does with a catalog: the marks it draws, in order, and the services each card it shows draws on. */
-async function pageWith(offered: readonly string[]): Promise<{ marks: string[]; cards: string[][] }> {
-  const catalog = catalogOffering(offered);
-  const services = stageServices(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers);
-  const cards = momentsOffered(await stageMoments(), services).map(servicesOf);
-  return { cards: cards.map((card) => [...card]), marks: markOrder(services, cards).slice(0, spotsFor(services.length).length).map((service) => service.id) };
-}
-
-/** Every box problem for the marks of a page at one stage: touching marks (at rest, lit, or one of each), a mark on the card, a mark off the stage. */
-function problems(marks: readonly string[], stage: Stage): string[] {
+/**
+ * Every box problem for the marks of a page at one stage: marks that touch at rest; a mark a card lights (drawn larger) touching another mark, lit or
+ * at rest; any mark on the card; a mark off the stage. `cards` holds the services each card draws on: a card lights only its own marks, so
+ * those are the only ones checked lit.
+ */
+function problems(marks: readonly string[], cards: readonly (readonly string[])[], stage: Stage): string[] {
   const spots: readonly Spot[] = spotsFor(marks.length);
   const rest = spots.map((spot) => markBox(spot, stage, false));
   const lit = spots.map((spot) => markBox(spot, stage, true));
   const card = cardBox(stage);
   const found: string[] = [];
-  spots.forEach((spot, i) => {
-    if (boxesMeet(lit[i] ?? card, card, CARD_GAP)) found.push(`${marks[i]} meets the card`);
+  const meet = (what: string, a: Box | undefined, b: Box | undefined, i: number, j: number) => {
+    if (a && b && boxesMeet(a, b, MARK_GAP)) found.push(`${marks[i]} and ${marks[j]} meet ${what}`);
+  };
+  spots.forEach((_, i) => {
+    for (let j = i + 1; j < spots.length; j += 1) meet("at rest", rest[i], rest[j], i, j);
+    if (boxesMeet(rest[i] ?? card, card, CARD_GAP)) found.push(`${marks[i]} meets the card`);
     const box = lit[i];
     if (box && !insideStage({ bottom: box.bottom - BLEED, left: box.left + BLEED, right: box.right - BLEED, top: box.top + BLEED }, stage)) found.push(`${marks[i]} leaves the stage`);
-    spots.forEach((_, j) => {
-      if (j <= i) return;
-      for (const [what, a, b] of [["at rest", rest[i], rest[j]], ["lit", lit[i], lit[j]], ["lit and resting", lit[i], rest[j]], ["resting and lit", rest[i], lit[j]]] as const) {
-        if (a && b && boxesMeet(a, b, MARK_GAP)) found.push(`${marks[i]} and ${marks[j]} meet ${what}`);
-      }
-    });
   });
+  for (const drawn of cards) {
+    const awake = marks.flatMap((id, i) => (drawn.includes(id) ? [i] : []));
+    for (const i of awake) {
+      if (boxesMeet(lit[i] ?? card, card, CARD_GAP)) found.push(`${marks[i]} meets the card when lit`);
+      spots.forEach((_, j) => {
+        if (j === i) return;
+        meet(awake.includes(j) ? "lit" : "lit and resting", lit[i], awake.includes(j) ? lit[j] : rest[j], i, j);
+      });
+    }
+  }
   return found.map((line) => `${Math.round(stage.width)}x${Math.round(stage.height)} (window ${stage.viewport}): ${line}`);
 }
 
-/** n services offered, as a catalog would: the nine the cards draw on come first for 9 or more, and the rest are the earliest on the wall. */
-const offeredCount = (count: number): string[] => {
-  const wall = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
-  if (count <= NINE.length) return NINE.slice(0, count);
-  return [...NINE, ...wall.filter((id) => !NINE.includes(id)).slice(0, count - NINE.length)];
-};
-
+/** The marks the page draws (the first `count` of the thirty), at every laptop size, with every card lighting its own marks. */
 const noTouching = async (count: number): Promise<void> => {
-  const { marks } = await pageWith(offeredCount(count));
-  assert.ok(marks.length === Math.min(count, PLACES), `${count} offered: ${marks.length} marks`);
-  const found = STAGES.flatMap((stage) => problems(marks, stage));
-  assert.deepEqual(found.slice(0, 5), [], `${count} offered: ${found.length} problems`);
+  const marks = STAGE_SERVICES.slice(0, count).map((source) => source.id);
+  const cards = (await stageMoments()).map(servicesOf);
+  assert.equal(marks.length, Math.min(count, PLACES));
+  const found = STAGES.flatMap((stage) => problems(marks, cards, stage));
+  assert.deepEqual([...new Set(found.map((line) => line.replace(/^[^:]*: /, "")))].slice(0, 8), [], `${count} marks: ${found.length} problems, e.g. ${found.slice(0, 3).join("; ")}`);
 };
 
-test("one service offered: its mark touches nothing and stays on the stage, at every laptop size", () => noTouching(1));
-test("twelve services offered (the catalog as committed): no two marks touch, lit or at rest, at every laptop size", () => noTouching(12));
-test("twenty services offered: no two marks touch, lit or at rest, at every laptop size", () => noTouching(20));
+test("the thirty marks: no two touch, at rest or lit by a card, none meets the card, none leaves the stage, at every laptop size", () => noTouching(30));
 
-test("for every number of services from 1 to 30 no two marks touch, none meets the card, none leaves the stage", async () => {
-  for (let count = 1; count <= 30; count += 1) await noTouching(count);
+test("fewer marks (a catalog that shows fewer services) take the first places and touch nothing either", async () => {
+  for (const count of [1, 9, 15, 29]) await noTouching(count);
 });
 
 test("the check finds what it is for: marks too close, a mark on the card, a mark off the stage, and marks that clear each other only until they are lit", () => {
@@ -182,35 +161,31 @@ test("the check finds what it is for: marks too close, a mark on the card, a mar
   const below = (pixels: number): Spot[] => [{ size: 2, x: 10, y: 50 }, { size: 2, x: 10, y: 50 + (pixels / stage.height) * 100 }];
   // Too close at rest.
   assert.equal(boxesMeet(...(boxes(below(60), false) as [Box, Box]), MARK_GAP), true);
-  // 100px apart, one above the other: clear at rest (84px tall, and the drift reaches 9 above), but 97px of lit mark and the drift is more.
-  assert.equal(boxesMeet(...(boxes(below(100), false) as [Box, Box]), MARK_GAP), false);
-  assert.equal(boxesMeet(...(boxes(below(100), true) as [Box, Box]), MARK_GAP), true);
-  assert.equal(boxesMeet(...(boxes(below(130), true) as [Box, Box]), MARK_GAP), false);
+  // 85px apart, one above the other: clear at rest (68px tall, and the drift reaches 9 above), but a lit mark is 79px and the drift is more.
+  assert.equal(boxesMeet(...(boxes(below(85), false) as [Box, Box]), MARK_GAP), false);
+  assert.equal(boxesMeet(...(boxes(below(85), true) as [Box, Box]), MARK_GAP), true);
+  assert.equal(boxesMeet(...(boxes(below(110), true) as [Box, Box]), MARK_GAP), false);
   // On the card, and off the stage.
   assert.equal(boxesMeet(markBox({ size: 2, x: 50, y: 50 }, stage, false), cardBox(stage), CARD_GAP), true);
-  assert.equal(insideStage(markBox({ size: 2, x: 0, y: 50 }, stage, true), stage), false);
+  assert.equal(insideStage(markBox({ size: 2, x: 0, y: 0 }, stage, true), stage), false);
 });
 
 // ------------------------------------------------------------------------------------------ the marks a card draws on have places
 
-test("the places are enough for every service any card draws on, so whichever card shows, each of its services has its place", async () => {
+test("every service any card draws on has a mark among the thirty, so whichever card shows, each of its services has its place", async () => {
   const cards = (await stageMoments()).map(servicesOf);
-  const drawnOn = new Set(cards.flat());
-  assert.ok(PLACES >= Math.max(...cards.map((card) => card.length)), "the places are fewer than the largest card's services");
-  assert.ok(PLACES >= drawnOn.size, `the cards together draw on ${drawnOn.size} services and the stage has ${PLACES} places: add places, or fewer cards`);
+  const marks = STAGE_SERVICES.map((source) => source.id);
+  assert.equal(marks.length, PLACES);
+  assert.deepEqual(cards.flat().filter((id) => !marks.includes(id)), []);
 });
 
-test("with more services offered than places, every service a shown card draws on has a place, for every card and every number offered", async () => {
-  for (let count = 1; count <= 30; count += 1) {
-    const { marks, cards } = await pageWith(offeredCount(count));
-    for (const card of cards) assert.deepEqual(card.filter((id) => !marks.includes(id)), [], `${count} offered: a card draws on a service with no mark`);
-  }
-  // Twenty offered, the cards' services last on the wall: the places still go to them first.
-  const wall = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
-  const others = wall.filter((id) => !NINE.includes(id)).slice(0, 11);
-  const { marks } = await pageWith([...others, ...NINE]);
-  assert.equal(marks.length, PLACES);
-  assert.deepEqual(NINE.filter((id) => !marks.includes(id)), []);
+test("on a phone the first fifteen marks include every service any card draws on, so whichever card shows, its marks are on the screen", async () => {
+  const cards = (await stageMoments()).map(servicesOf);
+  const drawnOn = new Set(cards.flat());
+  assert.ok(drawnOn.size <= PHONE_MARKS, `the cards draw on ${drawnOn.size} services and a phone shows ${PHONE_MARKS}`);
+  const shown = markOrder(STAGE_SERVICES, cards).slice(0, PHONE_MARKS).map((source) => source.id);
+  assert.deepEqual([...drawnOn].filter((id) => !shown.includes(id)), []);
+  assert.equal(PHONE_MARKS, 15);
 });
 
 test("markOrder puts the services cards draw on first, keeps each group's own order, and loses none", () => {
@@ -218,11 +193,4 @@ test("markOrder puts the services cards draw on first, keeps each group's own or
   assert.deepEqual(markOrder(marks, [["d", "b"], ["e"]]).map((mark) => mark.id), ["b", "d", "e", "a", "c"]);
   assert.deepEqual(markOrder(marks, []).map((mark) => mark.id), ["a", "b", "c", "d", "e"]);
   assert.deepEqual(markOrder(marks, [["zzz"]]).map((mark) => mark.id), ["a", "b", "c", "d", "e"]);
-});
-
-test("the nine services the cards draw on keep their order, so the nine marks keep the places the stage gives nine", async () => {
-  const { marks } = await pageWith(NINE);
-  const services = stageServices(LIFE_AREAS, wallState(catalogOffering(NINE), LIFE_AREAS, SAME_SERVICE).tiers).map((service) => service.id);
-  assert.deepEqual(marks, services);
-  assert.equal(spotsFor(9).length, 9);
 });

@@ -115,6 +115,48 @@ test("the live catalog is trimmed, marked live, cached for five minutes, and ser
   assert.equal(upstream.calls.length, 3);
 });
 
+test('under SITE_GATE "password" every answer is private and uncached, and the catalog is neither read from nor put into the edge cache', async () => {
+  const cache = memoryCache();
+  const upstream = registry();
+  const site = createSite({ cache: () => cache, fetch: upstream.fetch });
+  const ctx = context();
+  const page = await site.fetch(at("/", basic("", "open sesame")), gated, ctx);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("Cache-Control"), "private, no-store");
+  const denied = await site.fetch(at("/"), gated, ctx);
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("Cache-Control"), "private, no-store");
+  const first = await site.fetch(at("/catalog.json", basic("", "open sesame")), gated, ctx);
+  assert.equal(first.headers.get("x-catalog-source"), "live");
+  assert.equal(first.headers.get("Cache-Control"), "private, no-store");
+  await Promise.all(ctx.waiting);
+  assert.equal(cache.stored.size, 0, "nothing was put into the cache while gated");
+  // An entry an open deployment left in the shared cache is not handed to a gated visitor, and the registry is asked each time.
+  cache.stored.set("https://dataconnectapp.com/catalog.json", Response.json({ connectors: [], generated_at: "x", source_commit: "from-an-open-deployment" }));
+  const second = await site.fetch(at("/catalog.json", basic("", "open sesame")), gated, context());
+  assert.equal((await second.json()).source_commit, "live");
+  assert.equal(second.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(upstream.calls.length, 6, "two catalog requests, three registry calls each");
+});
+
+test('under "open" and "open-preview" the page and the catalog keep their caching: five minutes, put into the edge cache, served from it after', async () => {
+  for (const gate of ["open", "open-preview"]) {
+    const cache = memoryCache();
+    const upstream = registry();
+    const site = createSite({ cache: () => cache, fetch: upstream.fetch });
+    const ctx = context();
+    const env: Env = { ASSETS: assets, SITE_GATE: gate };
+    const page = await site.fetch(at("/"), env, ctx);
+    assert.equal(page.headers.get("Cache-Control"), null, gate);
+    const first = await site.fetch(at("/catalog.json"), env, ctx);
+    assert.equal(first.headers.get("Cache-Control"), "public, max-age=300", gate);
+    await Promise.all(ctx.waiting);
+    assert.equal(cache.stored.size, 1, gate);
+    await site.fetch(at("/catalog.json"), env, context());
+    assert.equal(upstream.calls.length, 3, `${gate}: the second answer came from the cache`);
+  }
+});
+
 test("when the registry fails, the built catalog answers and says so", async () => {
   const cache = memoryCache();
   const site = createSite({ cache: () => cache, fetch: registry(true).fetch });
@@ -134,10 +176,13 @@ const preview = (): Env["ASSETS"] => ({
     const { pathname } = new URL(request.url);
     if (pathname === PREVIEW_MARKER_PATH) return Response.json({ catalog_commit: "c0ffee", kind: PREVIEW_MARKER_KIND });
     if (pathname === "/catalog.json") return Response.json(PINNED_CATALOG);
+    if (pathname === NO_SUCH_PAGE) return new Response("<html>404 page</html>", { status: 404 });
     return new Response("<html>preview page</html>");
   },
 });
-const ADDRESSES = ["/", "/index.html", "/_next/static/chunks/app.js", "/shots/today-light.webp", "/catalog.json", PREVIEW_MARKER_PATH];
+// The marker's own address is not among them: it answers the 404 page under every gate value (its own test below).
+const ADDRESSES = ["/", "/index.html", "/_next/static/chunks/app.js", "/shots/today-light.webp", "/catalog.json"];
+const NO_SUCH_PAGE = "/this-page-does-not-exist";
 const at = (path: string, headers: Record<string, string> = {}) => new Request(`https://dataconnectapp.com${path}`, { headers });
 
 test("a preview build without the password gate answers 503 at every address, serving no page, no asset and no catalog", async () => {
@@ -158,12 +203,12 @@ test("a preview build without the password gate answers 503 at every address, se
         assert.equal(response.status, 503, `${env.SITE_GATE ?? "unset"} ${path}`);
         assert.equal(await response.text(), PREVIEW_REFUSAL);
         assert.equal(response.headers.get("X-Robots-Tag"), "noindex");
-        assert.equal(response.headers.get("Cache-Control"), "no-store");
+        assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
       }
     }
   }
   assert.equal(upstream.calls.length, 0, "the registry is never asked");
-  assert.match(PREVIEW_REFUSAL, /preview build cannot be served without the password gate/);
+  assert.match(PREVIEW_REFUSAL, /only behind the password gate, or when SITE_GATE is "open-preview"/);
 });
 
 test("a preview build behind the password gate serves normally: the page, and /catalog.json from the pinned copy, never the registry", async () => {
@@ -185,8 +230,46 @@ test("a preview build behind the password gate serves normally: the page, and /c
   assert.equal(upstream.calls.length, 0);
   assert.equal(ctx.waiting.length, 0);
   assert.equal(cache.stored.size, 0);
-  // The marker itself is an asset like any other, behind the same password.
-  assert.equal((await site.fetch(at(PREVIEW_MARKER_PATH, basic("", "open sesame")), env, context())).status, 200);
+});
+
+// The marker is for the Worker's own reading (through the assets binding); a request for its address is the site's 404 page under every gate value.
+const ORDINARY_WITH_404: Env["ASSETS"] = { fetch: async (request) => (new URL(request.url).pathname === NO_SUCH_PAGE ? new Response("<html>404 page</html>", { status: 404 }) : assets.fetch(request)) };
+const GATES: { readonly name: string; readonly gate: Pick<Env, "SITE_GATE" | "SITE_PASSWORD">; readonly headers: Record<string, string>; readonly gated: boolean }[] = [
+  { gate: { SITE_GATE: "password", SITE_PASSWORD: "open sesame" }, gated: true, headers: basic("", "open sesame"), name: "password, with the password" },
+  { gate: { SITE_GATE: "password", SITE_PASSWORD: "open sesame" }, gated: true, headers: {}, name: "password, without it" },
+  { gate: { SITE_GATE: "open" }, gated: false, headers: {}, name: "open" },
+  { gate: { SITE_GATE: "open-preview" }, gated: false, headers: {}, name: "open-preview" },
+  { gate: { SITE_GATE: "password" }, gated: true, headers: {}, name: "password, no secret set" },
+  { gate: { SITE_GATE: "maybe" }, gated: true, headers: {}, name: "an unknown value" },
+  { gate: {}, gated: true, headers: {}, name: "unset" },
+];
+for (const { gate, gated: isGated, headers, name } of GATES) {
+  test(`the marker's address is the 404 page, never the marker, with gate: ${name}`, async () => {
+    for (const [what, binding] of [["a pinned build", preview()], ["an ordinary build", ORDINARY_WITH_404]] as const) {
+      const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+      for (const path of [PREVIEW_MARKER_PATH, `${PREVIEW_MARKER_PATH}?x=1`, "/Preview-Build.json", "/%70review-build.json", "//preview-build.json", `${PREVIEW_MARKER_PATH}/`]) {
+        for (const method of ["GET", "HEAD", "POST"]) {
+          const response = await site.fetch(new Request(`https://dataconnectapp.com${path}`, { headers, method }), { ASSETS: binding, ...gate }, context());
+          assert.equal(response.status, 404, `${what} ${method} ${path}`);
+          const text = await response.text();
+          assert.equal(text, method === "HEAD" ? "" : "<html>404 page</html>", `${what} ${method} ${path}`);
+          assert.equal(text.includes(PREVIEW_MARKER_KIND), false);
+          assert.equal(response.headers.get("X-Robots-Tag"), isGated ? "noindex" : null, `${what} ${path}`);
+          if (isGated) assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+        }
+      }
+    }
+  });
+}
+
+test("hiding the marker does not change what is decided from it: a pinned build is still refused under \"open\" and served under \"open-preview\" and the password", async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  assert.equal((await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: "open" }, context())).status, 503);
+  assert.equal((await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: "open-preview" }, context())).status, 200);
+  assert.equal((await site.fetch(at("/", basic("", "open sesame")), { ...gated, ASSETS: preview() }, context())).status, 200);
+  // The catalog answer of a pinned build is untouched, header included.
+  const catalog = await site.fetch(at("/catalog.json"), { ASSETS: preview(), SITE_GATE: "open-preview" }, context());
+  assert.equal(catalog.headers.get("x-catalog-source"), "pinned");
 });
 
 test("an ordinary build is unaffected: open or gated, it behaves as before, and nothing at the marker's address makes it a preview", async () => {
@@ -231,4 +314,62 @@ test("when the assets cannot be read, a site without the password gate stays clo
   const response = await site.fetch(at("/"), { ASSETS: broken, SITE_GATE: "open" }, context());
   assert.equal(response.status, 503);
   assert.equal(await response.text(), PREVIEW_REFUSAL);
+});
+
+// "open-preview": the public site that shows the next release's services before that release is out. No password, no noindex, and it serves a preview build.
+test('SITE_GATE "open-preview" serves a preview build to everyone: no password asked, no noindex, the pinned catalog, never the registry', async () => {
+  const upstream = registry();
+  const cache = memoryCache();
+  const site = createSite({ cache: () => cache, fetch: upstream.fetch });
+  for (const env of [{ ASSETS: preview(), SITE_GATE: "open-preview" }, { ASSETS: preview(), SITE_GATE: "open-preview", SITE_PASSWORD: "open sesame" }] satisfies Env[]) {
+    for (const path of ADDRESSES) {
+      const response = await site.fetch(at(path), env, context());
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get("X-Robots-Tag"), null, path);
+    }
+    const ctx = context();
+    const catalog = await site.fetch(at("/catalog.json"), env, ctx);
+    assert.equal(catalog.headers.get("x-catalog-source"), "pinned");
+    assert.deepEqual(await catalog.json(), PINNED_CATALOG);
+    assert.equal(ctx.waiting.length, 0);
+    assert.equal((await site.fetch(at("/"), env, context())).headers.get("WWW-Authenticate"), null);
+    assert.equal(await (await site.fetch(at("/"), env, context())).text(), "<html>preview page</html>");
+  }
+  assert.equal(upstream.calls.length, 0, "the registry is never asked");
+  assert.equal(cache.stored.size, 0);
+});
+
+test('SITE_GATE "open-preview" with an ordinary build serves it openly like "open": the page, and the live catalog', async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  const env: Env = { ASSETS: assets, SITE_GATE: "open-preview" };
+  const page = await site.fetch(at("/"), env, context());
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("X-Robots-Tag"), null);
+  assert.equal(page.headers.get("WWW-Authenticate"), null);
+  const catalog = await site.fetch(at("/catalog.json"), env, context());
+  assert.equal(catalog.headers.get("x-catalog-source"), "live");
+});
+
+test('only the exact value "open-preview" opens a preview build: other values stay refused or not configured', async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  for (const value of ["Open-Preview", "open-preview ", "open_preview", "preview", "openpreview", ""]) {
+    const refused = await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: value }, context());
+    assert.equal(refused.status, 503, JSON.stringify(value));
+    assert.equal(await refused.text(), PREVIEW_REFUSAL);
+    assert.equal(refused.headers.get("X-Robots-Tag"), "noindex");
+    const unconfigured = await site.fetch(at("/"), { ASSETS: assets, SITE_GATE: value }, context());
+    assert.equal(unconfigured.status, 503, JSON.stringify(value));
+    assert.equal(await unconfigured.text(), "This site is not configured.");
+    assert.equal(unconfigured.headers.get("X-Robots-Tag"), "noindex");
+  }
+});
+
+test('"open-preview" leaves the other values as they were: "open" still refuses a preview build, "password" still asks for the password', async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  const open = await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: "open" }, context());
+  assert.equal(open.status, 503);
+  assert.equal(await open.text(), PREVIEW_REFUSAL);
+  const asked = await site.fetch(at("/"), { ASSETS: preview(), SITE_GATE: "password", SITE_PASSWORD: "open sesame" }, context());
+  assert.equal(asked.status, 401);
+  assert.equal(asked.headers.get("X-Robots-Tag"), "noindex");
 });

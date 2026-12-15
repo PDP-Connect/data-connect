@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The site's Worker, in front of the static export (wrangler.jsonc). It answers /catalog.json with the published
-// catalog, fresh within five minutes, and falls back to the copy built into the site. While SITE_GATE is
-// "password" every request needs the preview password, and nothing is indexed. A preview build (one built with the pinned catalog, which carries the
-// marker file scripts/mark-pinned-build.ts writes) is served only behind that gate: without it every address answers 503, and with it /catalog.json
-// answers the pinned copy and never the registry.
+// catalog, fresh within five minutes, and falls back to the copy built into the site. SITE_GATE has three values. "password": every request needs the
+// preview password, and nothing is indexed. "open": no password, and a preview build is refused. "open-preview": no password and no noindex, and the build
+// in the assets is served whether it is a preview build or an ordinary one; it exists so the site can be public while it shows the next release's services
+// before that release is out, and is set back to "open", with an ordinary build, once the release and the connectors' catalog are published. Any other value is
+// "not configured". A preview build (one built with the pinned catalog, which carries the marker file scripts/mark-pinned-build.ts writes) is served only
+// behind the password or under "open-preview": otherwise every address answers 503. A preview build's /catalog.json is the pinned copy and never the registry's,
+// under either gate that serves it.
 
 import type { Catalog } from "../src/app/catalog.ts";
 import { isPreviewMarker, PREVIEW_MARKER_PATH, PREVIEW_REFUSAL } from "../src/app/catalog-source.ts";
@@ -80,15 +83,39 @@ async function isPreviewBuild(request: Request, env: Env): Promise<boolean> {
 /** Null when the request may pass; otherwise the answer to give instead. */
 async function gate(request: Request, env: Env): Promise<Response | null> {
   const closedByPassword = env.SITE_GATE === "password" && Boolean(env.SITE_PASSWORD);
-  // A preview build without the password gate shows nothing at all: no page, no asset, no catalog.
-  if (!closedByPassword && (await isPreviewBuild(request, env))) {
+  const publicPreview = env.SITE_GATE === "open-preview";
+  // A preview build without the password gate shows nothing at all: no page, no asset, no catalog. "open-preview" is the one gate that serves it to everyone.
+  if (!closedByPassword && !publicPreview && (await isPreviewBuild(request, env))) {
     return new Response(PREVIEW_REFUSAL, { headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Robots-Tag": "noindex" }, status: 503 });
   }
-  if (env.SITE_GATE === "open") return null;
+  if (env.SITE_GATE === "open" || publicPreview) return null;
   if (env.SITE_GATE !== "password" || !env.SITE_PASSWORD) return new Response("This site is not configured.", { status: 503 });
   const given = password(request);
   if (given !== null && sameBytes(await digest(given), await digest(env.SITE_PASSWORD))) return null;
   return new Response("A password is needed to see this preview.", { headers: { "WWW-Authenticate": REALM }, status: 401 });
+}
+
+/**
+ * Whether a request is for the marker file. The Worker reads that file itself, through the assets binding (isPreviewBuild), to decide what to serve; the public
+ * never gets it. The path is compared as the assets would look it up: percent-escapes decoded, case ignored, repeated and trailing slashes ignored.
+ */
+function asksForMarker(request: Request): boolean {
+  let path = new URL(request.url).pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // An undecodable path is not the marker's.
+  }
+  return path.toLowerCase().replace(/\/+/g, "/").replace(/(.)\/$/, "$1") === PREVIEW_MARKER_PATH;
+}
+
+/** A path no asset has: the assets answer it with the site's own 404 page (wrangler.jsonc: not_found_handling "404-page"). */
+const NO_SUCH_PAGE = "/this-page-does-not-exist";
+
+/** The site's 404 page, as every unknown address gets it. */
+async function notFound(request: Request, env: Env): Promise<Response> {
+  const page = await env.ASSETS.fetch(new Request(new URL(NO_SUCH_PAGE, request.url).toString(), { method: request.method === "HEAD" ? "HEAD" : "GET" }));
+  return new Response(request.method === "HEAD" ? null : page.body, { headers: page.headers, status: 404 });
 }
 
 function withHeader(response: Response, name: string, value: string): Response {
@@ -97,17 +124,18 @@ function withHeader(response: Response, name: string, value: string): Response {
   return copy;
 }
 
-async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchFn: FetchFn, cache: SiteCache): Promise<Response> {
+async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchFn: FetchFn, cache: SiteCache, gated: boolean): Promise<Response> {
   // A preview build was made from its pinned catalog (out/catalog.json), and answers that, never the registry's.
   if (await isPreviewBuild(request, env)) return withHeader(await env.ASSETS.fetch(request), "x-catalog-source", "pinned");
   const key = new Request(new URL(CATALOG_PATH, request.url).toString(), { method: "GET" });
-  const cached = await cache.match(key);
+  // While gated nothing is read from or put into the edge cache: a shared cache must never hold an answer meant for someone with the password.
+  const cached = gated ? undefined : await cache.match(key);
   if (cached) return cached;
   try {
     const live: Catalog = await fetchPublishedCatalog(fetchFn);
     const body = JSON.stringify({ generated_at: live.generated_at, source_commit: live.source_commit, connectors: live.connectors });
     const headers = { "Cache-Control": `public, max-age=${CATALOG_MAX_AGE}`, "Content-Type": "application/json; charset=utf-8", "x-catalog-source": "live" };
-    ctx.waitUntil(cache.put(key, new Response(body, { headers })));
+    if (!gated) ctx.waitUntil(cache.put(key, new Response(body, { headers })));
     return new Response(body, { headers });
   } catch {
     return withHeader(await env.ASSETS.fetch(request), "x-catalog-source", "built");
@@ -117,16 +145,17 @@ async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchF
 export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; fetch: FetchFn }) {
   return {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-      const refused = await gate(request, env);
-      const gated = env.SITE_GATE !== "open";
-      const answer = refused ?? (await route(request, env, ctx));
-      return gated ? withHeader(answer, "X-Robots-Tag", "noindex") : answer;
+      const gated = env.SITE_GATE !== "open" && env.SITE_GATE !== "open-preview";
+      // The marker's address is the site's 404 page under every gate value, before anything else is decided: the file is for the Worker's own reading.
+      const answer = asksForMarker(request) ? await notFound(request, env) : ((await gate(request, env)) ?? (await route(request, env, ctx, gated)));
+      // Every answer while gated is for one visitor: noindex, and private so that no shared cache keeps it.
+      return gated ? withHeader(withHeader(answer, "X-Robots-Tag", "noindex"), "Cache-Control", "private, no-store") : answer;
     },
   };
 
-  function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  function route(request: Request, env: Env, ctx: ExecutionContext, gated: boolean): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === CATALOG_PATH && (request.method === "GET" || request.method === "HEAD")) return catalog(request, env, ctx, fetchFn, cache());
+    if (pathname === CATALOG_PATH && (request.method === "GET" || request.method === "HEAD")) return catalog(request, env, ctx, fetchFn, cache(), gated);
     return env.ASSETS.fetch(request);
   }
 }
