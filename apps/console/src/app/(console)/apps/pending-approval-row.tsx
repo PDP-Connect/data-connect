@@ -42,7 +42,7 @@ export function PendingApprovalRow({
   const identity = pendingClientIdentity(appName, approval.client, unchecked);
   const deny = denyDialogWords(appName, unchecked);
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 p-3">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline" data-pending-approval="">
       <p className="rr-g-text-small break-words font-medium text-foreground">
         <bdi>{identity.title}</bdi>
         {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}

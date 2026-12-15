@@ -50,7 +50,7 @@ export default async function AppTechnicalPage({
       ) : null}
       {app.grantIds.length > 1 ? (
         <RowGroup label="Other grants">
-          {app.grantIds.filter((id) => id !== selected).map((id) => (
+          {app.grantIds.map((id) => id === selected ? null : (
             <Row
               href={`/apps/${encodeURIComponent(grantId)}/technical?${new URLSearchParams({ record: id, ...(practice ? { demo: query.demo || "one" } : {}) })}`}
               key={id}

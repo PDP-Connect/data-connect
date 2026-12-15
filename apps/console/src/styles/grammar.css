@@ -242,9 +242,50 @@
   min-width: 0;
 }
 
+[data-pending-approval] {
+  gap: var(--gap-tight) var(--gap-stack);
+  padding: var(--pad-block);
+}
+
+[data-trace-pivots] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-inline);
+}
 [data-trace-pivots] a {
+  display: inline-flex;
+  align-items: center;
+  column-gap: var(--gap-tight);
+  padding: var(--gap-tight) var(--gap-inline);
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+[data-trace-panel] {
+  display: grid;
+  min-width: 0;
+  gap: var(--gap-stack);
+  padding: var(--pad-block);
+}
+[data-trace-panel-heading] {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap-inline);
+}
+[data-trace-pagination] {
+  justify-self: end;
+}
+[data-trace-report] {
+  margin-block-start: var(--gap-tight);
+  padding: var(--gap-inline);
+  background: var(--color-card);
+  border: var(--hairline) solid var(--color-border);
+}
+[data-trace-reports] {
+  margin-block-start: var(--gap-inline);
+  padding: 0;
+  list-style: none;
 }
 
 /* Keep the event, time and report visible on narrow activity pages. */
