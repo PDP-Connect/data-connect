@@ -189,6 +189,21 @@ test("an Off page that may still be reachable says so and offers Turn off; a saf
   });
 });
 
+test("a failed ways check in app setup stops loading and can be retried", async () => {
+  let reads = 0;
+  await withScreen({
+    "/state": stateOf(null),
+    "/ways": () => ++reads === 1 ? fail("route_not_found") : waysOf(way("localhost-run:session", "Temporary address")),
+  }, async ({ has, press, text }) => {
+    assert.match(text(), /Couldn’t check how to turn on remote access/u);
+    assert.doesNotMatch(text(), /Checking this computer/u);
+    assert.ok(has("Check again"));
+    await press("Check again");
+    assert.match(text(), /Temporary address/u);
+    assert.doesNotMatch(text(), /Couldn’t check how to turn on remote access/u);
+  }, { assistantName: "ChatGPT" });
+});
+
 test("Off reads the ways once, not on the poll, and again only when the owner asks", async () => {
   await withScreen({ "/state": stateOf(null) }, async ({ count, press }) => {
     assert.equal(count("/ways"), 1);

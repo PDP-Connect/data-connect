@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { blobFetchUrl } from "./blob-fetch-url.ts";
 import {
 	type PairwiseReadMap,
 	type PairwiseReadToken,
@@ -62,13 +63,22 @@ function serverWrittenText(body: unknown): string {
 			if (value && typeof value === "object" && !Array.isArray(value)) {
 				const member = value as Record<string, unknown>;
 				if (member.object === "record" && member.data && typeof member.data === "object" && !Array.isArray(member.data)) {
-					return { ...member, data: undefined };
+					// The record's content is the person's own; the file link on its blob_ref is written by the server.
+					return { ...member, data: serverWrittenBlobLink(member.data) };
 				}
 				if (member.object === "evidence_excerpt") return { ...member, preview_text: undefined };
 			}
 			return value;
 		}) ?? ""
 	);
+}
+
+/** The `blob_ref.fetch_url` the server wrote into a record's data, alone, so the reply scan can see it. */
+function serverWrittenBlobLink(data: unknown): unknown {
+	const ref = (data as Record<string, unknown>).blob_ref;
+	if (!ref || typeof ref !== "object" || Array.isArray(ref)) return undefined;
+	const link = (ref as Record<string, unknown>).fetch_url;
+	return typeof link === "string" ? { blob_ref: { fetch_url: link } } : undefined;
 }
 
 /**
@@ -116,18 +126,21 @@ export function clientListReadMap(token: PairwiseReadToken, streamName: string):
  * `instance_id` (a handle) and `connection_id` (a handle, or the stored id a saved link names) are accepted and
  * must agree; a value outside the caller's scope is answered exactly as one that never existed. The stored
  * `connector_instance_id` alias keeps working as before. A value outside the caller's scope is the grant's
- * existing 403 `grant_instance_not_allowed`, worded without the value.
+ * existing 403 `grant_instance_not_allowed`, worded without the value. `acceptStoredIds: false` takes handles only.
  */
 export function translateClientSelector(
 	query: Readonly<Record<string, unknown>>,
 	readMap: PairwiseReadMap,
 	sentQuery: Readonly<Record<string, unknown>> = query,
+	{ acceptStoredIds = true }: { acceptStoredIds?: boolean } = {},
 ): Record<string, unknown> {
 	if (isUnboundMap(readMap)) return { ...query };
 	const notInGrant = (param: string) =>
 		identityError("grant_instance_not_allowed", "The requested instance is not in the grant for this stream", param);
-	// The deprecated stored-id alias keeps working as it did; it is checked against the caller's own scope.
+	// The deprecated stored-id alias keeps working as it did; it is checked against the caller's own scope. A route
+	// that never had a stored-id link to honour (`acceptStoredIds: false`) answers it like an unknown instance.
 	if (Object.hasOwn(query, "connector_instance_id")) {
+		if (!acceptStoredIds) throw notInGrant("connector_instance_id");
 		const alias = query.connector_instance_id;
 		const other = query.connection_id ?? query.instance_id;
 		if (typeof alias !== "string" || (other !== undefined && other !== alias)) {
@@ -141,7 +154,7 @@ export function translateClientSelector(
 	delete rest.instance_id;
 	delete rest.connection_id;
 	if (given === null) return rest;
-	const internalId = readMap.byHandle.get(given) ?? (readMap.byInternalId.has(given) ? given : undefined);
+	const internalId = readMap.byHandle.get(given) ?? (acceptStoredIds && readMap.byInternalId.has(given) ? given : undefined);
 	if (!internalId) throw notInGrant(Object.hasOwn(sentQuery, "connection_id") ? "connection_id" : "instance_id");
 	return { ...rest, connection_id: internalId };
 }
@@ -243,8 +256,44 @@ function withoutIdentity(row: unknown): unknown {
 	return Object.fromEntries(Object.entries(row as Record<string, unknown>).filter(([key]) => !(IDENTITY_MEMBERS as readonly string[]).includes(key)));
 }
 
+/**
+ * A token with no handle has no instance to name: the file link on a record's `blob_ref` (and on the records of
+ * its expanded relations) goes back to the bare form, so no stored id reaches it.
+ */
+function withBareBlobLinks(row: unknown): unknown {
+	if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+	const record = { ...(row as Record<string, unknown>) };
+	const data = record.data;
+	if (data && typeof data === "object" && !Array.isArray(data)) {
+		const ref = (data as Record<string, unknown>).blob_ref;
+		if (ref && typeof ref === "object" && !Array.isArray(ref)) {
+			const blobRef = ref as Record<string, unknown>;
+			if (typeof blobRef.blob_id === "string" && typeof blobRef.fetch_url === "string") {
+				record.data = { ...(data as Record<string, unknown>), blob_ref: { ...blobRef, fetch_url: blobFetchUrl(blobRef.blob_id, null) } };
+			}
+		}
+	}
+	const expanded = record.expanded;
+	if (expanded && typeof expanded === "object" && !Array.isArray(expanded)) {
+		record.expanded = Object.fromEntries(
+			Object.entries(expanded as Record<string, unknown>).map(([name, relation]) => [name, withBareBlobLinksInRelation(relation)]),
+		);
+	}
+	return record;
+}
+
+// A child record names no instance either: its identity members go, then its links are made bare.
+const asUnboundRow = (row: unknown): unknown => withBareBlobLinks(withoutIdentity(row));
+
+function withBareBlobLinksInRelation(relation: unknown): unknown {
+	if (Array.isArray(relation)) return relation.map(asUnboundRow);
+	if (!relation || typeof relation !== "object") return relation;
+	const holder = relation as Record<string, unknown>;
+	return Array.isArray(holder.data) ? { ...holder, data: holder.data.map(asUnboundRow) } : asUnboundRow(relation);
+}
+
 export function projectClientRow(row: unknown, readMap: PairwiseReadMap): unknown {
-	if (isUnboundMap(readMap)) return withoutIdentity(row);
+	if (isUnboundMap(readMap)) return withBareBlobLinks(withoutIdentity(row));
 	if (row && typeof row === "object" && !Array.isArray(row)) {
 		const record = row as Record<string, unknown>;
 		const hasStoredMember = "connection_id" in record || "connector_instance_id" in record;
@@ -281,11 +330,15 @@ export function projectClientLinks(
 		try {
 			const url = new URL(link, LINK_ORIGIN);
 			if (url.origin !== LINK_ORIGIN || url.username || url.password) continue;
+			const unbound = isUnboundMap(readMap);
+			// A selector is the caller's own stored id (turned into its handle) or one of its handles. A value that is
+			// neither names an instance outside the caller's set: the link is dropped, never passed through.
 			const selected = [...STORED_MEMBER_KEYS, "instance_id"]
 				.flatMap((key) => url.searchParams.getAll(key))
-				.map((value) => readMap.byInternalId.get(value) ?? value);
+				.map((value) => readMap.byInternalId.get(value) ?? (readMap.byHandle.has(value) ? value : null));
+			if (!unbound && selected.includes(null)) continue;
 			for (const key of [...STORED_MEMBER_KEYS, "instance_id"]) url.searchParams.delete(key);
-			if (selected[0] !== undefined && !isUnboundMap(readMap)) url.searchParams.set("instance_id", selected[0]);
+			if (selected[0] != null && !unbound) url.searchParams.set("instance_id", selected[0]);
 			url.hash = "";
 			if (holdsAnyStoredId(decodeURIComponent(url.pathname), storedIds)) continue;
 			if ([...url.searchParams].some(([key, value]) => holdsAnyStoredId(key, storedIds) || holdsAnyStoredId(value, storedIds))) continue;

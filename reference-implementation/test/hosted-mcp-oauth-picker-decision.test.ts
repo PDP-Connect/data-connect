@@ -826,6 +826,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     });
 
     assert.equal(resp.status, 400, "a mode the owner did not review must not mint");
+    await resp.arrayBuffer();
     assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);

@@ -30,7 +30,6 @@ import {
   Sheet,
   SheetBody,
   SheetHead,
-  SheetSerial,
   SheetTitle,
   Table,
   TableCell,
@@ -174,12 +173,8 @@ function EventTableRow({ clock, event, index }: { clock: ActivityClock; event: S
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
-            className="pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"
-            style={{
-              background: "var(--color-card)",
-              border: "var(--scale-1) solid var(--color-border)",
-              padding: "var(--scale-8)",
-            }}
+            className="pdpp-caption max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"
+            data-trace-report=""
           >
             {JSON.stringify(redactSecrets(event.data), null, 2)}
           </pre>
@@ -224,7 +219,7 @@ function ProgressGroupTableRow({ clock, events, startIndex }: { clock: ActivityC
           <summary className="pdpp-caption cursor-pointer text-muted-foreground">
             {formatCount(events.length, clock.language)} individual reports
           </summary>
-          <ol className="mt-2" style={{ listStyle: "none", padding: 0 }}>
+          <ol data-trace-reports="">
             {events.map((ev, offset) => (
               <EventTableRow clock={clock} event={ev} index={startIndex + offset} key={ev.event_id} />
             ))}
@@ -320,7 +315,7 @@ export default async function TraceDetailPage({
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage title={title} trail={navTrail("/activity", { label: "Technical details" })}>
-      <Sheet className="mb-6">
+      <Sheet>
         <SheetBody>
           <KV>
             {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
@@ -330,19 +325,15 @@ export default async function TraceDetailPage({
           </KV>
         </SheetBody>
       </Sheet>
-      <div className="mb-6 pt-4">
       {/* ─── Identity sheet ─── */}
-      <Sheet className="mb-6">
+      <Sheet>
         <SheetHead>
           <SheetTitle as="h2">Trace information</SheetTitle>
-          <SheetSerial>
-            <CopyMono text={traceId} />
-          </SheetSerial>
         </SheetHead>
         <SheetBody>
           <KV>
-            <KVRow k="trace id">
-              <Typed as="code">{traceId}</Typed>
+            <KVRow k="Trace ID">
+              <CopyMono text={traceId} />
             </KVRow>
             {actorLabel ? (
               <KVRow k={`actor${pageNote}`}>
@@ -383,7 +374,7 @@ export default async function TraceDetailPage({
       </Sheet>
 
       {/* ─── Stat strip ─── */}
-      <Band className="mb-6">
+      <Band>
         <BandCell k={`${countForm(envelope.event_count, { one: "event", other: "events" })}${partial ? " in trace" : ""}`} v={formatCount(envelope.event_count, clock.language)} />
         {partial ? <BandCell k={`${countForm(events.length, { one: "event", other: "events" })} on this page`} v={formatCount(events.length, clock.language)} /> : null}
         {grantIds.length > 0 ? <BandCell k={`${countForm(grantIds.length, { one: "grant", other: "grants" })}${partial ? " on this page" : ""}`} v={formatCount(grantIds.length, clock.language)} /> : null}
@@ -393,23 +384,15 @@ export default async function TraceDetailPage({
 
       {/* ─── Pivot links ─── */}
       {grantIds.length > 0 || runIds.length > 0 ? (
-        <div className="mb-6" data-trace-pivots="" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
+        <div data-trace-pivots="">
           {grantIds.map((id) => (
             <a
               className="pdpp-caption border border-border text-foreground"
               href={`/apps/${encodeURIComponent(id)}`}
               key={`grant:${id}`}
-              style={{
-                alignItems: "center",
-                display: "inline-flex",
-                padding: "var(--scale-4) var(--scale-10)",
-              }}
             >
               App access{" "}
-              <Typed as="code" className="ml-1">
-                {id}
-              </Typed>{" "}
-              →
+              <Typed as="code">{id}</Typed>{" "}→
             </a>
           ))}
           {runIds.map((id) => (
@@ -417,25 +400,17 @@ export default async function TraceDetailPage({
               className="pdpp-caption border border-border text-foreground"
               href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
-              style={{
-                alignItems: "center",
-                display: "inline-flex",
-                padding: "var(--scale-4) var(--scale-10)",
-              }}
             >
               run{" "}
-              <Typed as="code" className="ml-1">
-                {id}
-              </Typed>{" "}
-              →
+              <Typed as="code">{id}</Typed>{" "}→
             </a>
           ))}
         </div>
       ) : null}
 
       {/* ─── Timeline ─── */}
-      <ProtocolSurface className="mb-6">
-        <header className="mb-3 flex items-baseline justify-between gap-4">
+      <ProtocolSurface data-trace-panel="">
+        <header data-trace-panel-heading="">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
             {partial
@@ -465,7 +440,7 @@ export default async function TraceDetailPage({
         )}
 
         {loadMoreHref ? (
-          <div className="pdpp-caption mt-4" style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div className="pdpp-caption" data-trace-pagination="">
             <a
               href={loadMoreHref}
               className="text-muted-foreground underline underline-offset-2"
@@ -477,8 +452,8 @@ export default async function TraceDetailPage({
       </ProtocolSurface>
 
       {/* ─── CLI reference ─── */}
-      <ProtocolSurface className="mb-6">
-        <Eyebrow as="h2" className="mb-3">
+      <ProtocolSurface data-trace-panel="">
+        <Eyebrow as="h2">
           Command line
         </Eyebrow>
         <Sheet>
@@ -492,7 +467,7 @@ export default async function TraceDetailPage({
             )}
           </SheetBody>
         </Sheet>
-        <Caption as="p" className="mt-2 text-muted-foreground">
+        <Caption as="p" className="text-muted-foreground">
           Needs{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
@@ -502,11 +477,10 @@ export default async function TraceDetailPage({
           </OpenExternalLink>{" "}
           installed. If sign-in is on, set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed>.
         </Caption>
-        <Caption as="p" className="mt-1 text-muted-foreground">
+        <Caption as="p" className="text-muted-foreground">
           Server address: <Typed as="code">{rsUrl}</Typed>
         </Caption>
       </ProtocolSurface>
-      </div>
       </TechnicalPage>
     </RecordroomShellWithPalette>
   );

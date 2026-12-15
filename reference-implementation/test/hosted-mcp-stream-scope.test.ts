@@ -43,7 +43,13 @@ function messagesStream(overrides: Partial<StreamScopeSource> = {}): StreamScope
     consent_time_field: "create_time",
     name: "messages",
     schema: {
-      properties: { author: {}, content: {}, conversation_id: {}, create_time: {}, id: {} },
+      properties: {
+        author: {},
+        content: {},
+        conversation_id: {},
+        create_time: { format: "date-time", type: "string" },
+        id: {},
+      },
       required: ["id", "conversation_id"],
     },
     selection: { fields: true },

@@ -110,6 +110,7 @@ test("a narrowed submission reaches the issued grant stream", () => {
   assert.deepEqual(resolved[0]?.time_constraint, {
     field: "create_time",
     since: "2026-03-01T00:00:00.000Z",
+    type: "date-time",
   });
 });
 

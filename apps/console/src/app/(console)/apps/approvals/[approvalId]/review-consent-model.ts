@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -90,19 +90,6 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
   const groups = accountIds.length > 1 ? accountIds : [null];
-  const savedAccounts = accountIds.map((id, index) => {
-    const stored = display?.accounts?.[index];
-    const label = typeof stored === "string" ? stored : stored?.name;
-    const prefix = `${display?.sourceName || sourceName} · `;
-    return {
-      id,
-      service: artifact.source.id,
-      serviceName: sourceName,
-      displayName: label?.startsWith(prefix) ? label.slice(prefix.length) : null,
-      accountLabel: typeof stored === "object" ? stored?.accountLabel : undefined,
-    };
-  });
-  const fallback = connectionAccountLabels(savedAccounts.filter(account => account.accountLabel === undefined));
   const limits: Record<string, string> = {};
   const sources: ConsentSourceModel[] = groups.map((account, position) => {
     const key = account ? `${artifact.source.id}#${account}` : artifact.source.id;
@@ -114,15 +101,24 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       limits[model.id] = approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]);
       return model;
     });
-    const accountLabel = savedAccounts[position]?.accountLabel ?? fallback.get(account ?? accountIds[0] ?? "") ?? "";
+    const connectionId = account ?? accountIds[0] ?? null;
+    const stored = display?.accounts?.[position];
+    const savedName = typeof stored === "string" ? stored : stored?.name;
+    const savedLabel = typeof stored === "object" ? stored?.accountLabel : undefined;
+    const prefix = `${display?.sourceName || sourceName} · `;
+    // The request lists only the accounts it covers. Only use a label supplied by the server.
+    const accountLabel = savedLabel || (savedName?.startsWith(prefix) ? savedName.slice(prefix.length) : "");
+    const presentationName = (typeof stored === "object" ? stored?.presentationName : undefined)
+      || (accountLabel ? `${sourceName} · ${accountLabel}` : sourceName);
     return {
       account: accountLabel,
       accountLabel,
-      connectionId: account ?? accountIds[0] ?? null,
+      connectionId,
       connectorId: artifact.source.id,
       icon: connectorIcons[artifact.source.id] ?? null,
       id: key,
       name: sourceName,
+      presentationName,
       selectionValue: key,
       streams,
     };
