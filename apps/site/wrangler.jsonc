@@ -3,9 +3,9 @@
 // While SITE_GATE is "password", every request needs the secret SITE_PASSWORD (`wrangler secret put SITE_PASSWORD`).
 // Set SITE_GATE to "open" to remove the gate. "open-preview" also removes the gate (no password, no noindex) but, unlike "open", serves a preview build too: it exists so the site
 // can be public while it shows the next release's services before that release is out, and is set back to "open" with an ordinary build once the release and the connectors' catalog are published.
-// Preview of the next release: `SITE_PINNED_CATALOG=1 pnpm run build` builds the page from pinned/catalog.json (the catalog a pending connectors change will make; write it
-// with `pnpm run catalog:pin -- --repo <data-connectors checkout> --commit <sha>`), adds a "Preview" line on top and out/preview-build.json. The Worker answers 503 at every
-// address for that build unless SITE_GATE is "password" with SITE_PASSWORD set, or "open-preview". A deploy under "open" must be built WITHOUT SITE_PINNED_CATALOG.
+// Build for the next release: `SITE_PINNED_CATALOG=1 pnpm run build` builds the page from pinned/catalog.json (the catalog a pending connectors change will make; write it
+// with `pnpm run catalog:pin -- --repo <data-connectors checkout> --commit <sha>`) and writes out/preview-build.json. The page reads like any other build (no line says it is a
+// preview); the marker is what tells the Worker. The Worker answers 503 at every address for that build unless SITE_GATE is "password" with SITE_PASSWORD set, or "open-preview". A deploy under "open" must be built WITHOUT SITE_PINNED_CATALOG.
 {
   "name": "dataconnect-site",
   "main": "edge/worker.ts",

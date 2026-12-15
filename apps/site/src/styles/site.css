@@ -21,18 +21,6 @@
   box-shadow: var(--shadow-focus);
 }
 
-/* ---------------------------------------------------------------- Preview line */
-
-/* The one line of a preview build (preview-line.tsx), above the bar. In the page's flow, so it scrolls away and a picture can leave it out. */
-.site-preview {
-  padding: var(--scale-6) var(--site-gutter);
-  border-bottom: var(--site-hair) solid var(--site-glass-line);
-  color: var(--muted-foreground);
-  font-size: var(--site-small);
-  text-align: center;
-  text-wrap: balance;
-}
-
 /* ---------------------------------------------------------------- Top bar */
 
 .site-bar {

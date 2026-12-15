@@ -12,7 +12,7 @@ import { byOffered, readCatalog, type WallTier, wallState } from "./catalog.ts";
 import { LIFE_AREAS, type LifeArea, SAME_SERVICE, type Source } from "./life.ts";
 import { offeredIds } from "./stage-live.ts";
 
-/** A preview build (SITE_PINNED_CATALOG=1): built from the pinned catalog, and asking no newer one. Never true for the public site. */
+/** A build from the pinned catalog (SITE_PINNED_CATALOG=1), for a release whose services are not yet in the published catalog, and asking no newer one. The page reads like any other; the Worker tells it apart by the marker file. */
 export const PINNED_BUILD = isPinnedBuild(process.env.SITE_PINNED_CATALOG);
 
 /** The catalog the whole page is built with: every mark, card, count, chip and sentence reads it, and this is the one place that picks the copy. */

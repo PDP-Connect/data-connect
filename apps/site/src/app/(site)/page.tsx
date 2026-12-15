@@ -23,7 +23,6 @@ import { LiveCatalog } from "../live-catalog.tsx";
 import { stageMoments } from "../moments.ts";
 import { kindsOffered, listOf } from "../sentences.ts";
 import { PaintCanvas } from "../paint-canvas.tsx";
-import { PreviewLine } from "../preview-line.tsx";
 import { ServiceMark } from "../service-mark.tsx";
 import { Stage } from "../stage.tsx";
 import { ThemeToggle } from "../theme-toggle.tsx";
@@ -167,7 +166,6 @@ export default async function Page() {
 
   return (
     <div className="site-page">
-      <PreviewLine pinned={PINNED_BUILD} />
       <header className="site-bar">
         <a className="site-bar__home" href="#top">
           <Mark />
