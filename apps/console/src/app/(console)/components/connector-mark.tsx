@@ -5,6 +5,7 @@ import { ConnectorIcon, type ConnectorIconLike } from "@pdpp/brand-react";
 import { connectorIconMask } from "@pdpp/brand-react/connector-icon-mask";
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import { connectorMarkLetter, LETTER_TILE_KIND, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
+import "./connector-mark.css";
 
 export { isSingleColorConnectorIcon } from "@pdpp/brand-react/connector-icon-mask";
 
@@ -34,7 +35,7 @@ export function ConnectorMark({
   if (!resolvedIcon || resolvedIcon.kind === LETTER_TILE_KIND) {
     return createElement("span", {
       "aria-hidden": true,
-      className: ["pdpp-connector-icon", "pdpp-connector-icon--letter", className].filter(Boolean).join(" "),
+      className: ["pdpp-connector-icon", "pdpp-connector-icon--letter", "rr-console-letter-tile", className].filter(Boolean).join(" "),
       style: resolvedIcon?.backgroundColor
         ? { "--connector-letter-brand": resolvedIcon.backgroundColor } as CSSProperties
         : undefined,

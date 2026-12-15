@@ -1,0 +1,11 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The same fallback surface in every dark Console list, even when one page has
+ * loaded a manifest's optional tile colour and another has not. Dark mode is
+ * the data-theme attribute, not color-scheme, so light-dark() would not switch. */
+.pdpp-connector-icon--letter.rr-console-letter-tile {
+  background-color: var(--connector-letter-brand, var(--foreground));
+}
+[data-theme="dark"] .pdpp-connector-icon--letter.rr-console-letter-tile {
+  background-color: var(--muted-foreground);
+}
