@@ -1003,11 +1003,11 @@ export function isActiveSourceListRow(instance: SourceInstanceView): boolean {
   return !instance.setupFailed && !instance.setupUnfinished && !instance.archived && !instance.revoked;
 }
 
-/** Source-list order: needs before running, then manual, scheduled and device-fed. */
+/** Put paused sources after the sync groups, even when stale active signals remain. */
 export function groupSourcesForList(instances: readonly SourceInstanceView[], sort: SourceListSort) {
-  const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[] };
+  const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[], paused: [] as SourceInstanceView[] };
   for (const instance of instances) {
-    const key = instance.statusWords.needsYou ? "needs" : instance.isRunning ? "running" :
+    const key = instance.statusWords.row === 10 ? "paused" : instance.statusWords.needsYou ? "needs" : instance.isRunning ? "running" :
       instance.isLocalDevicePush ? "device" : instance.listSync?.scheduled ? "scheduled" : "manual";
     groups[key].push(instance);
   }
@@ -1024,6 +1024,7 @@ export function groupSourcesForList(instances: readonly SourceInstanceView[], so
   // The group keeps the order the person chose, regardless of lateness.
   groups.scheduled.sort((a, b) => sort === "last-synced" ? newest(a, b) : name(a, b));
   groups.device.sort(name);
+  groups.paused.sort(name);
   return groups;
 }
 

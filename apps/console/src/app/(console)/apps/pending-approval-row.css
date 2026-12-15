@@ -1,0 +1,8 @@
+/* Keep waiting text and its shared-row controls in the same list alignment. */
+.rr-app-pending-actions { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 639px) {
+  .rr-g-row.rr-app-pending-row { grid-template-columns: minmax(0, 1fr); }
+  .rr-app-pending-row > .rr-g-row__trail { justify-self: stretch; min-width: 0; width: 100%; }
+  .rr-app-pending-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .rr-app-pending-actions > :only-child { grid-column: 1 / -1; }
+}
