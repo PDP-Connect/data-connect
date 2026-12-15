@@ -11,7 +11,7 @@ runner in [legacy-runner/](legacy-runner/) to load this kit.
 | `answers.json` | answers | Product facts the suite asks for, each with its source line; `null` is unanswered and keeps every record selected. |
 | `target.json` | config | Discovery URLs, the client to register, credential env names, route templates for owner actions Core leaves to the product, and the deployed client entry. |
 | `launch` | launcher | `up`, `env`, `restart`, `reset`, `down` of a throwaway server; `backup` and `restore` are refused. One JSON object on stdout per verb. |
-| `owner-review.browser.json` | on-screen script | The owner's sign-in and consent pages: selectors for `sign-in`, `show`, `approve`, `deny`. |
+| `parameters.json` | parameters | The contract's `pdpp-conformance-controls/2` parameters: the owner and client identities, the owner's sign-in and consent pages (`pages`: tasks `sign-in`, `show`, `approve`, `deny`, each a list of commands), and the routes that declare the source (`declarationSubmit`) and load its records (`ingest`). The suite fills the routes with its own cast of test records. |
 | `statements/slots/*.json` | signed statements | 32 unsigned draft slots, one per statement record of the two roles. Nothing here is signed; no run reads them. |
 | `expected.json` | expected results | Per record: the verdict and reason code of the measured run (written from `MEASURED.md`'s run). |
 | `run.sh`, `suite.env` | | The one command, and the pinned suite and product commits. |
@@ -72,13 +72,13 @@ kit files are written in the contract's shape regardless; `MEASURED.md` counts t
 | --- | --- | --- | --- |
 | G1 | `pdpp-conformance run --launcher --target` (migration block B1) and the six JSON schemas are not built. | suite | A stand-in runner calls `launch`, turns `target.json` and `answers.json` into the suite's current generic HTTP target and `init` worksheet, runs the current CLI, then the admissions check. |
 | G2 | The case families (`authorization`, `tokens`, `resources`) are built only by kit TypeScript today; the suite does not yet build them from metadata, route templates and browser tasks (blocks B6, B7, B8, B11). | suite | Every family-only record is Not run naming the missing family. This is most of both roles. |
-| G3 | The page driver (block B12) does not exist, so `owner-review.browser.json` is not executed. | suite | No grant is issued through the deployed entry; every case that needs a grant is Not run. |
+| G3 | The suite's page driver runs the `pages` tasks in `parameters.json` against the deployed sign-in and consent pages. | suite | None for grants through the deployed entry. |
 | G4 | Suite-built fixtures for `launch up --fixtures` (block B10) do not exist. | suite | The stand-in passes DataConnect's own GitHub seed manifest (`reference-implementation/fixtures/seed-manifests/github.json`) and four synthetic records. |
 | G5 | Provenance tagging of every evidence row (contract 5.2) is not built. | suite | Passes on the generic HTTP target carry untagged rows; promotion check P1 would refuse them until tagged. |
 | G6 | `declarationSubmit` here takes a connector manifest, not a Core source declaration document. | product / contract | Declaration-admission cases cannot submit the suite's own declaration. |
 | G7 | DataConnect scopes owner reads to one connector with `connector_id`; the contract has no field for an owner-read scope parameter (`target.json` `ownerReadScope`). | contract | The stand-in passes it as the suite's `ownerReadParams`. |
 | G8 | Client role: the contract drives a client only through browser tasks (`app.browser.json`); `@pdpp/cli` and `@pdpp/mcp-server` have no page. | contract | Client role not measured; plan count only. |
-| G9 | The contract's closed list of browser tasks has no `sign-in` task, and every deployed DataConnect owner page needs one. | contract | `owner-review.browser.json` adds `sign-in`; the suite would need to accept it. |
+| G9 | The contract's closed list of browser tasks has no `sign-in` task, and every deployed DataConnect owner page needs one. | contract | `parameters.json` `pages` adds `sign-in`; the suite accepts it. |
 | G10 | The route-template executor (block B8) is not built; also, the `ownerToken` template is one request, while DataConnect's owner bearer comes from a sign-in plus device approval (several requests and two pages). | suite / contract | The launcher obtains the owner bearer at `up` through those pages and exports it as `OWNER_TOKEN`. |
 | G11 | A second owner (`up --owner second`) needs a second person, which DataConnect admits only through its People sign-in. | product / kit | Cross-subject cases are Not run. |
 | G12 | Statements are unsigned drafts (signing is the team's act, never the kit builder's). | team | 27 required statement slots stay pending. |

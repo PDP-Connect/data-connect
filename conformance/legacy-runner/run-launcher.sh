@@ -77,6 +77,8 @@ config = {
     "ownerToken": env["OWNER_TOKEN"],
     "authorizationServerUrl": urls["AS_URL"],
     "ownerReadParams": {"connector_id": env["CONNECTOR_ID"]},
+    "kit": {"parameters": json.load(open(os.path.join(kit, "parameters.json"))), "secrets": env,
+            "bases": {"as": urls["AS_URL"], "rs": urls["RS_URL"]}, "multiInstance": bool(ans("capability:multi-instance"))},
 }
 umask = os.umask(0o077)
 json.dump(config, open(os.path.join(out, "target-run.json"), "w"), indent=1)

@@ -24,7 +24,7 @@ without one is redirected to `/owner/login` (`reference-implementation/README.md
 the password (`server/owner-auth.ts:389-402` form, `:1923` handler; CSRF field `_csrf`, `server/owner-csrf.ts:37`).
 The consent page is `GET /consent?request_uri=...` (`as-consent.ts:774`): the owner allows the request
 (`/consent/review`, `:813`), sees the final review, and confirms (`/consent/approve`, `:919`), or refuses
-(`/consent/deny`, `:983`). Selectors: `owner-review.browser.json`.
+(`/consent/deny`, `:983`). Selectors: `parameters.json` `pages`.
 
 **How the grant or token reaches the client.** On approval the AS redirects the browser to the client's
 `redirect_uri` with `code`, `state` and `iss` (`as-consent.ts:283-302`); the client redeems the code with its PKCE

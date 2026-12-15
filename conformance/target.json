@@ -74,7 +74,7 @@
     }
   },
   "entry": {
-    "$comment": "The deployed client entry (ROLE-MAP.md, 'Deployed entry'): authorization code with PKCE at the AS's authorization endpoint, read from metadata. The owner signs in (owner-review.browser.json task sign-in), reviews and approves on the consent page; the AS redirects to the client's redirect_uri with code, state and iss; the client redeems the code at the token endpoint.",
+    "$comment": "The deployed client entry (ROLE-MAP.md, 'Deployed entry'): authorization code with PKCE at the AS's authorization endpoint, read from metadata. The owner signs in (parameters.json pages, task sign-in), reviews and approves on the consent page; the AS redirects to the client's redirect_uri with code, state and iss; the client redeems the code at the token endpoint.",
     "flow": "authorization_code",
     "authorize": "{AS_URL}/oauth/authorize",
     "pkce": "S256",
