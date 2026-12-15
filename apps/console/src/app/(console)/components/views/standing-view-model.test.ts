@@ -587,6 +587,38 @@ test("Home Data sources uses the Data sources age for an older date in a languag
   assert.equal(row.status.words, sourceLastSyncAge(at, NOW.getTime(), { language: "de-DE", zone: 0 })?.text);
 });
 
+test("Home uses Data sources age words in the Up to date row", () => {
+  const at = new Date(NOW.getTime() + 2 * 3_600_000).toISOString();
+  const source = statusSource(19, "Fresh source fixture", { last_device_sync_at: at });
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }),
+    language: "en-US",
+  });
+  const [row] = home.dataSources;
+  assert.equal(row?.status.row, 19);
+  const [sourcesRow] = toSourcesView([source], { now: NOW });
+  const sourcesAge = sourceLastSyncAge(sourcesRow?.listSync?.at, NOW.getTime(), PERSON);
+  assert.equal(sourcesAge?.text, "Last synced in 2 hours");
+  assert.equal(row?.status.words, `Up to date · synced ${sourcesAge?.age}`);
+});
+
+test("a future last sync does not replace Home's action, problem or waiting states", () => {
+  const at = new Date(NOW.getTime() + 2 * 3_600_000).toISOString();
+  for (const [rowId, name] of [[4, "Install"], [8, "Problem"], [11, "Waiting"]] as const) {
+    const source = statusSource(rowId, name, { last_device_sync_at: at });
+    const expected = sourceStatusWords(source, { now: NOW });
+    assert.notEqual(expected.row, 19);
+    const home = buildHomeViewModel({
+      ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }),
+      language: "en-US",
+    });
+    const status = home.dataSources[0]?.status ?? (home.needs[0]?.kind === "group" ? undefined : home.needs[0]?.status);
+    assert.ok(status, name);
+    assert.equal(status.words, expected.words, name);
+    assert.equal(status.action?.label, expected.action?.label, name);
+  }
+});
+
 test("the row-22 never-synced state does not create an alarm on Home", () => {
   const neverSynced = statusSource(22, "Fitbit");
   // DIRECTION.md, Home: an ordinary never-synced source does not claim an owner action.

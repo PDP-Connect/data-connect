@@ -494,11 +494,15 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
       compareNames(left.name, right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT).map((row) => {
-    // Keep action, waiting and problem words. Only rewrite a standalone age.
-    // Row words carry no full stop, and some dates have periods ("15. Nov. 2026").
-    if (!/^(?:Synced|Last synced) [^·]+$/u.test(row.status.words)) return row;
+    // Only reword an age: leave action, waiting and problem copy as-is.
+    const hasCompoundAge = row.status.row === 19 && row.status.words.startsWith("Up to date · synced ");
+    if (!hasCompoundAge && !/^(?:Synced|Last synced) [^·]+$/u.test(row.status.words)) return row;
     const age = sourceLastSyncAge(lastSuccessfulSync(row.source), input.now.getTime(), person);
-    return age ? { ...row, status: { ...row.status, words: age.text } } : row;
+    if (!age) return row;
+    return { ...row, status: {
+      ...row.status,
+      words: hasCompoundAge ? `Up to date · synced ${age.age}` : age.text,
+    } };
   });
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
   // Use the destination's active rows so unfinished setup cannot change its count or leave it without a group.
