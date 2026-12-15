@@ -469,10 +469,10 @@
   white-space: nowrap;
 }
 
-/* Touch has no hover, so the title never shows: let the source and account
-   names wrap in full instead of ending in an ellipsis. Desktop (hover with
-   a fine pointer) keeps the one-line layout above. */
-@media (hover: none) and (pointer: coarse) {
+/* A touchscreen may be secondary to a mouse. Wrap source and account
+   names whenever a coarse pointer is available; mouse-only desktops keep
+   the one-line layout above. */
+@media (any-pointer: coarse) {
   .explore-page .rr-x-facet__identity > span,
   .explore-page .rr-x-facet__name--source > .rr-x-facet__label {
     overflow: visible;
