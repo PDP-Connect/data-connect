@@ -109,7 +109,10 @@ export default async function ConsentPage({
   await verifyDashboardSession(challenge ? `/consent?challenge=${encodeURIComponent(challenge)}` : "/consent");
 
   if (!challenge) return <ConsentUnavailable kind="unavailable" />;
-  if (params.problem === "interrupted") return <ConsentInterrupted />;
+  if (params.problem === "interrupted") {
+    const address = await getReferencePublicOrigin();
+    return <ConsentInterrupted address={address ?? undefined} />;
+  }
   const model = await loadChallenge(challenge);
   // The AS collapses an unknown, expired and already-answered challenge into one 404, so this page cannot tell them
   // apart. It says one plain thing for all three, and offers no link back: nothing here has verified one.

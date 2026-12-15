@@ -11,6 +11,7 @@ import {
   parseHostedMcpSelections,
   parseHostedMcpStreamSelections,
 } from "../server/hosted-mcp-selection.ts";
+import * as hostedUi from "../server/hosted-ui.ts";
 import { computeHostedMcpDecisionDigest } from "../server/hosted-mcp-decision-digest.ts";
 import { mountAsAuthorize } from "../server/routes/as-authorize.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
@@ -204,7 +205,10 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
       projectBindingForWire: () => null,
     },
     consentStore: {} as never,
-    consentUi: {} as never,
+    consentUi: {
+      ...hostedUi,
+      renderResultState: ({ title, body }) => hostedUi.renderResultState({ title, body }),
+    },
     createHostedMcpGrantPackage: async () => {
       packageCreateCalls += 1;
       if (failMint) throw new Error("injected mint failure");
@@ -237,7 +241,13 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
 
   const postHandler = postHandlers.get("/oauth/authorize/mcp-package");
   assert.ok(postHandler, "mount must register the package POST handler");
-  const approve = async () => await postHandler(
+  let html = "";
+  let httpStatus = 0;
+  const browserResponse = {
+    send(body: string) { html = body; },
+    status(status: number) { httpStatus = status; return browserResponse; },
+  };
+  const approve = async (browser = false) => await postHandler(
     {
       body: { confirm_reviewed_decision: true,
         consent_challenge: "cc_cleanup",
@@ -255,9 +265,10 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
         }),
       },
       consentScope: scopeFor("owner_test"),
-      wantsJson: true,
+      headers: browser ? { accept: "text/html" } : {},
+      wantsJson: !browser,
     },
-    {}
+    browser ? browserResponse : {}
   );
 
   await approve();
@@ -274,4 +285,13 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
     { code: "invalid_request", extras: { retryable: true }, message: "injected mint failure", status: 400 },
     { code: "server_error", extras: { retryable: false }, message: "Failed to issue authorization code for package", status: 500 },
   ]);
+
+  await approve(true);
+  assert.equal(httpStatus, 500);
+  assert.match(html, /<header[^>]*>[\s\S]*?DataConnect/);
+  assert.match(html, /This request could not be completed\./);
+  assert.match(html, /Go back to the app that asked and try again\./);
+  assert.doesNotMatch(html, /<button|Back to Apps/);
+  assert.equal(released, 1, "the browser's spent request is also kept closed");
+  assert.equal(oauthErrors.length, 2, "the browser received the page instead of an OAuth error");
 });

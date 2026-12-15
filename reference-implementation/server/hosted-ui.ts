@@ -35,6 +35,7 @@ type HostedThemeChoice = "light" | "dark" | "system";
 interface HostedDocumentArgs {
   body: string;
   consoleStyle?: boolean;
+  approval?: boolean | "decision";
   providerName: unknown;
   themeChoice?: unknown;
   title: unknown;
@@ -157,6 +158,7 @@ export function renderDataConnectMark({ size = NAV_BRAND_MARK.width, title = DAT
 // Font delivery now supersedes the historical system-only notes above: the
 // allowlisted hosted asset adapter serves the shared packaged Inter files.
 const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
+const approvalPageRules = readFileSync(new URL("../vendor/brand/styles/approval-page.css", import.meta.url), "utf8");
 const connectorIconStyles = readFileSync(new URL("../vendor/brand-react/src/connector-icon.css", import.meta.url), "utf8");
 const approvalTypeTokens = readFileSync(new URL("../vendor/brand/styles/tokens/approval-type.css", import.meta.url), "utf8");
 const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
@@ -164,6 +166,7 @@ const interactionRules = readFileSync(new URL("../vendor/brand/styles/interactio
 const consoleTokens = readFileSync(new URL("./hosted-ui-tokens.generated.css", import.meta.url), "utf8");
 
 export const HOSTED_UI_CSS = `${HOSTED_UI_FONT_CSS}
+${HOSTED_UI_FONT_CSS.replaceAll('"Inter Variable"', "brandSans")}
 ${approvalTypeTokens}
 ${consoleTokens}
 ${connectorIconStyles}
@@ -1242,11 +1245,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) a { display: inline-flex; align-items: center; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) input:not([type="checkbox"]) { min-height: 44px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
-.hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { margin: 0; }
 .hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
-.hosted-ui-reviewed-check { flex: 0 0 18px; }
+.hosted-ui-console-page .hosted-ui-consent-source[data-approval-type] {
+  align-items: flex-start;
+  padding-block: var(--scale-8);
+}
+.hosted-ui-reviewed-check { flex: 0 0 18px; line-height: inherit; }
 .hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
 .hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
@@ -1268,7 +1274,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   background: currentColor;
 }
 /* A label and its line sit as close as on the console's page: the gap is the column's, not the paragraphs'. */
-.hosted-ui-consent-identity > p { margin: 0; }
+.hosted-ui-consent-identity [data-approval-identity] { display: grid; gap: 4px; }
+.hosted-ui-consent-identity [data-approval-identity] > p { margin: 0; }
 .hosted-ui-consent-source-mark {
   display: inline-flex;
   flex-shrink: 0;
@@ -1477,7 +1484,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   line-height: var(--approval-meta-leading);
 }
 
-` + motionTokens + interactionRules;
+` + motionTokens + interactionRules + approvalPageRules;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────
 
@@ -1518,6 +1525,7 @@ export function renderHostedDocument({
   body,
   themeChoice = "system",
   consoleStyle = false,
+  approval = false,
 }: HostedDocumentArgs): string {
   const safeTitle = escapeHtml(title);
   const safeThemeChoice = normalizeHostedThemeChoice(themeChoice);
@@ -1538,7 +1546,7 @@ export function renderHostedDocument({
 ${regularFont ? `<link rel="preload" href="${regularFont.url}" as="font" type="font/ttf" crossorigin="anonymous" />` : ""}
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
-<main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}" aria-labelledby="hosted-ui-page-title">
+<main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}"${approval === "decision" ? ' data-approval-page="decision"' : approval ? " data-approval-page" : ""} aria-labelledby="hosted-ui-page-title">
 ${renderBrandHeader({ providerName, productBrand: consoleStyle })}
 ${body}
 ${consoleStyle ? "" : renderBrandFooter({ surface: markSurface })}
@@ -1575,7 +1583,7 @@ export function renderBrandHeader({ providerName, productBrand = false }: {
 }): string {
   const safeProvider = escapeHtml(String(providerName ?? ""));
   if (productBrand) {
-    return `<header class="hosted-ui-header">
+    return `<header class="hosted-ui-header" data-approval-brand>
   <a class="hosted-ui-product-link" href="/">
     ${renderDataConnectMark({ title: "" })}
     <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>

@@ -362,7 +362,8 @@ test("resumed batch HTML renders only approved frozen sources, order, and narrow
     });
 
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
-    const html = (await resumed.text()).replace(/<\/?bdi>/gu, "");
+    const page = await resumed.text();
+    const html = page.replace(/<\/?bdi>/gu, "");
     assert.equal(resumed.status, 200, html);
     for (const fact of [
       artifact.client.client_id,
@@ -382,6 +383,12 @@ test("resumed batch HTML renders only approved frozen sources, order, and narrow
     ]) {
       assert.match(html, new RegExp(String(fact).replace(REGEXP_SPECIAL_CHARACTERS_RE, "\\$&")));
     }
+    const { document } = parseHTML(page);
+    const sourceGroups = document.querySelectorAll(".hosted-ui-consent-kinds [data-approval-source]");
+    assert.equal(sourceGroups.length, 1, "only the approved source appears");
+    assert.equal(sourceGroups[0]?.getAttribute("data-approval-source"), "1");
+    assert.equal(document.querySelectorAll("[data-approval-summary]").length, 1);
+    assert.match(document.querySelector("[data-approval-bar] [data-approval-summary]")?.textContent ?? "", /^1 data source\b/);
     assert.doesNotMatch(html, BATCH_DRIFT_RE);
     assert.doesNotMatch(html, MUTABLE_BATCH_CLAIM_RE);
     assert.doesNotMatch(html, BATCH_FINAL_FIELDS_RE);
@@ -522,10 +529,12 @@ test("final default approval distinguishes two accounts of the same provider and
       mutateStagedRequest(deviceCode, () => {});
       const account = await store.get(id);
       assert.ok(account);
-      await store.upsert({ ...account, displayName: "Renamed same account" });
+      const renamedLabel = `Renamed ${label}`;
+      await store.upsert({ ...account, displayName: renamedLabel });
       const renamed = await defaultPage(asUrl, requestUri);
-      assert.match(renamed, /Renamed same account/);
+      assert.ok(renamed.includes(renamedLabel));
       assert.equal(withoutLiveSourceDisplay(renamed), withoutLiveSourceDisplay(html));
+      await store.upsert(account);
     }
   } finally { await closeServer(server); }
 });
@@ -885,7 +894,9 @@ for (const batch of [false, true]) {
       const html = await defaultPage(asUrl, requestUri);
       const disclosure = buildHostedMcpHeldDataDisclosure("This app", "");
       assert.ok(!html.includes("This app did not say how long"));
-      assert.ok(html.includes('<details class="hosted-ui-details"><summary>What happens to data it has read</summary>'));
+      const disclosureControl = parseHTML(html).document.querySelector("[data-approval-held] details");
+      assert.equal(disclosureControl?.querySelector("summary")?.textContent, "What happens to data it has read");
+      assert.equal(disclosureControl?.hasAttribute("open"), false);
       for (const text of [...disclosure.summary, ...disclosure.details]) {
         assert.ok(html.includes(text), `Missing held-data disclosure: ${text}`);
       }

@@ -125,3 +125,50 @@ test("a review with one selected account keeps its label from the full picker", 
   const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify" });
   assert.deepEqual(review?.model.sources.map(source => source.accountLabel), ["Personal · Account 2"]);
 });
+
+test("a request for only the second of three Steam accounts never derives a number from the request", () => {
+  const detail: ConsentApprovalReview = {
+    ...DETAIL,
+    approval_review: {
+      ...ARTIFACT,
+      source: { id: "steam", kind: "connector" },
+      resolved_streams: [{ name: "owned_games", fields: [], instance_ids: ["cin_steam_second"] }],
+    },
+    consent_display: { accounts: [{ name: "Steam" }], sourceName: "Steam", streamLabels: {} },
+  };
+  assert.equal(reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Steam" })?.model.sources[0]?.presentationName, "Steam");
+  detail.consent_display!.accounts = [{ name: "Steam", presentationName: "Steam · Account 2" }];
+  assert.equal(reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Steam" })?.model.sources[0]?.presentationName, "Steam · Account 2");
+});
+
+test("two requested accounts out of three do not get numbers when the server sends none", () => {
+  const detail: ConsentApprovalReview = {
+    ...DETAIL,
+    approval_review: {
+      ...ARTIFACT,
+      source: { id: "steam", kind: "connector" },
+      resolved_streams: [{ name: "owned_games", fields: [], instance_ids: ["cin_steam_second", "cin_steam_third"] }],
+    },
+    consent_display: { accounts: [{ name: "Steam" }, { name: "Steam" }], sourceName: "Steam", streamLabels: {} },
+  };
+  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Steam" });
+  assert.deepEqual(review?.model.sources.map(source => source.presentationName), ["Steam", "Steam"]);
+});
+
+test("a named Steam account stands beside an unnamed one without adding an ordinal", () => {
+  const detail: ConsentApprovalReview = {
+    ...DETAIL,
+    approval_review: {
+      ...ARTIFACT,
+      source: { id: "steam", kind: "connector" },
+      resolved_streams: [{ name: "owned_games", fields: [], instance_ids: ["cin_steam_first", "cin_steam_second"] }],
+    },
+    consent_display: {
+      accounts: [{ name: "Steam · Home", accountLabel: "Home" }, { name: "Steam", accountLabel: "" }],
+      sourceName: "Steam",
+      streamLabels: {},
+    },
+  };
+  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Steam" });
+  assert.deepEqual(review?.model.sources.map(source => source.presentationName), ["Steam · Home", "Steam"]);
+});

@@ -264,6 +264,13 @@
                       "format": "uri",
                       "type": "string"
                     },
+                    "authorization_details_types_supported": {
+                      "items": {
+                        "const": "https://pdpp.dev/data-access"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
                     "client_id_metadata_document_supported": {
                       "const": true
                     },

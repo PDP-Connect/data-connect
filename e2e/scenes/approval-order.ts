@@ -14,7 +14,9 @@ export const PINNED_REGION_MAX = 140
 
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const problems = await approvalOrderLayoutProblems(page, expected)
-  return expected.parity ? [...problems, ...(await sourceParityProblems(page, expected.parity))] : problems
+  if (expected.parity) problems.push(...await sourceParityProblems(page, expected.parity))
+  if (expected.reviewAccounts) problems.push(...await reviewedAccountProblems(page, expected.reviewAccounts))
+  return problems
 }
 
 /**
@@ -63,6 +65,25 @@ async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<
   ]
 }
 
+async function reviewedAccountProblems(page: Page, accounts: readonly string[]) {
+  return page.evaluate(({ accounts, count }) => {
+    const problems: string[] = []
+    const names = [...document.querySelectorAll("[data-approval-reviewed-source-name]")].map(element => element.textContent?.trim())
+    if (names.join("\n") !== accounts.join("\n")) problems.push(`Expected the Data sources names, found ${names.join(", ")}`)
+
+    const summaries = document.querySelectorAll("[data-approval-summary]")
+    const summary = summaries[0]
+    const duplicate = [...document.querySelectorAll("main p")].some(paragraph =>
+      !paragraph.closest("[data-approval-summary]") && paragraph.getClientRects().length > 0
+      && paragraph.textContent?.trim().split(" · ")[0] === count)
+    if (summaries.length !== 1 || summary?.textContent?.trim().split(" · ")[0] !== count || duplicate) {
+      problems.push(`Show "${count}" once, in the decision bar`)
+    }
+
+    return problems
+  }, { accounts, count: approvalSourceCount(accounts.length) })
+}
+
 async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const appMarker = "\0"
   const keepTemplate = approvalCopies(appMarker)
@@ -88,6 +109,16 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
     const confirmation = document.querySelector('input[name="confirm_reviewed_decision"]')?.closest("label")
     const problems: string[] = []
 
+    if (expected.mode === "pinned-review") {
+      for (const tick of document.querySelectorAll("[data-approval-reviewed-tick]")) {
+        const name = tick.parentElement?.querySelector("[data-approval-reviewed-type-name]")
+        const box = tick.getBoundingClientRect()
+        const text = name?.getBoundingClientRect()
+        const center = box.top + box.height / 2
+        if (!text || box.right > text.left + 1 || center < text.top || center > text.bottom)
+          problems.push(`Put the tick beside "${name?.textContent ?? "the data type"}"`)
+      }
+    }
     if (sources.length !== expected.sources) problems.push(`Expected ${expected.sources} source rows, found ${sources.length}`)
     if (!duration || !keep || !allow || !deny || !sources[0]) {
       return [...problems, "Missing the duration, keep sentence, source list, or a decision button"]

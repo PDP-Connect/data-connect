@@ -125,7 +125,7 @@ function keptRecordsDescription(container: HTMLElement): HTMLElement {
 }
 
 for (const [names, consequence] of [
-  [[], "No app can read them."],
+  [[], "Apps can no longer read them from DataConnect."],
   [["Archive Reader"], "Archive Reader can still read them. You can end that under Apps."],
   [["Archive Reader", "Claude"], "Archive Reader and Claude can still read them. You can end that under Apps."],
   [["Archive Reader", "Claude", "Calendar Reader"], "3 apps can still read them. You can end that under Apps."],
