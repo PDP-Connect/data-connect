@@ -57,10 +57,11 @@ test("Explore, Sync history and App Access share the same dark letter tile", asy
   }
   const base = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "no-catalogue-probe", name: "Readwise" }));
   const supplied = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "no-catalogue-probe", name: "Readwise", icon: { kind: "letter-tile", backgroundColor: "#222222" } }));
-  assert.match(base, /rr-console-letter-tile/);
-  assert.match(supplied, /rr-console-letter-tile/);
-  const css = readFileSync(new URL("./connector-mark.css", import.meta.url), "utf8");
-  assert.match(css, /\[data-theme="dark"\] \.pdpp-connector-icon--letter\.rr-console-letter-tile \{\s*background-color: var\(--muted-foreground\);/);
+  assert.match(base, /pdpp-connector-icon--letter/);
+  assert.match(supplied, /pdpp-connector-icon--letter/);
+  // The dark surface ignores the optional tile colour, so a page that loaded the manifest and one that did not look the same.
+  const css = readFileSync(new URL("../../../../../../reference-implementation/vendor/brand-react/src/connector-icon.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-theme="dark"\] \.pdpp-connector-icon--letter \{\s*background-color: var\(--muted-foreground\);/);
 });
 
 test("a letter tile passes its brand colour to the shared theme rule", () => {
