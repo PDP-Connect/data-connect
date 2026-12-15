@@ -18,6 +18,7 @@
 # The server is a child of this process and shares its process group, so a SIGKILL of the group stops it too.
 # Exit 3 means "not offered" (contract section 3.2).
 set -euo pipefail
+umask 077
 
 HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 REPO="$(cd -- "$HERE/../.." && pwd)"
@@ -28,6 +29,70 @@ not_offered() { printf '[launch] not offered: %s\n' "$*" >&2; exit 3; }
 port() {
   local name="PDPP_LISTEN_$1"
   if [ -n "${!name:-}" ]; then printf '%s' "${!name}"; else die "no port for listener $1"; fi
+}
+
+product_commit() {
+  git -C "$REPO" diff --quiet HEAD -- . ':(exclude)conformance/v3/**' ||
+    die "product files differ from the checkout commit"
+  [ -z "$(git -C "$REPO" ls-files --others --exclude-standard -- . ':(exclude)conformance/v3/**')" ] ||
+    die "untracked product files are present"
+  git -C "$REPO" rev-parse --verify HEAD
+}
+
+process_start() {
+  python3 -I - "$1" <<'PY'
+from pathlib import Path
+import sys
+raw = Path(f"/proc/{int(sys.argv[1])}/stat").read_text()
+print(raw.rsplit(")", 1)[1].split()[19])
+PY
+}
+
+# Binding the signal to a pidfd protects against PID reuse even after the
+# identity check. Never fall back to signalling a numeric PID from disk.
+stop_instance() {
+  python3 -I - "$1" "$2" "$3" "${4:-}" <<'PY'
+from pathlib import Path
+import os
+import select
+import signal
+import sys
+
+pid_text, expected_start, state, launcher_pid = sys.argv[1:]
+if not pid_text.isdecimal() or int(pid_text) <= 1 or not expected_start.isdecimal():
+    raise SystemExit("invalid server identity; no process signalled")
+pid = int(pid_text)
+try:
+    descriptor = os.pidfd_open(pid)
+except ProcessLookupError:
+    sys.exit(0)
+try:
+    proc = Path(f"/proc/{pid}")
+    try:
+        raw = (proc / "stat").read_text()
+        fields = raw.rsplit(")", 1)[1].split()
+        if fields[19] != expected_start or fields[0] == "Z":
+            sys.exit(0)
+        environment = (proc / "environ").read_bytes().split(b"\0")
+    except FileNotFoundError:
+        sys.exit(0)
+    owned_child = launcher_pid.isdecimal() and fields[1] == launcher_pid
+    if not owned_child and os.fsencode("PDPP_DATA_DIR=" + state + "/data") not in environment:
+        raise SystemExit("server state identity does not match; no process signalled")
+    poll = select.poll()
+    poll.register(descriptor, select.POLLIN)
+    if not poll.poll(0):
+        try:
+            signal.pidfd_send_signal(descriptor, signal.SIGTERM)
+            if not poll.poll(10000):
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+                if not poll.poll(5000):
+                    raise SystemExit("server stop could not be confirmed")
+        except ProcessLookupError:
+            pass
+finally:
+    os.close(descriptor)
+PY
 }
 
 verb="${1:-}"
@@ -44,17 +109,21 @@ case "$verb" in
 prepare)
   [ -f "$RI/server/index.ts" ] || die "no reference-implementation/server/index.ts under $REPO"
   [ -d "$REPO/node_modules" ] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
+  built_commit="$(product_commit)"
+  printf '{"built":{"product":"%s"}}\n' "$built_commit"
   exit 0
   ;;
 release) exit 0 ;;
 down)
   : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
-  if [ -f "$PDPP_STATE_DIR/server.pid" ]; then
-    pid="$(cat -- "$PDPP_STATE_DIR/server.pid")"
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
-    kill -KILL "$pid" 2>/dev/null || true
-  fi
+  [ -d "$PDPP_STATE_DIR/active-server" ] || exit 0
+  [ -f "$PDPP_STATE_DIR/active-server/identity" ] || die "server identity is not ready; no process signalled"
+  {
+    IFS= read -r pid &&
+      IFS= read -r stamp &&
+      IFS= read -r state
+  } < "$PDPP_STATE_DIR/active-server/identity" || die "cannot read the complete server identity"
+  stop_instance "$pid" "$stamp" "$state"
   exit 0
   ;;
 up) ;;
@@ -68,6 +137,39 @@ import json, os
 c = json.loads(os.environ["CONFIG"] or "{}")
 print(",".join(sorted(k for k, v in c.items() if v)))')"
 [ -z "$unknown" ] || not_offered "configuration $unknown (the server has no setting for it)"
+
+
+product_commit > /dev/null
+python3 -I -c 'import os, signal; assert hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")' || die "a Linux pidfd-capable Python is required"
+
+STATE_ROOT="$(cd -- "$PDPP_STATE_DIR" && pwd -P)"
+ACTIVE="$STATE_ROOT/active-server"
+mkdir -- "$ACTIVE" || die "another instance owns this state directory"
+STATE=""
+JAR=""
+ENV_TMP=""
+child_stamp=""
+pid=""
+cleanup_instance() {
+  local status=$?
+  trap - EXIT
+  if [ -n "$pid" ] && [ -n "$child_stamp" ]; then
+    if ! stop_instance "$pid" "$child_stamp" "$STATE" "$"; then
+      printf '[launch] server stop was not confirmed; keeping its identity receipt\n' >&2
+      exit 1
+    fi
+    wait "$pid" 2>/dev/null || true
+  fi
+  [ -z "$JAR" ] || rm -f -- "$JAR"
+  [ -z "$ENV_TMP" ] || rm -f -- "$ENV_TMP"
+  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+  rmdir -- "$ACTIVE"
+  exit "$status"
+}
+trap cleanup_instance EXIT
+trap 'exit 0' TERM INT
+STATE="$(mktemp -d -- "$STATE_ROOT/instance.XXXXXXXX")"
+PDPP_STATE_DIR="$STATE"
 
 AS_PORT="$(port AS)"
 RS_PORT="$(port RS)"
@@ -85,17 +187,22 @@ env -i PATH="$PATH" HOME="$STATE" \
   PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
   node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
 pid=$!
-echo "$pid" > "$STATE/server.pid"
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 0' TERM INT
+child_stamp="$(process_start "$pid")"
+printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
+mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
 
-for _ in $(seq 1 240); do
+ready=false
+deadline=$((SECONDS + 120))
+while [ "$SECONDS" -lt "$deadline" ]; do
   kill -0 "$pid" 2>/dev/null || { tail -40 "$STATE/server.log" >&2; die "the server exited during start"; }
-  curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
-    curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource" && break
+  if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
+     curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource"; then
+    ready=true
+    break
+  fi
   sleep 0.5
 done
-curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" ||
-  { tail -40 "$STATE/server.log" >&2; kill "$pid" 2>/dev/null || true; die "the server did not answer its discovery documents within 120 s"; }
+[ "$ready" = true ] || { tail -40 "$STATE/server.log" >&2; die "both discovery documents did not answer before the startup deadline"; }
 
 csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
 json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
@@ -127,11 +234,12 @@ OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$clie
 rm -f -- "$JAR"
 
 # The env file holds only the names in parameters.json launcher.envNames (contract section 6.4).
+ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
 OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" python3 -I -c '
 import json, os
-print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD")}))' > "$PDPP_ENV_FILE.tmp"
-chmod 600 -- "$PDPP_ENV_FILE.tmp"
-mv -- "$PDPP_ENV_FILE.tmp" "$PDPP_ENV_FILE"
+print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD")}))' > "$ENV_TMP"
+chmod 600 -- "$ENV_TMP"
+mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
 
 wait "$pid" || true
 die "the server (PID $pid) stopped"

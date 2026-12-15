@@ -28,9 +28,7 @@
     ]
   },
   "configurations": {
-    "builds": [
-      "lifetimes"
-    ]
+    "builds": []
   },
   "listeners": [
     "AS",

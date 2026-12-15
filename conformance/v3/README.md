@@ -16,18 +16,26 @@ From a checkout of `PDP-Connect/pdpp` at the commit in `parameters.json` `subjec
 `pnpm install --frozen-lockfile --filter @pdpp/conformance-suite...` done, and this repository installed:
 
 ```sh
+product=/path/to/data-connect
+product_sha=$(git -C "$product" rev-parse HEAD)
 cd packages/conformance-suite
-node --import tsx src/run/main.ts run --product /path/to/data-connect/conformance/v3 --executor suite --out /new/empty/dir
+node --import tsx src/run/main.ts run --product "$product/conformance/v3" \
+  --pin "product=$product_sha" --executor suite --out /new/empty/dir
 ```
 
-`subject.pins.product` is the integration commit the kit was written on; it excludes `conformance/`.
+The parameter file records the kit's integration baseline. For an actual run, pass the exact source commit with
+`--pin product=...`; `prepare` reports it on its last stdout line as `{"built":{"product":"…"}}`. The launcher
+refuses changed tracked or untracked product files (kit-only edits are allowed). It starts one process with two
+loopback listeners, and writes the credentials file only after both discovery endpoints answer. Each `up` gets a
+private SQLite state directory; cleanup and `down` use the server's recorded start identity and a Linux pidfd
+rather than a bare PID. Use a Linux host with a pidfd-capable Python, and use the suite's own process-group
+cleanup if a launcher's process is killed before it can clean up.
 
 ## Known limits of this kit
 
-- DataConnect has no setting for token or grant lifetimes and no clock verb. The suite refuses a throwaway server kit
-  that builds neither (contract 4.1). `configurations.builds` lists `lifetimes` so the run can start; `launch up`
-  answers any configuration with exit 3 (not offered). The product team must either add lifetime settings or say
-  the kit should not claim the build.
+- DataConnect has no setting for token or grant lifetimes and no clock verb, so `configurations.builds` is empty.
+  A suite that requires one of those controls for a throwaway server will refuse this kit. This is intentional:
+  the launcher does not offer these controls, and a refusal is not a conformance result.
 - The capability answers cite repository lines that resolve but were chosen quickly; the product team should
   confirm each answer and its source before anyone relies on the claim.
 - No second owner, owner narrowing or language choice is offered (`notOffered`).

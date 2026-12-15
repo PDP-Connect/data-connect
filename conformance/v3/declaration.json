@@ -16,8 +16,8 @@
   "topology": "co-located",
   "items": {
     "separated-topology": {
-      "answer": true,
-      "source": "repo:reference-implementation/server/index.ts#L1178"
+      "answer": false,
+      "source": "repo:conformance/v3/launch#L188"
     },
     "multi-instance": {
       "answer": false,
@@ -81,7 +81,7 @@
     },
     "expansions": {
       "answer": true,
-      "source": "repo:reference-implementation/server/transport.ts#L476"
+      "source": "repo:reference-implementation/server/record-expand-helpers.ts#L7"
     },
     "multi-resource": {
       "answer": false,
