@@ -712,8 +712,8 @@ test("ChatGPT shows the four steps ChatGPT’s pages use, the plan note, and the
   assert.match(steps[1]!, /Under “Connection”, keep “Server URL” and paste the address below\. Leave “Authentication” on “OAuth”\. Tick “I understand and want to continue”, then choose “Create as a plugin”\. This can take up to a minute\.$/);
   assert.match(steps[2]!, /^ChatGPT then shows “Continue to” and the name you typed\. Press it\./);
   assert.equal(steps[3], "In a new chat, use @ to choose it.");
-  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("On ChatGPT this is on the web only"));
-  assert.equal(note?.textContent, "On ChatGPT this is on the web only, and not every plan has it yet. If yours does not show these names, see ChatGPT’s help.");
+  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("ChatGPT’s menus differ by plan"));
+  assert.equal(note?.textContent, "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.");
   assert.equal(doc.querySelector("ol.rr-g-steps + p")?.textContent, note?.textContent);
   assert.equal(doc.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent?.includes("Open ChatGPT"), true);
   assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));

@@ -35,7 +35,7 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
       `ChatGPT then shows “Continue to” and the name you typed. Press it. DataConnect opens in your browser: sign in if it asks, choose what ChatGPT may read, then press “${approvalLabels.allow}”.`,
       "In a new chat, use @ to choose it.",
     ],
-    note: "On ChatGPT this is on the web only, and not every plan has it yet. If yours does not show these names, see ChatGPT’s help.",
+    note: "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.",
   },
   {
     name: "Claude",

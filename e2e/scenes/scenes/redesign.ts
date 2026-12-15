@@ -58,7 +58,7 @@ export const redesignScenes = [
       {
         path: "/connect-an-app/technical",
         expect: `${publicOrigin}/mcp`,
-        also: ["Add custom MCP server", "Add custom connector", "On ChatGPT this is on the web only", "ChatGPT help"],
+        also: ["Add custom MCP server", "Add custom connector", "ChatGPT’s menus differ by plan", "ChatGPT help"],
         absent: ["Connected apps"],
       },
     ],
