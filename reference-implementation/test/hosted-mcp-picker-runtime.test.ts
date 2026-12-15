@@ -1287,7 +1287,8 @@ test("server picker keeps the checked choices when their accounts are closed and
       assert.equal(element.closest("[hidden], details:not([open])"), null);
       return element.textContent ?? "";
     };
-    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 more ticked, not shown/);
+    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 ticked, not shown/);
+    assert.doesNotMatch(before("[data-hosted-mcp-picker-summary]"), /more ticked, not shown/);
     await p.awaitDecisionDigest();
     assert.equal(p.submit(), false, "Allow submits the reviewed choices");
     const window = p.dom.window as unknown as MinimalWindow;
