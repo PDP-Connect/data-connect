@@ -173,6 +173,7 @@ export function RemoteAccessSetting({
   const dates = usePersonDate();
   const [answer, setAnswer] = useState<StateAnswer | null>(null);
   const [ways, setWays] = useState<WaysAnswer | null>(null);
+  const [waysFailed, setWaysFailed] = useState(false);
   const [host, setHost] = useState<Host>({ known: false, reason: "loading" });
   const [capabilities, setCapabilities] = useState<Capabilities>({});
   const [capabilitiesRead, setCapabilitiesRead] = useState(false);
@@ -203,6 +204,7 @@ export function RemoteAccessSetting({
   // The list of ways asks the library to look at this computer, so it is read when the page enters Off and
   // after an owner action, never on the poll.
   const waysCurrent = useRef(false);
+  const waysRequest = useRef(0);
   const sectionRef = useRef<HTMLElement>(null);
   const { openWindow } = usePasswordWindow(openPasswordWindow, () => sectionRef.current?.scrollIntoView?.());
 
@@ -258,12 +260,21 @@ export function RemoteAccessSetting({
     answerNow.current = next;
     setAnswer(next);
     const off = next.route === null || next.route.status === "off";
-    if (!off) waysCurrent.current = false;
-    else if (!waysCurrent.current && next.passwordSet !== false) {
+    if (!off) {
+      waysCurrent.current = false;
+      waysRequest.current++;
+    } else if (!waysCurrent.current && next.passwordSet !== false) {
       waysCurrent.current = true;
+      const requestId = ++waysRequest.current;
       const waysRead = await settle("/ways");
-      if (mounted.current && waysRead?.ok) setWays(waysRead.data as WaysAnswer);
-      else waysCurrent.current = false;
+      if (!mounted.current || requestId !== waysRequest.current) return;
+      if (waysRead?.ok) {
+        setWays(waysRead.data as WaysAnswer);
+        setWaysFailed(false);
+      } else {
+        waysCurrent.current = false;
+        setWaysFailed(true);
+      }
     }
   }, [request, technical]);
 
@@ -359,6 +370,7 @@ export function RemoteAccessSetting({
       current && (current.route === null || route.revision >= current.route.revision) ? { ...current, route } : current
     );
     waysCurrent.current = false;
+    waysRequest.current++;
   }
   async function refresh() {
     await read().catch(() => undefined);
@@ -366,7 +378,9 @@ export function RemoteAccessSetting({
 
   /** The owner asks for a fresh look at this computer's ways. */
   const checkAgain = () => {
+    setWaysFailed(false);
     waysCurrent.current = false;
+    waysRequest.current++;
     void refresh();
   };
   const turnOn = (way: WayRow) =>
@@ -591,8 +605,13 @@ export function RemoteAccessSetting({
                     {view.guidance}
                   </p>
                 ) : null}
-                {ways === null ? (
-                  <BoundedLoading>
+                {waysFailed ? (
+                  <div className="rr-g-stack">
+                    <p className="rr-g-text-body" role="status">Couldn’t check how to turn on remote access.</p>
+                    <Button onClick={checkAgain} tone="outlined">{CHECK_AGAIN}</Button>
+                  </div>
+                ) : ways === null ? (
+                  assistantName ? null : <BoundedLoading>
                     <p className="rr-g-text-body text-muted-foreground" role="status">
                       Checking this computer…
                     </p>

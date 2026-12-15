@@ -102,6 +102,15 @@ type (`server/core-source-authorization.ts`). Nothing else changed. Repacked fro
 previous snapshot. The same change is needed upstream in `PDP-Connect/pdpp`
 `packages/reference-contract/src/public/source.ts`, or the next re-vendor drops it.
 
+**Update (2026-12-14, second repack): the grant time constraint carries a `type`.**
+`TimeConstraintSchema` in `src/public/source.ts` and `dist/public/source.js` gains an optional
+`type` (`date` or `date-time`), and the `time_constraint` interface in `src/public/source.ts`
+and `dist/public/source.d.ts` gains the same member. Core sets it at issuance from the
+field's format; it stays optional so grants stored before this change still validate. The
+inferred schema literal types in `dist` are not regenerated. Repacked from the previous
+snapshot (`npm pack`); `pnpm-lock.yaml` and `SHA256SUMS` carry the new digests. The same
+change is needed upstream in `PDP-Connect/pdpp` `packages/reference-contract/src/public/source.ts`.
+
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 
 The tarball remains in this repository for host-side conformance tests

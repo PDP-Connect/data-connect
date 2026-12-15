@@ -241,7 +241,7 @@ function TracesResults({
 function TracesDesktopTable({ clock, traces, params }: { clock: ActivityClock; traces: TraceSummary[]; params: Params }) {
   return (
     <div className="rr-traces-table-wrap hidden sm:block">
-      <Table cols="minmax(0,1fr) minmax(0,1fr) 128px 90px">
+      <Table cols="minmax(0,1fr) minmax(0,1fr) 128px 12rem">
         <TableHeaderRow>
           <TableHeader>App</TableHeader>
           <TableHeader>What it read</TableHeader>

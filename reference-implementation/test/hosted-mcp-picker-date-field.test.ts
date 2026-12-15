@@ -103,7 +103,12 @@ test("a day picked on a date field becomes full-dates and resolves", () => {
     scopes
   );
   const [issued] = resolveCoreSelection({ streams: detail.streams }, source.declaration);
-  assert.deepEqual(issued?.time_constraint, { field: "order_date", since: "2026-03-01", until: "2026-03-04" });
+  assert.deepEqual(issued?.time_constraint, {
+    field: "order_date",
+    since: "2026-03-01",
+    type: "date",
+    until: "2026-03-04",
+  });
 });
 
 test("a plain-date decision matches the picker digest without advancing the exclusive end twice", () => {

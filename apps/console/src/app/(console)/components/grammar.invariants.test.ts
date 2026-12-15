@@ -88,14 +88,6 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'4957:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
 		'5142:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
-	"app/(console)/activity/[traceId]/page.tsx": [
-		'178:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
-		'227:ol|"mt-2"|listStyle,padding',
-		'396:div|"mb-6"|display,flexWrap,gap',
-		'402:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'420:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'468:div|"pdpp-caption mt-4"|display,justifyContent',
-	],
 	"app/(console)/activity/technical-page.tsx": [
 		'296:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
 		'323:li|"border-border border-b"|padding',
@@ -120,7 +112,6 @@ const INLINE_STYLE_EXCEPTION_REASONS: Record<string, string> = {
 	"app/design-system/page.tsx": "The design-system page shows illustrative samples.",
 	"app/apple-icon.tsx": "Satori requires inline layout styles to render the app icon.",
 	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": "The hidden editor and canvas need fixed positioning and intrinsic sizing.",
-	"app/(console)/activity/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties.",
 	"app/(console)/activity/technical-page.tsx": "Trace cards and pagination retain structural inline geometry.",
 	"app/(console)/components/connector-summary-page.tsx": "The shared pager and failure banner retain tokenized layout properties.",
 	"components/ask/ask-thread.tsx": "The message scroll target uses a tokenized browser scroll offset.",

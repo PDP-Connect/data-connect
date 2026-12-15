@@ -65,6 +65,7 @@ test("a full-date time_range on a date field is accepted and kept as sent", () =
 	assert.deepEqual(resolved?.time_constraint, {
 		field: stream.consent_time_field,
 		since: "2026-03-01",
+		type: "date",
 		until: "2026-03-03",
 	});
 });
@@ -91,4 +92,29 @@ test("a date-time time_range on a date-time field is accepted", () => {
 	const { decl, stream } = declarationWithTimeFieldFormat("date-time");
 	const [resolved] = resolve(decl, stream.name, rangeOf("2026-03-01T00:00:00Z", "2026-03-03T00:00:00Z"));
 	assert.equal(resolved?.time_constraint?.since, "2026-03-01T00:00:00Z");
+});
+
+// Core: the AS sets `time_constraint.type` from the field's format in the retained declaration.
+test("the resolved time constraint carries the field's own type", () => {
+	for (const [format, since, until] of [
+		["date", "2026-03-01", "2026-03-03"],
+		["date-time", "2026-03-01T00:00:00Z", "2026-03-03T00:00:00Z"],
+	] as const) {
+		const { decl, stream } = declarationWithTimeFieldFormat(format);
+		const [resolved] = resolve(decl, stream.name, rangeOf(since, until));
+		assert.equal(resolved?.time_constraint?.type, format);
+	}
+});
+
+// Core: a `since` that is not before `until` is refused (equal bounds select nothing).
+test("a time_range whose since is not before until is refused", () => {
+	for (const [format, since, until] of [
+		["date", "2026-03-03", "2026-03-03"],
+		["date", "2026-03-04", "2026-03-03"],
+		["date-time", "2026-03-03T00:00:00Z", "2026-03-03T00:00:00Z"],
+		["date-time", "2026-03-03T00:00:00Z", "2026-03-02T00:00:00Z"],
+	] as const) {
+		const { decl, stream } = declarationWithTimeFieldFormat(format);
+		assert.throws(() => resolve(decl, stream.name, rangeOf(since, until)), CoreSourceAuthorizationError, `${format} ${since}..${until}`);
+	}
 });
