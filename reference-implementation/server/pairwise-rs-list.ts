@@ -1,0 +1,293 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+	type PairwiseReadMap,
+	type PairwiseReadToken,
+	pairwiseClientReadMap,
+	parsePairwiseReadSelectorSyntax,
+	projectPairwiseDetailRecord,
+} from "./pairwise-rs-identity.ts";
+
+/**
+ * What an app sees on every read that returns more than one record or stream: the app's own handle for an
+ * instance, never the stored id. The record-detail and field-window routes do the same (pairwise-rs-identity.ts);
+ * this module is the list family's half: list rows (and change feeds), the stream list, search, links, warnings,
+ * selectors and errors.
+ *
+ * Owner reads are a separate map and are not touched here: the caller applies this only to client tokens.
+ */
+
+type IdentityError = Error & { code: string; param?: string };
+
+function identityError(code: string, message: string, param?: string): IdentityError {
+	return Object.assign(new Error(message), { code, ...(param ? { param } : {}) });
+}
+
+/** Every stored instance id the client's grant names, across streams: the exact set that must never reach it. */
+export function storedIdsOf(token: PairwiseReadToken): string[] {
+	const ids = new Set<string>();
+	for (const stream of token.grant?.streams ?? []) {
+		for (const id of stream.instance_ids ?? []) if (typeof id === "string" && id) ids.add(id);
+	}
+	return [...ids];
+}
+
+/** The selector keys an app may send, as stored members it never receives back. */
+const STORED_MEMBER_KEYS = ["connection_id", "connector_instance_id"] as const;
+
+const MAX_DECODE_ROUNDS = 5;
+
+/** Whether `text`, or any percent-decoded form of it, holds one of the stored ids. Undecidable text counts as holding. */
+export function holdsAnyStoredId(text: string, storedIds: readonly string[]): boolean {
+	let form = text;
+	for (let round = 0; round <= MAX_DECODE_ROUNDS; round++) {
+		if (storedIds.some((id) => form.includes(id))) return true;
+		const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+		if (next === form) return false;
+		form = next;
+	}
+	return true;
+}
+
+/**
+ * Last line of defence, applied to every converted reply: the serialized body (and so every key, value, link,
+ * warning and cursor-looking string in it) must not hold a stored id. Fails closed with `grant_invalid`.
+ */
+export function assertNoStoredIds(body: unknown, storedIds: readonly string[]): void {
+	if (holdsAnyStoredId(JSON.stringify(body) ?? "", storedIds)) {
+		throw identityError("grant_invalid", "Authenticated instance bindings are invalid");
+	}
+}
+
+/** The read map of a client token for one stream; throws `grant_invalid` when the token's bindings do not cover its grant. */
+export function clientListReadMap(token: PairwiseReadToken, streamName: string): PairwiseReadMap {
+	const sourceId = token.grant?.source?.id;
+	return pairwiseClientReadMap(token, typeof sourceId === "string" ? sourceId : "", streamName);
+}
+
+/**
+ * Rewrite the instance selectors of a list-family request to the one the storage layer reads, the stored id.
+ * `instance_id` (a handle) and `connection_id` (a handle, or the stored id a saved link names) are accepted and
+ * must agree; a value outside the caller's scope is answered exactly as one that never existed. The stored
+ * `connector_instance_id` alias keeps working as before. A value outside the caller's scope is the grant's
+ * existing 403 `grant_instance_not_allowed`, worded without the value.
+ */
+export function translateClientSelector(
+	query: Readonly<Record<string, unknown>>,
+	readMap: PairwiseReadMap,
+	sentQuery: Readonly<Record<string, unknown>> = query,
+): Record<string, unknown> {
+	const notInGrant = (param: string) =>
+		identityError("grant_instance_not_allowed", "The requested instance is not in the grant for this stream", param);
+	// The deprecated stored-id alias keeps working as it did; it is checked against the caller's own scope.
+	if (Object.hasOwn(query, "connector_instance_id")) {
+		const alias = query.connector_instance_id;
+		const other = query.connection_id ?? query.instance_id;
+		if (typeof alias !== "string" || (other !== undefined && other !== alias)) {
+			throw identityError("invalid_request", "Instance selector must be supplied once as a non-empty string", "connector_instance_id");
+		}
+		if (!readMap.byInternalId.has(alias)) throw notInGrant("connector_instance_id");
+		return { ...query };
+	}
+	const given = parsePairwiseReadSelectorSyntax(query);
+	const rest: Record<string, unknown> = { ...query };
+	delete rest.instance_id;
+	delete rest.connection_id;
+	if (given === null) return rest;
+	const internalId = readMap.byHandle.get(given) ?? (readMap.byInternalId.has(given) ? given : undefined);
+	if (!internalId) throw notInGrant(Object.hasOwn(sentQuery, "connection_id") ? "connection_id" : "instance_id");
+	return { ...rest, connection_id: internalId };
+}
+
+/**
+ * What a client token may see across every stream of its grant: a read map per stream, and one map of handles by
+ * stored id (an instance has one handle for every stream), used for links and warnings that name no stream.
+ */
+export interface ClientReadScope {
+	readonly all: PairwiseReadMap;
+	readonly mapFor: (stream: string) => PairwiseReadMap | undefined;
+	readonly storedIds: readonly string[];
+}
+
+export function clientReadScope(token: PairwiseReadToken): ClientReadScope {
+	const names = (token.grant?.streams ?? []).map((stream) => String(stream.name));
+	const maps = new Map<string, PairwiseReadMap>(names.map((name) => [name, clientListReadMap(token, name)]));
+	const byHandle = new Map<string, string>();
+	const byInternalId = new Map<string, string>();
+	for (const map of maps.values()) {
+		for (const [handle, id] of map.byHandle) byHandle.set(handle, id);
+		for (const [id, handle] of map.byInternalId) byInternalId.set(id, handle);
+	}
+	const first = [...maps.values()][0];
+	const all: PairwiseReadMap = {
+		bindings: first?.bindings ?? [],
+		byHandle,
+		byInternalId,
+		sourceId: first?.sourceId ?? "",
+		stream: "*",
+	};
+	return { all, mapFor: (stream) => maps.get(stream), storedIds: storedIdsOf(token) };
+}
+
+/** A stream-summary row (`GET /v1/streams`): the stored members become the app's handle. */
+export function projectClientStreamSummary(row: unknown, scope: ClientReadScope): unknown {
+	if (!row || typeof row !== "object" || Array.isArray(row)) {
+		throw identityError("grant_invalid", "Stored stream summary is invalid");
+	}
+	const summary = row as Record<string, unknown>;
+	const stored = [summary.connection_id, summary.connector_instance_id].filter((value) => value !== undefined && value !== null);
+	if (stored.some((value) => typeof value !== "string" || value !== stored[0])) {
+		throw identityError("grant_invalid", "Stored stream summary has inconsistent instance identity");
+	}
+	const handle = typeof stored[0] === "string" ? scope.mapFor(String(summary.name))?.byInternalId.get(stored[0]) : undefined;
+	if (stored.length > 0 && !handle) {
+		throw identityError("grant_invalid", "Stored stream summary is outside the authenticated instance set");
+	}
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(summary)) {
+		if (key === "connection_id" || key === "connector_instance_id") continue;
+		out[key] = value;
+	}
+	if (handle) out.instance_id = handle;
+	return out;
+}
+
+/** An envelope that holds no records (stream list, stream metadata, aggregation): links and meta projected, then scanned. */
+export function projectClientPlainEnvelope(
+	body: Record<string, unknown>,
+	scope: ClientReadScope,
+	rows?: (row: unknown) => unknown,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = { ...body };
+	if (rows && Array.isArray(body.data)) out.data = body.data.map(rows);
+	if ("links" in body) {
+		const links = projectClientLinks(body.links, scope.all, scope.storedIds);
+		if (links) out.links = links;
+		else delete out.links;
+	}
+	if ("meta" in body) out.meta = projectClientMeta(body.meta, scope.all, scope.storedIds);
+	assertNoStoredIds(out, scope.storedIds);
+	return out;
+}
+
+/** One list row (a record, or a change-feed entry) as the app sees it. */
+export function projectClientRow(row: unknown, readMap: PairwiseReadMap): unknown {
+	if (row && typeof row === "object" && !Array.isArray(row)) {
+		const record = row as Record<string, unknown>;
+		const hasStoredMember = "connection_id" in record || "connector_instance_id" in record;
+		// A client tombstone keeps only the protocol's members (Core Section 4), so its instance_id is the stored id
+		// and nothing else names the instance: read it as the stored selector. A removed record with no identity at
+		// all has nothing to rewrite; the reply scan still proves it holds no stored id.
+		if (!hasStoredMember) {
+			if (typeof record.instance_id !== "string") return row;
+			return projectPairwiseDetailRecord({ ...record, connection_id: record.instance_id }, readMap);
+		}
+	}
+	return projectPairwiseDetailRecord(row, readMap);
+}
+
+const LINK_ORIGIN = "http://link.invalid";
+
+/**
+ * A list's `links` set: the stored selectors in a link's query are replaced by the handle, and a link that still
+ * holds a stored id anywhere is dropped. A link not on this server's path space is dropped.
+ */
+export function projectClientLinks(
+	links: unknown,
+	readMap: PairwiseReadMap,
+	storedIds: readonly string[],
+): Record<string, unknown> | undefined {
+	if (!links || typeof links !== "object" || Array.isArray(links)) return undefined;
+	const rebuilt: Record<string, unknown> = {};
+	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
+		if (link === null) {
+			rebuilt[name] = null;
+			continue;
+		}
+		if (typeof link !== "string" || holdsAnyStoredId(name, storedIds) || !link.startsWith("/")) continue;
+		try {
+			const url = new URL(link, LINK_ORIGIN);
+			if (url.origin !== LINK_ORIGIN || url.username || url.password) continue;
+			const selected = [...STORED_MEMBER_KEYS, "instance_id"]
+				.flatMap((key) => url.searchParams.getAll(key))
+				.map((value) => readMap.byInternalId.get(value) ?? value);
+			for (const key of [...STORED_MEMBER_KEYS, "instance_id"]) url.searchParams.delete(key);
+			if (selected[0] !== undefined) url.searchParams.set("instance_id", selected[0]);
+			url.hash = "";
+			if (holdsAnyStoredId(decodeURIComponent(url.pathname), storedIds)) continue;
+			if ([...url.searchParams].some(([key, value]) => holdsAnyStoredId(key, storedIds) || holdsAnyStoredId(value, storedIds))) continue;
+			rebuilt[name] = `${url.pathname}${url.search}`;
+		} catch {
+			// a link that cannot be parsed cannot be proved free of a stored id: it is dropped
+		}
+	}
+	return rebuilt;
+}
+
+/** A warning's `detail` names a connection by stored id; the app is given its handle instead. */
+function projectWarning(warning: unknown, readMap: PairwiseReadMap, storedIds: readonly string[]): unknown {
+	if (!warning || typeof warning !== "object" || Array.isArray(warning)) return undefined;
+	const copy = structuredClone(warning) as Record<string, unknown>;
+	const detail = copy.detail;
+	if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+		const d = detail as Record<string, unknown>;
+		const stored = typeof d.connection_id === "string" ? d.connection_id : undefined;
+		for (const key of STORED_MEMBER_KEYS) delete d[key];
+		if (stored && readMap.byInternalId.has(stored)) d.instance_id = readMap.byInternalId.get(stored);
+		if (typeof copy.message === "string" && stored && copy.message.includes(stored)) {
+			copy.message = copy.message.split(stored).join(readMap.byInternalId.get(stored) ?? "the instance");
+		}
+	}
+	return holdsAnyStoredId(JSON.stringify(copy), storedIds) ? undefined : copy;
+}
+
+export function projectClientMeta(meta: unknown, readMap: PairwiseReadMap, storedIds: readonly string[]): unknown {
+	if (!meta || typeof meta !== "object" || Array.isArray(meta)) return meta;
+	const copy = { ...(meta as Record<string, unknown>) };
+	if (Array.isArray(copy.warnings)) {
+		copy.warnings = copy.warnings.map((w) => projectWarning(w, readMap, storedIds)).filter((w) => w !== undefined);
+	}
+	return copy;
+}
+
+/** A list envelope (records, changes): rows, links and meta projected; anything else is kept and then scanned. */
+export function projectClientListEnvelope(
+	body: Record<string, unknown>,
+	readMap: PairwiseReadMap,
+	storedIds: readonly string[],
+): Record<string, unknown> {
+	const out: Record<string, unknown> = { ...body };
+	if (Array.isArray(body.data)) out.data = body.data.map((row) => projectClientRow(row, readMap));
+	if ("links" in body) {
+		const links = projectClientLinks(body.links, readMap, storedIds);
+		if (links) out.links = links;
+		else delete out.links;
+	}
+	if ("meta" in body) out.meta = projectClientMeta(body.meta, readMap, storedIds);
+	assertNoStoredIds(out, storedIds);
+	return out;
+}
+
+const CODE_TEXT: Readonly<Record<string, string>> = {
+	grant_invalid: "Authenticated instance bindings are invalid",
+	not_found: "Instance is not available under this authorization",
+};
+
+/**
+ * An error that may name a stored id is replaced by one that cannot. A caller's own handle or ordinary text passes;
+ * a connection that does not exist, or is outside the scope, is one answer for both.
+ */
+export function safeClientListError(error: unknown, storedIds: readonly string[]): unknown {
+	const source = error as { code?: unknown; message?: unknown; param?: unknown } | null;
+	const code = typeof source?.code === "string" ? source.code : "";
+	const message = typeof source?.message === "string" ? source.message : "";
+	if (code === "connection_not_found" || code === "connector_instance_not_found") {
+		return Object.assign(new Error(CODE_TEXT.not_found), { code: "not_found", param: "instance_id" });
+	}
+	const unsafe = holdsAnyStoredId(message, storedIds) || /\bcin_[A-Za-z0-9_-]+/.test(message);
+	if (!unsafe) return error;
+	return Object.assign(new Error(CODE_TEXT[code] ?? "The request could not be completed"), {
+		code: CODE_TEXT[code] ? code : "api_error",
+	});
+}
