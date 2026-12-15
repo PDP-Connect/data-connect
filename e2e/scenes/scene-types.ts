@@ -82,7 +82,7 @@ export type SceneStep =
    */
   | { readonly dial: string }
   /** Turn on one switch under Settings > Early features, named by its visible title. */
-  | { readonly enableEarlyFeature: "Data sources still in development" | "Data sources that copy from your own devices" }
+  | { readonly enableEarlyFeature: "Chat" | "Data sources still in development" | "Data sources that copy from your own devices" }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
   /** Delete one seeded record through the normal owner route in a local disposable scene. */

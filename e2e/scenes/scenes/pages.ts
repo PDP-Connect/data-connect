@@ -142,9 +142,9 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Steam", name: "methods", path: "/data-sources/add" },
-      { expect: "Add a data source", name: "no-match", path: "/data-sources/add?source_q=unlisted-service" },
-      { expect: "Add a data source", name: "unavailable-search", path: "/data-sources/add?source_q=GitHub" },
-      { expect: "Add a data source", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
+      { expect: "No data sources match ‘unlisted-service’.", name: "no-match", path: "/data-sources/add?source_q=unlisted-service" },
+      { also: ["From your signed-in browser"], expect: "You added this data source yourself. DataConnect has not checked it.", name: "unavailable-search", path: "/data-sources/add?source_q=GitHub" },
+      { expect: "No data sources match ‘Twitter/X Archive’.", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
     ],
     step: 1,
     steps: [showEarlySources, { register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
@@ -322,7 +322,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { absent: ["No data sources match"], expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
-      { expect: "Google Calendar", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
+      { also: ["Open sign-in settings"], expect: "Sign-in for Google Calendar needs to be set up on this server.", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
     steps: [{ register: ["google_calendar"] }, showEarlySources, showDeviceSources],
     title: "Add a data source: experimental source search and a missing sign-in app",
