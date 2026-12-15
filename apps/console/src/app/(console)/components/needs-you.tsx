@@ -3,6 +3,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { needGroupNameSegments, type NeedKind } from "../lib/need-groups.ts";
 import { Button, buttonClass } from "./button.tsx";
@@ -23,14 +24,29 @@ export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
 };
 
 const PrimaryNeed = createContext(false);
-const InitiallyOpenNeed = createContext<NeedKind | null>(null);
+const InitiallyOpenNeed = createContext<{ kind: NeedKind | null; key: string | null }>({ kind: null, key: null });
 
-export function OpenNeedOnArrival({ kind, children }: { kind: NeedKind | null; children: ReactNode }) {
-  return <InitiallyOpenNeed.Provider value={kind}>{children}</InitiallyOpenNeed.Provider>;
+export function OpenNeedOnArrival({ kind, arrival, children }: { kind: NeedKind | null; arrival?: string; children: ReactNode }) {
+  const key = kind === null ? null : `${kind}:${arrival ?? ""}`;
+  return <InitiallyOpenNeed.Provider value={{ kind, key }}>{children}</InitiallyOpenNeed.Provider>;
 }
 
 export function useOpenNeedOnArrival() {
   return useContext(InitiallyOpenNeed);
+}
+
+let nextArrival = 0;
+
+/** Use a distinct URL for each explicit visit; router.refresh() keeps that URL. */
+export function NeedArrivalLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
+  const router = useRouter();
+  return <Link href={href} className={className} onNavigate={(event) => {
+    const url = new URL(href, window.location.href);
+    if (url.origin !== window.location.origin || url.searchParams.get("need") !== "install") return;
+    event.preventDefault();
+    url.searchParams.set("need_arrival", `${Date.now().toString(36)}-${(++nextArrival).toString(36)}`);
+    router.push(`${url.pathname}${url.search}${url.hash}`);
+  }}>{children}</Link>;
 }
 
 function needActionTone(primary: boolean) {
@@ -64,10 +80,10 @@ export function NeedsYou({ entries, label, id, beforeEntries, children, allowPri
   /** Multiple visible subsets still have only one primary action on the page. */
   allowPrimary?: boolean;
 }) {
-  const initiallyOpen = useOpenNeedOnArrival();
+  const { kind: initiallyOpen, key: arrival } = useOpenNeedOnArrival();
   const [open, setOpen] = useState<string | null>(initiallyOpen);
-  // The URL controls arrival and departure, but manual toggles work between navigation changes.
-  useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen]);
+  // Same-kind arrivals reopen the group; a poll of the same URL does not.
+  useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen, arrival]);
   const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">

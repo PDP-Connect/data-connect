@@ -15,6 +15,25 @@ import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
 
+test("only recent active progress hides a reinstall need", () => {
+  const run = fixture(11).last_run;
+  assert.ok(run);
+  const state = (lastAt: string) => sourceStatusWords(source({
+    connector_implementation: { connector_id: "sample", state: "not_installed" },
+    last_run: { ...run, last_at: lastAt, started_at: SUCCESS },
+    owner_state: { ...healthyState, resolver: "collecting" },
+  }), { now: NOW });
+  const fresh = state(new Date(NOW.getTime() - 2 * 60_000).toISOString());
+  assert.equal(fresh.words, "Syncing now");
+  assert.equal(fresh.needsYou, false);
+  for (const at of [SUCCESS, "not-a-date", new Date(NOW.getTime() + 1).toISOString()]) {
+    const stuck = state(at);
+    assert.equal(stuck.row, 4);
+    assert.equal(stuck.action?.kind, "install");
+    assert.equal(stuck.needsYou, true);
+  }
+});
+
 test("a retired setup shell is never connected even with unavailable counts and leftover kinds", () => {
   const value = source({ source_visibility: "setup_failed", status: "revoked", total_records_state: "unobserved", total_records: 0, streams: ["messages"], last_successful_run: null, connection_health: health({ last_success_at: null }) });
   assert.equal(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, "Example source was never connected.");

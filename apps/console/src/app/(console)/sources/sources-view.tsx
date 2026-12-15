@@ -92,7 +92,7 @@ export function SourcesView({
   updatesReadyDemo,
 }: SourcesViewProps) {
   const { language } = usePersonDate();
-  const arrival = useOpenNeedOnArrival();
+  const { key: arrival } = useOpenNeedOnArrival();
   const [filter, setFilter] = useState({ arrival, query: "" });
   // Arriving on a named section clears a leftover search so its group is visible;
   // leaving that section keeps whatever the person typed.

@@ -24,31 +24,45 @@ test("a named group clears a retained filter, leaving it keeps a typed filter, a
   const fixture = toSourcesView([demo, { ...demo, connection_id: "another-install-fixture" }], { inventoryComplete: true });
   assert.equal(fixture.filter(row => row.needKind === "install").length, 2);
   const noop = async () => {};
-  const tree = (kind: "install" | null) => React.createElement(AppRouterContext.Provider, { value: router },
-    React.createElement(OpenNeedOnArrival, { kind, children: React.createElement(SourcesView, {
-      instances: fixture, interactive: true, pagingInPlay: true, reactivateAction: noop,
-      resumeAction: noop, resumeScheduleAction: noop, revokeAction: noop,
-      async runNowAction() { throw new Error("must not start a sync"); },
-    }) }));
+  const tree = () => {
+    const params = new URLSearchParams(dom.window.location.search);
+    const kind = params.get("need") === "install" ? "install" : null;
+    const arrival = params.get("need_arrival") ?? undefined;
+    return React.createElement(AppRouterContext.Provider, { value: router },
+      React.createElement(OpenNeedOnArrival, { kind, arrival, children: React.createElement(SourcesView, {
+        instances: fixture, interactive: true, pagingInPlay: true, reactivateAction: noop,
+        resumeAction: noop, resumeScheduleAction: noop, revokeAction: noop,
+        async runNowAction() { throw new Error("must not start a sync"); },
+      }) }));
+  };
   const container = dom.window.document.getElementById("root");
   assert.ok(container);
-  const page = render(tree(null), { container });
+  const page = render(tree(), { container });
+  const visit = (search: string) => {
+    dom.window.history.pushState(null, "", `/data-sources${search}`);
+    page.rerender(tree());
+  };
   try {
     const group = () => container.querySelector('[data-need-kind="install"]');
     const input = page.getByLabelText("Filter data sources") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "matches no account" } });
     assert.equal(group(), null, "the current filter hides the group");
-    page.rerender(tree("install"));
+    visit("?need=install&need_arrival=first");
     assert.equal(input.value, "", "named navigation clears the filter");
     assert.ok(group()?.querySelector('button[aria-expanded="true"]'), "the linked group opens");
     fireEvent.change(input, { target: { value: "face" } });
     assert.equal(input.value, "face");
-    page.rerender(tree(null));
+    page.rerender(tree());
+    assert.equal(input.value, "face", "a poll at the same URL is not a new arrival");
+    visit("?need=install&need_arrival=second");
+    assert.equal(input.value, "", "clicking the same need again clears the filter");
+    assert.ok(group()?.querySelector('button[aria-expanded="true"]'), "the same group reopens");
+    fireEvent.change(input, { target: { value: "face" } });
+    visit("");
     assert.equal(input.value, "face", "leaving the named group keeps the typed filter");
-    assert.equal(group(), null, "the kept filter still applies, so matching rows show flat instead of as a group");
-    page.rerender(tree("install"));
-    assert.equal(input.value, "", "arriving on the named group again clears the filter");
-    assert.ok(group()?.querySelector('button[aria-expanded="true"]'), "the linked group opens again");
+    assert.equal(group(), null, "matching rows show flat while the filter is applied");
+    fireEvent.change(input, { target: { value: "" } });
+    assert.ok(group()?.querySelector('button[aria-expanded="false"]'), "clearing the filter proves the departed group is closed");
   } finally {
     page.unmount();
     Object.assign(globals, previousDomTypes, { window: originals.window, self: originals.self, document: originals.document, React: originals.React, IS_REACT_ACT_ENVIRONMENT: originals.act });

@@ -390,6 +390,10 @@ function lifecycleRow(
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
   }
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: `Disconnected. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`, slot: null }, problem: false };
+  const latestRunEvent = Date.parse(source.last_run?.last_at ?? source.last_run?.started_at ?? "");
+  const runEventAge = options.now.getTime() - latestRunEvent;
+  // Override a concrete reinstall need only while the run shows recent progress.
+  const reinstallSyncIsRecent = runEventAge >= 0 && runEventAge <= 15 * 60_000;
   // A source that was just reinstalled and is already syncing normally needs
   // nothing from the person, even while its summary still says not installed:
   // the running sync is the truer fact, so it reads as syncing, not as a
@@ -400,6 +404,7 @@ function lifecycleRow(
     source.last_run &&
     isActiveRunStatus(source.last_run.status) &&
     source.last_run.status !== "pending" &&
+    reinstallSyncIsRecent &&
     source.owner_state?.resolver === "collecting" &&
     !("needs_input" in source.last_run && source.last_run.needs_input === true) &&
     !source.rendered_verdict?.required_actions.some(required => required.audience === "owner")
