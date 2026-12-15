@@ -1606,6 +1606,15 @@ test("Home and the Data sources row name the same last synced date", () => {
   const neverSynced = account("Office computer", null);
   assert.equal(homeNote(neverSynced), null);
   assert.equal(toSourcesView([neverSynced], { now: NOW })[0]?.listSync?.at, null);
+
+  const failedWithoutSuccess = { ...neverSynced, last_run: run(earlierSuccess, "failed") };
+  const group = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [failedAfterSuccess, failedWithoutSuccess] } }),
+    language: "en-US",
+  }).needs.find(need => need.kind === "group");
+  assert.ok(group?.kind === "group");
+  assert.equal(group.items[0]?.name, "Office computer");
+  assert.equal(group.syncNote, null, "a failed run is not the group’s oldest successful sync");
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
