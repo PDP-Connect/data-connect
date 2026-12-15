@@ -237,3 +237,19 @@ test("the subtitle count is the number of today's records the rows account for; 
   // Records past a row's own "and N more" still count: the person can count them on the page.
   assert.deepEqual(count(todays(5, "a")), { partial: false, records: 5, sources: 1 });
 });
+
+test("Home keeps Today's date-only records ahead of Yesterday and samples the newest local days", () => {
+  const today = { ...named("Current payment", "00:00", "Bank"), displayAt: "2026-11-30" };
+  const morning = named("Morning message", "14:00", "Mail");
+  const yesterday = named("Late message", "05:45", "Mail");
+  const older = Array.from({ length: 32 }, (_, index) => named(`Old record ${index}`, "12:00", "Archive", "2026-11-28"));
+  for (const entries of [[yesterday, today, morning], [...older, yesterday, today, morning]]) {
+    const html = show(entries, 360);
+    const headings = [...html.matchAll(/class="rr-g-record-day">([^<]+)/gu)].map(match => match[1]);
+    assert.deepEqual(headings.slice(0, 2), ["Today", "Yesterday"]);
+    assert.equal(headings.filter(heading => heading === "Today").length, 1);
+    assert.ok(html.indexOf("Morning message") < html.indexOf("Current payment"));
+    assert.ok(html.indexOf("Current payment") < html.indexOf(">Yesterday<"));
+    assert.match(html, /Late message/);
+  }
+});
