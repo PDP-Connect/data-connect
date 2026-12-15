@@ -101,7 +101,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     title={heading.title}
     sourceHeading={{ under: heading.under }}
     intro={heading.time}
-    trail={navTrail("/sync-history")}
+    trail={navTrail("/sync-history", { label: heading.title })}
   >
     {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={[row.reason, row.count > 0 ? runCountPhrase(m.outcome, row.count, language) : null].filter(Boolean).join(" ") || undefined} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
     {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => {
