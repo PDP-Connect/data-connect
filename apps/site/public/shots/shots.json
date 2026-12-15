@@ -12,14 +12,20 @@
     "offered": [
       "amazon",
       "apple_contacts",
+      "chase",
       "chatgpt",
       "gmail",
+      "google_maps",
       "groupme",
       "jellyfin",
       "reddit",
       "steam",
+      "strava",
+      "uber",
+      "whatsapp",
+      "whoop",
       "ynab"
     ],
-    "taken": "2026-12-14"
+    "taken": "2026-12-15"
   }
 }

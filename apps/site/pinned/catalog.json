@@ -12,7 +12,7 @@
     },
     {
       "key": "anthropic_live",
-      "name": "Claude (Live Session)",
+      "name": "Claude",
       "tier": "preview"
     },
     {
@@ -38,7 +38,7 @@
     {
       "key": "chase",
       "name": "Chase",
-      "tier": "preview"
+      "tier": "supported"
     },
     {
       "key": "chatgpt",
@@ -108,7 +108,7 @@
     {
       "key": "google_maps",
       "name": "Google Maps Timeline Import",
-      "tier": "preview"
+      "tier": "supported"
     },
     {
       "key": "google_takeout",
@@ -187,7 +187,7 @@
     },
     {
       "key": "oura_browser",
-      "name": "Oura (Browser Sign-In)",
+      "name": "Oura",
       "tier": "preview"
     },
     {
@@ -233,11 +233,11 @@
     {
       "key": "strava",
       "name": "Strava",
-      "tier": "preview"
+      "tier": "supported"
     },
     {
       "key": "strava_browser",
-      "name": "Strava (Browser Sign-In)",
+      "name": "Strava",
       "tier": "preview"
     },
     {
@@ -253,7 +253,7 @@
     {
       "key": "uber",
       "name": "Uber",
-      "tier": "preview"
+      "tier": "supported"
     },
     {
       "key": "usaa",
@@ -268,7 +268,7 @@
     {
       "key": "whatsapp",
       "name": "WhatsApp (chat export)",
-      "tier": "preview"
+      "tier": "supported"
     },
     {
       "key": "whatsapp_web",
@@ -283,7 +283,7 @@
     {
       "key": "whoop",
       "name": "WHOOP",
-      "tier": "preview"
+      "tier": "supported"
     },
     {
       "key": "whoop_browser",
@@ -306,16 +306,16 @@
       "tier": "preview"
     }
   ],
-  "generated_at": "2026-12-15T16:54:50.076Z",
+  "generated_at": "2026-12-15T17:14:47.468Z",
   "pinned_from": {
-    "commit": "ddab6cba71f7b3fa97aed8516c0958f0f0185c96",
+    "commit": "c5893ee7350dee87bb901ecdf923dfa48662f923",
     "pull_request": 822,
     "repository": "https://github.com/PDP-Connect/data-connectors",
     "base": {
       "generated_at": "2026-12-08T16:35:47.000Z",
       "source_commit": "23d167dbdd141666b519244596c6a9803ec3bd8a"
     },
-    "written_at": "2026-12-15T16:54:50.076Z"
+    "written_at": "2026-12-15T17:14:47.468Z"
   },
-  "source_commit": "ddab6cba71f7b3fa97aed8516c0958f0f0185c96"
+  "source_commit": "c5893ee7350dee87bb901ecdf923dfa48662f923"
 }
