@@ -271,9 +271,8 @@ async function HomeOfferedSources() {
   return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
 }
 
-async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadHref }: {
+async function HomeSummaryRegion({ read, deploymentHref, reloadHref }: {
   read: Promise<DatasetRead>;
-  hasRecordTotal: boolean;
   deploymentHref: string;
   reloadHref: string;
 }) {
@@ -281,7 +280,7 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
   const summary: HomeSummaryRead = result.issue === null
     ? { status: "read", value: result.value }
     : { status: "failed" };
-  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary, hasRecordTotal), deploymentHref, reloadHref }} />;
+  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary), deploymentHref, reloadHref }} />;
 }
 
 function HomePending() {
@@ -427,7 +426,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped, notific
     <DayCut />
     <StayOnNotice />
     {notice ? null : <Suspense fallback={null}><HomeSignInHelpNotice /></Suspense>}
-    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notificationOffer={<Suspense fallback={null}><WaitingSyncNotificationOffer practice={notificationOfferPractice} /></Suspense>} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
+    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notificationOffer={<Suspense fallback={null}><WaitingSyncNotificationOffer practice={notificationOfferPractice} /></Suspense>} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
   </>;
 }
 

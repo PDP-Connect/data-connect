@@ -13,6 +13,8 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { RefConnectorSummary } from "./ref-client.ts";
 import type { SourceStatusWords } from "./source-status-words.ts";
 
+export const INSTALL_NEED_LINK = "?need=install#older-source-needs";
+
 export type NeedKind = "waiting" | "sign_in" | "install" | "stopped" | "collector";
 
 /** The order the lines run in: a step to finish first, then sign in, install, stopped, collector. */

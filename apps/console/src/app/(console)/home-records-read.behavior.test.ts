@@ -201,7 +201,7 @@ test("the subtitle counts today's records from the one newest-records read, and 
   blocked = ""; timelineCalls = 0; presentations = 0;
   offsetCookie = "0";
   const overview = await homeOverview(await Page({ searchParams: Promise.resolve({}) }));
-  assert.equal(await activityText(overview), "1 new record today from 1 data source.");
+  assert.equal(await activityText(overview), "1 new record today.");
   const region = overview.props.recordsSlot.props.children.props.children;
   const records = await region.type(region.props);
   assert.match(renderToStaticMarkup(await records.type(records.props)), /Practice author/, "the records section shows the record");

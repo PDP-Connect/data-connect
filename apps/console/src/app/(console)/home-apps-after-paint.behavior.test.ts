@@ -168,7 +168,7 @@ test("known source and app rows do not wait for the dataset summary", async () =
     const { buildDemoInputs } = await demoInputs;
     const named = buildDemoInputs("calm", HREFS).sourcePage.sources.find((source) => source.display_name === "Spotify");
     assert.ok(named);
-    sources = [named]; appNames = ["Atlas"];
+    sources = [{ ...named, total_records_state: "unknown", stream_records: [] }]; appNames = ["Atlas"];
     summaryFail = fail;
     const { release, waitForStart } = gateSummary();
     const result = await Page({ searchParams: Promise.resolve({}) });
@@ -192,6 +192,7 @@ test("known source and app rows do not wait for the dataset summary", async () =
         ...body.props, appsSlot: appsContent, summarySlot: summarySlot.props.fallback, recordsSlot: null,
       }));
       assert.match(before, /Spotify/);
+      assert.doesNotMatch(before, /1 data source[ <·]/);
       assert.match(before, /Atlas/);
       assert.doesNotMatch(before, /Set up DataConnect|No app can read your data yet|No data sources yet|Couldn.t load the Home summary/);
       const feedback = summarySlot.props.children;
@@ -203,8 +204,7 @@ test("known source and app rows do not wait for the dataset summary", async () =
       assert.match(after, /Spotify/);
       assert.match(after, /Atlas/);
       if (fail) {
-        // The known source rows are on screen, so the failed summary is out of date, not missing.
-        assert.match(after, /Couldn’t update this\./);
+        assert.match(after, /<p class="rr-g-second">Couldn’t update this\. <a[^>]*>Try again<\/a><\/p>/);
         assert.doesNotMatch(after, /Couldn’t load the Home summary/);
         assert.match(after, /href="\/"[^>]*>Try again/);
       } else {
