@@ -270,9 +270,12 @@ function GrantRow({
         </Caption>
       </div>
       <Caption as="div" className="mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
-        <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
-          {grant.grant_id}
-        </code>
+        <span className="inline-flex min-w-0 items-baseline gap-1">
+          <span className="shrink-0">Access ID:</span>
+          <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
+            {grant.grant_id}
+          </code>
+        </span>
         <span className="whitespace-nowrap tabular-nums">{grant.event_count} events</span>
       </Caption>
     </>
