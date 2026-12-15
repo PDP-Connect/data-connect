@@ -14,6 +14,7 @@
 import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
+import type { PersonScope } from "./person-scope.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
   const connectorId =
@@ -107,6 +108,33 @@ export async function getSavingStop(
   }
   const endedAt = Date.parse(newest.last_at);
   return Number.isFinite(endedAt) ? { endedAt, tries } : null;
+}
+
+/**
+ * Newest run of one connection with `status` that ended strictly before `beforeMs`. A run that ended inside the
+ * interval still open is skipped, so the answer is the newest one in an interval that has closed. Looks at the
+ * newest 50 matching runs; null when none of them ended before the bound.
+ */
+export async function getLatestConnectorRunSummaryBefore(
+  connectorId: string | null | undefined,
+  person: PersonScope,
+  status: string,
+  connectorInstanceId: string | null | undefined,
+  beforeMs: number
+): Promise<{ last_at: string; status: string } | null> {
+  if (!connectorId || !connectorInstanceId) {
+    return null;
+  }
+  const { summaries } = await listSpineCorrelations("run", {
+    connectorInstanceId,
+    limit: 50,
+    sourceId: connectorId,
+    sourceKind: "connector",
+    status,
+    subjectId: person.personId,
+  });
+  const found = summaries.find((summary) => Date.parse(summary.last_at) < beforeMs);
+  return found ? { last_at: found.last_at, status: found.status } : null;
 }
 
 /** Latest run among the given connections only; none when the list is empty. */

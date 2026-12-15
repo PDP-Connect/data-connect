@@ -262,6 +262,17 @@ function addTestRefreshPolicy(manifest: JsonObject, overrides: JsonObject = {}):
   };
 }
 
+/** What an app is shown for a success: its hour (an app sees success times cut to the declared granularity). */
+function hourStart(isoTime: string): string {
+  return new Date(Math.floor(Date.parse(isoTime) / 3_600_000) * 3_600_000).toISOString();
+}
+
+/** `freshness` on a stream list row or stream metadata is one entry per instance: { instance_id, last_success_at, … }. */
+function freshnessEntries(holder: JsonObject | undefined): JsonObject[] {
+  assert.ok(holder && Array.isArray(holder.freshness), `freshness must be an array: ${JSON.stringify(holder?.freshness)}`);
+  return holder.freshness as JsonObject[];
+}
+
 async function emitSyntheticRun({
   connectorId: rawConnectorId,
   connectorInstanceId,
@@ -1157,12 +1168,15 @@ test("stream metadata includes freshness when records exist", async () => {
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(status, 200);
-    assert.ok(body.freshness, "freshness should be present");
-    // Direct ingest path (no runtime run.batch_ingested event) surfaces a
-    // captured_at but status: 'unknown' per spec §8 freshness honesty rules —
-    // the reference doesn't claim `current` without a runtime-observed capture.
-    assert.ok(["current", "unknown"].includes(body.freshness.status));
-    assert.ok(body.freshness.captured_at);
+    // Direct ingest has no collection run, so there is no reportable success time: the entry says null (Core,
+    // "Freshness metadata": null means only that the server has no timestamp to report).
+    const entries = freshnessEntries(body);
+    assert.ok(entries.length > 0, "one entry for each instance of the stream");
+    for (const entry of entries) {
+      assert.equal(typeof entry.instance_id, "string");
+      assert.equal(entry.last_success_at, null);
+      assert.equal(entry.last_failure_at, null);
+    }
   });
 });
 
@@ -1205,9 +1219,12 @@ test("schema discovery and stream list derive current freshness from connector r
       });
       assert.equal(listResp.status, 200);
       const listStream = listResp.body.data.find((stream: JsonObject) => stream.name === "top_artists");
-      assert.equal(listStream.freshness.status, "current");
-      assert.equal(listStream.freshness.captured_at, runAt);
-      assert.equal(listStream.freshness.last_attempted_at, runAt);
+      // The owner list names each instance with its exact last success (no run failed).
+      const listEntries = freshnessEntries(listStream);
+      assert.deepEqual(
+        listEntries.map((entry: JsonObject) => [entry.instance_id, entry.last_success_at, entry.last_failure_at]),
+        [["cin_query_contract_spotify", runAt, null]]
+      );
     },
     { mutateManifest: addTestRefreshPolicy }
   );
@@ -1226,8 +1243,9 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       ] as const) {
         await materializeConnection({ connectorId, connectorInstanceId, displayName, ownerSubjectId: ownerSubject });
       }
-      const bAt = new Date(Date.now() - 120_000).toISOString();
-      const aAt = new Date(Date.now() - 60_000).toISOString();
+      // Hours old, so the hour that holds each run has ended and an app is shown it.
+      const bAt = new Date(Date.now() - 5 * 3_600_000).toISOString();
+      const aAt = new Date(Date.now() - 4 * 3_600_000).toISOString();
       await emitSyntheticRun({
         connectorId,
         connectorInstanceId: connectionB,
@@ -1253,6 +1271,9 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         });
       const attempted = (rows: JsonObject[], name: string) =>
         rows.find((row) => row.name === name)?.freshness?.last_attempted_at;
+      // An app's stream list and metadata: one entry per granted instance, success cut to the hour, once it has ended.
+      const shownSuccesses = (holder: JsonObject | undefined) =>
+        freshnessEntries(holder).map((entry: JsonObject) => entry.last_success_at);
 
       // Different connections per stream: top_artists only on B, saved_tracks only on A.
       const split = await grantFor([
@@ -1262,8 +1283,8 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       assert.ok(split.token, JSON.stringify(split));
       const list = await fetchJson(`${rsUrl}/v1/streams`, { headers: { Authorization: `Bearer ${split.token}` } });
       assert.equal(list.status, 200);
-      assert.equal(attempted(list.body.data, "top_artists"), bAt);
-      assert.equal(attempted(list.body.data, "saved_tracks"), aAt);
+      assert.deepEqual(shownSuccesses(list.body.data.find((row: JsonObject) => row.name === "top_artists")), [hourStart(bAt)]);
+      assert.deepEqual(shownSuccesses(list.body.data.find((row: JsonObject) => row.name === "saved_tracks")), [hourStart(aAt)]);
       const discovery = await fetchJson(`${rsUrl}/v1/connectors`, {
         headers: { Authorization: `Bearer ${split.token}` },
       });
@@ -1274,7 +1295,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         headers: { Authorization: `Bearer ${split.token}` },
       });
       assert.equal(detail.status, 200);
-      assert.equal(detail.body.freshness.last_attempted_at, bAt);
+      assert.deepEqual(shownSuccesses(detail.body), [hourStart(bAt)]);
 
       // Request-time connection_id narrows a stream granted on both connections.
       const both = await grantFor([{ fields: ["id", "name"], instance_ids: [connectionA, connectionB], name: "top_artists" }]);
@@ -1283,7 +1304,18 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         headers: { Authorization: `Bearer ${both.token}` },
       });
       assert.equal(narrowed.status, 200);
-      assert.equal(attempted(narrowed.body.data, "top_artists"), bAt);
+      // The selector narrows the rows, not the array: it still names every instance the grant lists, each with its own success.
+      const narrowedRow = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
+      const bothEntries = freshnessEntries(narrowedRow);
+      assert.equal(bothEntries.length, 2);
+      assert.equal(
+        bothEntries.find((entry: JsonObject) => entry.instance_id === narrowedRow.instance_id)?.last_success_at,
+        hourStart(bAt)
+      );
+      assert.deepEqual(
+        bothEntries.map((entry: JsonObject) => entry.last_success_at).sort(),
+        [hourStart(aAt), hourStart(bAt)].sort()
+      );
 
       // The schema applies its connection selector before computing freshness.
       const schema = await fetchJson(`${rsUrl}/v1/schema?connection_id=${connectionB}`, {
@@ -1333,15 +1365,23 @@ test("an owner list narrowed to one connection shows that connection's last sync
       const narrowed = await list(`&connection_id=${connectionB}`);
       assert.equal(narrowed.status, 200);
       const narrowedStream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
-      assert.equal(narrowedStream.freshness.last_attempted_at, bAt);
+      // Narrowed to B: the listing shows B only, so B is the one entry, with B's own last success.
+      assert.deepEqual(
+        freshnessEntries(narrowedStream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at]),
+        [[connectionB, bAt]]
+      );
 
-      // Without narrowing the owner list stays owner-wide: the newest run of any connection.
+      // Without narrowing the owner list names every instance, each with its own last success (never a sibling's).
       const wide = await list("");
       assert.equal(wide.status, 200);
-      const wideTimes = wide.body.data
-        .filter((row: JsonObject) => row.name === "top_artists")
-        .map((row: JsonObject) => row.freshness.last_attempted_at);
-      assert.ok(wideTimes.length > 0 && wideTimes.every((at: string) => at === aAt), JSON.stringify(wideTimes));
+      const wideRows = wide.body.data.filter((row: JsonObject) => row.name === "top_artists");
+      assert.ok(wideRows.length > 0);
+      for (const row of wideRows) {
+        const byInstance = Object.fromEntries(
+          freshnessEntries(row).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
+        );
+        assert.deepEqual(byInstance, { [connectionA]: aAt, [connectionB]: bAt });
+      }
     },
     { mutateManifest: addTestRefreshPolicy }
   );
@@ -1381,27 +1421,33 @@ test("a native source's owner list narrowed to one connection shows that connect
       });
       assert.equal(narrowed.status, 200, JSON.stringify(narrowed.body));
       const stream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
-      assert.equal(stream.freshness.last_attempted_at, bAt);
+      assert.deepEqual(
+        freshnessEntries(stream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at]),
+        [[connectionB, bAt]]
+      );
     },
     { mutateManifest: addTestRefreshPolicy, native: true }
   );
 });
 
-test("stream metadata marks stale freshness when the latest connector attempt failed", async () => {
+test("stream metadata gives an owner each instance's last success and last failure", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
       const connectorId = spotifyManifest.connector_id;
       const successAt = new Date(Date.now() - 10 * 60_000).toISOString();
       const failedAt = new Date(Date.now() - 60_000).toISOString();
+      await materializeSpotifyConnection(connectorId);
       await emitSyntheticRun({
         connectorId,
+        connectorInstanceId: "cin_query_contract_spotify",
         occurredAt: successAt,
         runId: "run_freshness_detail_success",
         status: "succeeded",
       });
       await emitSyntheticRun({
         connectorId,
+        connectorInstanceId: "cin_query_contract_spotify",
         occurredAt: failedAt,
         runId: "run_freshness_detail_failed",
         status: "failed",
@@ -1412,15 +1458,15 @@ test("stream metadata marks stale freshness when the latest connector attempt fa
         { headers: { Authorization: `Bearer ${ownerToken}` } }
       );
       assert.equal(status, 200);
-      assert.equal(body.freshness.status, "stale");
-      assert.equal(body.freshness.captured_at, successAt);
-      assert.equal(body.freshness.last_attempted_at, failedAt);
+      assert.deepEqual(freshnessEntries(body), [
+        { instance_id: "cin_query_contract_spotify", last_failure_at: failedAt, last_success_at: successAt },
+      ]);
     },
     { mutateManifest: addTestRefreshPolicy }
   );
 });
 
-test("stream list publishes freshness with unknown status when empty", async () => {
+test("stream list publishes a freshness entry with no success time when nothing was collected", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
@@ -1440,10 +1486,9 @@ test("stream list publishes freshness with unknown status when empty", async () 
     });
     const top = body2.data.find((s: JsonObject) => s.name === "top_artists");
     assert.ok(top, "top_artists should appear after ingest");
-    assert.ok(top.freshness, "stream list entries carry freshness");
-    // See note in previous test: direct ingest without runtime events yields
-    // status: 'unknown' with captured_at, rather than 'current'.
-    assert.ok(["current", "unknown"].includes(top.freshness.status));
+    // Direct ingest, no collection run: the entry exists (one per instance) and its success time is null.
+    assert.ok(freshnessEntries(top).length > 0, "stream list entries carry freshness");
+    assert.ok(freshnessEntries(top).every((entry: JsonObject) => entry.last_success_at === null));
   });
 });
 
