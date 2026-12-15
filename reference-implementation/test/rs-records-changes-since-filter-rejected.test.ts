@@ -288,9 +288,10 @@ async function runScenario(backend: Backend): Promise<void> {
         `${rsUrl}/v1/streams/notes/records?cursor=${nextCursor}&limit=1&${filtered}`,
         bearer(ownerToken)
       );
+      // Core "List records": a cursor used with another query context is `invalid_cursor`; the session's context
+      // has no filter, so adding one is another context.
       assert.equal(smuggled.status, 400, JSON.stringify(smuggled.body));
-      assert.equal(smuggled.body.error?.code, "invalid_request");
-      assert.match(smuggled.body.error?.message, /filter.*not supported with changes_since/);
+      assert.equal(smuggled.body.error?.code, "invalid_cursor");
     }
 
     // Filtered plain reads are unchanged.
