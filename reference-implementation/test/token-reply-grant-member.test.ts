@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
 import test from "node:test";
-import { exchangeOAuthRefreshToken, introspect } from "../server/auth.ts";
+import { exchangeOAuthRefreshToken, introspect, revokeGrant } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { getDb } from "../server/db.ts";
 import {
@@ -282,6 +282,100 @@ test("a refresh whose projection fails leaves the refresh token usable for a ret
   }
 });
 
+async function signedInWithRefreshToken() {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const manifest = await registerAuthorizedSpotify(asUrl);
+  const client = await registerAuthCodeClient(asUrl);
+  const { code, verifier } = await prepareOauthCodeFlow({ asUrl, client, manifest });
+  const post = (params: Record<string, string>) =>
+    fetchJson(`${asUrl}/oauth/token`, {
+      body: new URLSearchParams(params).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+  const first = await post({
+    client_id: client.client_id,
+    code,
+    code_verifier: verifier,
+    grant_type: "authorization_code",
+    redirect_uri: "https://client.example/callback",
+  });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  return {
+    clientId: client.client_id,
+    close: () => closeServer(server),
+    grantId: first.body.grant_id as string,
+    post,
+    refreshToken: mustExist(first.body.refresh_token as string | undefined, "a refresh token"),
+  };
+}
+
+test("a replayed refresh token is answered by reuse detection even when the projection would fail", async () => {
+  const app = await signedInWithRefreshToken();
+  try {
+    const rotated = await app.post({
+      client_id: app.clientId,
+      grant_type: "refresh_token",
+      refresh_token: app.refreshToken,
+    });
+    assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
+    let projected = 0;
+    await assert.rejects(
+      exchangeOAuthRefreshToken({
+        clientId: app.clientId,
+        projectClientGrant: () => {
+          projected += 1;
+          return Promise.resolve(null);
+        },
+        refreshToken: app.refreshToken,
+      }),
+      { code: "invalid_grant", fresh_authorization_required: true }
+    );
+    assert.equal(projected, 0, "the projection did not run for a replayed token");
+    // The replay revoked the family: the successor no longer works.
+    const successor = await app.post({
+      client_id: app.clientId,
+      grant_type: "refresh_token",
+      refresh_token: rotated.body.refresh_token as string,
+    });
+    assert.equal(successor.status, 400, JSON.stringify(successor.body));
+  } finally {
+    await app.close();
+  }
+});
+
+test("an expired or a revoked refresh token never runs the projection", async () => {
+  for (const how of ["expired", "revoked"] as const) {
+    const app = await signedInWithRefreshToken();
+    try {
+      if (how === "expired") {
+        getDb()
+          .prepare("UPDATE oauth_refresh_tokens SET expires_at = ? WHERE grant_id = ?")
+          .run(new Date(Date.now() - 60_000).toISOString(), app.grantId);
+      } else {
+        await revokeGrant(app.grantId);
+      }
+      let projected = 0;
+      await assert.rejects(
+        exchangeOAuthRefreshToken({
+          clientId: app.clientId,
+          projectClientGrant: () => {
+            projected += 1;
+            return Promise.resolve(null);
+          },
+          refreshToken: app.refreshToken,
+        }),
+        { code: "invalid_grant" },
+        how
+      );
+      assert.equal(projected, 0, `the projection did not run for an ${how} token`);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
 test("a concurrent replay revoking the family after rotation does not refuse the winning refresh", async () => {
   const server = await startOpenTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
@@ -340,5 +434,41 @@ test("a concurrent replay revoking the family after rotation does not refuse the
   } finally {
     __setCrashPointHookForTest(null);
     await closeServer(server);
+  }
+});
+
+test("a renewal the rotation would refuse never runs the projection", async () => {
+  const cases = ["consumed one-time grant", "ended grant, refresh row still active", "wrong client"] as const;
+  for (const how of cases) {
+    const app = await signedInWithRefreshToken();
+    try {
+      if (how === "consumed one-time grant") {
+        // The stored grant document must agree with the row, or the row is refused as malformed for another reason.
+        const stored = getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(app.grantId) as { grant_json: string };
+        const document = JSON.parse(stored.grant_json) as Record<string, unknown>;
+        document.access_mode = "single_use";
+        getDb()
+          .prepare("UPDATE grants SET access_mode = 'single_use', consumed = 1, grant_json = ? WHERE grant_id = ?")
+          .run(JSON.stringify(document), app.grantId);
+      } else if (how === "ended grant, refresh row still active") {
+        getDb().prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ?").run(app.grantId);
+      }
+      let projected = 0;
+      await assert.rejects(
+        exchangeOAuthRefreshToken({
+          clientId: how === "wrong client" ? "someone-else" : app.clientId,
+          projectClientGrant: () => {
+            projected += 1;
+            return Promise.resolve(null);
+          },
+          refreshToken: app.refreshToken,
+        }),
+        { code: "invalid_grant" },
+        how
+      );
+      assert.equal(projected, 0, `the projection did not run: ${how}`);
+    } finally {
+      await app.close();
+    }
   }
 });
