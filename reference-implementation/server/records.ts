@@ -5267,7 +5267,11 @@ function readChangesSinceSnapshot({
     });
   }
 
-  response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
+  // Core: only the terminal page hands out the next session's token. An earlier copy would skip the changes the
+  // session has not yet returned.
+  if (!hasMore) {
+    response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
+  }
   attachRequestWarningsToResponse(response, requestWarnings);
   return response;
 }
@@ -8232,11 +8236,37 @@ function decodeSortKey(value: unknown): unknown {
 
 // `beginning`, or a fan-in sync token issued for exactly this caller, grant
 // and connection set, mapped to where each connection's session starts.
+// The sync token a single-connection read issues: SQLite `{ kind, version, epoch }` in base64, PostgreSQL `{ e, v }`
+// in base64url. A notification hint carries both version names and no epoch.
+function parseLegacyChangesSince(raw: string): FanInChangesStart | null {
+  const decoded = decodeCursor(raw);
+  if (!isRecordData(decoded)) {
+    return null;
+  }
+  const version = typeof decoded.version === "number" ? decoded.version : decoded.v;
+  const epoch = decoded.epoch === undefined ? decoded.e : decoded.epoch;
+  if (!Number.isSafeInteger(version) || (version as number) < 0 || (epoch !== undefined && typeof epoch !== "string")) {
+    return null;
+  }
+  return epoch === undefined ? { since: version as number } : { epoch, since: version as number };
+}
+
+function legacySingleBindingSyncToken(window: FanInChangesWindow): string {
+  return isPostgresStorageBackend()
+    ? Buffer.from(JSON.stringify({ e: window.epoch, v: window.max }), "utf8").toString("base64url")
+    : encodeChangesSinceCursor(window.max, window.epoch);
+}
+
 async function resolveFanInSince(raw: string, scope: FanInTokenScope): Promise<FanInChangesStart[]> {
   if (raw === "beginning") {
     return scope.bindings.map(() => ({ since: 0 }));
   }
   if (!raw.startsWith("pdc_")) {
+    // One connection keeps the sync token form it always issued, and a notification hint carries the same form.
+    const legacy = scope.bindings.length === 1 ? parseLegacyChangesSince(raw) : null;
+    if (legacy) {
+      return [legacy];
+    }
     throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
   }
   const { internalCursor } = await resolveRsCursor({
@@ -8375,9 +8405,12 @@ async function respondFanInChanges(
   const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
   if (page.hasMore) {
     response.next_cursor = await issueFanInToken("changes_page", pub.scope, pub.query, { windows: page.windows });
-  } else {
+  } else if (page.windows.length === 1) {
     // Only the terminal page hands out the next session's token: an earlier
-    // copy would skip the changes this session has not yet returned.
+    // copy would skip the changes this session has not yet returned. One
+    // connection keeps the form of token it always issued.
+    response.next_changes_since = legacySingleBindingSyncToken(page.windows[0] as FanInChangesWindow);
+  } else {
     response.next_changes_since = await issueFanInToken("changes_since", pub.scope, null, {
       since: page.windows.map((window) => ({ epoch: window.epoch, version: window.max })),
     });
@@ -8420,7 +8453,15 @@ export async function queryRecordsAcrossBindings(
   const extraWarnings = Array.isArray(opts.extraWarnings) ? opts.extraWarnings : [];
   const ordered = canonicalFanInBindings(bindings);
 
-  if (ordered.length === 1) {
+  // One connection reads through the single-connection engine, except a change session: it pages in key order, in
+  // the direction `order` selects, and ends on a terminal page, as the multi-connection engine already does.
+  const singleCursor = nonEmptyStringParam(requestParams.cursor);
+  const singleSince = nonEmptyStringParam(requestParams.changes_since);
+  // A filtered feed (a 0.2.0 grant's frozen filters) keeps the single-connection engine, which reports the records
+  // that leave the filter; the multi-connection engine has no filtered feed.
+  const filtered = Boolean(requestParams.filter) && Object.keys(requestParams.filter as object).length > 0;
+  const singleBindingSession = !filtered && (Boolean(singleSince) || Boolean(singleCursor?.startsWith("pdc_")));
+  if (ordered.length === 1 && !singleBindingSession) {
     const binding = requireSingleBinding(ordered);
     const single = await queryRecords(
       buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
