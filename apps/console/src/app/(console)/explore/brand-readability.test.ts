@@ -9,6 +9,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, mock, test } from "node:test";
@@ -87,6 +88,52 @@ async function facetRowHtml(excluded: boolean): Promise<string> {
 		}),
 	);
 }
+
+test("phone Explore gives the record title and filter chip the space their words need", async () => {
+	const { ChosenFilter } = await import("../components/chosen-filter.tsx");
+	const { RecordRow } = await import("../components/record-row.tsx");
+	const openedAt = "2026-11-28T12:38:00Z";
+	const html = renderToStaticMarkup(
+		createElement("div", { className: "explore-page" },
+			createElement(ChosenFilter, {
+				count: "1 record",
+				onClear() {},
+				words: "The text of your emails · Gmail · scene-mail",
+			}),
+			createElement(RecordRow, {
+				account: "Gmail · alex@example.com",
+				entry: {
+					connectionDisplayName: "Gmail · alex@example.com",
+					connectionId: "example",
+					connectorId: "gmail",
+					displayAt: openedAt,
+					displayIsSemantic: true,
+					emittedAt: openedAt,
+					preview: { kind: "generic", title: "Meet at the bakery at noon. Bring your walking shoes for the park afterwards." },
+					recordId: "example",
+					stream: "message_bodies",
+				},
+				language: "en-US",
+				now: Date.parse(openedAt),
+				underDayHeading: true,
+				zone: 0,
+			}),
+		),
+	);
+	const extraCss = readFileSync(new URL("./explore-page.css", import.meta.url), "utf8");
+	await withPage(html, { extraCss, viewportWidth: 390, width: 348 }, async (page) => {
+		const layout = await page.evaluate(() => {
+			const text = document.querySelector(".rr-g-row__text")!.getBoundingClientRect();
+			const time = document.querySelector(".rr-g-row__time")!.getBoundingClientRect();
+			const words = document.querySelector(".rr-g-chosen__words")!;
+			return {
+				accountFits: words.scrollWidth <= words.clientWidth,
+				timeUnderText: time.top >= text.bottom - 1 && Math.abs(time.left - text.left) <= 1,
+			};
+		});
+		assert.deepEqual(layout, { accountFits: true, timeUnderText: true });
+	});
+});
 
 // ── selected text ─────────────────────────────────────────────────
 
