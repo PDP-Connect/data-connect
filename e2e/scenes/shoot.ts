@@ -590,6 +590,12 @@ async function capture(
               observedHealthyReachability = true
             })
           }
+          if (scenePage.healthyReachability === "no-ways") {
+            await page.route(url => url.origin === stack.baseUrl && url.pathname === "/api/reachability/ways", async route => {
+              if (route.request().method() !== "GET") return route.fallback()
+              await route.fulfill({ json: { ok: true, data: { ways: [], absent: [] } } })
+            })
+          }
           if (scenePage.practiceRecoveryCode) {
             await page.route(url => url.origin === stack.baseUrl && url.pathname === "/owner/invite/accept", async route => {
               if (route.request().method() !== "POST") return route.fallback()
