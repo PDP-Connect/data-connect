@@ -120,10 +120,6 @@
     {
       "action": "owner-review.narrow",
       "reason": "The consent page offers allow or deny of the request as a whole."
-    },
-    {
-      "action": "seed.upload",
-      "reason": "Blob upload is bound to a record by an id the contract does not supply."
     }
   ]
 }

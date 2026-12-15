@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "e12bad607e0873dff8454a72cc96d4812135471a",
+      "suite": "0279f779f540ab0087357fa3ff50baf0cc18d779",
       "product": "0405a2e2730bcc514d3b61f2a124d3a2aef64d00"
     }
   },
@@ -80,7 +80,7 @@
       "body": {
         "client_name": "{client.name}",
         "redirect_uris": [
-          "{peer.client}/callback"
+          "{client.redirectUri}"
         ],
         "token_endpoint_auth_method": "none"
       },
@@ -178,6 +178,15 @@
       "method": "POST",
       "url": "{as}/grants/{grantId}/revoke",
       "as": "owner"
+    },
+    "blobUpload": {
+      "method": "POST",
+      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",
+      "as": "owner",
+      "headers": {
+        "content-type": "{blob.contentType}"
+      },
+      "body": "{blob.text}"
     }
   },
   "pages": [
