@@ -29,6 +29,10 @@ export function OpenNeedOnArrival({ kind, children }: { kind: NeedKind | null; c
   return <InitiallyOpenNeed.Provider value={kind}>{children}</InitiallyOpenNeed.Provider>;
 }
 
+export function useOpenNeedOnArrival() {
+  return useContext(InitiallyOpenNeed);
+}
+
 function needActionTone(primary: boolean) {
   return primary ? "filled" : "outlined";
 }
@@ -60,14 +64,10 @@ export function NeedsYou({ entries, label, id, beforeEntries, children, allowPri
   /** Multiple visible subsets still have only one primary action on the page. */
   allowPrimary?: boolean;
 }) {
-  const initiallyOpen = useContext(InitiallyOpenNeed);
+  const initiallyOpen = useOpenNeedOnArrival();
   const [open, setOpen] = useState<string | null>(initiallyOpen);
-  // Arriving from Home naming a group opens it in place. Reacting to the
-  // named group here, instead of remounting the list around it, keeps the
-  // filters a person set on Data sources.
-  useEffect(() => {
-    if (initiallyOpen) setOpen(initiallyOpen);
-  }, [initiallyOpen]);
+  // The URL controls arrival and departure, but manual toggles work between navigation changes.
+  useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen]);
   const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">

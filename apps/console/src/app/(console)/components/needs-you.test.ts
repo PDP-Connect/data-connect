@@ -104,8 +104,11 @@ test("opening a group on arrival does not wipe the filter beside it", async () =
       { id: "photos", row: createElement(NeedListRow, { children: "Photos" }) },
     ],
   }];
-  const view = (kind: "install" | null) => createElement(OpenNeedOnArrival, { kind },
-    createElement(Filter), createElement(NeedsYou, { entries, label: "Needs you" }));
+  const view = (kind: "install" | null) => createElement(OpenNeedOnArrival, {
+    kind,
+    children: [createElement(Filter, { key: "filter" }),
+      createElement(NeedsYou, { key: "needs", entries, label: "Needs you" })],
+  });
   try {
     await act(async () => root.render(view(null)));
     const input = container.querySelector<HTMLInputElement>("input")!;

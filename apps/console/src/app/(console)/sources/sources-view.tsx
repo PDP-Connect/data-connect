@@ -9,7 +9,7 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { FilterBox } from "../components/filter-box.tsx";
-import { NeedsYou, NeedListRow, useNeedActionTone, type NeedEntry } from "../components/needs-you.tsx";
+import { NeedsYou, NeedListRow, useNeedActionTone, useOpenNeedOnArrival, type NeedEntry } from "../components/needs-you.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
@@ -18,7 +18,7 @@ import { Menu } from "@base-ui/react/menu";
 import { IcSelect, Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useActionState, useCallback, useState, useSyncExternalStore, useTransition } from "react";
+import { Suspense, useActionState, useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RevokeConnectionFailure } from "./[connector]/actions.ts";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
@@ -92,7 +92,13 @@ export function SourcesView({
   updatesReadyDemo,
 }: SourcesViewProps) {
   const { language } = usePersonDate();
-  const [query, setQuery] = useState("");
+  const arrival = useOpenNeedOnArrival();
+  const [filter, setFilter] = useState({ arrival, query: "" });
+  const query = filter.arrival === arrival ? filter.query : "";
+  useEffect(() => {
+    setFilter(current => current.arrival === arrival ? current : { arrival, query: "" });
+  }, [arrival]);
+  const setQuery = (value: string) => setFilter({ arrival, query: value });
   const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
