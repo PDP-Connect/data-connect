@@ -9,6 +9,9 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
 
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
 
+const showEarlySources = { enableEarlyFeature: "Data sources still in development" } as const
+const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
+
 const homeReadyRows = [
   { in: "Data sources", text: "Steam" },
   { in: "Apps that can read your data", text: "Scene Assistant" },
@@ -146,13 +149,13 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Steam", name: "methods", path: "/data-sources/add" },
-      { expect: "Add a data source", name: "no-match", path: "/data-sources/add?source_q=unlisted-service" },
-      { expect: "Add a data source", name: "unavailable-search", path: "/data-sources/add?source_q=GitHub" },
-      { expect: "Add a data source", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
+      { expect: "No data sources match ‘unlisted-service’.", name: "no-match", path: "/data-sources/add?source_q=unlisted-service" },
+      { also: ["From your signed-in browser"], expect: "You added this data source yourself. DataConnect has not checked it.", name: "unavailable-search", path: "/data-sources/add?source_q=GitHub" },
+      { expect: "No data sources match ‘Twitter/X Archive’.", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
     ],
     step: 1,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
-    title: "Add a data source: the catalog",
+    steps: [showEarlySources, { register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
+    title: "Add a data source: the catalog with early sources enabled",
   }),
   defineScene({
     id: "add-key-form",
@@ -220,8 +223,8 @@ export const pageScenes = [
   defineScene({
     id: "add-picker-installing",
     journey: "add-source",
-    pages: [{ expect: "Claude Code", holdFirstAction: true, path: "/data-sources/add/claude-code" }],
-    steps: [],
+    pages: [{ expect: "Adding Claude Code", holdFirstAction: true, path: "/data-sources/add/claude-code", press: gettingReadyCopy.add("Claude Code") }],
+    steps: [showDeviceSources],
     title: "Add a data source: waiting for a service download",
   }),
   defineScene({
@@ -229,11 +232,11 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Steam", role: "link" }],
-      expect: "Steam Web API key",
+      expect: "Steam API Key",
       path: "/data-sources/add?source_q=Steam",
       press: gettingReadyCopy.add("Steam"),
     }],
-    steps: [],
+    steps: [showEarlySources],
     title: "Add a data source: enter a key after choosing a service on a fresh install",
   }),
   defineScene({
@@ -249,7 +252,7 @@ export const pageScenes = [
         path: "/data-sources/add",
       },
     ],
-    steps: [],
+    steps: [showEarlySources],
     title: "Add a data source: sign in after choosing a service on a fresh install",
   }),
   defineScene({
@@ -264,7 +267,7 @@ export const pageScenes = [
       path: "/data-sources/add",
       press: gettingReadyCopy.add("Venmo"),
     }],
-    steps: [],
+    steps: [showEarlySources],
     title: "Add a data source: retry a failed first sign-in package download",
   }),
   defineScene({
@@ -276,7 +279,7 @@ export const pageScenes = [
       { expect: "Enter a key", name: "key-picker", path: "/data-sources/add?source_q=YNAB" },
       { expect: "Paste it here", name: "key-form", path: "/connect/static-secret/ynab" },
     ],
-    steps: [{ register: ["jellyfin", "ynab"] }],
+    steps: [showEarlySources, { register: ["jellyfin", "ynab"] }],
     title: "Add a data source: a sign-in form and a single key have different instructions",
   }),
   defineScene({
@@ -312,41 +315,46 @@ export const pageScenes = [
     dials: { catalogue: "install-fails" },
     id: "add-picker-download-failed",
     journey: "add-source",
-    pages: [{ expect: "Claude Code", path: "/data-sources/add/claude-code" }],
-    steps: [],
+    pages: [{
+      also: [installFailureCopy.download, gettingReadyCopy.retry],
+      expect: gettingReadyCopy.failure["download-failed"]("Claude Code"),
+      path: "/data-sources/add/claude-code",
+      press: gettingReadyCopy.add("Claude Code"),
+    }],
+    steps: [showDeviceSources],
     title: "Add a data source: fetching support for a service fails",
   }),
   defineScene({
     id: "add-picker-developer-mode",
     journey: "add-source",
     pages: [
-      { expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
-      { expect: "Google Calendar", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
+      { absent: ["No data sources match"], expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
+      { also: ["Open sign-in settings"], expect: "Sign-in for Google Calendar needs to be set up on this server.", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
-    steps: [{ register: ["google_calendar"] }, { enableEarlyFeature: "Data sources still in development" }],
+    steps: [{ register: ["google_calendar"] }, showEarlySources, showDeviceSources],
     title: "Add a data source: experimental source search and a missing sign-in app",
   }),
   defineScene({
     id: "add-picker-development-direct",
     journey: "add-source",
-    pages: [{ expect: "Twitter/X Archive", path: "/data-sources/add/twitter-archive" }],
-    steps: [],
+    pages: [{ also: ["is still in testing here"], expect: "Twitter/X Archive", path: "/data-sources/add/twitter-archive" }],
+    steps: [showDeviceSources],
     title: "Add a data source: a direct link to a development service",
   }),
   defineScene({
     id: "add-key-submitted-accepted",
     journey: "add-source",
-    pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "Your owned games", heading: "Steam records were copied", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 5,
-    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam profile number or custom name": "76561198000000000", "Steam Web API key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in and accepted, landing on the first sync",
   }),
   defineScene({
     id: "add-key-submitted-rejected",
     journey: "add-source",
-    pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "Steam didn’t accept the key", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 6,
-    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam profile number or custom name": "76561198000000000", "Steam Web API key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in with a key Steam rejects",
   }),
   defineScene({
@@ -446,11 +454,11 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    // Open the removed-app list and see the revoked app with no active readers.
+    // The revoked approval is separate from the Console key’s full access.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["No app can read your data yet.", "Connect an app"],
-      absent: ["No longer have access"],
+      also: ["Full access", "DataConnect console", "Removed just now", "Connect an app"],
+      absent: ["Can read your data", "No longer have access"],
       expect: "Scene Assistant",
       path: "/apps",
     }, {

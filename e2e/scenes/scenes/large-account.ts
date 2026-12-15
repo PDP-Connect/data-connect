@@ -305,10 +305,11 @@ export const largeAccountRequest = defineScene({
   catalogueWithdrawn: ["github"],
   steps: [
     ...largeAccountSteps,
+    { enableEarlyFeature: "Chat" },
     { request: { as: "pics", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["games", "reading-room"] } },
   ],
   pages: [
     { path: "/apps/approvals/{approval:pics}", name: "approval-pending-unchangeable", expect: "Scene Assistant", approvalOrder: { mode: "pinned-review", sources: 2 } },
-    { path: "/chat", name: "chat", expect: "Chat", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
+    { path: "/chat", name: "chat", expect: "Chat is new and can be wrong. Check the records under each answer.", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
   ],
 })
