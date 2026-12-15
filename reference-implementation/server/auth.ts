@@ -87,6 +87,7 @@ import {
 import { HostedMcpPackageCommitUnknown } from "./hosted-mcp-package-error.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
+import { parseDateValue, readBoundOfType } from "./record-filters.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
@@ -8132,8 +8133,14 @@ export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: u
       `Narrowed time bound for '${sourceLabel}' stream '${name}' must be a non-empty ISO-8601 string`
     );
   }
-  const baselineMs = Date.parse(baselineSince);
-  if (!Number.isNaN(baselineMs) && requestedMs < baselineMs) {
+  const baselineMs = parseDateValue(baselineSince);
+  if (baselineMs === null) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}': its staged bound '${baselineSince}' cannot be read as a date`
+    );
+  }
+  if (requestedMs < baselineMs) {
     throw bindingError(
       "invalid_request",
       `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': that is earlier than the staged bound '${baselineSince}' (widening is forbidden)`
@@ -8142,14 +8149,21 @@ export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: u
   // Core: a bound has the type of the stream's `consent_time_field` (a full-date for `date`, a date-time for
   // `date-time`) and `since` is before `until`. The staged bound is the form this stream takes.
   const type = baselineConstraint.type ?? (FULL_DATE_BOUND.test(baselineSince) ? "date" : "date-time");
-  if (FULL_DATE_BOUND.test(requestedSince) !== (type === "date")) {
+  if (readBoundOfType(requestedSince, type) === null) {
     throw bindingError(
       "invalid_request",
       `Narrowed time bound for '${sourceLabel}' stream '${name}' must be a ${type === "date" ? "full-date such as 2026-03-01" : "date-time such as 2026-03-01T00:00:00Z"}, the form of its staged bound '${baselineSince}'`
     );
   }
   const baselineUntil = baselineConstraint.until;
-  if (isNonEmptyString(baselineUntil) && requestedMs >= Date.parse(baselineUntil)) {
+  const baselineUntilMs = isNonEmptyString(baselineUntil) ? parseDateValue(baselineUntil) : undefined;
+  if (baselineUntilMs === null) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}': its staged end '${baselineUntil}' cannot be read as a date`
+    );
+  }
+  if (baselineUntilMs !== undefined && requestedMs >= baselineUntilMs) {
     throw bindingError(
       "invalid_request",
       `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': the start must be before the staged end '${baselineUntil}'`
