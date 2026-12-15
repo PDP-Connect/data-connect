@@ -281,7 +281,7 @@ export default async function TraceDetailPage({
   const actorReading = first ? enumReading(first.actor_type) : null;
   const actorLabel =
     first && actorReading
-      ? `${[actorReading.text, actorReading.code ? `Code: ${actorReading.code}` : ""].filter(Boolean).join(" ")} · ${first.actor_id}`
+      ? `${[actorReading.text, actorReading.code ? `Code: ${actorReading.code}` : ""].filter(Boolean).join(" ")} (${first.actor_id})`
       : null;
 
   // Unique grant and run pivots from the event set
