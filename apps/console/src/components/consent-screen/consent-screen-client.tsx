@@ -1553,14 +1553,14 @@ export function ConsentInterrupted({ address, message = approvalSubmissionInterr
       <TaskPage
         title={message}
         intro={<span role="alert">{approvalTryAgainFromApp}</span>}
-        submit={<BackToApps />}
+        submit={<BackToApps label="Back to Apps" />}
       />
     </main>
   );
 }
 
-function BackToApps() {
-  return <a className={buttonClass({ tone: "outlined" })} href="/apps">Back to Apps</a>;
+function BackToApps({ label = "Apps" }: { label?: string }) {
+  return <a className={buttonClass({ tone: "outlined" })} href="/apps">{label}</a>;
 }
 
 /** `appName` is the name this server vouches for, or null: the page then says "this app" and repeats no claimed name. */

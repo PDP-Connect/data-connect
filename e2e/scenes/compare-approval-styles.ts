@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// Build with scenes doctor --build, then run compare:approval <output> [scene].
+
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { chromium, type BrowserContext, type Page } from "playwright"
@@ -144,7 +146,7 @@ async function main() {
         const storageState = await owner.storageState()
         for (const viewport of [SIZES.desktop, SIZES.phone]) {
           for (const theme of ["light", "dark"] as const) {
-            const context = await browser.newContext({ viewport, colorScheme: theme, storageState, reducedMotion: "reduce" })
+            const context = await browser.newContext({ viewport, colorScheme: theme, hasTouch: viewport === SIZES.phone, storageState, reducedMotion: "reduce" })
             try {
               await context.clock.setFixedTime(new Date(seeded.sceneNow()))
               const hosted = await hostedPath(context, url)

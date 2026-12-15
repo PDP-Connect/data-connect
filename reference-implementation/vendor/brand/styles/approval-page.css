@@ -586,3 +586,24 @@ html:has([data-approval-page]:not([data-review])) {
   font-size: 12px;
   font-weight: 500;
 }
+
+@media (hover: hover) and (pointer: fine) {
+  [data-approval-page][data-approval-page] [data-approval-disclosure]:hover:not(:disabled) {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+}
+
+[data-approval-page] .hosted-ui-option-group {
+  gap: 0;
+}
+
+[data-approval-page] .hosted-ui-picker-filter {
+  margin-bottom: var(--gap-tight);
+}
+
+[data-approval-page] input[data-approval-search][data-approval-search] {
+  display: block;
+  min-width: auto;
+  font-size: var(--approval-row-size);
+}
