@@ -3507,7 +3507,7 @@ function renderStreamScopeControls(
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
     JSON.stringify(scope.requiredFields)
   )}">
-      <summary class="hosted-ui-scope-summary"><span aria-hidden="true" data-approval-chevron></span><bdi>${ui.escapeHtml(summary)}</bdi></summary>
+      <summary class="hosted-ui-scope-summary"><svg class="hosted-ui-disclosure-chevron" data-approval-chevron width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><bdi>${ui.escapeHtml(summary)}</bdi></summary>
       ${fieldControls}
       ${dateControls}
     </details>`;
@@ -3608,7 +3608,7 @@ function renderFinalHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer
   const disclosure = buildHostedMcpHeldDataDisclosure(clientName, "");
   const summary = disclosure.summary.slice(1).map(text => `<p><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("");
   const details = disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("");
-  return `<div data-approval-held>${summary}<details><summary data-approval-held-toggle><span aria-hidden="true" data-approval-chevron></span>${approvalHeldDataLabel}</summary><ul class="hosted-ui-held-data-list">${details}</ul></details></div>`;
+  return `<div data-approval-held>${summary}<details><summary data-approval-held-toggle><svg class="hosted-ui-disclosure-chevron" data-approval-chevron width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>${approvalHeldDataLabel}</summary><ul class="hosted-ui-held-data-list">${details}</ul></details></div>`;
 }
 
 function renderHostedMcpHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
@@ -4123,16 +4123,6 @@ export async function renderHostedMcpSourceSelection(
 }
 [data-hosted-held-data-toggle][aria-expanded="true"] > .hosted-ui-picker-chevron {
   transform: rotate(45deg);
-}
-/* Technical details, drawn the one way the console draws it: a folded
-   details/summary link, never a boxed button or a heading. */
-[data-approval-foot="technical"] > summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--muted-foreground);
-  text-decoration: underline;
-  cursor: pointer;
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;

@@ -1380,6 +1380,10 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
           <>
             {search_}
             {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
+            {hiddenTickedSummary ? <div className={styles.hiddenTicked}>
+              <span>{hiddenTickedSummary}</span>
+              <Button tone="link" type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</Button>
+            </div> : null}
             {noMatch}
             {model.sources.map(source => <ReviewSourceRow
               collapsible={model.sources.length > 12}
