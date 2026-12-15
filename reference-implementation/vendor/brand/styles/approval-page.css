@@ -140,7 +140,7 @@
 }
 
 [data-approval-page] :is([data-approval-foot="technical"] > :is(summary, a), .rr-g-page__foot > a, .rr-g-page__foot > details > summary) {
-  color: var(--primary);
+  color: var(--muted-foreground);
   text-decoration: underline;
 }
 

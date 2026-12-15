@@ -154,6 +154,7 @@ import {
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
   parseDateValue as parseInstantValue,
+  parseInstantKey,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -3966,12 +3967,13 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
-function requireBoundMs(bound: string): number {
-  const ms = parseInstantValue(bound);
-  if (ms === null) {
+/** A grant bound as its instant key; a `since` rounds up to the next millisecond, an `until` is cut. */
+function requireBoundKey(bound: string, rounding: "down" | "up"): number {
+  const key = parseInstantKey(bound, undefined, rounding);
+  if (key === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
-  return ms;
+  return key;
 }
 
 function appendSqliteGrantTimeConstraint(
@@ -3987,15 +3989,15 @@ function appendSqliteGrantTimeConstraint(
 
   const timeExpr = sqliteTopLevelJsonExpr(constraint.field);
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
-  // Compared as milliseconds, read by the shared reader (see `pdpp_instant_ms` in db.ts), the way Postgres reads them.
-  const instantExpr = `pdpp_instant_ms(${timeExpr})`;
+  // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
+  const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundMs(constraint.since)))}`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundKey(constraint.since, "up")))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundMs(constraint.until)))}`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundKey(constraint.until, "down")))}`);
   }
 }
 
@@ -4994,9 +4996,21 @@ function validateChangesSinceVersions(
   stream: string
 ): ValidatedChangeVersions {
   const changesCursor = paginationCursor?.session === "changes" ? paginationCursor : null;
-  const sinceVersion = changesSince === null ? (changesCursor?.since_version ?? null) : changesSince.version;
-  const afterVersion = changesSince === null ? (changesCursor?.after_version ?? null) : changesSince.version;
-  const sessionMaxVersion = changesSince === null ? (changesCursor?.session_max_version ?? null) : null;
+  // Core "List records": a page cursor is bound to the query context of the first page, including its
+  // `changes_since` token. An app that repeats the session's own token with the cursor it was given continues that
+  // session (the cursor holds its position and frozen end). Any other pairing is refused rather than restarted.
+  if (changesSince !== null && paginationCursor !== null) {
+    const sameBookmark =
+      changesCursor !== null &&
+      changesCursor.since_version === changesSince.version &&
+      (changesSince.version === 0 || (changesSince.epoch ?? "0") === (changesCursor.epoch ?? "0"));
+    if (!sameBookmark) {
+      throw codedError("Cursor does not belong to this changes_since session", "invalid_cursor");
+    }
+  }
+  const sinceVersion = changesCursor?.since_version ?? changesSince?.version ?? null;
+  const afterVersion = changesCursor?.after_version ?? changesSince?.version ?? null;
+  const sessionMaxVersion = changesCursor?.session_max_version ?? null;
 
   if (
     typeof sinceVersion !== "number" ||
@@ -5014,11 +5028,11 @@ function validateChangesSinceVersions(
   // that no longer exists and must not be replayed against the new one.
   // `beginning` and version-0 tokens hold no consumer state and stay valid.
   const epoch = readRecordResetGeneration(connectorInstanceId);
-  const tokenEpoch = changesSince === null ? changesCursor?.epoch : changesSince.epoch;
+  const tokenEpoch = changesCursor ? changesCursor.epoch : changesSince?.epoch;
   if (tokenEpoch !== undefined && typeof tokenEpoch !== "string") {
     throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
   }
-  const tokenHoldsNoState = changesSince !== null && changesSince.version === 0;
+  const tokenHoldsNoState = changesCursor === null && changesSince !== null && changesSince.version === 0;
   if (!tokenHoldsNoState && (tokenEpoch ?? "0") !== epoch) {
     throw codedError("changes_since cursor predates a stream reset; full re-sync required", "cursor_expired");
   }
@@ -5028,7 +5042,7 @@ function validateChangesSinceVersions(
     stream,
   ]);
   const currentMaxVersion = vcRow ? vcRow.max_version : 0;
-  const effectiveSessionMaxVersion = changesSince ? currentMaxVersion : sessionMaxVersion;
+  const effectiveSessionMaxVersion = changesCursor ? sessionMaxVersion : currentMaxVersion;
   if (typeof effectiveSessionMaxVersion !== "number" || !Number.isInteger(effectiveSessionMaxVersion)) {
     throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
   }
@@ -5042,7 +5056,7 @@ function validateChangesSinceVersions(
   // expires rather than serve an incomplete page.
   const changesFloor = vcRow?.changes_floor ?? 0;
   const belowFloor = sinceVersion > 0 && sinceVersion < changesFloor;
-  const sessionSnapshotPruned = changesSince === null && effectiveSessionMaxVersion < changesFloor;
+  const sessionSnapshotPruned = changesCursor !== null && effectiveSessionMaxVersion < changesFloor;
   if (belowFloor || sessionSnapshotPruned) {
     throw codedError("changes_since cursor predates pruned change history; full re-sync required", "cursor_expired");
   }
@@ -8227,6 +8241,10 @@ function decodeVersion(value: unknown): number {
   throw malformedFanInToken();
 }
 
+function foreignChangesCursor(): Error {
+  return codedError("Cursor does not belong to this changes_since session", "invalid_cursor");
+}
+
 function decodeEpoch(value: unknown): string {
   if (typeof value === "string") {
     return value;
@@ -8448,12 +8466,6 @@ export async function queryRecordsAcrossBindings(
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
-  if (rawCursor && changesSince) {
-    throw invalidQueryError(
-      "cursor and changes_since cannot be combined: pass changes_since to start a session, then follow next_cursor alone",
-      "invalid_request"
-    );
-  }
   const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
   const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream));
   const scope = fanInTokenScope(ordered, grant, stream, opts);
@@ -8475,6 +8487,26 @@ export async function queryRecordsAcrossBindings(
     requestParams,
     scope,
   };
+  if (changesSince && rawCursor) {
+    // Core "List records": a page cursor is bound to the query context of the first page, including its
+    // `changes_since` token. Repeating the session's own token beside its cursor continues the session; the same
+    // bookmark means the same epoch and version for every connection, not the same spelling of the token.
+    rejectUnsupportedChangesParams(requestParams);
+    const starts = await resolveFanInSince(changesSince, scope);
+    const { kind, state } = await resolveFanInPageToken(rawCursor, scope, pub.query);
+    if (kind !== "changes_page") {
+      throw foreignChangesCursor();
+    }
+    const windows = decodeChangesState(state, ordered.length);
+    const sameBookmark = windows.every((window, index) => {
+      const start = starts[index];
+      return !!start && start.since === window.since && (start.since === 0 || (start.epoch ?? "0") === window.epoch);
+    });
+    if (!sameBookmark) {
+      throw foreignChangesCursor();
+    }
+    return respondFanInChanges(pub, windows);
+  }
   if (changesSince) {
     rejectUnsupportedChangesParams(requestParams);
     const starts = await resolveFanInSince(changesSince, scope);

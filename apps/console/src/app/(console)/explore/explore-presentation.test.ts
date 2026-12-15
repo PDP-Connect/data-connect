@@ -131,6 +131,11 @@ test("a longer text with a link past the compact cut still names the row from th
   const body = { ...base, preview: { kind: "generic", body: lead,
     rowBodyFirstLine: `${lead} and see https://example.com/frost for the dates` } } as unknown as ExplorerFeedEntry;
   assert.equal(exploreRecordRow(body, now, 0, "en-US", ROW_TITLE_MAX_CHARS).title, lead);
+  // A declared rowTitle that screening rejects (here, only a link past the compact cut)
+  // falls back to the compact title instead of naming the row with the link.
+  const named = { ...base, preview: { kind: "generic", title: lead,
+    rowTitle: "https://example.com/frost/dates/for/the/garden" } } as unknown as ExplorerFeedEntry;
+  assert.equal(exploreRecordRow(named, now, 0, "en-US", ROW_TITLE_MAX_CHARS).title, lead);
 });
 
 test("Explore rejects impossible stored dates and keeps a written clock as written", () => {

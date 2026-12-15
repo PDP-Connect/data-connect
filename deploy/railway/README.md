@@ -1,7 +1,7 @@
 # Deploy a PDPP Core node on Railway
 
-This runbook describes the selected Railway pushbutton shape for the PDPP
-reference implementation: one public Core app service, one durable Postgres
+This runbook describes the selected Railway pushbutton shape for the
+DataConnect server: one public Core app service, one durable Postgres
 backend, with browser-backed connectors available in the deployed app.
 
 This is operator documentation for someone running their own instance. The
