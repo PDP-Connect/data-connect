@@ -25,7 +25,10 @@ on:
       - "reference-implementation/**"
       - "packages/**"
       - "e2e/scenes/**"
+      - "e2e/package.json"
       - "pnpm-lock.yaml"
+      - "package.json"
+      - "pnpm-workspace.yaml"
       - ".github/workflows/site-follow.yml"
       - ".github/actions/**"
   workflow_dispatch:
@@ -39,10 +42,6 @@ on:
         type: string
         default: password
 
-concurrency:
-  group: site-follow
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -50,6 +49,12 @@ jobs:
   follow:
     name: retake the site pictures and deploy the site
     if: github.ref_name == (vars.SITE_FOLLOWS || 'integration')
+    # Job-level, so a run skipped by the branch check never enters the group. Dry runs have their
+    # own group. A deploy is never cancelled part-way: a newer follow waits, and only the newest
+    # waiting one runs.
+    concurrency:
+      group: site-follow-${{ inputs.dry_run == true && 'dry' || 'deploy' }}
+      cancel-in-progress: ${{ inputs.dry_run == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -233,33 +238,41 @@ jobs:
           retention-days: 30
 
       # The gate that is live now decides the build kind and is re-set exactly on deploy, so
-      # this workflow never changes it. A dry run takes the gate from its input instead.
+      # this workflow never changes it; the deploy step reads it again and stops if it moved.
+      # A dry run takes the gate from its input instead and gets no credential.
       - name: Read the live gate
         id: gate
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           INPUT_GATE: ${{ inputs.gate }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ inputs.dry_run != true && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: |
           set -euo pipefail
-          if [[ "$DRY_RUN" == "true" ]]; then
-            gate="$INPUT_GATE"
-          else
-            api="https://api.cloudflare.com/client/v4"
-            accounts="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/accounts")"
+          cat > "$RUNNER_TEMP/live-gate.sh" <<'SH'
+          live_gate() {
+            local api="https://api.cloudflare.com/client/v4" accounts count account settings
+            local curl_opts=(-fsS --connect-timeout 10 --max-time 30 --retry 2 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+            accounts="$(curl "${curl_opts[@]}" "$api/accounts")"
             count="$(jq '.result | length' <<< "$accounts")"
             if [[ "$count" != "1" ]]; then
               echo "Expected exactly one Cloudflare account for the token, found $count" >&2
-              exit 1
+              return 1
             fi
             account="$(jq -r '.result[0].id' <<< "$accounts")"
-            settings="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/accounts/$account/workers/scripts/dataconnect-site/settings")"
-            gate="$(jq -r '[.result.bindings[]? | select(.name == "SITE_GATE" and .type == "plain_text") | .text][0] // ""' <<< "$settings")"
+            settings="$(curl "${curl_opts[@]}" "$api/accounts/$account/workers/scripts/dataconnect-site/settings")"
+            jq -r '[.result.bindings[]? | select(.name == "SITE_GATE" and .type == "plain_text") | .text][0] // ""' <<< "$settings"
+          }
+          SH
+          if [[ "$DRY_RUN" == "true" ]]; then
+            gate="$INPUT_GATE"
+          else
+            source "$RUNNER_TEMP/live-gate.sh"
+            gate="$(live_gate)"
           fi
           case "$gate" in
             password|open-preview|open) ;;
             *)
-              echo "SITE_GATE is '$gate', not one of password, open-preview, open; not deploying" >&2
+              echo "SITE_GATE is not one of password, open-preview, open; not deploying" >&2
               exit 1
               ;;
           esac
@@ -292,6 +305,13 @@ jobs:
           GATE: ${{ steps.gate.outputs.gate }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/live-gate.sh"
+          now="$(live_gate)"
+          if [[ "$now" != "$GATE" ]]; then
+            echo "The live gate changed while this run built the site; not deploying, so that change stands." >&2
+            exit 1
+          fi
           cd apps/site
           pnpm dlx wrangler@4.173.1 deploy --var "SITE_GATE:$GATE"
 
