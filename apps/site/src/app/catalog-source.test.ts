@@ -15,7 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_WALL } from "./built-catalog.tsx";
 import { isPinnedBuild, isPreviewMarker, PREVIEW_MARKER_PATH, pickBuiltCatalog, previewMarker } from "./catalog-source.ts";
 import { readCatalog, wallState } from "./catalog.ts";
-import { OpeningCount } from "./count-lines.tsx";
+import { OpeningParagraph } from "./count-lines.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
 import { markdownFilesUnder, previewFiles } from "../../scripts/mark-pinned-build.ts";
 
@@ -45,13 +45,12 @@ test("no page source carries a line saying the page is a preview: a pinned build
   const sources = filesUnder("src").filter((path) => /\.(tsx?|css)$/.test(path) && !path.endsWith(".test.ts"));
   assert.deepEqual(sources.filter((path) => /Preview: shows|next release|site-preview/.test(read(path))), []);
   assert.equal(existsSync(join(SITE, "src/app/preview-line.tsx")), false);
-  // The opening sentence of a pinned build says the count read from the pinned catalog, and no element of the line's class stands above the bar.
+  // The opening paragraph of a pinned build says the count read from the pinned catalog (every service the wall shows), and no element of the line's class stands above the bar.
   const pinnedCounts = wallState(readCatalog(JSON.parse(read("pinned/catalog.json"))), LIFE_AREAS, SAME_SERVICE).counts;
-  const sentence = renderToStaticMarkup(createElement(OpeningCount, { counts: pinnedCounts }));
-  // The words a visitor reads: the parts the markup does not hide (the line has a second wording for no service offered, hidden here).
-  const visible = sentence.split(/(?=<span [^>]*data-counts=)/).filter((part) => !/^<span [^>]*hidden=""/.test(part)).join("").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  assert.equal(visible, `It works with ${pinnedCounts.offered} services today; ${pinnedCounts.development} more are in development.`);
-  assert.doesNotMatch(sentence, /site-preview|Preview/);
+  const paragraph = renderToStaticMarkup(createElement(OpeningParagraph, { counts: pinnedCounts }));
+  const visible = paragraph.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([.,])/g, "$1").trim();
+  assert.match(visible, new RegExp(`from ${pinnedCounts.offered + pinnedCounts.development} services onto your own computer`));
+  assert.doesNotMatch(paragraph, /site-preview|Preview|It works with/);
   if (isPinnedBuild(process.env.SITE_PINNED_CATALOG)) assert.deepEqual(BUILT_WALL.counts, pinnedCounts);
   const page = read("src/app/(site)/page.tsx");
   assert.match(page, /<div className="site-page">\s*<header className="site-bar">/);

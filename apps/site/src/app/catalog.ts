@@ -15,6 +15,11 @@ export const IN_DEVELOPMENT = "in development";
 /** How a service shows on the wall: a person can add it today, or it is still being built. */
 export type WallTier = "offered" | "development";
 
+/** What a count on the page can be of: the services offered, those in development, or every service the wall shows (the two together). */
+export type CountName = WallTier | "total";
+export const isCountName = (value: string | undefined): value is CountName => value === "offered" || value === "development" || value === "total";
+export const countOf = (counts: Readonly<Record<WallTier, number>>, name: CountName): number => (name === "total" ? counts.offered + counts.development : counts[name]);
+
 export interface CatalogEntry {
   /** The connector key, hyphens made underscores to match the wall's ids. */
   readonly key: string;
@@ -147,7 +152,7 @@ export function isNewer(live: Catalog, built: { readonly generated_at: string })
 
 /**
  * Whether a piece of copy is hidden for a number of offered services. Copy that counts what is offered ("when" some) reads wrongly at zero
- * ("It works with 0 services today"), so a second wording for none sits beside it and only one shows. The build and the browser both ask this.
+ * ("0 data sources today"), so a second wording for none sits beside it and only one shows. The build and the browser both ask this.
  */
 export const hiddenAt = (when: "some" | "none", offered: number): boolean => (when === "none") === offered > 0;
 

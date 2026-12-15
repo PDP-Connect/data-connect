@@ -7,17 +7,17 @@
 // copy button are the only script.
 
 import { buttonVariants, type ConnectorIconLike } from "@pdpp/brand-react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ConnectorMark } from "../../../../console/src/app/(console)/components/connector-mark.tsx";
 import { assistantInstructions } from "../../../../console/src/app/(console)/connect/assistant-instructions.ts";
 import { approvalExampleHeadline, approvalExampleModel } from "../approval-example.ts";
 import { CLIENT_MARKS, CLIENT_PICTURES } from "../client-marks.ts";
 import { CopyButton } from "../copy-button.tsx";
 import { DownloadLink } from "../download-link.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
-import { Legend, OpeningCount } from "../count-lines.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_ON_WALL, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
+import { Legend, OpeningParagraph } from "../count-lines.tsx";
 import { IN_DEVELOPMENT } from "../catalog.ts";
-import { CLIENT_GROUPS, LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "../life.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "../life.ts";
 import { KindsSentence } from "../kinds-sentence.tsx";
 import { LiveCatalog } from "../live-catalog.tsx";
 import { stageMoments } from "../moments.ts";
@@ -109,6 +109,21 @@ function MomentCard({ moment }: { moment: StageMoment }) {
       <p className="site-moment__who">{moment.who}</p>
       {moment.ask ? <p className="site-moment__ask">{moment.ask}</p> : null}
       <p className="site-moment__message">{moment.message}</p>
+      {moment.nights ? (
+        <figure className="site-nights">
+          <div aria-hidden="true" className="site-nights__bars">
+            {moment.nights.map((night, index) => (
+              // Bars only tell nights apart; the sentence above carries the finding.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the nights are a fixed, ordered list
+              <span className="site-nights__bar" data-late={night.late} key={index} style={{ "--hours": night.hours, "--n": index } as CSSProperties} />
+            ))}
+          </div>
+          <figcaption className="site-nights__key">
+            <span>Sleep, last 14 nights</span>
+            <span className="site-nights__late">Ordered after 10 pm</span>
+          </figcaption>
+        </figure>
+      ) : null}
       {moment.stats ? (
         <dl className="site-stats">
           {moment.stats.map((stat) => (
@@ -159,9 +174,13 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
 }
 
 export default async function Page() {
-  // The cards are drawn from the practice person's records (moments.ts). A card shows only when every service it draws on is offered in
-  // the catalog the page is built with: the same services that have marks on the stage.
-  const moments = momentsOffered(await stageMoments(), STAGE_SERVICES);
+  // Four cards are the hand-written ones of 9 December and two are drawn from the practice person's records (moments.ts). A card shows only when
+  // every service it draws on is on the wall of the catalog the page is built with, in either tier.
+  const moments = momentsOnWall(await stageMoments(), BUILT_ON_WALL);
+  // The opening's marks: the thirty (STAGE_SERVICES), then any service a card draws on that has none of them (it has no place on a laptop; a phone shows it).
+  const marked = new Set(STAGE_SERVICES.map((source) => source.id));
+  const drawnOn = moments.flatMap((moment) => [...moment.sources, ...(moment.rows ?? []).map((row) => ({ id: row.id, name: row.source })), ...(moment.stats ?? []).map((stat) => stat.source)]);
+  const marks: Source[] = [...STAGE_SERVICES, ...drawnOn.filter((source, index) => !marked.has(source.id) && drawnOn.findIndex((other) => other.id === source.id) === index)];
   const approvalModel = await approvalExampleModel();
 
   return (
@@ -202,8 +221,7 @@ export default async function Page() {
               Your AI, meet <span className="site-ink">your life.</span>
             </h1>
             <p className="site-lede site-open__lede">
-              <KindsSentence kinds={kindsOffered(OPENING_KINDS, BUILT_OFFERED)} which="opening" />{" "}
-              <OpeningCount />
+              <OpeningParagraph />
             </p>
             <p className="site-open__acts">
               <DownloadLink className={buttonVariants({ className: "site-cta" })} />
@@ -227,7 +245,7 @@ export default async function Page() {
                   drawnFrom={moments.map(servicesOf)}
                   label="Things an AI can do with your life as context"
                   tabs={moments.map((moment) => moment.tab)}
-                  tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
+                  tiles={marks.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
                 />
               </figure>
               <p className="site-open__star">

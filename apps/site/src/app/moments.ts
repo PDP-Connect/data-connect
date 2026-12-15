@@ -7,7 +7,7 @@
 // that names its `show` records shows exactly those.
 
 import { SAM_MOMENTS, type SamMoment, type SamSliceMoment } from "../../../../e2e/scenes/scenes/site-person.ts";
-import type { StageMoment } from "./life.ts";
+import { DESIGN_MOMENTS, type StageMoment } from "./life.ts";
 import { connectorIdOf, displayNameOf, type SamRow, samRows } from "./sam-rows.ts";
 
 export type Assistant = "ChatGPT" | "Claude";
@@ -23,24 +23,16 @@ const ASSISTANT_OF: Readonly<Record<string, Assistant>> = {
 };
 
 /**
- * The stage's own key and tab for each moment. Every card on the stage is one of these, drawn from the practice person's records.
- *
- * Two answers wait for the day their data sources join the practice person's account and are offered; none is written into the page by hand:
- * - Not shown until Oura and DoorDash are in the practice person's account and offered: asked "Why am I so tired lately?", answered
- *   "You sleep 52 minutes less on nights you order dinner after 10. That has happened nine times since September." (tab Health, from Sam
- *   asking ChatGPT, with Oura and DoorDash as its sources.)
- * - Not shown until Claude Code and GitHub are in the practice person's account and offered: asked "Where did I leave off yesterday?",
- *   answered "In Claude Code you got the importer passing, except dates. The failing test is parse_iso_week, and your open pull request
- *   still needs it." (tab Code, from Sam asking Codex, with Claude Code and GitHub as its sources.)
+ * The stage's own key and tab for the two cards drawn from the practice person's records. The other four cards of the opening are the hand-written
+ * ones of 9 December (DESIGN_MOMENTS in life.ts). The records of the other moments stay in the scene; the opening no longer shows them.
  */
 const STAGE_OF: Readonly<Record<string, { readonly key: string; readonly tab: string }>> = {
-  friends: { key: "friends", tab: "Friends" },
-  paid: { key: "work", tab: "Work" },
-  play: { key: "play", tab: "Play" },
   "switch-assistants": { key: "memory", tab: "Memory" },
   "what-it-was": { key: "money", tab: "Money" },
-  "your-year": { key: "year", tab: "Your year" },
 };
+
+/** The six cards of the opening, in the order of their tabs. */
+export const STAGE_ORDER: readonly string[] = ["friends", "health", "money", "memory", "year", "work"];
 
 export interface MomentView {
   readonly key: string;
@@ -113,9 +105,10 @@ function stageMoment(view: MomentView): StageMoment {
   };
 }
 
-/** The six cards of the opening, in the stage's shape, all drawn from Sam's records. */
+/** The six cards of the opening, in the stage's shape and the order of STAGE_ORDER: four hand-written (life.ts), two drawn from Sam's records. */
 export async function stageMoments(): Promise<StageMoment[]> {
-  return (await momentViews()).map(stageMoment);
+  const drawn = (await momentViews()).filter((view) => STAGE_OF[view.key]).map(stageMoment);
+  return STAGE_ORDER.flatMap((key) => [...DESIGN_MOMENTS, ...drawn].filter((moment) => moment.key === key));
 }
 
 /** The approval Sam gave: not a message. */

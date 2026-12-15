@@ -1,60 +1,44 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Where the opening's marks rest, in hundredths of the stage. Plain data and a few functions, so a test can read them
-// without a browser. The stage (stage.tsx) draws what this gives it. The stage has a fixed set of places that fit around its card with
-// none touching another, at any count (stage-spots.test.ts, in pixels, from stage-geometry.ts): a number of marks up to PLACES each
-// take one, and more marks than that do not fit, so the services that cannot have a mark are the ones no card draws on (markOrder);
-// the wall is where every service is.
+// Where the opening's marks rest, in hundredths of the stage, as on 9 December: thirty places, fifteen in the left field and fifteen in the right,
+// in three sizes. Plain data and a few functions, so a test can read them without a browser. The stage (stage.tsx) draws what this gives it: the
+// mark at position i of the marks it is given rests at place i (STAGE_TILES in life.ts is in this order). stage-spots.test.ts checks, in pixels
+// (stage-geometry.ts), that the places keep their marks clear of each other, of the card and of the stage's edge.
 
 export interface Spot {
   readonly x: number;
   readonly y: number;
-  /** 1 middle, 2 large and near. */
-  readonly size: 1 | 2;
+  /** 0 small and far, 1 middle, 2 large and near. */
+  readonly size: 0 | 1 | 2;
 }
 
-// The layout, in hundredths of the stage. Each side is an arc that opens toward the card, like a pair of
-// brackets around it: the marks at the top and bottom of a side are nearest the card, the ones in the middle are
-// farthest. A thread runs from a mark toward the card, so on an arc it can never pass through another mark.
-const ARC_TOP = 10;
-const ARC_HEIGHT = 80;
-const ARC = { left: { far: 7.5, near: 19.5 }, right: { far: 92.5, near: 80 } } as const;
+// Where each mark rests: fifteen in the left field, fifteen in the right. These are the places of 9 December, except four marks moved a point or two sideways
+// (chase, youtube, amazon, ynab): on 9 December they touched a neighbour, or came within a few pixels of the card, in some laptop windows.
+export const SPOTS: readonly Spot[] = [
+  { size: 2, x: 17.5, y: 21 }, { size: 1, x: 6, y: 13 }, { size: 0, x: 26.5, y: 9 }, { size: 1, x: 11.5, y: 38 }, { size: 2, x: 21.5, y: 50 },
+  { size: 0, x: 3.5, y: 58 }, { size: 1, x: 14, y: 68 }, { size: 2, x: 6.5, y: 84 }, { size: 0, x: 24.5, y: 76 }, { size: 1, x: 19, y: 90 },
+  { size: 0, x: 12.5, y: 5 }, { size: 0, x: 27, y: 20.5 }, { size: 0, x: 2.5, y: 30 }, { size: 0, x: 27, y: 93 }, { size: 0, x: 15, y: 52 },
+  { size: 2, x: 82, y: 19 }, { size: 1, x: 93.5, y: 11 }, { size: 0, x: 73.5, y: 8 }, { size: 1, x: 88, y: 36 }, { size: 2, x: 78.5, y: 49 },
+  { size: 0, x: 96.5, y: 55 }, { size: 1, x: 86, y: 67 }, { size: 2, x: 93, y: 83 }, { size: 0, x: 75.5, y: 75 }, { size: 1, x: 81, y: 91 },
+  { size: 0, x: 87, y: 4 }, { size: 0, x: 73.5, y: 30 }, { size: 0, x: 97.5, y: 28 }, { size: 0, x: 73, y: 93 }, { size: 0, x: 85, y: 51 },
+];
 
-function arc(side: "left" | "right", count: number): Spot[] {
-  return Array.from({ length: count }, (_, index) => {
-    const along = count === 1 ? 0.5 : index / (count - 1);
-    // Between a round bracket and a chevron: round alone crowds the middle marks, a chevron alone looks drawn with a ruler.
-    const depth = (Math.sin(Math.PI * along) + 1 - Math.abs(2 * along - 1)) / 2;
-    const { far, near } = ARC[side];
-    // Large and small alternate down a side, and the two sides start on different sizes, so the sides do not mirror.
-    const large = index % 2 === (side === "left" ? 0 : 1);
-    return { size: large ? 2 : 1, x: Math.round((near + (far - near) * depth) * 10) / 10, y: Math.round((ARC_TOP + ARC_HEIGHT * along) * 10) / 10 };
-  });
-}
+/** The most marks the stage holds. */
+export const PLACES = SPOTS.length;
 
-/** The most marks the stage holds: five down each side. Five is the most a side can hold with no two of its marks touching, lit or at rest, on the shortest stage. */
-export const PLACES = 10;
+/** The spots for a number of marks, never more than PLACES: the first places, in order, one for each. */
+export const spotsFor = (marks: number): readonly Spot[] => SPOTS.slice(0, Math.min(Math.max(marks, 0), PLACES));
 
 /**
- * The spots for a number of marks, never more than PLACES, and never two marks on one spot: with more marks than places only the places
- * are filled. Marks go left, right, left, right in the order given, so neighbours in the list land on opposite sides and no side ever has
- * more than one mark over the other.
- */
-export function spotsFor(marks: number): readonly Spot[] {
-  const count = Math.min(Math.max(marks, 0), PLACES);
-  const left = arc("left", Math.ceil(count / 2));
-  const right = arc("right", Math.floor(count / 2));
-  return Array.from({ length: count }, (_, index) => (index % 2 === 0 ? left[index / 2] : right[(index - 1) / 2])).filter((spot): spot is Spot => spot !== undefined);
-}
-
-/**
- * The order marks take places in, so that the places always go to the marks the cards draw on. `drawnFrom` is, for each card the stage
- * can show, the services it draws on. Every service any card draws on comes first, in the order given; the rest follow in the order
- * given and take what is left. Whichever card is showing, each service it draws on has its place, when the places are enough for every
- * service any card draws on (stage-spots.test.ts holds that for the cards the page has).
+ * The order the phone shows marks in (one block of them above the card, at most PHONE_MARKS): every service any card draws on comes first, in the
+ * order given, then the rest in the order given. So whichever card is showing, the marks it lights are among those shown, when the phone's places
+ * are enough for every service any card draws on (stage-spots.test.ts holds that for the cards the page has).
  */
 export function markOrder<T extends { readonly id: string }>(marks: readonly T[], drawnFrom: readonly (readonly string[])[]): T[] {
   const drawn = new Set(drawnFrom.flat());
   return [...marks.filter((mark) => drawn.has(mark.id)), ...marks.filter((mark) => !drawn.has(mark.id))];
 }
+
+/** How many marks the phone shows: three rows of five. */
+export const PHONE_MARKS = 15;

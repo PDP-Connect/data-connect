@@ -12,8 +12,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES, stageServices } from "./built-catalog.tsx";
 import { type Catalog, readCatalog, wallState } from "./catalog.ts";
-import { LIFE_AREAS, momentsOffered, OPENING_KINDS, SAME_SERVICE, servicesOf, WALL_KINDS } from "./life.ts";
-import { catalogOffering, NINE } from "./made-up-catalogs.ts";
+import { DESIGN_MOMENTS, LIFE_AREAS, MARK_REPLACEMENTS, momentsOnWall, OPENING_KINDS, openingMarks, SAME_SERVICE, servicesOf, STAGE_TILES, STAGE_TILES_LEFT_OUT, WALL_KINDS } from "./life.ts";
+import { catalogOffering, catalogShowing } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
@@ -27,11 +27,14 @@ const known = new Set([
 ]);
 const shown = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
 
-/** The tabs of the cards the opening shows when it is built with this catalog: the same offered services the marks come from. */
+/** The tabs of the cards the opening shows when it is built with this catalog: a card shows when every service it draws on is on the wall, offered or in development. */
 const tabsShownWith = async (catalog: Catalog): Promise<string[]> =>
-  momentsOffered(await stageMoments(), stageServices(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers)).map((moment) => moment.tab);
+  momentsOnWall(await stageMoments(), new Set(Object.keys(wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers))).map((moment) => moment.tab);
 
-const SIX = ["Friends", "Play", "Money", "Memory", "Your year", "Work"];
+const SIX = ["Friends", "Health", "Money", "Memory", "Your year", "Work"];
+/** Every service the six cards draw on. */
+const CARD_SERVICES = ["google_calendar", "whatsapp", "venmo", "netflix_export", "oura", "doordash", "ynab", "amazon", "chatgpt", "gmail", "strava", "github", "spotify", "claude_code"];
+const everything = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
 
 test("every source on the page is a connector with a manifest", async () => {
   const ids = [...shown, ...STAGE_SERVICES.map((source) => source.id), ...(await stageMoments()).flatMap(servicesOf)];
@@ -56,9 +59,11 @@ test("the numbers in the page's copy are the catalog's", () => {
   // The page writes no service count by hand: every one is a <Count>.
   const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
   assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
-  // The line under the opening sentence (written for some and for none) and the legend: two counts of offered, three of development.
-  assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 2);
-  assert.equal(page.match(/<Count counts=\{counts\} tier="development" \/>/g)?.length, 3);
+  // The opening paragraph counts every service the wall shows; the legend counts the offered and the in development.
+  assert.equal(page.match(/<Count counts=\{counts\} tier="total" \/>/g)?.length, 1);
+  assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 1);
+  assert.equal(page.match(/<Count counts=\{counts\} tier="development" \/>/g)?.length, 1);
+  assert.equal(renderToStaticMarkup(createElement(Count, { tier: "total" })), `<span class="site-count" data-count="total">${counts.offered + counts.development}</span>`);
 });
 
 test("every shipped connector is on the wall, or is a second way to collect a source that is", () => {
@@ -66,62 +71,83 @@ test("every shipped connector is on the wall, or is a second way to collect a so
   assert.deepEqual(shipped.filter((key) => !shown.includes(key) && !(SAME_SERVICE[key] && shown.includes(SAME_SERVICE[key]))), []);
 });
 
-test("the marks around the opening's card are exactly the wall's offered services, in the wall's order", () => {
-  const offered = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id)).filter((id) => BUILT_WALL.tiers[id] === "offered");
-  assert.deepEqual(STAGE_SERVICES.map((source) => source.id), offered);
-  assert.deepEqual(STAGE_SERVICES.map((source) => source.id).filter((id) => !shown.includes(id)), []);
-  // Every offered service is counted by the legend, so the marks and the count cannot disagree.
-  assert.equal(STAGE_SERVICES.length, BUILT_WALL.counts.offered - BUILT_WALL.extras.filter((extra) => extra.tier === "offered").length);
+test("the opening's marks are the thirty of 9 December where the wall has them; Slack, and any other mark the wall lacks, give way to the next unused replacement", () => {
+  const marks = STAGE_SERVICES.map((source) => source.id);
+  assert.equal(marks.length, 30);
+  assert.equal(new Set(marks).size, 30);
+  // Every mark is a service the wall shows, offered or in development.
+  assert.deepEqual(marks.filter((id) => BUILT_WALL.tiers[id] === undefined), []);
+  assert.equal(STAGE_TILES.length, 30);
+  // Slack is left out; its place takes the first replacement. Signal is not on the wall of the pinned catalog and gives its place to the next.
+  assert.ok(STAGE_TILES_LEFT_OUT.has("slack"));
+  assert.deepEqual(marks.filter((id) => id === "slack"), []);
+  const onWall = (id: string) => BUILT_WALL.tiers[id] !== undefined;
+  for (const [index, id] of STAGE_TILES.entries()) {
+    if (STAGE_TILES_LEFT_OUT.has(id) || !onWall(id)) assert.ok(MARK_REPLACEMENTS.includes(marks[index] ?? ""), `place ${index} (${id}) is held by ${marks[index]}`);
+    else assert.equal(marks[index], id, `place ${index}`);
+  }
 });
 
-test("no card the opening shows names a service its catalog does not offer, and every such service has a mark on the stage", async () => {
-  const everything = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
+test("openingMarks keeps a Dec 9 mark where its service is usable, and gives the next unused replacement to any place whose service is left out, off the wall or without an icon", () => {
+  const tiles = openingMarks(() => true);
+  assert.deepEqual(tiles.filter((id) => id === "slack"), []);
+  assert.equal(tiles[STAGE_TILES.indexOf("slack")], MARK_REPLACEMENTS[0]);
+  // Two more places lose their service: with Slack's, the three take the first three replacements, in the order of the places (Whoop's place comes before Signal's).
+  const fewer = openingMarks((id) => id !== "signal" && id !== "whoop");
+  assert.equal(fewer[STAGE_TILES.indexOf("whoop")], MARK_REPLACEMENTS[1]);
+  assert.equal(fewer[STAGE_TILES.indexOf("signal")], MARK_REPLACEMENTS[2]);
+  assert.equal(new Set(fewer).size, 30);
+  // A replacement with no icon is skipped for the next.
+  const noIcon = openingMarks((id) => id !== "perplexity");
+  assert.equal(noIcon[STAGE_TILES.indexOf("slack")], MARK_REPLACEMENTS[1]);
+});
+
+test("no card the opening shows names a service the catalog does not list at all, and every such service has a mark on the stage (at the thirty)", async () => {
   const catalogs: [string, Catalog][] = [
     ["the one the page is built with", BUILT_CATALOG],
-    ["the nine", catalogOffering(NINE)],
+    ["every card service offered", catalogOffering(CARD_SERVICES)],
+    ["every card service in development", catalogShowing([], CARD_SERVICES)],
     ["every service there is", catalogOffering(everything)],
     ["nothing", catalogOffering([])],
     ["only Steam and Gmail", catalogOffering(["steam", "gmail"])],
   ];
   for (const [what, catalog] of catalogs) {
     const tiers = wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
-    const offered = stageServices(LIFE_AREAS, tiers);
-    const marks = offered.map((source) => source.id);
-    for (const moment of momentsOffered(await stageMoments(), offered)) {
+    const marks = stageServices(LIFE_AREAS, tiers).map((source) => source.id);
+    for (const moment of momentsOnWall(await stageMoments(), new Set(Object.keys(tiers)))) {
       const ids = servicesOf(moment);
-      assert.deepEqual(ids.filter((id) => tiers[id] !== "offered"), [], `${what}: ${moment.tab} names a service the catalog does not offer`);
-      assert.deepEqual(ids.filter((id) => !marks.includes(id)), [], `${what}: ${moment.tab} names a service with no mark to wake`);
+      assert.deepEqual(ids.filter((id) => tiers[id] === undefined), [], `${what}: ${moment.tab} names a service the catalog does not list`);
+      // A card's service has a mark whenever the thirty hold it (the committed catalog holds every one).
+      if (catalog === BUILT_CATALOG) assert.deepEqual(ids.filter((id) => !marks.includes(id)), [], `${what}: ${moment.tab} names a service with no mark to wake`);
     }
   }
-  // On the real built catalog the marks are STAGE_SERVICES itself.
-  for (const moment of momentsOffered(await stageMoments(), STAGE_SERVICES)) assert.deepEqual(servicesOf(moment).filter((id) => BUILT_WALL.tiers[id] !== "offered"), [], moment.tab);
 });
 
-test("the stage's cards are the six drawn from the records, each with its own key and tab, and nothing else exists to show", async () => {
+test("the stage's cards are the six, in order: four written by hand, and two drawn from the example person's records, each with its own key and tab", async () => {
   const cards = await stageMoments();
   assert.deepEqual(cards.map((moment) => moment.tab), SIX);
-  assert.deepEqual(cards.map((moment) => moment.key), ["friends", "play", "money", "memory", "year", "work"]);
+  assert.deepEqual(cards.map((moment) => moment.key), ["friends", "health", "money", "memory", "year", "work"]);
   assert.equal(new Set(cards.map((moment) => moment.key)).size, cards.length);
+  assert.deepEqual(DESIGN_MOMENTS.map((moment) => moment.key), ["friends", "health", "year", "work"]);
 });
 
-test("a card is shown when every service it draws on is offered: the nine give exactly the six, in order", async () => {
-  assert.deepEqual(await tabsShownWith(catalogOffering(NINE)), SIX);
+test("a card is shown when every service it draws on is on the wall, offered or in development: all of them offered, or all in development, give exactly the six, in order", async () => {
+  assert.deepEqual(await tabsShownWith(catalogOffering(CARD_SERVICES)), SIX);
+  assert.deepEqual(await tabsShownWith(catalogShowing([], CARD_SERVICES)), SIX);
+  assert.deepEqual(await tabsShownWith(catalogShowing(["ynab", "gmail"], CARD_SERVICES.filter((id) => id !== "ynab" && id !== "gmail"))), SIX);
 });
 
-test("a catalog that offers every service there is shows exactly the six: no other card exists", async () => {
-  const everything = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
-  assert.deepEqual(await tabsShownWith(catalogOffering(everything)), SIX);
+test("a catalog without one service altogether drops exactly the cards that draw on it and the rest keep their order", async () => {
+  const without = (id: string) => catalogShowing([], CARD_SERVICES.filter((key) => key !== id));
+  assert.deepEqual(await tabsShownWith(without("oura")), ["Friends", "Money", "Memory", "Your year", "Work"]);
+  assert.deepEqual(await tabsShownWith(without("github")), ["Friends", "Health", "Money", "Memory"]);
+  assert.deepEqual(await tabsShownWith(without("ynab")), ["Friends", "Health", "Memory", "Your year", "Work"]);
+  assert.deepEqual(await tabsShownWith(without("gmail")), ["Friends", "Health", "Money", "Your year", "Work"]);
 });
 
-test("a catalog without one service drops exactly the cards that draw on it and the rest keep their order", async () => {
-  assert.deepEqual(await tabsShownWith(catalogOffering(NINE.filter((key) => key !== "steam"))), ["Friends", "Money", "Memory", "Your year", "Work"]);
-  assert.deepEqual(await tabsShownWith(catalogOffering(NINE.filter((key) => key !== "gmail"))), ["Play", "Money", "Your year"]);
-  assert.deepEqual(await tabsShownWith(catalogOffering(NINE.filter((key) => key !== "ynab"))), ["Friends", "Play", "Memory", "Your year"]);
-});
-
-test("the catalog the page is built with shows exactly the cards whose every service the wall marks as offered", async () => {
-  const shown = momentsOffered(await stageMoments(), STAGE_SERVICES);
-  const expected = (await stageMoments()).filter((moment) => servicesOf(moment).every((id) => BUILT_WALL.tiers[id] === "offered"));
+test("the catalog the page is built with shows exactly the cards whose every service the wall shows, in either tier", async () => {
+  const shown = momentsOnWall(await stageMoments(), new Set(Object.keys(BUILT_WALL.tiers)));
+  const expected = (await stageMoments()).filter((moment) => servicesOf(moment).every((id) => BUILT_WALL.tiers[id] !== undefined));
   assert.deepEqual(shown.map((moment) => moment.key), expected.map((moment) => moment.key));
   assert.deepEqual(shown.map((moment) => moment.tab), await tabsShownWith(BUILT_CATALOG));
 });
@@ -136,14 +162,14 @@ test("with no card the opening draws no stage and keeps Star on GitHub among the
   assert.deepEqual(readFileSync(join(HERE, "live-catalog.tsx"), "utf8").match(/, in development/g), null);
 });
 
-// Replaced: "every kind of data the opening sentence names is held by a service offered today" and the same for the wall's sentence. Those held only for a
-// catalog that happened to offer a service of every kind. The rule now holds for any catalog (a kind with no offered service is left out of its
-// sentence): see sentences.test.ts. What stays here is that every service a kind names is on the wall, and that the page writes both sentences from the lists.
-test("every service a kind of data names is on the wall, and the page writes both sentences from the lists through the one filter", () => {
+// The opening's five kinds are fixed words, not filtered by the catalog (they come from the 9 December opening, as ruled). What holds for any
+// catalog: every service a kind names is on the wall, and each of the five kinds is held by at least one service the wall shows. The wall's own
+// sentence (written from WALL_KINDS) still drops a kind no service offered holds: see sentences.test.ts.
+test("the opening's five kinds are held by services on the wall, and the page writes the wall's sentence from its list through the one filter", () => {
   for (const kind of [...OPENING_KINDS, ...WALL_KINDS]) assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
+  assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["messages", "health", "money", "music", "code"]);
+  for (const kind of OPENING_KINDS) assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] !== undefined), `"${kind.words}" is held by no service the wall shows`);
   const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8");
-  assert.match(page, /<KindsSentence kinds=\{kindsOffered\(OPENING_KINDS, BUILT_OFFERED\)\} which="opening" \/>/);
   assert.match(page, /<KindsSentence kinds=\{kindsOffered\(WALL_KINDS, BUILT_OFFERED\)\} which="wall" \/>/);
-  assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["email", "group chats", "money", "orders", "AI chats"]);
   assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["email", "message", "order", "game", "chat"]);
 });

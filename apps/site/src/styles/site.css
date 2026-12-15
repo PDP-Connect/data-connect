@@ -355,14 +355,6 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   text-wrap: balance;
 }
 
-/* The opening's second sentence, the two counts: a line of its own under the first, in the app's body size. */
-.site-open__count {
-  display: block;
-  margin-top: var(--scale-8);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-}
-
 .site-open__acts {
   display: flex;
   flex-wrap: wrap;
@@ -494,6 +486,60 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   opacity: 1;
   visibility: visible;
   transition: opacity 0.4s ease 0.1s;
+}
+
+
+/* Sleep by night. The sentence above carries the finding; the bars only show it. */
+.site-nights {
+  margin: 0;
+}
+
+.site-nights__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--scale-4);
+  height: var(--site-bars-height);
+}
+
+.site-nights__bar {
+  flex: 1;
+  height: calc((var(--hours) - 5) / 3.4 * var(--site-full));
+  border-radius: var(--scale-4) var(--scale-4) var(--scale-1) var(--scale-1);
+  background: var(--border-strong);
+  transform-origin: bottom;
+}
+
+.site-nights__bar[data-late="true"] {
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 70% 20%;
+  background-size: var(--site-ink-size);
+}
+
+.site-nights__key {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--scale-12);
+  margin-top: var(--scale-8);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+}
+
+.site-nights__late {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-6);
+}
+
+.site-nights__late::before {
+  width: var(--site-dot);
+  height: var(--site-dot);
+  border-radius: var(--scale-2);
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 70% 20%;
+  background-size: var(--site-ink-size);
+  content: "";
 }
 
 .site-stage__tabs {
@@ -1725,6 +1771,11 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 /* ---------------------------------------------------------------- Below 1100: the phone layout of the opening's card and marks */
 
 @media not all and (min-width: 1100px) {
+  /* Three rows of five: the marks past the fifteenth rest off the phone. */
+  .site-tile[data-phone="off"] {
+    display: none;
+  }
+
   /* The marks an answer did not use rest faded, so the ones it used stand out. */
   .site-tile:not([data-awake="true"]) .site-tile__body {
     filter: saturate(var(--site-tile-phone-colour));
@@ -1808,8 +1859,13 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
     translate: -50% -50%;
   }
 
+  /* Thirty places (stage-spots.ts) in three sizes; the far ones rest a little fainter than the near ones. A mark with no place stays off the painting (it can still show on a phone). */
+  .site-tile[data-size="0"] { width: var(--site-tile-0); height: var(--site-tile-0); }
   .site-tile[data-size="1"] { width: var(--site-tile-1); height: var(--site-tile-1); }
   .site-tile[data-size="2"] { width: var(--site-tile-2); height: var(--site-tile-2); }
+  .site-tile[data-size="0"] .site-tile__body { opacity: var(--site-tile-rest-far); }
+  .site-tile[data-size="2"] .site-tile__body { opacity: var(--site-tile-rest-near); }
+  .site-tile[data-spot="none"] { display: none; }
 
   .site-tile[data-awake="true"] .site-tile__body {
     opacity: 1;
@@ -1868,6 +1924,10 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   to { scale: 1 1; }
 }
 
+@keyframes site-grow {
+  from { scale: 1 0; }
+}
+
 @keyframes site-drift {
   to { translate: 0 var(--site-drift); }
 }
@@ -1922,6 +1982,11 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   .site-stage__moment[data-active="true"] .site-moment > :nth-child(3) { animation-delay: 0.3s; }
   .site-stage__moment[data-active="true"] .site-moment > :nth-child(4) { animation-delay: 0.45s; }
   .site-stage__moment[data-active="true"] .site-moment > :nth-child(5) { animation-delay: 0.55s; }
+
+  .site-stage__moment[data-active="true"] .site-nights__bar {
+    animation: site-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: calc(0.45s + var(--n) * 0.03s);
+  }
 
   @media (min-width: 1100px) {
     .site-tile__body {

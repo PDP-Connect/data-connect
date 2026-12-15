@@ -101,9 +101,12 @@
   --site-tile-awake: 1.16;
   /* The opening's marks (stage-spots.ts): all of them are data sources a person can add today, so they rest clearly
      and in full colour, and drift slowly. On paper they stay clear, at night they dim. */
-  --site-tile-1: 64px;
-  --site-tile-2: 84px;
-  --site-tile-rest: 0.92;
+  --site-tile-0: 40px;
+  --site-tile-1: 52px;
+  --site-tile-2: 68px;
+  --site-tile-rest-far: 0.84;
+  --site-tile-rest: 0.9;
+  --site-tile-rest-near: 0.96;
   --site-tile-rest-colour: 1;
   --site-tile-drift: 2;
   /* On a phone, below 1100px, the marks an answer did not use are faded so the ones it used stand out. */
@@ -119,6 +122,7 @@
   --site-drift: -9px;
   --site-rise: 28px;
   --site-moment-time: 7.5s;
+  --site-bars-height: 4.75rem;
   --site-bubble-share: 88%;
   --site-dab-width: 28px;
   --site-dab-height: 6px;
@@ -164,7 +168,9 @@
   --site-paint-image-4: url("/paint/phone-dark-clay.webp");
   --site-ink-image: url("/paint/ink-dark.webp");
   --site-ink-colour: 1;
-  --site-tile-rest: 0.8;
+  --site-tile-rest-far: 0.66;
+  --site-tile-rest: 0.74;
+  --site-tile-rest-near: 0.84;
   --site-tile-phone-rest: 0.4;
 
   /* Dark: the hairline and one fill step carry the frame. */

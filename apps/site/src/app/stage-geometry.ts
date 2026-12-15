@@ -7,8 +7,8 @@
 
 import type { Spot } from "./stage-spots.ts";
 
-/** A mark's side in px by its size (1 middle, 2 large): `--site-tile-1`, `--site-tile-2`. */
-export const TILE_PX: Readonly<Record<Spot["size"], number>> = { 1: 64, 2: 84 };
+/** A mark's side in px by its size (0 small, 1 middle, 2 large): `--site-tile-0`, `--site-tile-1`, `--site-tile-2`. */
+export const TILE_PX: Readonly<Record<Spot["size"], number>> = { 0: 40, 1: 52, 2: 68 };
 
 /** A mark the card draws on is drawn this much larger (`--site-tile-awake`, the `scale` on its body). */
 export const AWAKE_SCALE = 1.16;
@@ -39,9 +39,13 @@ export const SCROLLBAR_PX = 17;
 export const STAGE_HEIGHT_PX = { least: 496, most: 624, viewportLess: 432 } as const;
 export const STAGE_PADDING_PX = 48;
 
-/** The card's height at its width: the tallest of the six answers, which all share one cell (measured in Chrome at 1100 to 1600px wide). */
-const CARD_HEIGHT_PX: readonly (readonly [number, number])[] = [[528, 431], [439, 462], [407, 491], [0, 511]];
-export const cardHeightAt = (cardWidth: number): number => CARD_HEIGHT_PX.find(([from]) => cardWidth >= from)?.[1] ?? 511;
+/**
+ * The card's height at its width: the tallest of the six answers, which all share one cell (measured in Chrome at 1100 to 1920px wide with the six
+ * cards of 9 December and today's two: at 391px wide the card is 495px tall, at 407 497, at 423 470, at 439 471, at 455 472, at 486 452, at 503 and
+ * wider 422). A width between two measured ones takes the taller card of the two it lies between, so a box made from it is never too small.
+ */
+const CARD_HEIGHT_PX: readonly (readonly [number, number])[] = [[503, 422], [486, 452], [455, 472], [439, 472], [423, 471], [407, 497], [0, 497]];
+export const cardHeightAt = (cardWidth: number): number => CARD_HEIGHT_PX.find(([from]) => cardWidth >= from)?.[1] ?? 497;
 
 export interface Stage {
   readonly width: number;
