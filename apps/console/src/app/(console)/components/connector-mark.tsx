@@ -34,8 +34,10 @@ export function ConnectorMark({
   if (!resolvedIcon || resolvedIcon.kind === LETTER_TILE_KIND) {
     return createElement("span", {
       "aria-hidden": true,
-      className: ["pdpp-connector-icon", className].filter(Boolean).join(" "),
-      style: { backgroundColor: resolvedIcon?.backgroundColor ?? "var(--foreground)", color: "var(--background)" },
+      className: ["pdpp-connector-icon", "pdpp-connector-icon--letter", className].filter(Boolean).join(" "),
+      style: resolvedIcon?.backgroundColor
+        ? { "--connector-letter-brand": resolvedIcon.backgroundColor } as CSSProperties
+        : undefined,
     }, createElement("span", { className: "pdpp-monogram", style: { backgroundColor: "transparent", color: "inherit" } },
       connectorMarkLetter(name).toLocaleUpperCase()));
   }
