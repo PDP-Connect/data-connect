@@ -115,9 +115,11 @@ export function WhoCanJoin() {
           {option("anyone", WHO_CAN_JOIN.anyone(service), !ready)}
           {join.choice === "anyone" ? <p role="note">{WHO_CAN_JOIN.anyoneWarning(service)}</p> : null}
           {ready ? null : (
-            <p className="rr-g-prose" id="who-can-join-not-ready">
-              You can choose these after you invite your first person. <Link href="/settings/people">Go to People</Link>
-            </p>
+            <div className="rr-g-prose">
+              <p id="who-can-join-not-ready">
+                You can choose these after you invite your first person. <Link className="underline" href="/settings/people">Go to People</Link>
+              </p>
+            </div>
           )}
         </fieldset>
         {lines.length ? (
@@ -127,10 +129,12 @@ export function WhoCanJoin() {
             ))}
           </div>
         ) : null}
-        <p className="rr-g-prose">
-          People who already have a DataConnect here keep it. To end someone’s access, pause or remove them in{" "}
-          <Link className="underline" href="/settings/people">People</Link>.
-        </p>
+        <div className="rr-g-prose">
+          <p>
+            People who already have a DataConnect here keep it. To end someone’s access, pause or remove them in{" "}
+            <Link className="underline" href="/settings/people">People</Link>.
+          </p>
+        </div>
         <Disclosure label={WHO_CAN_JOIN.claimName}>
           <Field help={WHO_CAN_JOIN.claimNameHelp(service)} id="who-can-join-claim" label={WHO_CAN_JOIN.claimName}>
             <Input
