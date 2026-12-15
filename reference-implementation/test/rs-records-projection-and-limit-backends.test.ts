@@ -317,7 +317,8 @@ async function assertLegalReadEncodings(rsUrl: string, token: string, connection
       }
       if (response.body.next_cursor) {
         const next = await fetchJson(
-          `${rsUrl}/v1/streams/notes/records?limit=1&order=asc&cursor=${encodeURIComponent(response.body.next_cursor)}`,
+          // Core: a cursor is followed with the query that produced it.
+          `${rsUrl}/v1/streams/notes/records?${query}&cursor=${encodeURIComponent(response.body.next_cursor)}`,
           bearer(token)
         );
         assert.equal(next.status, 200, JSON.stringify(next.body));
