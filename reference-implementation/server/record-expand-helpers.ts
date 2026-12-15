@@ -14,6 +14,7 @@
  *       (the parser and projection requirements that both backends share).
  */
 
+import { projectionRequiredFields } from "../operations/read-projection.ts";
 import { requireTimeConstraint, type TimeConstraint } from "./record-filters.ts";
 
 export type JsonObject = Record<string, unknown>;
@@ -29,6 +30,7 @@ class QueryError extends Error {
 interface EffectiveFilterGrant {
   fields?: string[] | null;
   instance_ids?: string[] | null;
+  required_fields?: string[] | null;
   resources?: string[] | null;
   time_constraint?: TimeConstraint | null;
 }
@@ -235,12 +237,15 @@ export function buildEffectiveFilter(
   }
 
   if (effective.fields !== null) {
-    // Resolved client grants carry instance_ids and freeze the field set at
-    // authorization time. A later manifest declaration must not widen that
-    // grant by adding newly-required fields. Owner grants omit instance_ids
-    // and retain the current-manifest behavior used by self-reads.
-    const manifestRequiredFields = Object.hasOwn(streamGrant, "instance_ids") ? [] : requiredFields;
-    effective.fields = [...new Set([...manifestRequiredFields, ...effective.fields])];
+    // A client grant freezes its field set and its `required_fields` at authorization time, so a later declaration
+    // cannot change what it serves. Owner grants carry neither and use the current manifest (see
+    // `projectionRequiredFields`).
+    const required = projectionRequiredFields(streamGrant, requiredFields);
+    // A client projection keeps the grant's own field order and appends the floor members a sparse request left out;
+    // an owner read keeps its established order (required first).
+    effective.fields = Array.isArray(streamGrant.required_fields)
+      ? [...new Set([...effective.fields, ...required])]
+      : [...new Set([...required, ...effective.fields])];
   }
 
   return effective;
