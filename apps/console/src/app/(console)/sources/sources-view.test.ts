@@ -819,7 +819,7 @@ test("healthy rows show only the age while a row with a problem keeps its status
     id: "failed-first-sync",
     listSync: { at: null, scheduled: true, overdue: false, olderNeed: false },
   };
-  for (const words of ["Up to date \u00b7 synced 3 minutes ago", "Last synced 3 minutes ago.", "Synced 3 minutes ago", "Imported 3 minutes ago"]) {
+  for (const words of ["Up to date \u00b7 synced 3 minutes ago", "Last synced 3 minutes ago.", "Synced 3 minutes ago", "Imported 3 minutes ago", "Synced 5. Sept."]) {
     const html = renderSourcesView([upToDateRow(words), problem, withoutAge]);
     const { document } = new JSDOM(html).window;
     const [healthyRow] = document.querySelectorAll("li[data-source-row]:not([data-source-row^=failed])");
