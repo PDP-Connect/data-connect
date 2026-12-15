@@ -54,6 +54,7 @@ import {
   buildEffectiveFilter,
   normalizeExpandRequest,
   normalizePrimaryKey,
+  rejectExpandWithChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -1389,18 +1390,7 @@ function recordOrderExpressions(manifestStream: ManifestStream | null): { cursor
 }
 
 function rejectExpandWithChangesSince(requestParams: QueryRequestParams): void {
-  if (requestParams.changes_since === null || requestParams.changes_since === undefined) {
-    return;
-  }
-  if (
-    (requestParams.expand === null || requestParams.expand === undefined) &&
-    (requestParams.expand_limit === null || requestParams.expand_limit === undefined)
-  ) {
-    return;
-  }
-  const err: PgQueryError = new Error("expand is not supported with changes_since");
-  err.code = "invalid_expand";
-  throw err;
+  rejectExpandWithChangesFeed(requestParams, requestParams.changes_since !== null && requestParams.changes_since !== undefined);
 }
 
 function jsonStringExpr(field: string): string {
