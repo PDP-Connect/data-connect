@@ -112,6 +112,10 @@ export interface RecordPreview {
   stats?: readonly { label: string; value: string }[];
   /** Primary line: subject, title, payee, event name, …. */
   title?: string | undefined;
+  /** Lossless title inputs for rows that clip by lines, not char counts. */
+  rowTitle?: string | undefined;
+  rowTitleFields?: Readonly<Record<string, string>> | undefined;
+  rowBodyFirstLine?: string | undefined;
 }
 
 type RecordData = Record<string, unknown>;
@@ -464,6 +468,26 @@ export function buildRecordPreview(
   const actorSchema = actorField ? properties?.[actorField] : undefined;
   const rawActor = actorField ? readable[actorField] : undefined;
   const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
+  if (preview) {
+    // Rows cut titles by lines in CSS. This bound only keeps the payload small; it is far past three phone lines.
+    const ROW_TITLE_MAX = 400;
+    const titleField = fieldForRole(roles, "primary-title");
+    const titleValue = titleField ? readable[titleField] : undefined;
+    const fullTitle = typeof titleValue === "string" ? str(titleValue, ROW_TITLE_MAX) : undefined;
+    // A longer copy only when it is longer: a preview built in full already carries the whole title.
+    if (fullTitle && fullTitle.length > (preview.title?.length ?? 0)) preview.rowTitle = fullTitle;
+    // Only the first title-like field the row would try, so the payload carries one longer copy, not four.
+    const field = ["title", "subject", "name", "description"]
+      .map(name => preview.fields?.find(candidate => candidate.name.toLowerCase() === name))
+      .find(candidate => candidate !== undefined);
+    const value = field ? readable[field.name] : undefined;
+    const full = typeof value === "string" ? str(value, ROW_TITLE_MAX) : undefined;
+    if (field && full !== undefined && full.length > field.value.length) preview.rowTitleFields = { [field.name]: full };
+    const body = bodyField ? readable[bodyField] : undefined;
+    const firstLine = typeof body === "string" ? str(body.split(/\r?\n/u, 1)[0], ROW_TITLE_MAX) : undefined;
+    const compactLine = preview.titleFallback ? preview.titleFallback.bodyFirstLine : preview.body?.split(/\r?\n/u, 1)[0];
+    if (firstLine && firstLine.length > (compactLine?.length ?? 0)) preview.rowBodyFirstLine = firstLine;
+  }
   if (preview && actorSchema && typeof actorSchema === "object" && "x_pdpp_actor_values" in actorSchema) {
     const by = typeof rawActor === "string"
       ? declaredReadingAuthor(declaredActorValues(actorSchema.x_pdpp_actor_values), rawActor)
