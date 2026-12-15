@@ -454,7 +454,7 @@ test("typing a numbered account label still finds it in the filter", async () =>
   }
 });
 
-test("a filtered review keeps the account label it had in the picker", async () => {
+test("a filtered review keeps the account number it had in the source list", async () => {
   const bindings = ["cin_first1234", "cin_second5678", "cin_third9012"].map(connectorInstanceId => ({
     _display: "Work",
     connectorInstanceId,
@@ -475,7 +475,7 @@ test("a filtered review keeps the account label it had in the picker", async () 
   };
   const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps), "owner_local");
   const reviewed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, names);
-  assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Work · Account 2/);
+  assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Spotify · Account 2/);
   assert.doesNotMatch(reviewed.replace(/<[^>]+>/gu, " "), /cond5678/);
 });
 

@@ -119,8 +119,8 @@ export const routeScenes = [
       { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
     ],
     pages: [
-      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "console-review", path: "/apps/approvals/{approval:reviewed}" },
+      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2, reviewAccounts: ["Steam · Account 1", "Steam · Account 2"] } },
+      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2, reviewAccounts: ["Steam · Account 1", "Steam · Account 2"] } },
       { also: ["Steam · Account 2"], expect: "Steam · Account 1", name: "sources", path: "/data-sources" },
     ],
   }),

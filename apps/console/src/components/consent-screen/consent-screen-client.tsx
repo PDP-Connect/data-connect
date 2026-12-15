@@ -656,7 +656,7 @@ function ReviewSourceRow({
         <span className={styles.sourceIcon}><ApprovalSourceMark source={source} /></span>
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
-            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
+            <span className={`pdpp-body ${styles.sourceName}`}><span data-approval-reviewed-source-name><SourceName value={label} /></span></span>
             {source.archived && source.archiveNote ? <span className={styles.sourcePreview}>{source.archiveNote}</span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
             {collapsible && !expanded ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
@@ -684,9 +684,9 @@ function ReviewSourceRow({
 function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
   return (
     <div className={styles.streamRow}>
-      <Check aria-hidden="true" className={styles.reviewCheck} />
+      <Check aria-hidden="true" data-approval-reviewed-tick className={styles.reviewCheck} />
       <div className={styles.streamContent}>
-        <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
+        <p data-approval-reviewed-type-name className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
         {limit ? <p className={styles.limitSummary}><bdi>{limit}</bdi></p> : null}
       </div>
     </div>

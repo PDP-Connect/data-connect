@@ -14,7 +14,9 @@ export const PINNED_REGION_MAX = 140
 
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const problems = await approvalOrderLayoutProblems(page, expected)
-  return expected.parity ? [...problems, ...(await sourceParityProblems(page, expected.parity))] : problems
+  if (expected.parity) problems.push(...await sourceParityProblems(page, expected.parity))
+  if (expected.reviewAccounts) problems.push(...await reviewedAccountProblems(page, expected.reviewAccounts))
+  return problems
 }
 
 /**
@@ -61,6 +63,28 @@ async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<
     ...(narrowed === 1 ? [] : [`Searching "${parity.accountPrefix} ${parity.sources}" should leave 1 source, left ${narrowed}`]),
     ...(restored === parity.sources ? [] : [`Clearing the search should bring back ${parity.sources} sources, brought back ${restored}`]),
   ]
+}
+
+async function reviewedAccountProblems(page: Page, accounts: readonly string[]) {
+  return page.evaluate(({ accounts, count }) => {
+    const problems: string[] = []
+    const names = [...document.querySelectorAll("[data-approval-reviewed-source-name]")].map(element => element.textContent?.trim())
+    if (names.join("\n") !== accounts.join("\n")) problems.push(`Expected the Data sources names, found ${names.join(", ")}`)
+
+    const summary = document.querySelector("[data-approval-summary]")
+    const countOccurrences = document.body.innerText.split(count).length - 1
+    if (countOccurrences !== 1 || !summary?.textContent?.includes(count)) problems.push(`Show "${count}" once, in the decision bar`)
+
+    for (const tick of document.querySelectorAll("[data-approval-reviewed-tick]")) {
+      const name = tick.parentElement?.querySelector("[data-approval-reviewed-type-name]")
+      const box = tick.getBoundingClientRect()
+      const text = name?.getBoundingClientRect()
+      const center = box.top + box.height / 2
+      if (!text || box.right > text.left + 1 || center < text.top || center > text.bottom)
+        problems.push(`Put the tick beside "${name?.textContent ?? "the data type"}"`)
+    }
+    return problems
+  }, { accounts, count: approvalSourceCount(accounts.length) })
 }
 
 async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {

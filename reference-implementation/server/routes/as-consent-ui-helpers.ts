@@ -1610,7 +1610,7 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
       recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
       dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
     ].join("");
-    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
+    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true">✓</span><div><div data-approval-reviewed-type-name data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
   }).join("");
 }
 
@@ -1619,7 +1619,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const mark = renderConsentSourceMark(icon, service || name);
     const types = renderConsentTypeRows(streams, display, ui, live);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
-    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(name)}</bdi>${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
+    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi data-approval-reviewed-source-name>${ui.escapeHtml(name)}</bdi>${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
   return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
@@ -2456,7 +2456,7 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
 }
 
 /** If the saved binding lookup failed, label the accounts the request still knows. */
-function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; accountLabel?: string | undefined }>): string[] {
+function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; accountLabel?: string | undefined }>, reviewed = false): string[] {
   const split = rows.map(row => {
     const at = row.name.indexOf(" · ");
     return { head: at > 0 ? row.name.slice(0, at) : row.name, saved: at > 0 ? row.name.slice(at + 3) : null };
@@ -2467,11 +2467,18 @@ function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: st
     serviceName: row.service,
     displayName: split[index]?.saved,
   }] : []));
-  return rows.map((row, index) => {
-    const head = split[index]?.head ?? row.service;
-    const label = row.accountLabel ?? fallback.get(row.id ?? `request-row-${index}`);
-    return label ? `${head} · ${label}` : head;
+  const accounts = rows.map((row, index) => {
+    const id = row.id ?? `request-row-${index}`;
+    return {
+      connection_id: id,
+      connection_account_label: row.accountLabel ?? fallback.get(id) ?? "",
+      connector_id: row.key,
+      connector_display_name: split[index]?.head ?? row.service,
+    };
   });
+  const names = reviewed ? connectionPresentationNames(accounts) : null;
+  return accounts.map(account => names?.get(account.connection_id)?.line ??
+    (account.connection_account_label ? `${account.connector_display_name} · ${account.connection_account_label}` : account.connector_display_name));
 }
 
 function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[], reviewed = false): string[] {
@@ -2488,7 +2495,7 @@ function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSou
       name,
       service: name.split(" · ")[0] ?? name,
     };
-  }));
+  }), reviewed);
   return names.map((name, index) => {
     const resolved = sourceNames?.[index];
     return (reviewed && typeof resolved === "object" ? resolved?.presentationName : undefined) ?? name;
@@ -3177,7 +3184,7 @@ function singleSourceGroups(
       name: sourceNameOrFallback(sourceNames, index, service),
       service,
     };
-  }));
+  }), true);
   return groups.map((account, index) => {
     const ids = account ? [account] : accountIds;
     const resolved = sourceNames?.[index];

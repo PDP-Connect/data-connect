@@ -93,7 +93,7 @@ const SINGLE_PENDING = {
 function accountLines(html: string): Record<string, string> {
 	const lines: Record<string, string> = {};
 	for (const row of html.replace(/<\/?bdi>/gu, "").matchAll(/data-account-ids="([^"]*)">([\s\S]*?)<\/div><\/div>/gu)) {
-		lines[row[1]!] = row[2]!.match(/<span class="hosted-ui-consent-account">([^<]*)<\/span>/u)?.[1] ?? "";
+		lines[row[1]!] = row[2]!.match(/<bdi data-approval-reviewed-source-name>([^<]*)</u)?.[1] ?? "";
 	}
 	return lines;
 }
@@ -381,13 +381,13 @@ test("reviewed accounts with the same display name are told apart as the console
 	const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
 	// Same label under one service: a stable number for each account.
 	assert.deepEqual(accountLines(html), {
-		"first-account": "Listening · Account 1",
-		"second-account": "Listening · Account 2",
+		"first-account": "Spotify · Account 1",
+		"second-account": "Spotify · Account 2",
 	});
 	assert.deepEqual(seen, ["first-account", "second-account"]);
 	assert.match(
 		html,
-		/What it can read[\s\S]*Spotify[\s\S]*Listening/,
+		/What it can read[\s\S]*Spotify · Account 1/,
 	);
 });
 
@@ -470,9 +470,9 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.ok(first);
 		assert.ok(second);
 		const expected = {
-			distinct: ["First listening", "Second listening"],
-			same: ["Listening · Account 1", "Listening · Account 2"],
-			throws: ["Account 1", "Account 2"],
+			distinct: ["Spotify · First listening", "Spotify · Second listening"],
+			same: ["Spotify · Account 1", "Spotify · Account 2"],
+			throws: ["Spotify · Account 1", "Spotify · Account 2"],
 		}[scenario]!;
 		assert.deepEqual(accountLines(html), { "first-account": expected[0], "second-account": expected[1] }, scenario);
 		assert.match(first, /Saved tracks/);
@@ -581,7 +581,7 @@ test("one requested account shows its name, and a number when another connection
 			);
 			assert.equal(response.statusCode, 200);
 			const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
-			const expected = { one: "Work Listening", same: "Work Listening · Account 1", lookalike: "Work Listening · Account 1", throws: "" }[scenario];
+			const expected = { one: "Spotify · Work Listening", same: "Spotify · Account 1", lookalike: "Spotify · Account 1", throws: "Spotify" }[scenario];
 			assert.deepEqual(Object.values(accountLines(html)), [expected], scenario);
 			assertNoFullAccountId(html, ["cin_spotify_1", "cin_spotify_2"], scenario);
 		}
@@ -708,8 +708,8 @@ test("a manifest names a frozen source only when both id and kind match", async 
   pending.review = {...structuredClone(REVIEW), version:"reference.batch-approval-review.v1", approved_source_indexes:[0,1], source_narrowing:{}, sources:[0,1].map(index=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}))} as unknown as NonNullable<PendingGrant["review"]>;
   const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
   const html = (renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"])).replace(/<\/?bdi>/gu, "");
-  const rows = [...html.matchAll(/class="hosted-ui-consent-account">([^<]*)</gu)].map(row => row[1]);
-  assert.deepEqual(rows, ["Account 1", "Account 2"]);
+  const rows = [...html.matchAll(/<bdi data-approval-reviewed-source-name>([^<]*)</gu)].map(row => row[1]);
+  assert.deepEqual(rows, ["Spotify · Account 1", "Spotify · Account 2"]);
  });
 
  test("missing display projections always pass a frozen source-name fallback", async () => {
