@@ -3,7 +3,7 @@
 import { APP_TECHNICAL_DETAILS_INTRO } from "../../app-action-words.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
-import { Row } from "../../../components/row.tsx";
+import { Row, RowGroup } from "../../../components/row.tsx";
 import { TimelineDetailView } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
@@ -43,22 +43,23 @@ export default async function AppTechnicalPage({
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage intro={APP_TECHNICAL_DETAILS_INTRO} title={`Technical details for ${app.name}`} trail={navTrail("/apps", { href: `/apps/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" })}>
-      {registrationIds.length > 0 ? <section aria-labelledby="app-registration-ids">
-        <h2 id="app-registration-ids">Registration IDs</h2>
-        <ul>{registrationIds.map((id) => <li key={id}><Row name={<code>{id}</code>} /></li>)}</ul>
-      </section> : null}
-            <ul className="mb-6 flex flex-wrap gap-3">
-        {app.grantIds.map((id) => (
-          <li key={id}>
-            <Link
-              className="rr-g-text-body underline"
+      {registrationIds.length > 0 ? (
+        <RowGroup label="Registration IDs">
+          {registrationIds.map((id) => <Row key={id} name="Registration ID" second={<code className="break-all">{id}</code>} />)}
+        </RowGroup>
+      ) : null}
+      {app.grantIds.length > 1 ? (
+        <RowGroup label="Other grants">
+          {app.grantIds.filter((id) => id !== selected).map((id) => (
+            <Row
               href={`/apps/${encodeURIComponent(grantId)}/technical?${new URLSearchParams({ record: id, ...(practice ? { demo: query.demo || "one" } : {}) })}`}
-            >
-              {id}
-            </Link>
-          </li>
-        ))}
-      </ul>
+              key={id}
+              name="Grant ID"
+              second={<code className="break-all">{id}</code>}
+            />
+          ))}
+        </RowGroup>
+      ) : null}
       {records.map(({ id, envelope }) =>
         envelope ? (
           <TimelineDetailView
@@ -79,6 +80,7 @@ export default async function AppTechnicalPage({
             count={`${envelope.events.length} events`}
             envelope={envelope}
             id={id}
+            idLabel="Grant ID"
             loadMoreHref={
               envelope.truncated && envelope.next_cursor
                 ? `/apps/${encodeURIComponent(grantId)}/technical?${new URLSearchParams({ record: id, cursor: envelope.next_cursor })}`

@@ -480,7 +480,7 @@ export function InviteFlow() {
                   <Button disabled={busy} onClick={signOut} tone="filled">
                     {busy ? "Signing out…" : "Sign out"}
                   </Button>
-                  <Link className={buttonClass({ tone: "outlined" })} href="/" prefetch={false}>
+                  <Link className={buttonClass({ tone: "outlined", className: "max-sm:w-full" })} href="/" prefetch={false}>
                     Back to DataConnect
                   </Link>
                 </>
@@ -677,7 +677,7 @@ function SaveRecoveryCode({
         ) : (
           <div className="rr-g-stack">
             <p className="rr-g-second">{SAVED_FIRST}</p>
-            <Button disabled>Continue</Button>
+            <Button className="max-sm:w-full" disabled>Continue</Button>
           </div>
         )
       }
@@ -689,7 +689,7 @@ function SaveRecoveryCode({
           <span className="sr-only">Recovery code: </span>
           <code className="rr-g-copy__value">{code}</code>
         </div>
-        <div className="rr-g-buttons">
+        <div className="rr-g-buttons max-sm:grid max-sm:grid-cols-2">
           <Button onClick={() => void copyText(code).then(setCopied)} tone="outlined">
             {copied === "copied" ? "Copied" : "Copy"}
           </Button>

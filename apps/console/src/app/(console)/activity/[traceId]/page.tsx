@@ -30,7 +30,6 @@ import {
   Sheet,
   SheetBody,
   SheetHead,
-  SheetSerial,
   SheetTitle,
   Table,
   TableCell,
@@ -335,14 +334,11 @@ export default async function TraceDetailPage({
       <Sheet className="mb-6">
         <SheetHead>
           <SheetTitle as="h2">Trace information</SheetTitle>
-          <SheetSerial>
-            <CopyMono text={traceId} />
-          </SheetSerial>
         </SheetHead>
         <SheetBody>
           <KV>
-            <KVRow k="trace id">
-              <Typed as="code">{traceId}</Typed>
+            <KVRow k="Trace ID">
+              <CopyMono text={traceId} />
             </KVRow>
             {actorLabel ? (
               <KVRow k={`actor${pageNote}`}>
@@ -434,7 +430,7 @@ export default async function TraceDetailPage({
       ) : null}
 
       {/* ─── Timeline ─── */}
-      <ProtocolSurface className="mb-6">
+      <ProtocolSurface className="mb-6 p-3">
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
@@ -477,7 +473,7 @@ export default async function TraceDetailPage({
       </ProtocolSurface>
 
       {/* ─── CLI reference ─── */}
-      <ProtocolSurface className="mb-6">
+      <ProtocolSurface className="mb-6 p-3">
         <Eyebrow as="h2" className="mb-3">
           Command line
         </Eyebrow>

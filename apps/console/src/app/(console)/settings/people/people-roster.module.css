@@ -211,10 +211,9 @@
     grid-column: 1;
   }
   .actions {
-    flex-direction: column;
-    align-items: flex-end;
-    grid-row: 1 / span 2;
+    grid-row: 1;
     grid-column: 2;
+    white-space: nowrap;
   }
   /* The method and the space used share a line when both fit; otherwise the space drops, whole, to its own line. */
   .ways {
@@ -223,7 +222,7 @@
     gap: 0.15rem 0.75rem;
     align-items: baseline;
     grid-row: 2;
-    grid-column: 1;
+    grid-column: 1 / -1;
     padding-left: 2.7rem;
   }
   .method {

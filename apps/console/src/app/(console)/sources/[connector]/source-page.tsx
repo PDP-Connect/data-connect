@@ -1270,7 +1270,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
     </div> : null}
     {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} person={{ language, zone }} /></div> : null}
             <div className="pt-4">
-              <RowGroup label="Ids and versions">
+              <RowGroup label="IDs and versions">
                 <ConnectionIdentityLine
                   connectionId={connectionId}
                   connectorId={connectorId}
@@ -1954,12 +1954,13 @@ function ConnectionIdentityLine({
 }) {
   return (
     <>
-      <span className="inline-flex max-w-full items-center gap-1 align-middle" data-testid="connection-id-disclosure">
+      <span className="inline-flex max-w-full flex-wrap items-center gap-1 align-middle" data-testid="connection-id-disclosure">
+        <span>Connection ID:</span>
         <code className="break-all font-mono text-xs">{connectionId}</code>
         <CopyButton ariaLabel="Copy connection ID" value={connectionId} />
       </span>
       {connectionId === connectorId ? null : <p>Type: {formatConnectorKeyForDisplay(connectorId)}</p>}
-      {providerId ? <p>Service id: {providerId}</p> : null}
+      {providerId ? <p>Service ID: {providerId}</p> : null}
       {deviceLabels.length > 0 ? (
         <p data-testid="records-device-labels">
           {countForm(deviceLabels.length, { one: "Device", other: "Devices" })}: {joinList(deviceLabels, language)}

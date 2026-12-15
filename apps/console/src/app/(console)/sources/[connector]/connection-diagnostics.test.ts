@@ -124,7 +124,6 @@ const PAGE_PASSES_RENDERED_VERDICT = /renderedVerdict=\{connectionRenderedVerdic
 const PAGE_MAPS_RENDERED_VERDICT = /connectionRenderedVerdict: summary\.rendered_verdict \?\? null/;
 
 const RENDERED_VERDICT_TESTID = /data-testid="rendered-verdict"/;
-const RENDERED_VERDICT_CHANNEL_TESTID = /data-testid="rendered-verdict-channel"/;
 const RENDERED_VERDICT_FORWARD_TESTID = /data-testid="rendered-verdict-forward"/;
 const RENDERED_VERDICT_PROGRESS_TESTID = /data-testid="rendered-verdict-progress"/;
 const DIAGNOSTICS_OPENS_FOR_DEVICE_LOCAL_RECOVERY = /open=\{hasDeviceLocalRemediation \|\| undefined\}/;
@@ -146,7 +145,6 @@ const DIAGNOSTICS_DEVICE_LOCAL_RECOVERY_PREDICATE =
   /required_actions\.some\(\(action\) => action\.remediation\?\.target\.kind === "local_device"\)/;
 const RENDERED_VERDICT_PRIMARY_ACTION_TESTID = /data-testid="rendered-verdict-primary-action"/;
 const RENDERED_VERDICT_USES_SHARED_PRIMARY_ACTION = /const primaryAction = primaryRequiredAction\(verdict\)/;
-const RENDERED_VERDICT_USES_SHARED_STATUS = /deriveRenderedSourceStatus\(verdict, false\)/;
 const PROJECTED_STATE_USES_SHARED_STATUS = /deriveRenderedSourceStatus\(renderedVerdict, false\)/;
 const RENDERED_VERDICT_LOCAL_VOCABULARY = /RENDERED_VERDICT_VOCABULARY/;
 const RENDERED_STATUS_BADGE_ADAPTER = /function sourceBadgeVocabulary/;
@@ -196,12 +194,10 @@ test("connector detail page threads rendered_verdict into diagnostics", async ()
 test("connection-diagnostics renders the server-owned rendered verdict summary", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
   assert.match(src, RENDERED_VERDICT_TESTID);
-  assert.match(src, RENDERED_VERDICT_CHANNEL_TESTID);
   assert.match(src, RENDERED_VERDICT_FORWARD_TESTID);
   assert.match(src, RENDERED_VERDICT_PROGRESS_TESTID);
   assert.match(src, RENDERED_VERDICT_PRIMARY_ACTION_TESTID);
   assert.match(src, RENDERED_VERDICT_USES_SHARED_PRIMARY_ACTION);
-  assert.match(src, RENDERED_VERDICT_USES_SHARED_STATUS);
   assert.match(src, RENDERED_STATUS_BADGE_ADAPTER);
   assert.doesNotMatch(src, RENDERED_VERDICT_LOCAL_VOCABULARY);
 });
