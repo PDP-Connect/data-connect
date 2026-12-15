@@ -21,6 +21,47 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIENT_ID = "approval_artifact_rendering_client";
 const INSTANCE_ID = "cin_approval_artifact_spotify";
 const SOURCE_ID = "https://sources.example.test/approval-artifact/spotify";
+
+interface ApprovalTuple {
+  clientId: string;
+  clientName: string;
+  connectorId: string;
+  displayName: string;
+  fields: string[];
+  instanceId: string;
+  purpose: string;
+  resource: string;
+  sourceId: string;
+  stream: string;
+  streamLabel: string;
+}
+
+const TUPLE_A: ApprovalTuple = {
+  clientId: CLIENT_ID,
+  clientName: "Frozen approval client",
+  connectorId: "https://registry.pdpp.dev/connectors/spotify",
+  displayName: "Approval artifact Spotify",
+  fields: ["id", "name", "genres"],
+  instanceId: INSTANCE_ID,
+  purpose: "TUPLE A PURPOSE artists",
+  resource: "artist-frozen-42",
+  sourceId: SOURCE_ID,
+  stream: "top_artists",
+  streamLabel: "Reviewed artists",
+};
+const TUPLE_B: ApprovalTuple = {
+  clientId: "approval_artifact_rendering_client_b",
+  clientName: "Second approval client B",
+  connectorId: "https://registry.pdpp.dev/connectors/spotify-b",
+  displayName: "Approval artifact Spotify B",
+  fields: ["id", "name", "album_name"],
+  instanceId: "cin_approval_artifact_spotify_b",
+  purpose: "TUPLE B PURPOSE tracks",
+  resource: "track-frozen-99",
+  sourceId: "https://sources.example.test/approval-artifact/spotify-b",
+  stream: "saved_tracks",
+  streamLabel: "Reviewed tracks B",
+};
 const BATCH_DRIFT_RE = /REJECTED SOURCE PURPOSE|MUTABLE BATCH|MUTABLE CATALOG DRIFT/;
 const BATCH_FINAL_FIELDS_RE = /name="approved_source_indexes"|name="narrow_streams_/;
 const MUTABLE_BATCH_CLAIM_RE = /MUTABLE BATCH CLAIM/;
@@ -112,9 +153,9 @@ function loadSpotifyManifest(): Record<string, unknown> & { connector_id: string
   return JSON.parse(readFileSync(join(__dirname, "../fixtures/seed-manifests/spotify.json"), "utf8"));
 }
 
-function sourceManifest() {
+function sourceManifest(tuple: ApprovalTuple = TUPLE_A) {
   const manifest = loadSpotifyManifest();
-  const topArtists = (manifest.streams as Array<Record<string, unknown> & { name: string; description?: string; schema: { properties: Record<string, unknown>; required: string[] }; selection: { fields: boolean } }>).find((stream) => stream.name === "top_artists");
+  const topArtists = (manifest.streams as Array<Record<string, unknown> & { name: string; description?: string; schema: { properties: Record<string, unknown>; required: string[] }; selection: { fields: boolean } }>).find((stream) => stream.name === tuple.stream);
   assert.ok(topArtists);
   const {
     coverage_strategy: _coverageStrategy,
@@ -124,18 +165,19 @@ function sourceManifest() {
   } = topArtists;
   return {
     ...manifest,
+    connector_id: tuple.connectorId,
     source_declaration: {
       declaration_version: "approval-artifact-declaration-v1",
-      display: { name: "Approval artifact Spotify" },
+      display: { name: tuple.displayName },
       protocol_version: "0.1.0",
       publisher: { id: "https://publishers.example.test/approval-artifact" },
-      source: { id: SOURCE_ID, kind: "connector" },
-      streams: [{ ...declarationStream, display: { label: "Reviewed artists" } }],
+      source: { id: tuple.sourceId, kind: "connector" },
+      streams: [{ ...declarationStream, display: { label: tuple.streamLabel } }],
     },
   };
 }
 
-async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
+async function setup(tuples: ApprovalTuple[] = [TUPLE_A]): Promise<{ asUrl: string; server: TestServerHandle }> {
   // The consent page names a source that is not registered under its declared ID by
   // asking the signed registry catalog. An empty offline catalog keeps the test off the
   // network: the real client retries for about a minute per page when it is unreachable.
@@ -145,42 +187,44 @@ async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
   });
   const server = (await startServer({ asPort: 0, connectorInstallService, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
-  const manifest = { ...loadSpotifyManifest(), source_declaration: sourceManifest().source_declaration };
-  const registered = await fetch(`${asUrl}/connectors`, {
-    body: JSON.stringify(manifest),
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    method: "POST",
-  });
-  assert.equal(registered.status, 201, await registered.text());
-  await registerConnector(sourceManifest());
-  await seedPreRegisteredClients([
-    {
-      client_id: CLIENT_ID,
-      client_name: "Frozen approval client",
-      client_uri: "https://client.example.test/frozen",
-      registration_mode: "pre_registered_public",
-    },
-  ]);
-  const connectorId = canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id;
+  for (const tuple of tuples) {
+    const manifest = { ...loadSpotifyManifest(), connector_id: tuple.connectorId, source_declaration: sourceManifest(tuple).source_declaration };
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+    await registerConnector(sourceManifest(tuple));
+  }
+  await seedPreRegisteredClients(tuples.map((tuple) => ({
+    client_id: tuple.clientId,
+    client_name: tuple.clientName,
+    client_uri: tuple === TUPLE_A ? "https://client.example.test/frozen" : `https://client.example.test/${tuple.clientId}`,
+    registration_mode: "pre_registered_public",
+  })));
   const now = new Date().toISOString();
-  await createSqliteConnectorInstanceStore().upsert({
-    connectorId,
-    connectorInstanceId: INSTANCE_ID,
-    createdAt: now,
-    displayName: "Frozen approval account",
-    ownerSubjectId: "owner_local",
-    sourceBinding: { fixture: INSTANCE_ID },
-    sourceBindingKey: INSTANCE_ID,
-    sourceKind: "account",
-    status: "active",
-    updatedAt: now,
-  });
+  for (const tuple of tuples) {
+    const connectorId = canonicalConnectorKey(tuple.connectorId) ?? tuple.connectorId;
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId,
+      connectorInstanceId: tuple.instanceId,
+      createdAt: now,
+      displayName: tuple === TUPLE_A ? "Frozen approval account" : `Frozen approval account ${tuple.instanceId}`,
+      ownerSubjectId: "owner_local",
+      sourceBinding: { fixture: tuple.instanceId },
+      sourceBindingKey: tuple.instanceId,
+      sourceKind: "account",
+      status: "active",
+      updatedAt: now,
+    });
+  }
   return { asUrl, server };
 }
 
-async function stage(asUrl: string, details: Record<string, unknown>[]): Promise<string> {
+async function stage(asUrl: string, details: Record<string, unknown>[], clientId: string = CLIENT_ID): Promise<string> {
   const response = await fetch(`${asUrl}/oauth/par`, {
-    body: JSON.stringify({ authorization_details: details, client_id: CLIENT_ID }),
+    body: JSON.stringify({ authorization_details: details, client_id: clientId }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -191,20 +235,20 @@ async function stage(asUrl: string, details: Record<string, unknown>[]): Promise
   return body.request_uri;
 }
 
-function selection(purposeDescription: string, claims?: { commitments: string[] }): Record<string, unknown> {
+function selection(purposeDescription: string, claims?: { commitments: string[] }, tuple: ApprovalTuple = TUPLE_A): Record<string, unknown> {
   return {
     access_mode: "continuous",
     ...(claims ? { client_claims: claims } : {}),
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: purposeDescription,
     retention: { max_duration: "P30D", on_expiry: "delete" },
-    source: { id: SOURCE_ID, kind: "connector" },
+    source: { id: tuple.sourceId, kind: "connector" },
     streams: [
       {
-        fields: ["id", "name", "genres"],
-        instance_ids: [INSTANCE_ID],
-        name: "top_artists",
-        resources: ["artist-frozen-42"],
+        fields: tuple.fields,
+        instance_ids: [tuple.instanceId],
+        name: tuple.stream,
+        resources: [tuple.resource],
         time_range: { since: "2026-01-01T00:00:00Z", until: "2026-07-01T00:00:00Z" },
       },
     ],
@@ -980,3 +1024,103 @@ for (const batch of [false, true]) {
     } finally { await closeServer(server); }
   });
 }
+
+test("two pending requests differing in client, source and stream each name only their own tuple", async () => {
+  const { asUrl, server } = await setup([TUPLE_A, TUPLE_B]);
+  try {
+    const cases = [
+      { tuple: TUPLE_A, other: TUPLE_B, uri: await stage(asUrl, [selection(TUPLE_A.purpose, undefined, TUPLE_A)], TUPLE_A.clientId) },
+      { tuple: TUPLE_B, other: TUPLE_A, uri: await stage(asUrl, [selection(TUPLE_B.purpose, undefined, TUPLE_B)], TUPLE_B.clientId) },
+    ];
+    for (const { tuple, other, uri } of cases) {
+      const initial = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(uri)}`);
+      const initialHtml = (await initial.text()).replace(/<\/?bdi>/gu, "");
+      assert.equal(initial.status, 200, initialHtml);
+      assert.ok(initialHtml.includes(tuple.sourceId), `initial page names its own source ${tuple.sourceId}`);
+      assert.ok(!initialHtml.includes(other.sourceId), `initial page must not name other source ${other.sourceId}`);
+      assert.ok(!initialHtml.includes(other.purpose), "initial page must not name other purpose");
+
+      const { artifact } = await finalizeJsonReview(asUrl, uri);
+      assert.equal(artifact.client.client_id, tuple.clientId);
+      assert.equal(artifact.source?.id, tuple.sourceId);
+      assert.equal(artifact.source?.kind, "connector");
+      assert.equal(artifact.purpose_description, tuple.purpose);
+      assert.deepEqual(artifact.resolved_streams?.map((stream) => [stream.name, stream.instance_ids, stream.fields, stream.resources]), [
+        [tuple.stream, [tuple.instanceId], tuple.fields, [tuple.resource]],
+      ]);
+
+      const final = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(uri)}&technical=1`);
+      const html = (await final.text()).replace(/<\/?bdi>/gu, "");
+      assert.equal(final.status, 200, html);
+      for (const fact of [tuple.clientId, tuple.sourceId, tuple.stream, tuple.instanceId, tuple.purpose, tuple.resource, ...tuple.fields]) {
+        assert.ok(html.includes(fact), `final consent names own ${fact}`);
+      }
+      for (const fact of [other.clientId, other.sourceId, other.stream, other.instanceId, other.purpose, other.resource]) {
+        assert.ok(!html.includes(fact), `final consent must not name other ${fact}`);
+      }
+      // Distinctive field only (id/name are shared by both tuples).
+      const distinctive = tuple.fields.find((field) => !other.fields.includes(field));
+      const otherDistinctive = other.fields.find((field) => !tuple.fields.includes(field));
+      assert.ok(distinctive && html.includes(distinctive));
+      assert.ok(otherDistinctive && !html.includes(otherDistinctive), `final consent must not name other field ${otherDistinctive}`);
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("submitting a superseded review revision is refused exactly, current revision approves only its request", async () => {
+  const { asUrl, server } = await setup([TUPLE_A, TUPLE_B]);
+  try {
+    const uriA = await stage(asUrl, [selection(TUPLE_A.purpose, undefined, TUPLE_A)], TUPLE_A.clientId);
+    const uriB = await stage(asUrl, [selection(TUPLE_B.purpose, undefined, TUPLE_B)], TUPLE_B.clientId);
+    const first = await finalizeJsonReview(asUrl, uriA);
+    await finalizeJsonReview(asUrl, uriB);
+    // Change the request after its page/review was rendered, then re-review:
+    // as-consent.ts -> executeAsConsentDecision -> consentStore.approveGrant
+    // -> requireMatchingApprovalReview throws
+    // bindingError("invalid_request", "Pending consent review is stale"),
+    // surfaced by pdppError as 400 {error:{code,message,type,request_id}}.
+    const deviceCodeA = parsePendingConsentRequestUri(uriA);
+    assert.ok(deviceCodeA);
+    mutateStagedRequest(deviceCodeA, (request) => {
+      (request.selection as Record<string, unknown>).purpose_description = "TUPLE A PURPOSE REVISED";
+    });
+    const current = await finalizeJsonReview(asUrl, uriA);
+    assert.notEqual(current.revision, first.revision);
+
+    const grantsBefore = getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count;
+    const stale = await fetch(`${asUrl}/consent/approve`, {
+      body: JSON.stringify({ approval_review_revision: first.revision, confirm_reviewed_decision: "1", request_uri: uriA }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    const staleText = await stale.text();
+    assert.equal(stale.status, 400, staleText);
+    const staleBody = JSON.parse(staleText) as { error: Record<string, unknown> };
+    assert.deepEqual(Object.keys(staleBody), ["error"]);
+    assert.deepEqual(Object.keys(staleBody.error).sort(), ["code", "message", "request_id", "type"]);
+    assert.equal(staleBody.error.code, "invalid_request");
+    assert.equal(staleBody.error.message, "Pending consent review is stale");
+    assert.equal(staleBody.error.type, "invalid_request_error");
+    assert.equal(typeof staleBody.error.request_id, "string");
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count, grantsBefore, "stale revision creates no grant");
+
+    const approved = await approveJson(asUrl, uriA, current.revision);
+    const grant = approved.grant as Record<string, unknown>;
+    assert.ok(grant);
+    assert.equal((grant.client as Record<string, unknown>).client_id, TUPLE_A.clientId);
+    assert.equal((grant.source as Record<string, unknown>).id, TUPLE_A.sourceId);
+    const rows = getDb().prepare("SELECT grant_json FROM grants").all<{ grant_json: string }>();
+    assert.equal(rows.length, grantsBefore + 1, "exactly one grant, for request A");
+    for (const row of rows) {
+      const persisted = JSON.parse(row.grant_json) as Record<string, unknown>;
+      assert.notEqual((persisted.client as Record<string, unknown>).client_id, TUPLE_B.clientId, "no grant for the other request");
+      assert.notEqual((persisted.source as Record<string, unknown>).id, TUPLE_B.sourceId, "no grant for the other source");
+    }
+    const pendingB = getDb().prepare("SELECT status FROM pending_consents WHERE device_code = ?").get<{ status: string }>(parsePendingConsentRequestUri(uriB));
+    assert.equal(pendingB?.status, "pending", "other request remains pending, unapproved");
+  } finally {
+    await closeServer(server);
+  }
+});
