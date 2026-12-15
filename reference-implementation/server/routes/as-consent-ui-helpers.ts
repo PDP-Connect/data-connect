@@ -4572,11 +4572,10 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     // above the two buttons. Both follow the same selection that greys Allow.
     if (summary) {
       const hiddenTickedCount = sources.filter(source => source.hidden && streamsFor(source).some(stream => stream.checked)).length;
-      const shownTickedCount = sources.filter(source => !source.hidden && streamsFor(source).some(stream => stream.checked)).length;
       const durationSummary = currentSelection.showSummary
         ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
-      const hiddenSummary = hiddenTickedCount > 0 ? hiddenTickedCount + (shownTickedCount > 0 ? " more ticked, not shown." : " ticked, not shown.") : "";
+      const hiddenSummary = hiddenTickedCount > 0 ? hiddenTickedCount + " more ticked, not shown." : "";
       summary.textContent = [durationSummary, hiddenSummary].filter(Boolean).join(summaryCopy.separator);
       summary.hidden = !summary.textContent;
     }
