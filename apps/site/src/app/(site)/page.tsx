@@ -593,16 +593,6 @@ export default async function Page() {
             Other names and logos on this page identify the services DataConnect works with and belong to their owners. DataConnect is independent of those
             services and is not endorsed by them.
           </p>
-          {/* YNAB's API terms (api.ynab.com, Attribution & Intellectual Property) ask for these words, as they are, at the foot of the site. */}
-          <p>
-            We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website
-            can be found at{" "}
-            <a className="site-inline" href="https://www.ynab.com">
-              https://www.ynab.com
-            </a>
-            . The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of
-            YNAB.
-          </p>
         </div>
       </footer>
     </div>
