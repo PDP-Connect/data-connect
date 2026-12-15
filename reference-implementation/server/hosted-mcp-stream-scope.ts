@@ -62,7 +62,7 @@ export interface StreamScopeCapability {
   readonly requiredFields: readonly string[];
   /** True when this stream declares `selection.fields`. */
   readonly supportsFieldNarrowing: boolean;
-  /** The `consent_time_field`, or null when the stream has no temporal scope. */
+  /** The date or date-time field a person may filter, or null when no date limit is allowed. */
   readonly timeField: string | null;
   /**
    * The declared format of the time field: `date` or `date-time`. Null when the stream has no time field, or when
@@ -106,12 +106,13 @@ export function resolveStreamScopeCapability(stream: StreamScopeSource): StreamS
   const supportsFieldNarrowing = stream.selection?.fields === true && allFields.length > 0;
   const timeField = isNonEmptyString(stream.consent_time_field) ? stream.consent_time_field.trim() : null;
   const declaredFormat = timeField ? (properties?.[timeField] as { format?: unknown } | undefined)?.format : undefined;
+  const timeFieldFormat = declaredFormat === "date" || declaredFormat === "date-time" ? declaredFormat : null;
   return Object.freeze({
     optionalFields: Object.freeze(supportsFieldNarrowing ? allFields.filter((f) => !required.includes(f)) : []),
     requiredFields: Object.freeze(required),
     supportsFieldNarrowing,
-    timeField,
-    timeFieldFormat: declaredFormat === "date" || declaredFormat === "date-time" ? declaredFormat : null,
+    timeField: timeFieldFormat ? timeField : null,
+    timeFieldFormat,
   });
 }
 

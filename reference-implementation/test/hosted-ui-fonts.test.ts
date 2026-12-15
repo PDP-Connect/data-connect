@@ -51,6 +51,7 @@ test("hosted fonts serve only content-addressed brand files", async () => {
     assert.equal(stylesheet.headers.get("content-type"), "text/css; charset=utf-8");
     assert.equal(stylesheet.headers.get("x-content-type-options"), "nosniff");
     assert.equal(stylesheet.headers.get("cache-control"), "public, max-age=300");
+    assert.equal(await stylesheet.text(), HOSTED_UI_CSS);
     assert.match(HOSTED_UI_CSS, SWAP_FONT);
     assert.match(HOSTED_UI_CSS, ITALIC_FONT);
     assert.match(HOSTED_UI_CSS, TOKEN_FONT_FAMILY);
@@ -81,6 +82,9 @@ test("approval pages and console grammar share the approval type roles", () => {
   for (const role of ["row-size", "meta-size", "action-size", "control-size"]) {
     assert.ok(grammar.includes(`var(--approval-${role})`), role);
   }
+  const sharedPage = readFileSync(new URL("../vendor/brand/styles/approval-page.css", import.meta.url), "utf8");
+  assert.ok(HOSTED_UI_CSS.includes(sharedPage));
+  assert.ok(grammar.includes("vendor/brand/styles/approval-page.css"));
   const picker = readFileSync(
     new URL("../../apps/console/src/components/consent-screen/consent-screen.module.css", import.meta.url),
     "utf8"
@@ -101,7 +105,7 @@ test("approval pages and console grammar share the approval type roles", () => {
     "action-leading",
   ]) {
     assert.ok(HOSTED_UI_CSS.includes(`var(--approval-${role})`), `server ${role}`);
-    assert.ok(picker.includes(`var(--approval-${role})`), `picker ${role}`);
+    assert.ok((picker + sharedPage).includes(`var(--approval-${role})`), `picker ${role}`);
   }
   assert.ok(grammar.includes("var(--approval-title-tracking)"));
   assert.ok(picker.includes("--text-title: var(--approval-title-size)"));

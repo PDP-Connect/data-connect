@@ -284,6 +284,8 @@ export interface ScenePage {
     readonly requireAllowEnabled?: true
     /** The sources are one service's accounts named "<prefix> 1" to "<prefix> N": check order, counts, service head and search. */
     readonly parity?: { readonly accountPrefix: string; readonly sources: number }
+    /** The reviewed account names as they appear in Data sources. */
+    readonly reviewAccounts?: readonly string[]
   }
   /**
    * Chat questions to type, one after another, waiting for each answer. Runs only when `SCENES_ASK_E2E=1`
