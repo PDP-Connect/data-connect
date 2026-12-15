@@ -84,7 +84,7 @@ async function ingestNdjson(rsUrl: string, ownerToken: string, lines: JsonObject
   assert.equal(resp.status, 200, `ingest ${STREAM} ok`);
 }
 
-async function issueClientToken(asUrl: string, fields: string[]): Promise<string> {
+async function issueClientGrant(asUrl: string, fields: string[]): Promise<{ grant: JsonObject; token: string }> {
   const { body: par } = await fetchJson(`${asUrl}/oauth/par`, {
     body: JSON.stringify({
       authorization_details: [
@@ -116,7 +116,7 @@ async function issueClientToken(asUrl: string, fields: string[]): Promise<string
     method: "POST",
   });
   assert.equal(status, 200, JSON.stringify(approved));
-  return String(approved.token);
+  return { grant: approved.grant as JsonObject, token: String(approved.token) };
 }
 
 
@@ -126,6 +126,9 @@ export interface ReadFixture {
   readonly rsUrl: string;
   readonly base: string;
   readonly client: { headers: { Authorization: string } };
+  readonly grant: JsonObject;
+  readonly grantId: string;
+  readonly token: string;
   readonly owner: { headers: { Authorization: string } };
   readonly ownerScope: string;
   readonly close: () => Promise<void>;
@@ -161,11 +164,15 @@ export async function startReadFixture(options: {
       ownerToken,
       options.records.map((data) => ({ data, emitted_at: "2026-01-01T00:00:00Z", key: String(data.id) }))
     );
-    const clientToken = await issueClientToken(asUrl, options.grantedFields);
+    const issued = await issueClientGrant(asUrl, options.grantedFields);
+    const clientToken = issued.token;
     return {
       asUrl,
       base: `${rsUrl}/v1/streams/${STREAM}/records`,
       client: { headers: { Authorization: `Bearer ${clientToken}` } },
+      grant: issued.grant,
+      grantId: String(issued.grant.grant_id),
+      token: clientToken,
       close: () => closeTestServer(server),
       owner: { headers: { Authorization: `Bearer ${ownerToken}` } },
       ownerScope: `connector_id=${encodeURIComponent(CONNECTOR_ID)}`,
@@ -180,4 +187,19 @@ export async function startReadFixture(options: {
 async function loadGithubManifest(): Promise<JsonObject> {
   const path = new URL("../../fixtures/seed-manifests/github.json", import.meta.url);
   return JSON.parse(await readFile(path, "utf8")) as JsonObject;
+}
+
+/** Register the github connector again with `repositories` requiring only `id`: a later declaration revision. */
+export async function narrowGithubRequiredFields(asUrl: string): Promise<void> {
+  const manifest = await loadGithubManifest();
+  const streams = manifest.streams as JsonObject[];
+  const repositories = streams.find((stream) => stream.name === STREAM) as JsonObject;
+  (repositories.schema as JsonObject).required = ["id"];
+  manifest.version = `${String(manifest.version ?? "0.0.0")}-narrowed`;
+  const resp = await fetch(`${asUrl}/connectors`, {
+    body: JSON.stringify(manifest),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.ok(resp.status === 200 || resp.status === 201, `re-register narrowed declaration: ${resp.status} ${await resp.text()}`);
 }
