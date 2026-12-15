@@ -10,7 +10,7 @@ import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, use, useId, useState, useTransition, type ReactNode } from "react";
+import { Suspense, use, useEffect, useId, useRef, useState, useTransition, type ReactNode, type Ref } from "react";
 import { WentWrong } from "../add/connect-parts.tsx";
 import { keptSecretWord } from "../../lib/saved-secret-words.ts";
 import {
@@ -142,6 +142,7 @@ export function ConnectionDangerZone({
 }
 
 function ActionRow({
+	id,
 	label,
 	sentence,
 	onClick,
@@ -149,6 +150,7 @@ function ActionRow({
   open,
   destructive = false,
 }: {
+  id?: string;
   open: boolean;
   destructive?: boolean;
 	label: string;
@@ -157,21 +159,25 @@ function ActionRow({
 	children?: ReactNode;
 }) {
 	return (
-		<Row expanded={open} label="action" name={label} onClick={onClick} second={open ? undefined : sentence} tone={destructive ? "danger" : undefined}>
+		<Row expanded={open} id={id} label="action" name={label} onClick={onClick} second={open ? undefined : sentence} tone={destructive ? "danger" : undefined}>
 			{children}
 		</Row>
 	);
 }
 
 function ActionQuestion({
+	dialogRef,
+	heading,
 	label,
 	question = `${label}?`,
 	sentence,
 	onCancel,
 	children,
 }: {
+	dialogRef?: Ref<HTMLDivElement>;
+	heading?: string;
 	label: string;
-	/** What the panel asks. The row above it already carries `label` as its heading, so a panel can ask something else. */
+	/** What the panel asks. The panel can ask a different question from its row. */
 	question?: string;
 	sentence: string;
 	onCancel: () => void;
@@ -186,15 +192,17 @@ function ActionQuestion({
 			onKeyDown={(event) => {
 				if (event.key === "Escape") onCancel();
 			}}
+			ref={dialogRef}
 			role="alertdialog"
 			tabIndex={-1}
 		>
 			<p className="rr-g-value" id={`${id}-title`}>
-				{question}
+				{heading ?? question}
 			</p>
 			<p className="rr-g-second" id={`${id}-sentence`}>
 				{sentence}
 			</p>
+			{heading ? <p>{question}</p> : null}
 			{children}
 		</div>
 	);
@@ -305,6 +313,17 @@ function RemoveForm({
 	initialChoice: RemoveChoice;
 }) {
 	const [open, setOpen] = useState(initialOpen);
+	const triggerId = useId();
+	const dialogRef = useRef<HTMLDivElement>(null);
+	const restoreFocus = useRef(false);
+	useEffect(() => {
+		if (open) {
+			dialogRef.current?.focus();
+		} else if (restoreFocus.current) {
+			restoreFocus.current = false;
+			document.getElementById(triggerId)?.focus();
+		}
+	}, [open, triggerId]);
 	const [typed, setTyped] = useState("");
 	const whyNotYetId = useId();
 	const [removalError, setRemovalError] = useState<string | null>(null);
@@ -328,11 +347,15 @@ function RemoveForm({
 			: sourceRemovalCopy.delete(displayName, dataHome);
 	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? REMOVE_ERASE_SUBMIT_LABEL : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
+		restoreFocus.current = true;
 		setOpen(false);
 		setRemovalError(null);
 		setTyped("");
 		setPicked(initialChoice);
 	};
+	if (!open) {
+		return <ActionRow id={triggerId} label={label} sentence={sentence} open={false} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)} />;
+	}
 	const fallback = sourceRemovalCopy.disconnect(serviceName, null, language);
 	const choices = keepOffered ? (
 		<fieldset className="rr-g-stack">
@@ -357,41 +380,37 @@ function RemoveForm({
 		</fieldset>
 	) : null;
 	return (
-		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)}>
-			{open ? (
-				<ActionQuestion label={label} question={keepOffered ? REMOVE_RECORDS_QUESTION : undefined} sentence={sentence} onCancel={close}>
-					{removalError ? <p role="alert">{removalError}</p> : null}
-					{erasing ? (
-						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
-							<input name="connection_id" type="hidden" value={connectionId} />
-							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
-							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
-							{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
-							{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
-								<IcInput
-									aria-label="Type the data source name to confirm deletion"
-									autoComplete="off"
-									id="confirm-delete-input"
-									name="typed_name"
-									onChange={(event) => setTyped(event.target.value)}
-									value={typed}
-								/>
-							</Field>}
-							<QuestionButtons onCancel={close}><PendingButton aria-describedby={confirmed ? undefined : whyNotYetId} tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
-							{confirmed ? null : <p className="rr-g-second" id={whyNotYetId}>{removeConfirmReason(displayName)}</p>}
-						</form>
-					) : (
-						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
-							<input name="connection_id" type="hidden" value={connectionId} />
-							<input name="confirm_revoke" type="hidden" value="yes" />
-							<input name="remove_choice" type="hidden" value="keep" />
-							{choices}
-							<QuestionButtons onCancel={close}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
-						</form>
-					)}
-				</ActionQuestion>
-			) : null}
-		</ActionRow>
+		<ActionQuestion dialogRef={dialogRef} heading={keepOffered ? label : undefined} label={label} question={keepOffered ? REMOVE_RECORDS_QUESTION : undefined} sentence={sentence} onCancel={close}>
+			{removalError ? <p role="alert">{removalError}</p> : null}
+			{erasing ? (
+				<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
+					<input name="connection_id" type="hidden" value={connectionId} />
+					{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
+					<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
+					{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
+					{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
+						<IcInput
+							aria-label="Type the data source name to confirm deletion"
+							autoComplete="off"
+							id="confirm-delete-input"
+							name="typed_name"
+							onChange={(event) => setTyped(event.target.value)}
+							value={typed}
+						/>
+					</Field>}
+					<QuestionButtons onCancel={close}><PendingButton aria-describedby={confirmed ? undefined : whyNotYetId} tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+					{confirmed ? null : <p className="rr-g-second" id={whyNotYetId}>{removeConfirmReason(displayName)}</p>}
+				</form>
+			) : (
+				<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
+					<input name="connection_id" type="hidden" value={connectionId} />
+					<input name="confirm_revoke" type="hidden" value="yes" />
+					<input name="remove_choice" type="hidden" value="keep" />
+					{choices}
+					<QuestionButtons onCancel={close}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+				</form>
+			)}
+		</ActionQuestion>
 	);
 }
 
