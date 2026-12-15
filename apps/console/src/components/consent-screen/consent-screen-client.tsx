@@ -545,9 +545,12 @@ function SourceRow({
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   // A search forces rows open, but Hide data must still work while filtering:
   // an explicit toggle overrides the search-forced state until the query changes.
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-  useEffect(() => { setOpenOverride(null); }, [searchQuery]);
-  const expanded = openOverride ?? (isOpen || Boolean(searchQuery));
+  // A fold made during a search belongs to that query only: it is ignored
+  // once the query changes, and the row's own open state is left untouched.
+  const [searchFold, setSearchFold] = useState<{ query: string; open: boolean } | null>(null);
+  const searchOpen = searchQuery && searchFold?.query === searchQuery ? searchFold.open : null;
+  const expanded = searchOpen ?? (isOpen || Boolean(searchQuery));
+  const toggle = () => searchQuery ? setSearchFold({ query: searchQuery, open: !expanded }) : setIsOpen(!expanded);
   const archiveLine = source.archived ? source.archiveNote ?? shownAccount : "";
   // An older server sent the full archive name and put its note in the account field.
   const legacyArchive = source.archived && source.archiveNote === undefined;
@@ -598,7 +601,7 @@ function SourceRow({
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton} data-approval-disclosure
           aria-label={`${expanded ? "Hide" : "Show"} types of data for ${rowLabel}`}
-          aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => { setOpenOverride(!expanded); setIsOpen(!expanded); }}>
+          aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={toggle}>
           <span>{expanded ? "Hide data" : "Choose data"}</span>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
         </Button> : null}
@@ -648,9 +651,12 @@ function ReviewSourceRow({
 }) {
   const { language } = usePersonDate();
   const [isOpen, setIsOpen] = useState(!collapsible);
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-  useEffect(() => { setOpenOverride(null); }, [searchQuery]);
-  const expanded = openOverride ?? (isOpen || Boolean(searchQuery));
+  // A fold made during a search belongs to that query only: it is ignored
+  // once the query changes, and the row's own open state is left untouched.
+  const [searchFold, setSearchFold] = useState<{ query: string; open: boolean } | null>(null);
+  const searchOpen = searchQuery && searchFold?.query === searchQuery ? searchFold.open : null;
+  const expanded = searchOpen ?? (isOpen || Boolean(searchQuery));
+  const toggle = () => searchQuery ? setSearchFold({ query: searchQuery, open: !expanded }) : setIsOpen(!expanded);
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = source.presentationName ?? (shownAccount && !source.archived ? `${source.name} · ${shownAccount}` : source.name);
   // One type of data needs no count: the ticked one below it is the whole list.
@@ -670,7 +676,7 @@ function ReviewSourceRow({
         {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
             aria-label={`${expanded ? "Hide" : "Show"} types of data for ${label}`}
-            aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={() => { setOpenOverride(!expanded); setIsOpen(!expanded); }}>
+            aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={toggle}>
             <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
           </Button>
         ) : null}
@@ -1343,10 +1349,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       </div> : null}
     </>
   ) : null;
-  // One service with several data sources already says its count beside its name; a second line would repeat it.
-  // One data source needs no count at all (as on the server's page).
-  const singleService = services.length === 1 && services[0]![1].length > 1;
-  const dataSourceCount = singleService || model.sources.length < 2 ? null : approvalSourceCount(model.sources.length, language);
+  // The source count stands once, in the foot summary line; no line above the rows repeats it
+  // (as on the server's page). A service head still counts that service's own accounts.
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
     <div className={styles.serviceHead} data-approval-service><ApprovalSourceMark source={accounts[0]!} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
@@ -1391,7 +1395,6 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
           <>
             {search_}
             <div className={styles.listHeading}>
-              {dataSourceCount ? <span>{dataSourceCount}</span> : null}
               {scriptsPending ? null : <div className={styles.fieldBulkActions} data-approval-bulk>
                 <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
                 <span aria-hidden="true">·</span>

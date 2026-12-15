@@ -1580,12 +1580,6 @@ interface ConsentSummarySource {
   icon?: ConnectorIconLike | null;
 }
 
-/** The "N data sources" caption under a service with more than one account; one account needs no count. */
-function renderApprovalSourceCount(count: number, ui: Pick<ConsentUiRenderer, "escapeHtml">): string {
-  if (count < 2) return "";
-  return `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(count))}</p>`;
-}
-
 function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, name: string): string {
   const backdrop = hexColorOrNull(icon?.backgroundColor);
   const color = hexColorOrNull(icon?.color);
@@ -2650,7 +2644,6 @@ function buildBatchConsentSummaryScript(): string {
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
   const sourceWords = ${sourceWords};
-  const sourceCaption = document.querySelector("[data-approval-source-count]");
   // The summary line in the Allow bar counts the same data sources; what follows the count ("· until you remove it")
   // is the page's own and stays as drawn.
   const summaryLine = document.querySelector("[data-approval-summary]");
@@ -2708,11 +2701,7 @@ function buildBatchConsentSummaryScript(): string {
       }
     }
     empty.hidden = count > 0;
-    // The caption counts the data sources still shown, the same ones the groups above keep.
-    if (sourceCaption) {
-      sourceCaption.hidden = shownSources <= 1;
-      sourceCaption.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other);
-    }
+    // The count stands once, in the foot summary line below; no caption above the rows repeats it.
     if (summaryBdi) {
       summaryLine.hidden = shownSources === 0;
       summaryBdi.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other) + summaryRest;
@@ -2973,7 +2962,6 @@ function renderBatchConsentHtml(
     ? `<section class="hosted-ui-batch-sources hosted-ui-surface" data-approval-read aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
         <p class="pdpp-caption" data-approval-picker-note>${approvalPickerNote}</p>
-        ${renderApprovalSourceCount(cards.length, ui)}
         ${perSourceForm}${sourceCards}
         <p data-hosted-consent-summary hidden>Nothing selected yet.</p>
       </section>`
@@ -4428,13 +4416,12 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Clear mirrors Select and the console: while a search is typed it clears
-  // only the shown rows ("Clear shown"), preserving ticked rows the search
-  // hides; with no search it clears everything.
+  // Clear mirrors Select and the console: it clears the rows on show, so a
+  // search ("Clear shown") keeps the ticked rows it hides, and with no search
+  // every row is shown. Its reach follows the same hidden state as the rows.
   const clearSources = form.querySelector("[data-hosted-mcp-clear-sources]");
   clearSources?.addEventListener("click", () => {
-    const filtering = Boolean(form.querySelector("[data-hosted-mcp-filter]")?.value.trim());
-    for (const source of filtering ? visibleSources() : sources) {
+    for (const source of visibleSources()) {
       for (const streamBox of streamsFor(source)) {
         streamBox.checked = false;
       }

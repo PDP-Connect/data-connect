@@ -1309,8 +1309,21 @@ test("server picker keeps the checked choices when their accounts are closed and
     assert.doesNotMatch(before("[data-hosted-mcp-picker-summary]"), /ticked, not shown/);
     search.value = "GitHub";
     p.fire(search, "input");
+    // "Clear shown" clears only what the search shows: the ticked accounts it
+    // hides stay ticked and are still named above the list.
+    const clear = mustExist(p.form.querySelector("[data-hosted-mcp-clear-sources]"), "Clear");
+    assert.equal(clear.textContent, "Clear shown");
     p.click("[data-hosted-mcp-clear-sources]");
+    assert.ok(choices.every(choice => choice.checked), "Clear shown keeps the ticked accounts the search hides");
+    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 ticked, not shown\./);
+    search.value = "";
+    p.fire(search, "input");
+    assert.equal(clear.textContent, "Clear");
+    p.click("[data-hosted-mcp-clear-sources]");
+    assert.ok(choices.every(choice => !choice.checked), "with no search, Clear clears every account");
     assert.doesNotMatch(p.form.textContent ?? "", /ticked, not shown/);
+    search.value = "GitHub";
+    p.fire(search, "input");
     for (const choice of choices) {
       choice.checked = true;
       p.fire(choice, "change");

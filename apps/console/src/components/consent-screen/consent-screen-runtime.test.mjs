@@ -1369,7 +1369,7 @@ test("unlabelled accounts keep IDs inside their disclosure, without a redundant 
  const sample=structuredClone(buildConsentDemoModel("normal"));
  sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`row-${i}`,connectorId:`service-${i}`,name:`Service ${i}`,account:"",connectionId:`cin-private-${i}`}));
  const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})}));
- assert.equal(view.queryAllByText("9 data sources").length, 1);
+ assert.equal(view.queryAllByText("9 data sources").length, 0, "no count above the rows; the foot counts what is ticked");
  assert.ok(!view.queryByText("cin-private-0"));
  assert.equal(view.queryByText("Account id cin-private-0"), null);
 });
