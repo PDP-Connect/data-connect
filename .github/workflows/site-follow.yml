@@ -1,0 +1,352 @@
+name: site-follow
+
+# The public site follows one branch by itself: when a change that can change what the app's
+# pictured pages show lands on that branch, the twelve site pictures are retaken from the
+# practice scene site-person, sanity-checked, the site is rebuilt and deployed with exactly
+# the password gate that is live now. Nothing is committed back. See
+# apps/site/notes/shots.md. A failure before deploy leaves the live site as it was.
+#
+# Which branch: repository variable SITE_FOLLOWS (integration while the site previews the
+# next release, main after); integration when the variable is unset.
+# Credential: repository secret CLOUDFLARE_API_TOKEN (see apps/site/notes/shots.md for its permissions).
+# A manual run defaults to a dry run: it takes the gate from the input, needs no credential,
+# and uploads the built site instead of deploying.
+
+env:
+  # Same reason as scene-checks.yml: nothing here needs onnxruntime's CUDA download.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
+on:
+  push:
+    branches: [integration, main]
+    paths:
+      - "apps/console/**"
+      - "apps/site/**"
+      - "reference-implementation/**"
+      - "packages/**"
+      - "e2e/scenes/**"
+      - "e2e/package.json"
+      - "e2e/pnpm-lock.yaml"
+      - "connectors/lock.json"
+      - "connectors/connector-dependencies.json"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/site-follow.yml"
+      - ".github/actions/**"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and upload the site without deploying (gate from the input below)
+        type: boolean
+        default: true
+      gate:
+        description: Gate a dry run builds for (password, open-preview or open); ignored otherwise
+        type: string
+        default: password
+
+permissions:
+  contents: read
+
+jobs:
+  follow:
+    name: retake the site pictures and deploy the site
+    # Real deploys only from the followed branch; a manual dry run from any branch, so a change to
+    # this workflow can be tried before it lands.
+    if: github.ref_name == (vars.SITE_FOLLOWS || 'integration') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+    # Job-level, so a run skipped by the branch check never enters the group. Dry runs have their
+    # own group. A deploy is never cancelled part-way: a newer follow waits, and only the newest
+    # waiting one runs.
+    concurrency:
+      group: site-follow-${{ inputs.dry_run == true && 'dry' || 'deploy' }}
+      cancel-in-progress: ${{ inputs.dry_run == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # Setup copied from .github/workflows/scene-checks.yml (the scenes job) rather than
+      # extracted into a shared composite action: that workflow's matrix and cache keys are
+      # load-bearing for the required check, and moving its steps risks changing what it
+      # runs. Keep the two setups in step by hand; the cache key is shared on purpose.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Restore installed node_modules
+        id: node-modules-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            .connector-release-cache
+            apps/console/node_modules
+            e2e/node_modules
+            packages/collector-runtime/node_modules
+            packages/connector-protocol/node_modules
+            packages/local-collector/node_modules
+            packages/polyfill-connectors/node_modules
+            reference-implementation/node_modules
+            reference-implementation/vendor/brand/node_modules
+            reference-implementation/vendor/brand-react/node_modules
+            reference-implementation/vendor/cli/node_modules
+            reference-implementation/vendor/display/node_modules
+            reference-implementation/vendor/list-envelope/node_modules
+            reference-implementation/vendor/mcp-server/node_modules
+            reference-implementation/vendor/operator-ui/node_modules
+            reference-implementation/vendor/read-core/node_modules
+            ~/.cache/ms-playwright
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+
+      - name: Restore pnpm store downloads and connector release archives
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/dependency-download-cache
+
+      - name: Install dependencies
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir e2e install --frozen-lockfile
+
+      - name: Run install lifecycle scripts on a restored tree
+        if: steps.node-modules-cache.outputs.cache-hit == 'true'
+        run: pnpm run postinstall
+
+      - name: Install the scene browser
+        timeout-minutes: 8
+        run: |
+          pnpm --dir e2e exec playwright install chromium-headless-shell
+
+          check_browser() {
+            (
+              cd e2e
+              node --input-type=module <<'JS'
+          import { chromium } from "playwright";
+          const browser = await chromium.launch({ timeout: 15_000 });
+          try {
+            const page = await browser.newPage();
+            await page.setContent("<title>Scene browser check</title>", { timeout: 15_000 });
+            if (await page.title() !== "Scene browser check") throw new Error("Chromium could not render a test page");
+          } finally {
+            await browser.close();
+          }
+          JS
+            )
+          }
+
+          if ! check_browser; then
+            timeout --kill-after=15s 3m pnpm --dir e2e exec playwright install-deps chromium-headless-shell
+            check_browser
+          fi
+
+      - name: Save installed node_modules
+        if: github.event_name == 'push' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            .connector-release-cache
+            apps/console/node_modules
+            e2e/node_modules
+            packages/collector-runtime/node_modules
+            packages/connector-protocol/node_modules
+            packages/local-collector/node_modules
+            packages/polyfill-connectors/node_modules
+            reference-implementation/node_modules
+            reference-implementation/vendor/brand/node_modules
+            reference-implementation/vendor/brand-react/node_modules
+            reference-implementation/vendor/cli/node_modules
+            reference-implementation/vendor/display/node_modules
+            reference-implementation/vendor/list-envelope/node_modules
+            reference-implementation/vendor/mcp-server/node_modules
+            reference-implementation/vendor/operator-ui/node_modules
+            reference-implementation/vendor/read-core/node_modules
+            ~/.cache/ms-playwright
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
+      - name: Build the workspace packages and the console
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          export TEST_TMPDIR="$RUNNER_TEMP/dc-scenes-scratch"
+          pnpm --dir e2e run -s scenes doctor --build --human
+
+      - name: Install the webp converter
+        run: |
+          if ! command -v cwebp >/dev/null; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get install -y --no-install-recommends webp
+          fi
+          cwebp -version
+
+      - name: Shoot the twelve site pictures
+        run: |
+          export TEST_TMPDIR="$RUNNER_TEMP/dc-scenes-scratch"
+          pnpm --dir e2e run -s scenes shoot --scene site-person --size desktop,phone --theme light,dark --device-scale 2 --out "$RUNNER_TEMP/site-shots"
+
+      - name: Check the pictures are sane
+        run: |
+          set -o pipefail
+          if ! pnpm --dir e2e exec node --import tsx scenes/site-drift.ts check "$RUNNER_TEMP/site-shots/shots" 2>&1 | tee "$RUNNER_TEMP/site-check.log"; then
+            {
+              echo "site-follow failed at step: Check the pictures are sane"
+              cat "$RUNNER_TEMP/site-check.log"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Convert the pictures and record them
+        run: |
+          set -euo pipefail
+          shots="$RUNNER_TEMP/site-shots/shots"
+          out="apps/site/public/shots"
+          for theme in light dark; do
+            cwebp -quiet -q 86 -m 6 -resize 2400 0 "$shots/site-person--01-home--desktop-$theme.png" -o "$out/today-$theme.webp"
+            cwebp -quiet -q 86 -m 6 -resize 2400 0 "$shots/site-person--02-sources--desktop-$theme.png" -o "$out/sources-$theme.webp"
+            cwebp -quiet -q 86 -m 6 -resize 2400 0 "$shots/site-person--03-explore--desktop-$theme.png" -o "$out/explore-$theme.webp"
+            cwebp -quiet -q 86 -m 6 "$shots/site-person--01-home--phone-$theme.png" -o "$out/today-phone-$theme.webp"
+            cwebp -quiet -q 86 -m 6 "$shots/site-person--02-sources--phone-$theme.png" -o "$out/sources-phone-$theme.webp"
+            cwebp -quiet -q 86 -m 6 "$shots/site-person--03-explore--phone-$theme.png" -o "$out/explore-phone-$theme.webp"
+          done
+          node <<'JS'
+          const fs = require("node:fs");
+          const file = "apps/site/public/shots/shots.json";
+          const record = JSON.parse(fs.readFileSync(file, "utf8"));
+          record.scene = "site-person";
+          record.app_commit = process.env.GITHUB_SHA;
+          record.taken = new Date().toISOString().slice(0, 10);
+          if (record.phone) record.phone.taken = record.taken;
+          fs.writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
+          JS
+          pnpm --dir e2e exec node --import tsx scenes/site-drift.ts write "$shots" "$GITHUB_WORKSPACE/apps/site/public/shots/drift-baseline.json"
+
+      - name: Upload the retaken pictures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-live-pictures
+          path: |
+            apps/site/public/shots/*.webp
+            apps/site/public/shots/shots.json
+            apps/site/public/shots/drift-baseline.json
+          if-no-files-found: error
+          retention-days: 30
+
+      # The gate that is live now decides the build kind and is re-set exactly on deploy, so
+      # this workflow never changes it; the deploy step reads it again and stops if it moved.
+      # A dry run takes the gate from its input instead and gets no credential.
+      - name: Read the live gate
+        id: gate
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_GATE: ${{ inputs.gate }}
+          CLOUDFLARE_API_TOKEN: ${{ inputs.dry_run != true && secrets.CLOUDFLARE_API_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/live-gate.sh" <<'SH'
+          live_gate() {
+            local api="https://api.cloudflare.com/client/v4" accounts count account settings
+            local curl_opts=(-fsS --connect-timeout 10 --max-time 30 --retry 2 --retry-connrefused -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+            accounts="$(curl "${curl_opts[@]}" "$api/accounts")"
+            count="$(jq '.result | length' <<< "$accounts")"
+            if [[ "$count" != "1" ]]; then
+              echo "Expected exactly one Cloudflare account for the token, found $count" >&2
+              return 1
+            fi
+            account="$(jq -r '.result[0].id' <<< "$accounts")"
+            settings="$(curl "${curl_opts[@]}" "$api/accounts/$account/workers/scripts/dataconnect-site/settings")"
+            jq -r '[.result.bindings[]? | select(.name == "SITE_GATE" and .type == "plain_text") | .text][0] // ""' <<< "$settings"
+          }
+          SH
+          if [[ "$DRY_RUN" == "true" ]]; then
+            gate="$INPUT_GATE"
+          else
+            source "$RUNNER_TEMP/live-gate.sh"
+            gate="$(live_gate)"
+          fi
+          case "$gate" in
+            password|open-preview|open) ;;
+            *)
+              echo "SITE_GATE is not one of password, open-preview, open; not deploying" >&2
+              exit 1
+              ;;
+          esac
+          echo "gate=$gate" >> "$GITHUB_OUTPUT"
+          echo "Building for gate: $gate"
+
+      - name: Build the site
+        env:
+          GATE: ${{ steps.gate.outputs.gate }}
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          set -euo pipefail
+          if [[ "$GATE" == "open" ]]; then
+            pnpm --dir apps/site run build
+          else
+            SITE_PINNED_CATALOG=1 pnpm --dir apps/site run build
+          fi
+
+      - name: Test the site and check its types
+        run: |
+          pnpm --dir apps/site test
+          pnpm --dir apps/site run types:check
+
+      # Wrangler is called at a pinned version rather than added to apps/site: the site's
+      # manifest and the lockfile stay untouched by this workflow.
+      # Installed in its own step, which has no Cloudflare token: install scripts in wrangler's
+      # dependency tree never run with the credential, and the deploy step does no download
+      # between its gate check and the deploy.
+      - name: Install wrangler
+        run: npm install --prefix "$RUNNER_TEMP/wrangler" --no-save --no-audit --no-fund wrangler@4.173.1
+
+      - name: Deploy the site
+        if: inputs.dry_run != true
+        env:
+          GATE: ${{ steps.gate.outputs.gate }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Read the gate again right before deploying. A change in the seconds between this read
+          # and the deploy is still overwritten; nothing narrower is possible from here.
+          source "$RUNNER_TEMP/live-gate.sh"
+          now="$(live_gate)"
+          if [[ "$now" != "$GATE" ]]; then
+            echo "The live gate changed while this run built the site; not deploying, so that change stands." >&2
+            exit 1
+          fi
+          cd apps/site
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" deploy --var "SITE_GATE:$GATE"
+
+      - name: Dry-run the deploy
+        if: inputs.dry_run == true
+        env:
+          GATE: ${{ steps.gate.outputs.gate }}
+        run: |
+          cd apps/site
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" deploy --dry-run --outdir "$RUNNER_TEMP/site-dry" --var "SITE_GATE:$GATE"
+
+      - name: Upload the dry-run site
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-dry-run
+          path: |
+            apps/site/out
+            ${{ runner.temp }}/site-dry
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Say what failed
+        if: failure()
+        run: |
+          echo "site-follow failed. If the failed step is before 'Deploy the site', the live site is unchanged; if it is that step, check the live version in Cloudflare. The failed step above names where; sanity failures name the picture and the rule." >> "$GITHUB_STEP_SUMMARY"
