@@ -281,3 +281,64 @@ test("a refresh whose projection fails leaves the refresh token usable for a ret
     await closeServer(server);
   }
 });
+
+test("a concurrent replay revoking the family after rotation does not refuse the winning refresh", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const manifest = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { code, verifier } = await prepareOauthCodeFlow({ asUrl, client, manifest });
+    const post = (params: Record<string, string>) =>
+      fetchJson(`${asUrl}/oauth/token`, {
+        body: new URLSearchParams(params).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+    const first = await post({
+      client_id: client.client_id,
+      code,
+      code_verifier: verifier,
+      grant_type: "authorization_code",
+      redirect_uri: "https://client.example/callback",
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    // Deterministic form of the concurrent race: the loser presents the same refresh token, is refused as reuse,
+    // and its family revocation (the exact writes reuse detection makes) commits after the winner's rotation and
+    // before the winner's reply is built. The grant itself stays live.
+    __setCrashPointHookForTest((name) => {
+      if (name === "oauth-refresh:after-rotation") {
+        const db = getDb();
+        const family = db
+          .prepare("SELECT family_id FROM oauth_refresh_tokens WHERE grant_id = ? ORDER BY generation DESC LIMIT 1")
+          .get(first.body.grant_id as string) as { family_id: string };
+        db.prepare("UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE family_id = ? AND status <> 'revoked'").run(
+          new Date().toISOString(),
+          family.family_id
+        );
+        db.prepare("UPDATE tokens SET revoked = 1 WHERE refresh_family_id = ? AND revoked = 0").run(family.family_id);
+      }
+    });
+    const refreshed = await post({
+      client_id: client.client_id,
+      grant_type: "refresh_token",
+      refresh_token: first.body.refresh_token as string,
+    });
+    // Exactly one of the pair succeeds: this winner answers 200 with its element, as before the post-rotation
+    // introspection made the outcome depend on which commit landed first.
+    assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+    assert.ok(refreshed.body.access_token);
+    assert.ok(refreshed.body.refresh_token);
+    const details = mustExist(
+      refreshed.body.authorization_details as { grant?: { grant_id: string }; type: string }[] | undefined,
+      "authorization_details on the winning refresh reply"
+    );
+    assert.equal(details.length, 1);
+    assert.equal(mustExist(details[0], "one element per covered grant").grant?.grant_id, refreshed.body.grant_id);
+    // The family revocation is not undone: the winner's tokens are inactive for every later use.
+    assert.equal((await introspect(refreshed.body.access_token as string)).active, false);
+  } finally {
+    __setCrashPointHookForTest(null);
+    await closeServer(server);
+  }
+});

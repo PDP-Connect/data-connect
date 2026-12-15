@@ -69,7 +69,7 @@ export interface HostedMcpPickerSubmittedDecision {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
-function normalizeDateBound(value: unknown, bound: "since" | "until"): string | null {
+function normalizeDateBound(value: unknown, inclusiveEnd = false): string | null {
   if (typeof value !== "string" || !value.trim()) {
     return null;
   }
@@ -77,7 +77,7 @@ function normalizeDateBound(value: unknown, bound: "since" | "until"): string | 
   if (ISO_DATE.test(trimmed)) {
     const parsed = Date.parse(`${trimmed}T00:00:00.000Z`);
     if (Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === trimmed) {
-      const instant = bound === "until" ? parsed + 24 * 60 * 60 * 1000 : parsed;
+      const instant = inclusiveEnd ? parsed + 24 * 60 * 60 * 1000 : parsed;
       return new Date(instant).toISOString();
     }
   }
@@ -85,7 +85,7 @@ function normalizeDateBound(value: unknown, bound: "since" | "until"): string | 
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : trimmed;
 }
 
-function normalizeStreamDecision(stream: HostedMcpPickerSubmittedStreamDecision): {
+function normalizeStreamDecision(stream: HostedMcpPickerSubmittedStreamDecision, bounds: "picker" | "resolved"): {
   fields?: string[];
   name: string;
   timeRange?: { since?: string; until?: string };
@@ -96,8 +96,8 @@ function normalizeStreamDecision(stream: HostedMcpPickerSubmittedStreamDecision)
   if (Array.isArray(stream.fields)) {
     normalized.fields = [...new Set(stream.fields.map((field) => String(field).trim()).filter(Boolean))].sort();
   }
-  const since = normalizeDateBound(stream.timeRange?.since, "since");
-  const until = normalizeDateBound(stream.timeRange?.until, "until");
+  const since = normalizeDateBound(stream.timeRange?.since);
+  const until = normalizeDateBound(stream.timeRange?.until, bounds === "picker");
   if (since || until) {
     normalized.timeRange = { ...(since ? { since } : {}), ...(until ? { until } : {}) };
   }
@@ -107,9 +107,13 @@ function normalizeStreamDecision(stream: HostedMcpPickerSubmittedStreamDecision)
 /**
  * Digest over the owner's exact decision. Stable across key order; any change
  * to the selected sources, the selected streams within them, the access mode,
- * or the client identity changes it.
+ * or the client identity changes it. A picker’s end day is inclusive. A bound
+ * already resolved by the server is exclusive even when stored as a plain date.
  */
-export function computeHostedMcpDecisionDigest(decision: HostedMcpPickerSubmittedDecision): string {
+export function computeHostedMcpDecisionDigest(
+  decision: HostedMcpPickerSubmittedDecision,
+  bounds: "picker" | "resolved" = "picker"
+): string {
   const normalized = {
     accessMode: decision.accessMode,
     clientId: decision.clientId,
@@ -119,7 +123,7 @@ export function computeHostedMcpDecisionDigest(decision: HostedMcpPickerSubmitte
       .map((source) => ({
         sourceKey: source.sourceKey,
         streams: [...(source.streams ?? source.streamNames?.map((name) => ({ name })) ?? [])]
-          .map(normalizeStreamDecision)
+          .map((stream) => normalizeStreamDecision(stream, bounds))
           .sort((a, b) => a.name.localeCompare(b.name)),
       }))
       .sort((a, b) => a.sourceKey.localeCompare(b.sourceKey)),

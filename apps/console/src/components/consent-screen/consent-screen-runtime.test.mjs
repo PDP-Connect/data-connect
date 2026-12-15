@@ -238,8 +238,8 @@ test("many-source state keeps search and filters the source rows", () => {
     ...template,
     id: `spotify:account-${index + 1}`,
     connectionId: `account-${index + 1}`,
-    name: `Source ${index + 1}`,
-    account: `Source ${index + 1} - person${index + 1}@example.com`,
+    name: "Spotify",
+    account: `Spotify - person${index + 1}@example.com`,
     accountLabel: `person${index + 1}@example.com`,
     streams: template.streams.map((stream) => ({
       ...stream,
@@ -261,7 +261,7 @@ test("many-source state keeps search and filters the source rows", () => {
   confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
-  fireEvent.change(search, { target: { value: "Source 12" } });
+  fireEvent.change(search, { target: { value: "person12@example.com" } });
   assert.ok(view.getByText("1 of 12 data sources match"));
   assert.ok(view.getByRole("checkbox", { name: "person12@example.com" }));
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
@@ -276,8 +276,8 @@ test("a tick stands only for the choice it was given for: any later edit needs a
     ...template,
     id: `spotify:account-${n}`,
     connectionId: `account-${n}`,
-    name: `Source ${n}`,
-    account: `Source ${n} - person${n}@example.com`,
+    name: "Spotify",
+    account: `Spotify - person${n}@example.com`,
     accountLabel: `person${n}@example.com`,
     streams: template.streams.map((stream) => ({ ...stream, id: `spotify:account-${n}:${stream.name}`, selected: false })),
   }));
@@ -536,7 +536,7 @@ test("field titles label controls without exposing raw names", async () => {
 });
 
 for (const retryable of [true, false]) {
-  test(`a failed approval ${retryable ? "keeps Allow when the request is usable" : "offers only Apps when the request is spent"}`, async () => {
+  test(`a failed approval ${retryable ? "keeps Allow when the request is usable" : "returns to Apps when the request is spent"}`, async () => {
     const view = render(createElement(ConsentScreen, {
       model,
       acceptAction: async () => retryable
@@ -550,13 +550,13 @@ for (const retryable of [true, false]) {
       if (retryable) {
         assert.match(view.getByRole("alert").textContent, /Try again\./);
         assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false);
-        assert.equal(view.queryByRole("link", { name: "Apps" }), null);
+        assert.equal(view.queryByRole("link", { name: "Back to Apps" }), null);
         assert.ok(view.getByRole("checkbox", { name: "Spotify" }).checked);
       } else {
         assert.ok(view.getByRole("heading", { name: "This request could not be completed." }));
         assert.equal(view.queryByRole("button", { name: "Allow" }), null);
         assert.equal(view.queryByRole("checkbox"), null);
-        assert.deepEqual(view.getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]), [["Apps", "/apps"]]);
+        assert.deepEqual(view.getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]), [["DataConnect", "/"], ["Back to Apps", "/apps"]]);
       }
     } finally {
       cleanup();
@@ -611,7 +611,8 @@ test("an interrupted approval shows one way on and removes the decision controls
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => { pressAllow(view); });
   assert.match(view.getByRole("heading", { level: 1 }).textContent, /request could not be completed/);
-  assert.ok(view.getByRole("link", { name: "Apps" }));
+  assert.ok(view.getByRole("link", { name: "Back to Apps" }));
+  assert.equal(view.getByRole("alert").textContent, "Go back to the app that asked and try again.");
   assert.equal(view.queryByRole("checkbox"), null);
   assert.equal(view.queryByRole("button", { name: "Allow" }), null);
 });
@@ -1783,13 +1784,13 @@ test("server approval uses the picker’s deterministic monogram tint", async ()
   }
 });
 
-test("server approval puts the known account on a separate line", async () => {
+test("server approval shows the complete known account name", async () => {
   const ui = await import("../../../../../reference-implementation/server/hosted-ui.ts");
   const { renderPendingGrantConsentHtml } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
   const pending = { request: { client: { client_id: "app" }, selection: { streams: [{ name: "tracks" }] } }, consentDisplay: { sourceName: "Spotify", streamLabels: { tracks: "Tracks" } } };
   const root = document.createElement("div");
   root.innerHTML = renderPendingGrantConsentHtml(pending, "request", null, "csrf", "DataConnect", ui, ["Spotify · person@example.com"]);
-  assert.equal(root.querySelector(".hosted-ui-consent-account")?.textContent, "person@example.com");
+  assert.equal(root.querySelector("[data-approval-reviewed-source-name]")?.textContent, "Spotify · person@example.com");
 });
 
 function fieldSearchModel(selected) {
@@ -1913,6 +1914,20 @@ function renderReview(state, edit = (reviewModel) => reviewModel, editFacts = (f
   );
 }
 
+test("a saved review resolves the Steam mark from its declared source ID", () => {
+  const view = renderReview("review", (reviewModel) => {
+    reviewModel.sources = [{
+      ...reviewModel.sources[0],
+      connectorId: "https://registry.pdpp.dev/sources/steam",
+      icon: null,
+      name: "Steam",
+    }];
+    return reviewModel;
+  });
+  const mark = view.container.querySelector("[data-review-row] .pdpp-connector-icon");
+  assert.ok(mark?.querySelector("svg path"), "the saved Steam review draws its logo without a manifest icon in the payload");
+});
+
 test("a review pins the same decision bar as the picker, with the duration in its one-line summary", () => {
   const view = renderReview("review");
   const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
@@ -1968,14 +1983,9 @@ test("one service with two data sources says '2 data sources' once", () => {
     reviewModel.sources.push(second);
     return reviewModel;
   });
-  // The heading says what the app wants in one phrase, the same as every approval page: two data sources of one
-  // service are "data from 2 data sources", never one of them named alone.
-  assert.match(within(view.container).getByRole("heading", { level: 1 }).textContent ?? "", /wants to read data from 2 data sources$/);
-  // Under the heading the service head names the count; the bar's summary is the only other place.
-  const outsideBar = view.container.cloneNode(true);
-  outsideBar.querySelector(".rr-g-page__submit")?.remove();
-  outsideBar.querySelector("h1")?.remove();
-  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1);
+  assert.match(within(view.container).getByRole("heading", { level: 1 }).textContent ?? "", /wants to read Spotify$/);
+  assert.equal((view.container.textContent.match(/2 data sources/g) ?? []).length, 1);
+  assert.match(view.container.querySelector("[data-approval-summary]")?.textContent ?? "", /^2 data sources/);
 });
 
 test("the editable and the fixed request draw the same who-is-asking block, with no 'not verified' line", () => {
@@ -2552,11 +2562,21 @@ test("removed data sources of one service are told apart by what they saved, and
   assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
   const view = renderChooser(chooserModel);
   for (const [name, line] of [
-    ["Spotify", SAVED("1,204 records", "Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025")],
-    ["Spotify", SAVED("88 records", "Jun\u00a09,\u00a02025")],
+    ["Account", SAVED("1,204 records", "Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025")],
+    ["Account", SAVED("88 records", "Jun\u00a09,\u00a02025")],
   ]) {
     assert.ok(view.getByRole("checkbox", { name: `${name}, ${line}` }), `the row reads ${name} with ${line}`);
   }
+});
+
+test("search finds a removed account by the saved record count shown on its row", async () => {
+  const archives = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`removed-${index}`, ["top_artists"]]));
+  const chooserModel = await archivedModel(archives, { facts: { "removed-0": span(1204, null, null) } });
+  const view = renderChooser(chooserModel);
+  fireEvent.change(view.getByRole("searchbox"), { target: { value: "1,204 records" } });
+  const rows = [...view.container.querySelectorAll("[data-account-head]")].filter(row => !row.closest("[hidden]"));
+  assert.equal(rows.length, 1);
+  assert.match(rows[0]?.textContent ?? "", /1,204 records/);
 });
 
 test("identical archived captions are two independent choices, and the second selects only its connection", async () => {
@@ -2567,8 +2587,8 @@ test("identical archived captions are two independent choices, and the second se
   const [first, second] = ["removed-a", "removed-b"].map((id) => chooserModel.sources.find((source) => source.connectionId === id));
   assert.ok(first && second);
   const line = SAVED("7 records", "Jun\u00a09,\u00a02025");
-  assert.deepEqual([first.name, first.accountLabel], [second.name, line]);
-  assert.equal(second.accountLabel, line);
+  assert.deepEqual([first.name, first.accountLabel, first.archiveNote], [second.name, second.accountLabel, line]);
+  assert.equal(second.archiveNote, line);
   assert.notEqual(first.id, second.id);
   assert.deepEqual([first.selectionValue, second.selectionValue], ["removed-a", "removed-b"]);
   assert.deepEqual(chooserModel.sources.filter((source) => source.archived).map((source) => source.connectionId), ["removed-a", "removed-b"]);
@@ -2579,7 +2599,7 @@ test("identical archived captions are two independent choices, and the second se
     acceptAction: async (decision) => { chosen = decision; return { ok: false, message: "Captured for test" }; },
     rejectAction: async () => assert.fail("fixture never rejects or sends a live decision"),
   }));
-  const twins = view.getAllByRole("checkbox", { name: `${second.name}, ${line}` });
+  const twins = view.getAllByRole("checkbox", { name: `Account, ${line}` });
   assert.equal(twins.length, 2, "both twins have the same existing accessible name");
   assert.deepEqual(twins.map((box) => box.checked), [false, false]);
   fireEvent.click(twins[1]);
@@ -2607,13 +2627,13 @@ test("a lone removed data source in the Console carries its line beside its serv
   assert.ok(view.getByRole("checkbox", { name: `Spotify, ${SAVED("1 record")}` }));
 });
 
-test("a removed data source with an account is named by its service and that account, with its line beneath and no \"(removed)\"", async () => {
+test("a grouped removed data source shows its account name with its archive note", async () => {
   const chooserModel = await archivedModel(
     { "removed-a": ["top_artists"] },
     { facts: { "removed-a": span(3, null, null) }, names: { "removed-a": "Spotify - scene-account" } },
   );
   const view = renderChooser(chooserModel);
-  // Among the live account of its service it keeps its whole name.
-  const checkbox = view.getByRole("checkbox", { name: `Spotify · scene-account, ${SAVED("3 records")}` });
+  // The service is already named in the group heading.
+  const checkbox = view.getByRole("checkbox", { name: `scene-account, ${SAVED("3 records")}` });
   assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
 });

@@ -13,12 +13,26 @@
  */
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import {
+  buildHostedMcpPickerForm,
+  closeServer,
+  exchangePackageCode,
+  fetchJson,
+  pkceChallenge,
+  registerAuthCodeClient,
+  seedDefaultHostedInstance,
+  startOpenTestServer,
+  type ConnectorManifest,
+} from "./hosted-mcp-oauth.fixture.ts";
 
 import { resolveCoreSelection } from "../server/core-source-authorization.ts";
+import { computeHostedMcpDecisionDigest } from "../server/hosted-mcp-decision-digest.ts";
 import {
   parseSubmittedStreamScopes,
+  resolveStreamScopeCapability,
   resolveStreamScopeSelection,
   scopeSinceInputName,
   scopeUntilInputName,
@@ -97,6 +111,66 @@ test("a day picked on a date field becomes full-dates and resolves", () => {
   });
 });
 
+test("a plain-date decision matches the picker digest without advancing the exclusive end twice", () => {
+  const source = shipped("amazon.json", AMAZON);
+  const { resolved } = pick(source, AMAZON, "orders", "2026-03-01", "2026-03-03");
+  assert.ok("selection" in resolved);
+  const decision = (timeRange: StreamScopeSelection["timeRange"]) => ({
+    accessMode: "continuous",
+    clientId: "app",
+    sources: [{ sourceKey: AMAZON, streams: [{ name: "orders", timeRange }] }],
+  });
+  const consoleDigest = computeHostedMcpDecisionDigest(decision({ since: "2026-03-01", until: "2026-03-03" }));
+  const hostedDigest = computeHostedMcpDecisionDigest(
+    decision({ since: "2026-03-01T00:00:00.000Z", until: "2026-03-04T00:00:00.000Z" })
+  );
+  assert.equal(hostedDigest, consoleDigest);
+  assert.equal(computeHostedMcpDecisionDigest(decision(resolved.selection.timeRange), "resolved"), consoleDigest);
+  assert.notEqual(
+    computeHostedMcpDecisionDigest(decision({ since: "2026-03-01", until: "2026-03-05" }), "resolved"),
+    consoleDigest
+  );
+});
+
+test("the server accepts the reviewed Through date and refuses a changed date", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const shippedAmazon = readShippedManifests().find((entry) => entry.file === "amazon.json");
+    assert.ok(shippedAmazon);
+    const manifest = { ...(shippedAmazon.manifest as ConnectorManifest), connector_id: "amazon" };
+    const registered = await fetchJson(`${asUrl}/connectors`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(manifest),
+    });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    const connectionId = await seedDefaultHostedInstance(manifest);
+    const client = await registerAuthCodeClient(asUrl);
+    const sourceKey = JSON.stringify([manifest.connector_id, connectionId]);
+    for (const [through, expectedStatus] of [["2026-03-04", 400], ["2026-03-03", 302]] as const) {
+      const params = buildHostedMcpPickerForm({
+        client,
+        challenge: pkceChallenge(randomBytes(32).toString("base64url")),
+        sourceSelections: [{ connectionId, connectorId: manifest.connector_id, streamNames: ["orders"] }],
+        state: `through-${through}`,
+      });
+      params.set(scopeUntilInputName(sourceKey, "orders"), through);
+      params.set("decision_digest", computeHostedMcpDecisionDigest({
+        accessMode: "continuous",
+        clientId: client.client_id,
+        grantExpiry: "",
+        sources: [{ sourceKey, streams: [{ name: "orders", timeRange: { until: "2026-03-03" } }] }],
+      }));
+      const approval = await exchangePackageCode({ asUrl, client, params });
+      const body = await approval.text();
+      assert.equal(approval.status, expectedStatus, expectedStatus === 302 ? body.slice(0, 200) : "a changed Through date must not mint");
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("one picked day on a date field still covers that day", () => {
   const source = shipped("amazon.json", AMAZON);
   const { resolved } = pick(source, AMAZON, "orders", "2026-03-01", "2026-03-01");
@@ -128,6 +202,7 @@ test("a stream whose time field is neither a date nor a date-time cannot be limi
   const source = shipped("steam.json", STEAM);
   const { resolved } = pick(source, STEAM, "owned_games", "2026-03-01", "2026-03-03");
   assert.ok("error" in resolved, "the picker refuses a date limit on an epoch-seconds field");
+  assert.equal(resolveStreamScopeCapability(source.stream("owned_games")).timeField, null);
 });
 
 test("the resolver refuses a time field whose format is missing, unknown, or not a time", () => {

@@ -199,6 +199,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantsMarkRevoked: MutationQuery;
   // Auth — oauth_authorization_codes (OAuth code + PKCE bridge)
   readonly authOauthAuthorizationCodesConsumeCode: MutationQuery;
+  readonly authOauthAuthorizationCodesClaimPushedRequest: MutationQuery;
   readonly authOauthAuthorizationCodesGetByCode: ReadOneQuery;
   readonly authOauthAuthorizationCodesGetByDeviceCode: ReadOneQuery;
   readonly authOauthAuthorizationCodesIssueForDeviceCode: MutationQuery;
