@@ -19,8 +19,9 @@ import { fileURLToPath } from "node:url"
 import { type DelayProxy, startDelayProxy } from "./delay-proxy.ts"
 import { claimPort, releasePort } from "./claims.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
-import { publish } from "./world/registry.ts"
+import { startDesktopService } from "./world/desktop-service.ts"
 import { bootEnvironment, DEFAULT_DIALS, type Dials, writeDials } from "./world/dials.ts"
+import { publish } from "./world/registry.ts"
 
 export const sceneDir = fileURLToPath(new URL(".", import.meta.url))
 export const repoRoot = join(sceneDir, "../..")
@@ -146,6 +147,12 @@ async function startStackOn(
   const baseUrl = `http://127.0.0.1:${webPort}`
   const worldDir = join(dataDir, "world")
   writeDials(worldDir, dials)
+  // Before the server starts, so its first autostart read already has the desktop's report.
+  if (dials.desktopService === "present") {
+    signal.throwIfAborted()
+    const stop = startDesktopService(dataDir, worldDir)
+    signal.addEventListener("abort", stop, { once: true })
+  }
   if (catalogueWithdrawn.length) {
     publish(worldDir, Object.fromEntries(catalogueWithdrawn.map(connector => [connector, { versions: [] }])))
   }
@@ -193,6 +200,9 @@ async function startStackOn(
     // The console reads the password keeper from its own environment too: that needs a new world.
     if (next.password !== current.password)
       throw new SceneError("scene", "The password dial cannot change in a running world", "Start the world with --dial password=<value>")
+    // The proof cookie and the stand-in are set when the world starts: that needs a new world.
+    if (next.desktopService !== current.desktopService)
+      throw new SceneError("scene", "The desktopService dial cannot change in a running world", "Start the world with --dial desktopService=present")
     current = next
     writeDials(worldDir, next)
     const old = server as ReturnType<Launch> & { completion?: Promise<unknown> }

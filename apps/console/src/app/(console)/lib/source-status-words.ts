@@ -290,7 +290,7 @@ export function sourceNeverConnected(source: RefConnectorSummary): boolean {
 // These are the two exact CTAs authored only by the unmeasured-completeness
 // branch in runtime/rendered-verdict.ts. Unknown or changed server copy stays
 // on the maintainer path; never infer this exception from code_fix alone.
-function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
+export function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
   const actions = source.rendered_verdict?.required_actions ?? [];
   const item = actions[0];
   return Boolean(lastSuccessfulSync(source)) &&
@@ -298,7 +298,7 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
     actions.length === 1 &&
     item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
     item.satisfied_when.kind === "none" && item.surface?.kind === "maintainer" &&
-    (item.cta === "Some data from this source isn’t being measured yet" ||
+    (item.cta.replaceAll(/'/gu, "’") === "Some data from this source isn’t being measured yet" ||
       item.cta === "Some data from this source ended before it could be measured, and this one-time import will not run again");
 }
 

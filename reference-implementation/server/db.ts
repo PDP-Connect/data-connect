@@ -1054,6 +1054,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   package_id    TEXT,
   refresh_family_id TEXT,
   owner_session_id_hash TEXT,
+  internal_owner_bearer INTEGER NOT NULL DEFAULT 0,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -2001,7 +2002,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
   consumed_at           TEXT,
-  issuer                TEXT
+  issuer                TEXT,
+  pushed_request_claimed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -3143,6 +3145,8 @@ function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
  */
 function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
+  // A pushed authorization request's request_uri is usable once at the authorization endpoint; this marks the use.
+  addColumnIfMissing(raw, "oauth_authorization_codes", "pushed_request_claimed_at", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -7194,6 +7198,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // Preserve unbound Console bearers for local-open mode; authenticated
   // introspection rejects this credential family without a session.
   addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  addColumnIfMissing(raw, "tokens", "internal_owner_bearer", "INTEGER NOT NULL DEFAULT 0");
   raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
     ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(

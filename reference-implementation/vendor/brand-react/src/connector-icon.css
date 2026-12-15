@@ -47,6 +47,24 @@
   }
 }
 
+.pdpp-connector-icon--letter {
+  background-color: var(--connector-letter-brand, var(--foreground));
+  color: var(--background);
+}
+
+/* Dark is the data-theme attribute, not color-scheme, so light-dark() would
+   never switch here. One mid-grey tile with a dark initial on every page,
+   whether or not that page loaded the manifest's optional tile colour. */
+[data-theme="dark"] .pdpp-connector-icon--letter {
+  background-color: var(--muted-foreground);
+}
+
+.pdpp-connector-icon--branded {
+  /* A tile can have a readable glyph and still disappear into the page. */
+  outline: 1px solid light-dark(transparent, var(--control-border, var(--muted-foreground)));
+  outline-offset: -1px;
+}
+
 /* The shared Monogram owns its initials and hue. Only its enclosing tile's
    geometry changes here; unrelated app/client monograms are unaffected. */
 .pdpp-connector-icon > .pdpp-monogram {

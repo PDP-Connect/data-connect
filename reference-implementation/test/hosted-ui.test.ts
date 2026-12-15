@@ -18,6 +18,7 @@ import { dirname, join } from "node:path";
  * markup refactors of the hosted-ui module.
  */
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import { fileURLToPath } from "node:url";
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
 import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
@@ -218,7 +219,12 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /Says it is Longview\./);
     // server-consent-r4 P1: a known connection is named on the consent screen.
     assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Top artists/);
-    assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
+    const { document } = parseHTML(html);
+    const kinds = document.querySelectorAll(".hosted-ui-consent-kinds [data-approval-type]");
+    assert.equal(kinds.length, 1, "shows exactly one allowed kind");
+    const kind = kinds[0];
+    assert.equal(kind?.querySelector("[data-approval-reviewed-type-name]")?.textContent, "Top artists");
+    assert.ok(kind?.querySelector("svg[data-approval-reviewed-tick][aria-hidden=true] path"));
     // RAISE-RULES 7: Allow and Don’t allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair"[^>]*>\s*<div class="hosted-ui-consent-pair"/);
     assert.doesNotMatch(

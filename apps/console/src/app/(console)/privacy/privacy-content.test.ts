@@ -52,8 +52,9 @@ test("Privacy scopes encrypted storage to a confirmed built-in desktop server", 
 test("without a confirmed built-in server Privacy states both storage conditions", () => {
   const text = render().querySelector("#where")?.textContent ?? "";
   assert.ok(text.includes("If you use the built-in desktop server"));
-  assert.ok(text.includes("If your server uses its own database"));
+  assert.ok(text.includes("If you use a separate server"));
   assert.ok(text.includes("The person running it manages disk and backup encryption for a database service."));
+  assert.doesNotMatch(render().querySelector("#storage")!.textContent, /database file or a database service/);
 });
 
 test("Privacy distinguishes future access, copies already read, and retained history", () => {
@@ -67,7 +68,7 @@ test("Privacy distinguishes future access, copies already read, and retained his
   assert.ok(text.includes("An app with full access can read your records without asking for separate approval. Keep its sign-in details private."));
   assert.ok(text.includes("Wait for an active sync to finish before deleting."));
   assert.ok(text.includes("After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain."));
-  assert.ok(text.includes("DataConnect stores your synced records, the data sources you connected, the apps you approved, and a history of sign-ins and of what apps read."));
+  assert.ok(text.includes("DataConnect keeps a list of the data sources you connected and the apps you approved, and a history of sign-ins and of what apps read."));
   for (const words of ["Hugging Face", "[F", "records and sync history", "source connections", "access history", "the operator", "model downloads"]) {
     assert.equal(text.includes(words), false);
   }
@@ -89,7 +90,7 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   assert.equal(details?.open, false);
   // The promise and its exception are both in the open text; the fold holds only detail.
   const exception = [...section.querySelectorAll("p")].find((item) =>
-    item.textContent?.includes("No one can see your data through their DataConnect account. The person who runs this server may be able to get at what it stores.")
+    item.textContent?.replace(/\s+/gu, " ").includes("DataConnect doesn’t show the person who runs this server your data, your apps or your activity. The person who runs this server could still get at what is stored on it, outside DataConnect.")
   );
   assert.ok(exception, "the exception sits beside the promise");
   assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");

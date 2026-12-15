@@ -196,7 +196,7 @@ function withoutConfirmationTick(html: string): string {
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /An app wants to read data from 2 data sources/, "an app that proved nothing is not named in the headline");
+  assert.match(html, /An app wants to read Spotify/, "an app that proved nothing is not named in the headline");
   // The confirmation is the person's own tick, unticked as drawn; no hidden field stands in for it.
   assert.match(html, TICK_RE);
   assert.doesNotMatch(html, /name="confirm_reviewed_decision"[^>]*checked|checked[^>]*name="confirm_reviewed_decision"/);
@@ -386,15 +386,14 @@ test("when who is asking cannot be read, the review page says so instead of gues
   assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can’t tell where you go/);
 });
 
-// The headline counts data sources, one entry for each: the two connection ids this review's stream reads (`cin_music_primary`
-// and `cin_music_backup`) are two accounts, so two data sources; one connection id is one data source and reads as its service.
-test("the review headline counts connected accounts as data sources", () => {
+test("the review headline names the service and the decision bar counts the accounts", () => {
   const [stream] = artifact().resolved_streams;
   assert.ok(stream);
   assert.deepEqual(stream.instance_ids, ["cin_music_primary", "cin_music_backup"]);
   const oneAccount = consent({ approval_review: artifact({ resolved_streams: [{ ...stream, instance_ids: ["cin_music_primary"] }] }) });
   assert.match(render(oneAccount), /<h1[^>]*>An app wants to read Spotify<\/h1>/);
-  assert.match(render(consent()), /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/);
+  assert.match(render(consent()), /<h1[^>]*>An app wants to read Spotify<\/h1>/);
+  assert.match(render(consent()), /data-approval-summary="[^"]*">2 data sources/);
 });
 
 test("a single-source review whose client could not be read states the name only as what the app says it is", () => {
@@ -406,9 +405,9 @@ test("a single-source review whose client could not be read states the name only
   assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
   // Nothing else on the page presents the request's own name as if it had been checked: headline, purpose, copies, retention.
   assert.doesNotMatch(html.replace(/Says it is Concert Finder\./g, ""), /Concert Finder/, "the claimed name appears only in 'Says it is'");
-  assert.match(html, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "the headline names no app");
+  assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the headline names no app");
   const withApp = render(consent(), false, null, false);
-  assert.match(withApp, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
+  assert.match(withApp, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
   assert.match(visibleMarkup(withApp), /Says it is Concert Finder\./, "its claimed name stays in Who is asking");
   // The button says Allow in every state; the app's name is never on it.
   for (const markup of [withApp, render(consent(), false, null, true)]) {
@@ -425,9 +424,9 @@ test("the review headline names an app only when DataConnect verified its addres
   const verified = consent({
     approval_review: artifact({ client: { ...original.client, client_id: "https://concert.example/id.json", registration_mode: "client_id_metadata_document" } }),
   });
-  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read data from 2 data sources<\/h1>/);
-  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "no address was verified");
-  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "the request could not be checked");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/);
+  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "no address was verified");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the request could not be checked");
   // The purpose sentence has the same subject as the headline: the name only when it is vouched for.
   assert.match(visibleMarkup(render(verified, false, named("Concert Finder", "concert.example"))), /Concert Finder says: “Train a concert-ranking model\.”/);
   const unproven = visibleMarkup(render(verified, false, named("Concert Finder")));
@@ -488,7 +487,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug\s11,\s2026,\s12:10\sUTC\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug\s11,\s2026,\s12:10\sPM\sUTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);
@@ -524,7 +523,7 @@ test("a review of more than 12 data sources gets a filter box and still no ticks
   assert.doesNotMatch(html, /type="checkbox"|Select all/);
 });
 
-test("a request for one named account shows that account under the source name", () => {
+test("a request for one named account shows the Data sources name", () => {
   const base = artifact();
   const detail = consent({
     approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ["cin_music_primary"] }] }),
@@ -534,9 +533,10 @@ test("a request for one named account shows that account under the source name",
   const dom = new JSDOM(html);
   try {
     const doc = dom.window.document;
-    const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
-    assert.ok(label, "the visible account name remains intact with word-break hints");
-    assert.equal(label.querySelectorAll("wbr").length, 2);
+    const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "Spotify · work@example.com");
+    assert.ok(label, "the visible account name remains intact");
+    assert.equal(label.querySelector("[data-source-address]")?.textContent, "work@example.com");
+    assert.equal(label.querySelectorAll("wbr").length, 0);
     // React adds an inline script for forms; the check is on what a person can read, so script elements are left out.
     for (const script of doc.querySelectorAll("script")) script.remove();
     assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);

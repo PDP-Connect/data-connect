@@ -73,10 +73,23 @@ const refClient = await import("../lib/ref-client.ts");
 mock.module("../lib/ref-client.ts", {
   namedExports: { ...refClient, listOwnerIssuedClients: async () => ({ data: [], has_more: false }) },
 });
-const { AppsGroups } = await import("./apps-groups.tsx");
+const { AppsForSource, AppsGroups } = await import("./apps-groups.tsx");
 const { PendingApprovalRow } = await import("./pending-approval-row.tsx");
 const { buildAppPractice } = await import("./app-practice.ts");
 const { appsReadingConnection, groupGrantAccessByApp } = await import("./app-access.ts");
+test("source-filtered Apps includes full-access readers instead of an empty message", () => {
+  const view = render(React.createElement(AppsForSource, {
+    apps: [],
+    fullAccess: { id: "full-access", heading: "Full access", rows: [{ id: "tool", title: "My tool" }] },
+    fullAccessKnown: true,
+    language: "en-US",
+    now: Date.now(),
+    sourceName: "Mail",
+  }));
+  assert.ok(view.getByText("My tool"));
+  assert.equal(view.queryByText("No app can read your data yet."), null);
+});
+
 type Registration = import("../lib/ref-client.ts").AppAccess;
 
 /** A raw registration shaped like the one the Apps page loads, as in the reference implementation's app-access read. */
@@ -304,6 +317,7 @@ test("No longer have access is folded by default and shows at most three when op
   const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, presentationIdentity: `fixture.stopped.${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
   assert.equal(view.queryByText("Gone 4"), null);
+  assert.equal(view.queryByRole("heading", { name: "No longer have access" }), null);
   fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
   assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
   assert.ok(view.getByText("Gone 4"));

@@ -9,7 +9,7 @@ import {
   approvalSourceSearchFrom,
   approvalTypeCount,
   approvalTypePreview,
-  dataSourceIcon,
+  approvalAccountRowName,
   approvalTypeCountWords,
   compareApprovalSources,
   groupApprovalSources,
@@ -49,16 +49,15 @@ test("counts say ticked of offered, with the singular for one offered type", () 
 test("a closed chooser row names up to four types as labels, then N more", () => {
   assert.equal(approvalTypePreview([]), "");
   assert.equal(approvalTypePreview(["Orders"]), "Orders");
-  assert.equal(approvalTypePreview(["A", "B", "C", "D"]), "A · B · C · D");
-  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E"]), "A · B · C · D · 1 more");
-  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E", "F", "G"]), "A · B · C · D · 3 more");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D"]), "A\u00a0· B\u00a0· C\u00a0· D");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E"]), "A\u00a0· B\u00a0· C\u00a0· D\u00a0· 1\u00a0more");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E", "F", "G"]), "A\u00a0· B\u00a0· C\u00a0· D\u00a0· 3\u00a0more");
 });
 
-test("the shared data-source icon is the source's own glyph, from either shape", () => {
-  assert.equal(dataSourceIcon({}), null);
-  assert.equal(dataSourceIcon({ icon: { svg: "  " }, iconSvg: null }), null);
-  assert.deepEqual(dataSourceIcon({ iconSvg: "<svg/>" }), { svg: "<svg/>", kind: undefined, color: undefined, backgroundColor: undefined });
-  assert.equal(dataSourceIcon({ icon: { svg: "<svg id=\"a\"/>", color: "#123456" }, iconSvg: "<svg/>" })?.color, "#123456");
+test("a grouped row says its account, and a stand-alone row says its service", () => {
+  assert.equal(approvalAccountRowName("Steam", true, ""), "Account");
+  assert.equal(approvalAccountRowName("Steam", true, "Personal"), "Personal");
+  assert.equal(approvalAccountRowName("Steam", false, "Personal"), "Steam");
 });
 
 test("a decided approval shows a longer list before it needs a search box", () => {

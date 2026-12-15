@@ -36,6 +36,7 @@ import {
   type RsProtectedResourceMetadataLexicalCapability,
   type RsProtectedResourceMetadataSemanticCapability,
 } from "../../operations/rs-protected-resource-metadata/index.ts";
+import { RS_FRESHNESS_GRANULARITY_SECONDS } from "../metadata.ts";
 import { RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE, trustedMcpResource } from "../trusted-resource.ts";
 
 // PDPP exposes an Express-shaped wrapper from `server/transport.js`. The
@@ -384,6 +385,7 @@ export function mountRsProtectedResourceMetadata(app: AppLike, ctx: MountRsProte
         authorizationServers: [issuer],
         capabilities,
         discoveryHints,
+        freshnessGranularitySeconds: RS_FRESHNESS_GRANULARITY_SECONDS,
         // Advisory owner-agent onboarding block. The approval origin is the
         // composed-mode browser origin rebased to the caller-visible trusted
         // public host (null in direct/ephemeral mode → block omitted). The

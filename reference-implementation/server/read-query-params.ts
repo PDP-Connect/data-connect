@@ -51,7 +51,7 @@ const AGGREGATE_QUERY_KEYS = [
 const SOURCE_QUERY_KEYS = ["connection_id", "connector_id", "connector_instance_id", "subject_id"];
 const READ_QUERY_KEYS = {
   aggregate: new Set(AGGREGATE_QUERY_KEYS),
-  blob: new Set(SOURCE_QUERY_KEYS),
+  blob: new Set([...SOURCE_QUERY_KEYS, "instance_id"]),
   connectors: new Set(SOURCE_QUERY_KEYS),
   fieldWindow: new Set([
     ...SOURCE_QUERY_KEYS,

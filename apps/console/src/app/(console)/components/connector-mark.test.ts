@@ -45,8 +45,34 @@ test("single-colour SVG marks are masked while multi-colour marks stay full colo
     name: "Tiled mask test",
   }));
   assert.doesNotMatch(tiledMark, /mask-image:/);
+  assert.match(tiledMark, /pdpp-connector-icon--branded/);
   assert.match(tiledMark, /background-color:#FF9900/i);
   assert.match(tiledMark, /fill="#fff"/i);
+});
+
+test("Explore, Sync history and App Access share the same dark letter tile", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["../explore/explore-canvas.tsx", "../syncs/daily-syncs-view.tsx", "../apps/[grantId]/app-page.tsx"]) {
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /<ConnectorMark\b/, file);
+  }
+  const base = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "no-catalogue-probe", name: "Readwise" }));
+  const supplied = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "no-catalogue-probe", name: "Readwise", icon: { kind: "letter-tile", backgroundColor: "#222222" } }));
+  assert.match(base, /pdpp-connector-icon--letter/);
+  assert.match(supplied, /pdpp-connector-icon--letter/);
+  // The dark surface ignores the optional tile colour, so a page that loaded the manifest and one that did not look the same.
+  const css = readFileSync(new URL("../../../../../../reference-implementation/vendor/brand-react/src/connector-icon.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-theme="dark"\] \.pdpp-connector-icon--letter \{\s*background-color: var\(--muted-foreground\);/);
+});
+
+test("a letter tile passes its brand colour to the shared theme rule", () => {
+  const tile = renderToStaticMarkup(createElement(ConnectorMark, {
+    connectorId: "letter-test",
+    icon: { kind: "letter-tile", backgroundColor: "#222222" },
+    name: "Readwise",
+  }));
+  assert.match(tile, /pdpp-connector-icon--letter/);
+  assert.match(tile, /--connector-letter-brand:#222222/);
+  assert.match(tile, />R<\/span>/);
 });
 
 test("one connector tile distinguishes the subject from a compact list", () => {

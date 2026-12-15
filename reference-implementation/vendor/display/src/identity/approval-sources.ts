@@ -35,6 +35,11 @@ export function compareApprovalNames(a: string, b: string): number {
   return a.localeCompare(b, "en-US", { numeric: true });
 }
 
+/** Rows can share a connector without sharing a display name, for example an unnamed removed source. */
+export function approvalServiceGroupKey(connectorId: string, serviceName: string): string {
+  return JSON.stringify([connectorId, serviceName]);
+}
+
 /** Service name first, then the person's name for the account. */
 export function compareApprovalSources(
   a: { readonly serviceName: string; readonly accountName?: string | null },
@@ -79,39 +84,32 @@ export function approvalSourceMatches(shown: number, offered: number, language =
   return countOfWords(shown, offered, approvalSourceMatchWords.forms, language, approvalSourceMatchWords.tail);
 }
 
+/** Say “more” only when the search still shows a ticked source. Used in the hosted picker script too. */
+export function approvalHiddenTickedSummary(hiddenCount: number, shownCount: number): string {
+  if (hiddenCount === 0) return "";
+  const more = shownCount > 0 ? " more" : "";
+  return `${hiddenCount}${more} ticked, not shown.`;
+}
+
 /**
  * The types a closed chooser row names, as a list of labels separated by " · " (not a sentence):
  * up to four, then "1 more" / "N more".
  * An opened row shows the count alone, because the types are listed beneath it, so
  * callers draw this only while the row is closed.
  */
-export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+export function approvalTypePreviewParts(labels: readonly string[], language = "en-US"): string[] {
   const named = labels.map(label => label.trim()).filter(Boolean);
-  if (named.length <= 4) return named.join(" · ");
-  return [...named.slice(0, 4), `${formatCount(named.length - 4, language)} more`].join(" · ");
+  const preview = named.length <= 4 ? named : [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`];
+  return preview.map((label, index) => index < preview.length - 1 ? `${label}\u00a0·` : label);
 }
 
-export interface DataSourceIcon {
-  readonly svg: string;
-  readonly kind?: string | null | undefined;
-  readonly color?: string | null | undefined;
-  readonly backgroundColor?: string | null | undefined;
+export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+  return approvalTypePreviewParts(labels, language).join(" ");
 }
 
-/**
- * The one data-source icon both approval pages draw: the source's own declared
- * glyph, however the caller received it (a manifest icon object on the console,
- * a bare svg string on the server-drawn pages). Null means the source declared
- * no icon and the caller draws its letter tile.
- */
-export function dataSourceIcon(input: {
-  readonly icon?: { readonly svg?: string | null | undefined; readonly kind?: string | null | undefined; readonly color?: string | null | undefined; readonly backgroundColor?: string | null | undefined } | null | undefined;
-  readonly iconSvg?: string | null | undefined;
-}): DataSourceIcon | null {
-  const svg = (typeof input.icon?.svg === "string" && input.icon.svg.trim() ? input.icon.svg : null)
-    ?? (typeof input.iconSvg === "string" && input.iconSvg.trim() ? input.iconSvg : null);
-  if (!svg) return null;
-  return { svg, kind: input.icon?.kind, color: input.icon?.color, backgroundColor: input.icon?.backgroundColor };
+/** A chooser row uses its account label within a service group, where there is one. */
+export function approvalAccountRowName(serviceName: string, grouped: boolean, accountLabel?: string | null): string {
+  return grouped ? accountLabel?.trim() || "Account" : serviceName;
 }
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {

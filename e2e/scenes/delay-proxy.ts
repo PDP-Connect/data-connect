@@ -16,6 +16,7 @@ export interface DelayProxy {
   unavailable?: boolean
   unavailableRead?: RegExp | undefined
   failRead?: RegExp | undefined
+  approvalSubmitRetryable?: boolean | undefined
   holdSummaryRead(): SummaryReadHold
 }
 
@@ -86,6 +87,14 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       if (req.method === "GET" && proxy.failRead?.test(req.url ?? "")) {
         res.writeHead(503)
         res.end()
+        return
+      }
+      if (
+        proxy.approvalSubmitRetryable !== undefined &&
+        req.method === "POST" && /^\/oauth\/authorize\/consent-challenges\/[^/]+\/accept$/.test(req.url ?? "")
+      ) {
+        res.writeHead(500, { "Content-Type": "application/json" })
+        res.end(JSON.stringify({ error: "server_error", retryable: proxy.approvalSubmitRetryable }))
         return
       }
       const out = request(

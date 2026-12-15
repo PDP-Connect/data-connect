@@ -53,25 +53,6 @@ export function publicTierLabel(tier: ConnectorCatalogEntry["publicTier"]): stri
 }
 
 /**
- * Owner context projected from manifest setup/capability metadata. The
- * fallback is intentionally setup-modality based: it keeps provider auth
- * distinct from file import without naming a connector or claiming a new
- * protocol behavior.
- */
-export function sourceSetupContext(entry: ConnectorCatalogEntry): string | null {
-  if (entry.setupHelpText) {
-    return entry.setupHelpText;
-  }
-  if (entry.setupModality === "provider_authorization") {
-    return (
-      entry.refreshPolicyRationale ??
-      "This source uses provider authorization, not a file import. Provider app settings must be configured on the instance before an owner can authorize an account."
-    );
-  }
-  return entry.setupDescription;
-}
-
-/**
  * A browser-bound connector whose manifest also declares static-secret
  * capture: the dashboard's browser-session page is a real, dedicated setup
  * path for these regardless of whether the
@@ -361,10 +342,6 @@ export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStat
  *   - the operator runbook path when the manifest declares one;
  *   - otherwise the specific pair of facts (`connectorKey`, `disposition`) an
  *     operator needs to identify the mismatch, plus where to look.
- *
- * `sourceSetupContext` still renders the modality/description line beside this,
- * and `externalDocs` links still render, so provider documentation is reachable
- * even when nothing here can be named.
  */
 function unclassifiedSetupGuidance(entry: ConnectorCatalogEntry): string {
   const blockers = entry.deploymentReadiness.blockers.map((blocker) => blocker.label || blocker.key).filter(Boolean);
@@ -431,7 +408,7 @@ function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
       .map((blocker) => blocker.label || blocker.key)
       .join(", ")}.`;
   }
-  const note = entry.listingNote ?? entry.refreshPolicyRationale ?? entry.setupDescription;
+  const note = entry.listingNote ?? entry.setupDescription;
   const base =
     "In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet.";
   return note ? `${base} ${note}` : `${base} Test it with non-critical data.`;

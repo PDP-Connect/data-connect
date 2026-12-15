@@ -30,7 +30,6 @@ import {
   Sheet,
   SheetBody,
   SheetHead,
-  SheetSerial,
   SheetTitle,
   Table,
   TableCell,
@@ -45,7 +44,7 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { formatCount } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { readActivityClock, type ActivityClock } from "../activity-clock.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isManagedDesktopHost } from "../../settings/settings-host.ts";
@@ -174,12 +173,8 @@ function EventTableRow({ clock, event, index }: { clock: ActivityClock; event: S
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
-            className="pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"
-            style={{
-              background: "var(--color-card)",
-              border: "var(--scale-1) solid var(--color-border)",
-              padding: "var(--scale-8)",
-            }}
+            className="pdpp-caption max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"
+            data-trace-report=""
           >
             {JSON.stringify(redactSecrets(event.data), null, 2)}
           </pre>
@@ -224,7 +219,7 @@ function ProgressGroupTableRow({ clock, events, startIndex }: { clock: ActivityC
           <summary className="pdpp-caption cursor-pointer text-muted-foreground">
             {formatCount(events.length, clock.language)} individual reports
           </summary>
-          <ol className="mt-2" style={{ listStyle: "none", padding: 0 }}>
+          <ol data-trace-reports="">
             {events.map((ev, offset) => (
               <EventTableRow clock={clock} event={ev} index={startIndex + offset} key={ev.event_id} />
             ))}
@@ -286,7 +281,7 @@ export default async function TraceDetailPage({
   const actorReading = first ? enumReading(first.actor_type) : null;
   const actorLabel =
     first && actorReading
-      ? `${[actorReading.text, actorReading.code ? `Code: ${actorReading.code}` : ""].filter(Boolean).join(" ")} · ${first.actor_id}`
+      ? `${[actorReading.text, actorReading.code ? `Code: ${actorReading.code}` : ""].filter(Boolean).join(" ")} (${first.actor_id})`
       : null;
 
   // Unique grant and run pivots from the event set
@@ -320,7 +315,7 @@ export default async function TraceDetailPage({
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage title={title} trail={navTrail("/activity", { label: "Technical details" })}>
-      <Sheet className="mb-6">
+      <Sheet>
         <SheetBody>
           <KV>
             {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
@@ -330,19 +325,15 @@ export default async function TraceDetailPage({
           </KV>
         </SheetBody>
       </Sheet>
-      <div className="mb-6 pt-4">
       {/* ─── Identity sheet ─── */}
-      <Sheet className="mb-6">
+      <Sheet>
         <SheetHead>
           <SheetTitle as="h2">Trace information</SheetTitle>
-          <SheetSerial>
-            <CopyMono text={traceId} />
-          </SheetSerial>
         </SheetHead>
         <SheetBody>
           <KV>
-            <KVRow k="trace id">
-              <Typed as="code">{traceId}</Typed>
+            <KVRow k="Trace ID">
+              <CopyMono text={traceId} />
             </KVRow>
             {actorLabel ? (
               <KVRow k={`actor${pageNote}`}>
@@ -383,33 +374,25 @@ export default async function TraceDetailPage({
       </Sheet>
 
       {/* ─── Stat strip ─── */}
-      <Band className="mb-6">
-        <BandCell k={partial ? "events in trace" : "events"} v={formatCount(envelope.event_count, clock.language)} />
-        <BandCell k={partial ? "events on this page" : "page"} v={formatCount(events.length, clock.language)} />
-        {grantIds.length > 0 ? <BandCell k={`grants${partial ? " on this page" : ""}`} v={formatCount(grantIds.length, clock.language)} /> : null}
-        {runIds.length > 0 ? <BandCell k={`runs${partial ? " on this page" : ""}`} v={formatCount(runIds.length, clock.language)} /> : null}
+      <Band>
+        <BandCell k={`${countForm(envelope.event_count, { one: "event", other: "events" })}${partial ? " in trace" : ""}`} v={formatCount(envelope.event_count, clock.language)} />
+        {partial ? <BandCell k={`${countForm(events.length, { one: "event", other: "events" })} on this page`} v={formatCount(events.length, clock.language)} /> : null}
+        {grantIds.length > 0 ? <BandCell k={`${countForm(grantIds.length, { one: "grant", other: "grants" })}${partial ? " on this page" : ""}`} v={formatCount(grantIds.length, clock.language)} /> : null}
+        {runIds.length > 0 ? <BandCell k={`${countForm(runIds.length, { one: "run", other: "runs" })}${partial ? " on this page" : ""}`} v={formatCount(runIds.length, clock.language)} /> : null}
         {envelope.truncated ? <BandCell k="truncated" v="yes" /> : null}
       </Band>
 
       {/* ─── Pivot links ─── */}
       {grantIds.length > 0 || runIds.length > 0 ? (
-        <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
+        <div data-trace-pivots="">
           {grantIds.map((id) => (
             <a
               className="pdpp-caption border border-border text-foreground"
               href={`/apps/${encodeURIComponent(id)}`}
               key={`grant:${id}`}
-              style={{
-                alignItems: "center",
-                display: "inline-flex",
-                padding: "var(--scale-4) var(--scale-10)",
-              }}
             >
               App access{" "}
-              <Typed as="code" className="ml-1">
-                {id}
-              </Typed>{" "}
-              →
+              <Typed as="code">{id}</Typed>{" "}→
             </a>
           ))}
           {runIds.map((id) => (
@@ -417,35 +400,29 @@ export default async function TraceDetailPage({
               className="pdpp-caption border border-border text-foreground"
               href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
-              style={{
-                alignItems: "center",
-                display: "inline-flex",
-                padding: "var(--scale-4) var(--scale-10)",
-              }}
             >
               run{" "}
-              <Typed as="code" className="ml-1">
-                {id}
-              </Typed>{" "}
-              →
+              <Typed as="code">{id}</Typed>{" "}→
             </a>
           ))}
         </div>
       ) : null}
 
       {/* ─── Timeline ─── */}
-      <ProtocolSurface className="mb-6">
-        <header className="mb-3 flex items-baseline justify-between gap-4">
+      <ProtocolSurface data-trace-panel="">
+        <header data-trace-panel-heading="">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
-            {partial ? `this page · ${formatCount(events.length, clock.language)} of ${formatCount(envelope.event_count, clock.language)} events` : `${formatCount(events.length, clock.language)} events`}
+            {partial
+              ? `this page · ${formatCount(events.length, clock.language)} of ${countWords(envelope.event_count, { one: "event", other: "events" }, clock.language)}`
+              : countWords(events.length, { one: "event", other: "events" }, clock.language)}
           </Caption>
         </header>
 
         {events.length === 0 ? (
           <Caption className="text-muted-foreground">No events on this page.</Caption>
         ) : (
-          <Table cols="3rem 1fr 8rem 13rem 6rem">
+          <Table className="rr-trace-timeline" cols="3rem minmax(0, 1fr) 8rem 13rem 6rem">
             <TableHeaderRow>
               <TableHeader>#</TableHeader>
               <TableHeader>event · actor</TableHeader>
@@ -463,7 +440,7 @@ export default async function TraceDetailPage({
         )}
 
         {loadMoreHref ? (
-          <div className="pdpp-caption mt-4" style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div className="pdpp-caption" data-trace-pagination="">
             <a
               href={loadMoreHref}
               className="text-muted-foreground underline underline-offset-2"
@@ -475,8 +452,8 @@ export default async function TraceDetailPage({
       </ProtocolSurface>
 
       {/* ─── CLI reference ─── */}
-      <ProtocolSurface className="mb-6">
-        <Eyebrow as="h2" className="mb-3">
+      <ProtocolSurface data-trace-panel="">
+        <Eyebrow as="h2">
           Command line
         </Eyebrow>
         <Sheet>
@@ -490,7 +467,7 @@ export default async function TraceDetailPage({
             )}
           </SheetBody>
         </Sheet>
-        <Caption className="mt-2 text-muted-foreground">
+        <Caption as="p" className="text-muted-foreground">
           Needs{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
@@ -500,11 +477,10 @@ export default async function TraceDetailPage({
           </OpenExternalLink>{" "}
           installed. If sign-in is on, set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed>.
         </Caption>
-        <Caption className="mt-1 break-all text-muted-foreground">
-          raw: <Typed as="code">{rsUrl}</Typed>
+        <Caption as="p" className="text-muted-foreground">
+          Server address: <Typed as="code">{rsUrl}</Typed>
         </Caption>
       </ProtocolSurface>
-      </div>
       </TechnicalPage>
     </RecordroomShellWithPalette>
   );

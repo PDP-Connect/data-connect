@@ -113,6 +113,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
     switch (pathname) {
       case "/owner/session":
         return new Response(null, { status: 204 });
+      case "/owner/sessions":
+        return Response.json({ isAdmin: true, bearers: [] });
       case "/_ref/app-access":
         return Response.json({ data: apps });
       case "/_ref/approvals":
@@ -146,7 +148,9 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   assert.ok(html.includes("Receipt organizer"));
   assert.doesNotMatch(html, /Never read/);
   assert.match(html, /Practice Notebook/);
-  assert.match(html, /After you approve, you come back to this computer\./);
+  // The waiting row names the app and what it wants; where it returns after approval is said on the review page.
+  assert.match(html, /Wants to read Heb/);
+  assert.doesNotMatch(html, /After you approve/);
   assert.doesNotMatch(html, /127\.0\.0\.1|It runs on this computer|After you approve, you go back/);
   assert.doesNotMatch(html, /An app that gave no name/);
   assert.ok(html.includes(`/apps/approvals/${approvalId}`));
@@ -170,6 +174,8 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
       switch (new URL(String(input)).pathname) {
         case "/owner/session":
           return new Response(null, { status: 204 });
+        case "/owner/sessions":
+          return Response.json({ isAdmin: true, bearers: [] });
         case "/_ref/app-history":
           return Response.json({ mode: "days", data: [] });
         case "/_ref/app-history/last-read":

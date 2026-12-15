@@ -72,20 +72,19 @@ test("a declared backdrop that is not a six-digit hex colour is dropped", async 
   });
 });
 
-test("a manifest without artwork sends a coloured letter instead of a bundled icon", async () => {
+test("a manifest without artwork uses the bundled glyph and its backdrop", async () => {
   await withDir(async (dir) => {
     const mark = await resolveManifestDisplayMark(
       { brand: { background_color: "#000001" }, connector_id: "https://registry.pdpp.dev/connectors/amazon", connector_key: "amazon" },
       dir
     );
-    assert.equal(mark.source, undefined);
-    assert.equal(mark.icon?.backgroundColor, "#000001");
+    assert.equal(mark.source, "bundled");
+    assert.equal(mark.icon?.backgroundColor, "#FF9900");
     for (const tileSize of ["list", "subject"] as const) {
       const html = renderToStaticMarkup(React.createElement(ConnectorMark, { connectorId: "amazon", name: "Amazon", icon: mark.icon, tileSize }));
-      assert.match(html, /background-color:#000001/);
+      assert.match(html, /background-color:#FF9900/);
       assert.match(html, new RegExp(`pdpp-connector-icon--${tileSize}`));
-      assert.match(html, />A<\/span>/);
-      assert.doesNotMatch(html, SVG_TAG);
+      assert.match(html, SVG_TAG);
     }
   });
 });
@@ -94,13 +93,13 @@ for (const key of ["instagram", "zz-unknown", "figma", "f-igma", "GITHUB"]) {
   test(`a connector without a declared or bundled icon renders a monogram: ${key}`, async () => {
     const mark = await resolveManifestDisplayMark({ connector_id: key, connector_key: key }, null);
     assert.deepEqual(mark, { icon: { kind: "letter-tile" }, source: undefined });
-    // Unknown services have no brand colour; use the shared inverse text
-    // surface tokens so the letter follows both themes rather than hard-coding grey.
+    // Unknown services take the default colours from the shared letter-tile rule.
     for (const theme of ["light", "dark"] as const) {
       for (const tileSize of ["list", "subject"] as const) {
         const rendered = renderToStaticMarkup(React.createElement("div", { "data-theme": theme },
           React.createElement(ConnectorMark, { connectorId: key, icon: mark.icon, name: "Example source", tileSize })));
-        assert.match(rendered, /background-color:var\(--foreground\);color:var\(--background\)/);
+        assert.match(rendered, /pdpp-connector-icon--letter/);
+        assert.doesNotMatch(rendered, /--connector-letter-brand:/);
         assert.match(rendered, />E<\/span>/);
         assert.match(rendered, new RegExp(`pdpp-connector-icon--${tileSize}`));
         assert.match(rendered, MONOGRAM_CLASS);

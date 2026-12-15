@@ -29,6 +29,7 @@ export type PageKind = "list" | "thing" | "task" | "check" | "technical" | "docu
 type FrameProps = {
   kind: PageKind;
   title: ReactNode;
+  recordTitle?: boolean | undefined;
   /** Source headings are not record excerpts: both lines wrap without truncation. */
   sourceHeading?: { under: string | null };
   /** The breadcrumb line: only when the page is not in the menu. */
@@ -115,17 +116,22 @@ export function TechnicalDisclosure({ label, children, open }: { label: string; 
   );
 }
 
-/** Explicit punctuation break points; the label itself stays unchanged when copied. */
+/**
+ * A name with "·" breaks after "·" only, never inside an address or a word; a name without it (an
+ * account alone under the heading) breaks after "@" and ".". The label stays unchanged when copied.
+ */
 function SourceNameBreaks({ value }: { value: string }) {
-  return value.split(/(?<=[@.])/u).map((part, index) =>
-    <span key={`${index}:${part}`}>{part}{/[@.]$/u.test(part) ? <wbr /> : null}</span>);
+  const at = value.includes("· ") ? /(?<=· )/u : /(?<=[@.])/u;
+  const after = value.includes("· ") ? /· $/u : /[@.]$/u;
+  return value.split(at).map((part, index) =>
+    <span key={`${index}:${part}`}>{part}{after.test(part) ? <wbr /> : null}</span>);
 }
 
-function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {
+function PageFrame({ kind, title, sourceHeading, recordTitle, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
     <>
-      <header className="rr-g-page__head">
+      <header className="rr-g-page__head" data-record-title={recordTitle ? "" : undefined}>
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">
           <div className="rr-g-page__name">

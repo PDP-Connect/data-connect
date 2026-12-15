@@ -1649,6 +1649,8 @@ export async function withPostgresTransaction<T>(
     lockConnectorInstanceIds?: readonly string[];
     /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
     bounds?: PostgresTransactionBounds | undefined;
+    /** Reports that a failed COMMIT may have persisted the writes. */
+    commitInDoubt?: (cause: unknown) => Error;
   }
 ): Promise<T> {
   // Inside a connector-instance write the transaction shares that write's liveness bound (see
@@ -1656,6 +1658,7 @@ export async function withPostgresTransaction<T>(
   const writeSignal = currentConnectorInstanceWriteSignal();
   return await runPostgresTransaction(getPostgresPool(), fn, {
     bounds: options?.bounds,
+    commitInDoubt: options?.commitInDoubt,
     liveness: writeSignal
       ? {
           boundMs: connectorInstanceWriteHoldLimitMs(),
@@ -2805,6 +2808,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         package_id TEXT,
         refresh_family_id TEXT,
         owner_session_id_hash TEXT,
+        internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -2972,12 +2976,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- Preserve unbound Console bearers for local-open mode; authenticated
       -- introspection rejects this credential family without a session.
       ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
+      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
         ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS issuer TEXT;
+      ALTER TABLE oauth_authorization_codes
+        ADD COLUMN IF NOT EXISTS pushed_request_claimed_at TEXT;
       ALTER TABLE oauth_refresh_tokens
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens

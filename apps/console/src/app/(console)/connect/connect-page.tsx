@@ -14,9 +14,9 @@ import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/display";
+import { approvalIdentity, approvalLabels, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
-import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
+import { appIdentityLine, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
 import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
 import { askSentence, keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -155,8 +155,8 @@ export function ConnectView({
     return (
       <Row
         key={app.hrefId}
-        name={local ? localAppName(app.name) : accessSummary(app) || "Review access"}
-        second={appSecondLine(app, appIdentityLine(app))}
+        name={local ? app.name : accessSummary(app) || "Review access"}
+        second={appSecondLine(app, [appIdentityLine(app), local ? RETURNS_TO_THIS_COMPUTER : ""].filter(Boolean).join(" · "))}
         href={`/apps/${encodeURIComponent(app.hrefId)}`}
       />
     );
@@ -293,6 +293,7 @@ export function ConnectView({
   const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
   const steps: SetupStep[] = [];
   const passwordMissing = passwordGate?.status === "missing";
+  const setupBlocked = blocked || passwordMissing;
   if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
       title: CHOOSE_PASSWORD,
@@ -369,8 +370,8 @@ export function ConnectView({
   }
   steps.push({
     title: `Add DataConnect in ${inlineName}`,
-    state: blocked || passwordMissing ? "later" : "current",
-    content: blocked || passwordMissing || !mcpUrl ? (
+    state: setupBlocked ? "later" : "current",
+    content: setupBlocked || !mcpUrl ? (
       <p className="rr-g-second">{awaitingCopyValue(assistant.commandForAddress ? "command" : "address", steps.length)}</p>
     ) : (
       <>
@@ -410,8 +411,10 @@ export function ConnectView({
   }
   steps.push({
     title: `Choose what ${inlineName} may read`,
-    state: pending.length ? "current" : blocked ? "later" : "waiting",
-    content: blocked && !pending.length ? undefined : requestStatus,
+    state: pending.length ? "current" : setupBlocked ? "later" : "waiting",
+    content: setupBlocked && !pending.length
+      ? <p className="rr-g-second">Add DataConnect in {inlineName} first. Then {inlineName} can ask to read your data.</p>
+      : requestStatus,
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">

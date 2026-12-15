@@ -121,7 +121,7 @@ test("status actions use their existing handlers and the remaining actions use a
   assert.match(view, /action\.kind === "set_up_again"[\s\S]*source_q=\$\{encodeURIComponent\(instance\.connectorId\)\}/);
   assert.match(view, /Menu\.Trigger[\s\S]*Menu\.Popup/);
   // DIRECTION.md, “Data sources /sources”: Sync now is omitted for server actions owned by another surface.
-  assert.match(model, /serverActionBelongsElsewhere[\s\S]*primaryVerdictAction !== null \|\| instance\.nextAction !== null/);
+  assert.match(model, /if \(canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance\.manualStartWithheld\) \{\s*items\.push\(\{ kind: "sync"/);
   assert.match(model, /kind: "add_export"[\s\S]*Add another export/);
   assert.match(model, /kind: "reprocess"[\s\S]*Reprocess all exports/);
   assert.match(view, /setConfirmingRevoke\(true\)/);

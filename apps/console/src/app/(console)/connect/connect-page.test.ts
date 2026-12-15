@@ -556,7 +556,8 @@ test("a local app is named as such without an identity warning", () => {
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   const row = html.match(new RegExp(`<a[^>]+href="/apps/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
   assert.ok(row);
-  assert.ok(row.includes("ChatGPT on this computer"));
+  assert.ok(row.includes(">ChatGPT<"));
+  assert.ok(row.includes("Returns to this computer"));
   assert.ok(!row.includes("Identity not verified"));
   assert.ok(!row.includes("not verified"));
 });
@@ -675,6 +676,10 @@ test("the unavailable address step is a heading that explains the wait and canno
       assert.equal(step?.getAttribute("data-state"), "later");
       assert.equal(step?.querySelector("p")?.textContent, `The address to paste appears here once step ${prerequisite} is done.`);
       assert.equal(step?.querySelector("a,button,[role=button],[tabindex],summary,input"), null);
+      const readingStep = [...document.querySelectorAll("h2")].find((node) => node.textContent === "Choose what ChatGPT may read")?.closest("li");
+      assert.equal(readingStep?.getAttribute("data-state"), "later");
+      assert.match(readingStep?.querySelector("p")?.textContent ?? "", /Add DataConnect in ChatGPT first/);
+      assert.equal(readingStep?.querySelector("a,button,input"), null);
       assert.equal(heading.tabIndex, -1);
       heading.focus();
       assert.equal(document.activeElement, document.body);

@@ -252,10 +252,10 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	const forA = await activity(a);
 	const sentences = (cookie: string) =>
 		call(cookie, "/owner/sign-in-help/activity").then((answer) => words.signInHelpActivity.parse(answer.body).events.map(words.activitySentence));
-	assert.ok((await sentences(b4)).includes("Admin made a link for you to choose a new password."));
-	assert.ok((await sentences(b4)).includes("The sign-in help link Admin made was used to set a new password. You were signed out on every device."));
-	assert.ok((await sentences(a)).includes("You made a link for B to choose a new password."));
-	assert.ok((await sentences(a)).includes("The sign-in help link you made for B was used to set a new password."));
+	assert.ok((await sentences(b4)).includes("Admin made a link for you to choose a new password"));
+	assert.ok((await sentences(b4)).includes("The sign-in help link Admin made was used to set a new password. You were signed out on every device"));
+	assert.ok((await sentences(a)).includes("You made a link for B to choose a new password"));
+	assert.ok((await sentences(a)).includes("The sign-in help link you made for B was used to set a new password"));
 	for (const [events, role, otherName] of [[forB, "person", "Admin"], [forA, "helper", "B"]] as const) {
 		const kinds = events.filter((event) => event.role === role && event.otherName === otherName).map((event) => event.kind);
 		assert.ok(kinds.includes("issued") && kinds.includes("used"), `${role} sees the link made and used`);
@@ -448,7 +448,7 @@ test("with several people, the Forgot password page lists every way back in", as
 		// #1404's sentence, ruled for this page with several people (design lead, #1418).
 		"A device that is still signed in keeps working. It can’t set a new password without the old one.",
 		"Ask an admin",
-		"If you turned on help, ask them for a link to choose a new password.",
+		"If you turned on “Let an admin help me get back in”, ask your admin for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",
 	]) {
 		assert.ok(html.includes(words), `the page says: ${words}`);

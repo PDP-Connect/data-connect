@@ -653,12 +653,12 @@ export async function assertCompiledSlackUpgrade(
 					for (const label of [mw, ww]) {
 						assert.equal(
 							reads[label]?.[EXPLICIT]?.status,
-							isRegistered ? 400 : 403,
+							403,
 							`${stage} ${label}: explicit fetched_at`,
 						);
 						assert.equal(
 							(reads[label]?.[EXPLICIT]?.body as Row | undefined)?.code,
-							isRegistered ? "unknown_field" : "field_not_granted",
+							"field_not_granted",
 						);
 					}
 				}

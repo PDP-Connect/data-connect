@@ -85,7 +85,7 @@ test("three choices, the standing sentence, who was turned away and who is not l
       assert.equal(radio(root, "Only people I invite").checked, true);
       assert.equal(radio(root, "People in a group at Hearth").disabled, false);
       assert.equal(radio(root, "Anyone Hearth lets in").checked, false);
-      assert.equal(root.querySelector('a[href="/settings/people"]'), null);
+      assert.equal(root.querySelector('a[href="/settings/people"]')?.textContent, "People");
       const text = root.textContent ?? "";
       assert.match(text, /People who already have a DataConnect here keep it\. To end someone’s access, pause or remove them in People\./u);
       // Each is a row: the name, then when (the shared date words: the year only when it is not this one) and why. The date's no-break spaces read as plain ones here.
@@ -177,7 +177,9 @@ test("before the owner's check under People, only invitations are open, and the 
       // The reason sits directly under the group, with the way to People.
       const reason = root.querySelector("#who-can-join-not-ready");
       assert.ok(reason);
-      assert.equal(root.querySelector("fieldset")?.nextElementSibling, reason);
+      const group = root.querySelector("fieldset");
+      assert.ok(group?.lastElementChild === reason, "the reason comes after the choices inside the group");
+      assert.equal(group.getAttribute("aria-describedby"), reason.id);
       assert.match(reason.textContent ?? "", /You can choose these after you invite your first person\./u);
       const link = reason.querySelector('a[href="/settings/people"]');
       assert.equal(link?.textContent, "Go to People");

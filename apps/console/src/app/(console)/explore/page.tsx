@@ -43,7 +43,8 @@ import { declaredKindLabels } from "./explore-presentation.ts";
 import { connectorInstanceIdForConnection } from "../sources/connection-id.ts";
 import { resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
-import { readPersonOffset, readPersonZone } from "../history/server-day.ts";
+import { personDate } from "../history/day-cut.ts";
+import { readPersonDateSettings, readPersonOffset } from "../history/server-day.ts";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { assembleExplorerData } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -210,7 +211,10 @@ export default async function RecordsExplorerPage({
     // the empty shell consistent with the search route. It asks the owner
     // sign-in service, so it sits inside the outage handling below.
     await verifyDashboardSession();
-    const assembled = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
+    const [{ language, zone: dayZone }, dayOffset] = await Promise.all([readPersonDateSettings(), readPersonOffset()]);
+    const now = requestTime();
+    const assembled = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl(), date =>
+      personDate(date, dayZone, language, now));
     const manifests = await listConnectorManifests();
     // Each account carries the manifest's own words for its kinds, so every surface names a kind the same way.
     const data = {
@@ -242,7 +246,6 @@ export default async function RecordsExplorerPage({
             summaryTotal: (connection) => connection.stream_records?.find((row) => row.stream === onlyStream)?.record_count,
           })
         : null;
-    const [dayOffset, dayZone] = await Promise.all([readPersonOffset(), readPersonZone()]);
     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? ("oldest" as const) : ("newest" as const);
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
@@ -261,7 +264,7 @@ export default async function RecordsExplorerPage({
         liveDashboardDataSource
       );
     }
-    return { connectorIcons, data, dayOffset, dayZone, kindTotal, now: requestTime(), order, peekRelationships };
+    return { connectorIcons, data, dayOffset, dayZone, kindTotal, now, order, peekRelationships };
   };
   let view: Awaited<ReturnType<typeof loadView>>;
   try {

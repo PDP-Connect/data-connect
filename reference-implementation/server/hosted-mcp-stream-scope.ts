@@ -62,8 +62,13 @@ export interface StreamScopeCapability {
   readonly requiredFields: readonly string[];
   /** True when this stream declares `selection.fields`. */
   readonly supportsFieldNarrowing: boolean;
-  /** The `consent_time_field`, or null when the stream has no temporal scope. */
+  /** The date or date-time field a person may filter, or null when no date limit is allowed. */
   readonly timeField: string | null;
+  /**
+   * The declared format of the time field: `date` or `date-time`. Null when the stream has no time field, or when
+   * its format is neither, in which case no date limit can be offered.
+   */
+  readonly timeFieldFormat: "date" | "date-time" | null;
 }
 
 /** One stream's submitted narrowing, already validated against its capability. */
@@ -99,29 +104,39 @@ export function resolveStreamScopeCapability(stream: StreamScopeSource): StreamS
   const declaredRequired = Array.isArray(stream.schema?.required) ? stream.schema.required : [];
   const required = allFields.filter((field) => declaredRequired.includes(field));
   const supportsFieldNarrowing = stream.selection?.fields === true && allFields.length > 0;
+  const timeField = isNonEmptyString(stream.consent_time_field) ? stream.consent_time_field.trim() : null;
+  const declaredFormat = timeField ? (properties?.[timeField] as { format?: unknown } | undefined)?.format : undefined;
+  const timeFieldFormat = declaredFormat === "date" || declaredFormat === "date-time" ? declaredFormat : null;
   return Object.freeze({
     optionalFields: Object.freeze(supportsFieldNarrowing ? allFields.filter((f) => !required.includes(f)) : []),
     requiredFields: Object.freeze(required),
     supportsFieldNarrowing,
-    timeField: isNonEmptyString(stream.consent_time_field) ? stream.consent_time_field.trim() : null,
+    timeField: timeFieldFormat ? timeField : null,
+    timeFieldFormat,
   });
 }
 
 /**
- * Normalize a submitted date bound into the ISO-8601 instant the grant
- * carries.
+ * Normalize a submitted date bound into the bound the grant carries, of the
+ * type of the stream's `consent_time_field` (Core: a bound has the field's
+ * type and the server never converts one into the other).
  *
- * The form offers a date; the protocol stores an instant. `since` is
- * inclusive and `until` is exclusive (`spec-core.md:758-759`), so a `since`
- * of 2026-03-01 becomes that day's first moment, and an `until` of the same
- * day becomes the *following* day's first moment — otherwise picking a single
- * day as both bounds would authorize an empty window, which is never what
- * someone choosing a date range means.
+ * The form offers a day. For a `date-time` field the grant carries an
+ * instant; for a `date` field it carries the full-date itself. `since` is
+ * inclusive and `until` is exclusive (Core, "Time constraint semantics":
+ * `record[field] < until`), so an `until` of the same day becomes the
+ * *following* day (an instant at its first moment, or that full-date) —
+ * otherwise picking a single day as both bounds would authorize an empty
+ * window, which is never what someone choosing a date range means.
  *
  * Returns null for a blank value and undefined for an unparseable one, so the
  * caller can tell "not set" from "wrong".
  */
-export function normalizeScopeBound(value: unknown, bound: "since" | "until"): string | null | undefined {
+export function normalizeScopeBound(
+  value: unknown,
+  bound: "since" | "until",
+  format: "date" | "date-time" = "date-time"
+): string | null | undefined {
   if (!isNonEmptyString(value)) {
     return null;
   }
@@ -134,7 +149,8 @@ export function normalizeScopeBound(value: unknown, bound: "since" | "until"): s
     return undefined;
   }
   const instant = bound === "until" ? parsed + 24 * 60 * 60 * 1000 : parsed;
-  return new Date(instant).toISOString();
+  const iso = new Date(instant).toISOString();
+  return format === "date" ? iso.slice(0, 10) : iso;
 }
 
 /**
@@ -184,12 +200,13 @@ export function resolveStreamScopeSelection(
     fields = isEverything ? null : resolved;
   }
 
-  const since = normalizeScopeBound(submitted.since, "since");
-  const until = normalizeScopeBound(submitted.until, "until");
+  const format = capability.timeFieldFormat ?? "date-time";
+  const since = normalizeScopeBound(submitted.since, "since", format);
+  const until = normalizeScopeBound(submitted.until, "until", format);
   if (since === undefined || until === undefined) {
     return { error: { message: `Enter dates for ${streamName} as YYYY-MM-DD.`, streamName } };
   }
-  if ((since || until) && !capability.timeField) {
+  if ((since || until) && !(capability.timeField && capability.timeFieldFormat)) {
     return { error: { message: `${streamName} cannot be limited by date.`, streamName } };
   }
   if (since && until && Date.parse(since) > Date.parse(until)) {

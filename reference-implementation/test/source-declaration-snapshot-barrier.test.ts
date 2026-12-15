@@ -241,6 +241,7 @@ test("source declaration snapshot survives same-version replacement and deletion
     assert.deepEqual(issuedStream.time_constraint, {
       field: "source_updated_at",
       since: "2026-01-01T00:00:00Z",
+      type: "date-time",
     });
     assert.deepEqual(approved.grant.source_declaration, {
       version: projectedDeclarationVersion,
@@ -350,6 +351,7 @@ test("source declaration snapshot survives same-version replacement and deletion
       assert.deepEqual(data.resolved_streams[0]?.time_constraint, {
         field: "source_updated_at",
         since: "2026-01-01T00:00:00Z",
+        type: "date-time",
       });
     }
 

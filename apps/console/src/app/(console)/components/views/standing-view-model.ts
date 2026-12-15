@@ -2,6 +2,8 @@ import { compareNames, countWords, formatCount } from "@pdpp/display/plain-words
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
+import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sources-view-model.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -21,18 +23,18 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { connectionDisplayName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
-import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
+import { sourcePresentationLines } from "../../lib/connection-display-name.ts";
+import { personDate, personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
-import { sourceInventoryLiveness } from "../../lib/source-actionability.ts";
 import { joinHuman } from "../../lib/join-human.ts";
-import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+import { INSTALL_NEED_LINK, needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
 import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
 import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
+import { CONNECTOR_SUMMARY_PAGE_SIZE } from "../connector-summary-page.tsx";
 import { NO_DATA_SOURCES_YET } from "../source-empty-words.ts";
 
 
@@ -216,8 +218,6 @@ export interface HomeData {
   /** Pending rows sized from existing count hints; eight when none is available. */
   recordPlaceholderRows: number;
   summaryError: boolean;
-  /** A complete record count leaves a summary on screen even when an update fails. */
-  summaryShown: boolean;
   serverUnreachable?: boolean;
   /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. Always null for a member. */
   serverChecksHeadline?: string | null;
@@ -302,18 +302,15 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean, inventoryComplete = false): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
-  const labels = sourceAccountLabels(visible);
-  const singletons = soleLiveConnectionIds(sources, inventoryComplete, sourceInventoryLiveness);
+  const lines = sourcePresentationLines(sources, date => personDate(date, person.zone, person.language, observedAt));
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
     id: source.connection_id,
-    name: singletons.has(source.connection_id)
-      ? connectionDisplayName(null, source.connector_display_name, source.connector_id)
-      : sourceConnectionDisplayName(source, labels.get(source.connection_id)),
+    name: lines.get(source.connection_id) ?? "Data source",
     sortAt: sourceSortTime(source),
     source,
     status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),
@@ -365,8 +362,13 @@ function whenOlderThanAWeek(at: string | null, now: Date, person: PersonDateSett
   return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now, person) : null;
 }
 
+function lastNeedSync(kind: HomeNeedKind, source: RefConnectorSummary): string | null {
+  // Accepted device copies still have a date while the record summary refreshes.
+  return (kind === "collector" ? source.local_device_progress?.last_ingest_at : null) ?? lastSuccessfulSync(source);
+}
+
 function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, person: PersonDateSettings): HomeNeedItem {
-  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source), now, person);
+  const when = whenOlderThanAWeek(lastNeedSync(kind, row.source), now, person);
   return {
     actionHref: row.href, actionLabel: row.status.action?.label ?? HOME_REVIEW, detail: null,
     href: row.href, iconId: row.source.connector_id, id: row.id,
@@ -379,7 +381,7 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
 function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
   const ageAt = (row: PreparedSource) => kind === "waiting"
     ? row.source.last_run?.started_at ?? row.sortAt
-    : lastSuccessfulSync(row.source) ?? row.sortAt;
+    : lastNeedSync(kind, row.source) ?? row.sortAt;
   const sorted = oldestFirst(sources, ageAt);
   const [first] = sorted;
   if (!first) return [];
@@ -412,14 +414,11 @@ function lastSyncTime({ source }: PreparedSource): number {
   return at ? Date.parse(at) || 0 : 0;
 }
 
-export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean; summaryShown: boolean } {
+export function homeSummaryFeedback(summary: HomeSummaryRead): { warning: boolean; summaryError: boolean } {
   const projection = summary.status === "read" ? summary.value?.projection : undefined;
-  const summaryError = summary.status === "failed";
   return {
-    warning: (summaryError && !hasRecordTotal) ||
-      projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
-    summaryError,
-    summaryShown: hasRecordTotal,
+    warning: projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
+    summaryError: summary.status === "failed",
   };
 }
 
@@ -443,7 +442,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors, input.sourcePage.kind === "ok" && !input.sourcePage.hasMore);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
@@ -466,9 +465,10 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const connectedSources = preparedSources.filter(({ source }) => countsAsConnectedSource(source));
   // Only what began needing the person in the last week leads Home; older needs are counted in one quiet line.
   const nowMs = input.now.getTime();
-  const recentSources = needingSources.filter((row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
+  const sourcesByAge = Map.groupBy(needingSources, (row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
+  const recentSources = sourcesByAge.get(true) ?? [];
+  const olderSources = sourcesByAge.get(false) ?? [];
   const recentApprovals = input.approvals.filter((approval) => isRecentNeed(approvalNeedingSince(approval), nowMs));
-  const olderSourceCount = needingSources.length - recentSources.length;
   const olderApprovalCount = input.approvals.length - recentApprovals.length;
   const sourceGroups = Map.groupBy(recentSources, needKind);
   const needsFor = (kind: HomeNeedKind) =>
@@ -495,6 +495,18 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
+  // Use the destination's active rows so unfinished setup cannot change its count or leave it without a group.
+  const canLinkInstallGroup = sourceReadComplete && input.sourcePage.sources.length <= CONNECTOR_SUMMARY_PAGE_SIZE &&
+    olderSources.some((row) => needKind(row) === "install");
+  const installGroupIds = new Set(canLinkInstallGroup
+    ? input.sourcePage.sources.filter(isConnectorNotInstalled).filter((source) => {
+        const row = toSourceInstanceView(source, { now: input.now });
+        return isActiveSourceListRow(row) && row.statusWords.needsYou && row.needKind === "install";
+      }).map((source) => source.connection_id)
+    : []);
+  const olderInstalls = olderSources.filter(({ id }) => installGroupIds.has(id)).length;
+  const showInstallGroup = olderInstalls > 0 && installGroupIds.size > 1;
+  const olderSourceCount = olderSources.length - (showInstallGroup ? olderInstalls : 0);
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
@@ -565,7 +577,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const placeholderTotal = typeof summaryHint === "number" && Number.isFinite(summaryHint) && (summaryHint > 0 || (summaryHint === 0 && input.summary?.projection?.state === "fresh"))
     ? summaryHint
     : sourceHint > 0 ? sourceHint : recordTotal;
-  const subtitle = dataSourceTotal
+  const subtitle = dataSourceTotal !== null && dataSourceTotal > 1
     ? [
         countWords(dataSourceTotal, { one: "data source", other: "data sources" }, language),
         recordTotal === null ? null : countWords(recordTotal, { one: "record", other: "records" }, language),
@@ -579,7 +591,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     : input.summaryFailed
       ? { status: "failed" }
       : { status: "read", value: input.summary };
-  const { warning, summaryError, summaryShown } = homeSummaryFeedback(summaryRead, recordTotal !== null);
+  const { warning, summaryError } = homeSummaryFeedback(summaryRead);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
@@ -628,14 +640,14 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     sourceTotalLink,
     subtitle,
     summaryError,
-    summaryShown,
     serverUnreachable: input.serverUnreachable,
     // The server checks are the admin's to act on: a member's model carries
     // neither the headline nor the permission that would draw its link.
     serverChecksHeadline: input.viewerCanSeeServerChecks ? input.serverChecksHeadline ?? null : null,
     viewerCanSeeServerChecks: input.viewerCanSeeServerChecks === true,
-    olderNeeds: olderSourceCount + olderApprovalCount > 0
+    olderNeeds: showInstallGroup || olderSourceCount + olderApprovalCount > 0
       ? [
+          ...(showInstallGroup ? [{ href: `${input.hrefs.sources}${INSTALL_NEED_LINK}`, line: needGroupLine("install", installGroupIds.size, false) }] : []),
           ...(olderSourceCount > 0 ? [{ href: `${input.hrefs.sources}#older-source-needs`, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
           ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount, language) }] : []),
         ]

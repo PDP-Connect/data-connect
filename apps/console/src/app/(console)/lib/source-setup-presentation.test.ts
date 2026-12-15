@@ -65,7 +65,6 @@ function makeEntry(overrides: Partial<ConnectorCatalogEntry> & Pick<ConnectorCat
     ownerActionMethod: null,
     ownerActionUrl: null,
     proofGate: null,
-    refreshPolicyRationale: null,
     runbookPath: null,
     setupDescription: null,
     setupHelpText: null,

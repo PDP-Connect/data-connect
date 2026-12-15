@@ -15,7 +15,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { DeveloperModePackagesLink, DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
+import { DeveloperModeAccessTools } from "../developer-mode-gate.tsx";
 import { ServerUnreachable } from "../../components/shell.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } from "../../lib/ref-client.ts";
@@ -120,11 +120,8 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     <RecordroomShellWithPalette>
       <TechnicalPage title="Technical details for apps" intro={APP_TECHNICAL_DETAILS_INTRO}>
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-            <div className="mt-5 border-t border-border pt-3">
-        <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
-          <DeveloperModePackagesLink />
-          <DeveloperModeRequestLink />
-        </div>
+        <div className="mt-5 pt-3">
+        <DeveloperModeAccessTools />
         <FilterLine
           action="/apps/technical"
           clearHref="/apps/technical"
@@ -273,17 +270,13 @@ function GrantRow({
         </Caption>
       </div>
       <Caption as="div" className="mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
-        <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
-          {grant.grant_id}
-        </code>
-        <span className="text-muted-foreground/50">·</span>
-        <span className="tabular-nums">{grant.event_count} events</span>
-        {grant.source ? (
-          <>
-            <span className="text-muted-foreground/50">·</span>
-            <span>data source {sourceName}</span>
-          </>
-        ) : null}
+        <span className="inline-flex min-w-0 items-baseline gap-1">
+          <span className="shrink-0">Access ID:</span>
+          <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
+            {grant.grant_id}
+          </code>
+        </span>
+        <span className="whitespace-nowrap tabular-nums">{grant.event_count} events</span>
       </Caption>
     </>
   );

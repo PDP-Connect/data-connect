@@ -82,8 +82,9 @@ export const routeScenes = [
       { expect: "Exact reviewed artifact", name: "approval-technical", path: "/apps/approvals/{approval:reviewed}?technical=1" },
       { expect: "An app wants to read Steam", name: "console-confirmation", path: "/apps/approvals/{approval:reviewed}?confirm=1" },
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
-      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam" }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", failSubmit: true, approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam", exact: true }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", approvalSubmitRetryable: false, also: ["DataConnect", "Go back to the app that asked and try again.", "Back to Apps"] },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed. Try again.", name: "console-picker-submit-retry", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam", exact: true }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", approvalSubmitRetryable: true },
     ],
     steps: [
       steam("a", steamRun(2)),
@@ -95,16 +96,18 @@ export const routeScenes = [
   }),
   defineScene({
     id: "approval-two-sources",
-    title: "An app asks for data from Steam and Amazon",
+    title: "An app asks for Steam data and Amazon orders from a date",
     steps: [
       steam("a", steamRun(2)),
       { as: "b", connect: "amazon", first: { messages: [record("orders", "order-1", { id: "order-1", order_date: "2026-09-20" }), done(1)] }, secret: { password: "scene-password", username: "sam@example.com" } },
-      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"] } } },
-      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"] } } },
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"], since: "2026-09-01" } } },
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"], since: "2026-09-01" } } },
     ],
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
+      { expect: "Choose data sources", name: "console-request-entry", path: "/apps/approvals/{approval:r}" },
+      { expect: "What it can read", name: "console-review-entry", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
     ],
   }),
   defineScene({
@@ -118,9 +121,9 @@ export const routeScenes = [
       { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
     ],
     pages: [
-      { expect: "Personal · Account", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "Personal · Account", name: "console-review", path: "/apps/approvals/{approval:reviewed}" },
-      { expect: "Personal · Account", name: "sources", path: "/data-sources" },
+      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2, reviewAccounts: ["Steam · Account 1", "Steam · Account 2"] } },
+      { also: ["Steam · Account 2"], absent: ["Personal · Account"], expect: "Steam · Account 1", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2, reviewAccounts: ["Steam · Account 1", "Steam · Account 2"] } },
+      { also: ["Steam · Account 2"], expect: "Steam · Account 1", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({
@@ -152,17 +155,17 @@ export const routeScenes = [
   }),
   defineScene({
     id: "approval-two-accounts",
-    title: "An app requests games played since a date from two Steam accounts",
+    title: "An app requests owned games from two Steam accounts",
     steps: [
       ...twoSteamAccounts,
-      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
-      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
       { picker: { as: "p", client: "Scene Assistant" } },
     ],
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "An app wants to read data from 2 data sources", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
+      { expect: "An app wants to read Steam", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
       { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
     ],
@@ -179,9 +182,12 @@ export const routeScenes = [
     pages: [
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
+      { expect: "1 ticked, not shown.", name: "server-picker-filtered-selection", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { fill: "Find a data source", text: "Library 33" }, { role: "checkbox", name: "This is what I want to share." }] },
       // "Pick a date" on both pickers: each starts from a day the server accepts, so Allow stays enabled.
       { expect: "For how long", name: "console-picker-pick-a-date", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "button", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker-pick-a-date", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "radio", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
+      { expect: "Nothing copied yet", name: "server-picker-open-details", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ fill: "Find a data source", text: "Library 34" }, { role: "button", name: "Show what Steam can share" }] },
+      { expect: "1 ticked, not shown.", name: "console-picker-filtered-selection", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { fill: "Find a data source", text: "Library 33" }, { role: "checkbox", name: "This is what I want to share." }] },
     ],
   }),
 ]

@@ -69,6 +69,8 @@ test("Home, data sources, and data source pages use the shared status wording", 
     "SourceStatusWords",
     "manifestCredentialKind",
     "manualStartWithheld",
+    "manualStartWithheldWords",
+    "onlyUnmeasuredCompleteness",
     "sourceStatusWords",
   ]);
   assert.match(sourcesModel, /statusWordsNow = sourceStatusWords\(summary,/);

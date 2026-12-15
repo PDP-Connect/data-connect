@@ -1348,6 +1348,37 @@ test("batch consent narrowing: a malformed since value is rejected before issuin
   });
 });
 
+// Core: a time bound has the type of the stream's `consent_time_field`, and `since` is before `until`. An owner who
+// tightens the start date is held to both rules, the same as a request that names the range.
+test("batch consent narrowing: the start date keeps the field's form and stays before the end", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    // A refused approval spends its request, so every attempt stages its own.
+    const narrow = async (source: { connector_id: string }, stream: string, range: { since: string; until: string }, since: string) => {
+      const parred = await par(asUrl, [
+          detail({ id: source.connector_id, kind: "connector" }, [{ name: stream, time_range: range }]),
+          detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        ]);
+      assert.equal(parred.status < 400, true, `staging ${stream}: ${JSON.stringify(unwrapBody(parred))}`);
+      const body = unwrapBody(parred);
+      return await approve(asUrl, {
+        approved_source_indexes: [0, 1],
+        request_uri: body.request_uri,
+        source_narrowing: { 0: { since: { [stream]: since } } },
+        subject_id: "owner_local",
+      });
+    };
+
+    // A date-time field takes a date-time, not a bare day.
+    const timed = { since: "2026-01-01T00:00:00Z", until: "2026-04-01T00:00:00Z" };
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-03-01")).status, 400);
+    // The start may not reach the end.
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-04-01T00:00:00Z")).status, 400);
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-05-01T00:00:00Z")).status, 400);
+
+    assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
+  });
+});
+
 test("batch consent narrowing: omitted fields resolve from the snapshot and may be narrowed", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     // Omitted fields resolve to the snapshot's complete field set at staging,

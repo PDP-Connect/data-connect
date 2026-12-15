@@ -11,11 +11,10 @@
  * Consumers: explore-canvas.tsx (rendering) + explore-feed-grouping.test.ts
  */
 
-import { storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { groupDateFallbackRuns, type FeedRowItem, type KindLabeler } from "./explore-presentation.ts";
 import { personDayHeading, relativeDayWord } from "../history/day-cut.ts";
-import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
+import { calendarDayAt, orderRecordsByDay, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
 
@@ -117,11 +116,8 @@ export interface BurstGroup {
 /**
  * One render unit inside a day group: either a standalone `single` entry or a
  * collapsed `burst`. Each carries its representative `latestAt` — the NEWEST time
- * the unit covers — so the day's units can be ordered newest-first regardless of
- * partition-discovery (first-seen) order. For a single this is the entry's own
- * `displayAt`; for a burst it is the newest member's `displayAt` (= `entries[0]`,
- * because the feed is pre-sorted descending). `latestAt` is `null` when the unit
- * has no parseable time (undated entry / empty `displayAt`).
+ * the unit covers. For a burst, this is the first member after ordering the
+ * day's records. An undated unit has a null `latestAt`.
  *
  * Prior art (docs/research/explore-burst-ordering-prior-art-2026-06-22.md):
  * Stream/Gmail/GitHub/Slack consensus — a group inherits its newest member's
@@ -136,7 +132,7 @@ export type DayRenderUnit =
 export interface DayGroupWithBursts {
   /** Partitions at or above the burst threshold, rendered as groups. */
   bursts: BurstGroup[];
-  /** UTC date string "YYYY-MM-DD", or "" for undated entries. */
+  /** Calendar date string "YYYY-MM-DD", or "" for undated entries. */
   day: string;
   /** Human-readable label produced by `dayLabel`. */
   label: string;
@@ -151,153 +147,79 @@ export interface DayGroupWithBursts {
   units: DayRenderUnit[];
 }
 
-const partitionKey = (e: ExplorerFeedEntry): string => `${e.connectionId ?? e.connectorId}::${e.stream}`;
+type OrderedEntry = ReturnType<typeof orderRecordsByDay<ExplorerFeedEntry>>[number];
 
-/**
- * The parseable representative time of an entry, or `null` when it has none
- * (undated entry / empty or non-string `displayAt`). Used to order render units
- * newest-first; `null`-time units sort AFTER all dated units.
- */
-function entryLatestAt(e: ExplorerFeedEntry): string | null {
-  const value = recordTimeValue(e);
-  return storedTimeSortKey(value) === null ? null : value;
-}
+const partitionKey = ({ entry, dateOnly }: OrderedEntry): string =>
+  `${entry.connectionId ?? entry.connectorId}::${entry.stream}${dateOnly ? "::date-only" : ""}`;
 
-/** Newest first, with undated entries last and ties left in the incoming order. */
-function sortEntriesNewestFirst(entries: ExplorerFeedEntry[]): ExplorerFeedEntry[] {
-  return entries
-    .map((entry) => ({ entry, key: storedTimeSortKey(recordTimeValue(entry)) ?? -Infinity }))
-    .sort((a, b) => b.key - a.key)
-    .map(({ entry }) => entry);
-}
-
-/** Newest first by the same time used to group records under their day. */
-function orderDayUnits(units: DayRenderUnit[]): DayRenderUnit[] {
-  return units
-    .map((unit) => ({ key: storedTimeSortKey(unit.latestAt) ?? -Infinity, unit }))
-    .sort((a, b) => b.key - a.key)
-    .map(({ unit }) => unit);
-}
-
-/** Split one day's entries into singles + burst groups (≥ BURST_THRESHOLD per partition). */
-function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): DayGroupWithBursts {
+/** Split one ordered day into singles and bursts. Date-only entries stay after all timed units. */
+function splitDayBursts(entries: OrderedEntry[]): Pick<DayGroupWithBursts, "bursts" | "singles" | "units"> {
   const partitionCounts = new Map<string, number>();
-  for (const e of entries) {
-    partitionCounts.set(partitionKey(e), (partitionCounts.get(partitionKey(e)) ?? 0) + 1);
-  }
-  const burstKeys = new Set<string>();
-  for (const [pk, count] of partitionCounts) {
-    if (count >= BURST_THRESHOLD) {
-      burstKeys.add(pk);
-    }
+  for (const record of entries) {
+    const key = partitionKey(record);
+    partitionCounts.set(key, (partitionCounts.get(key) ?? 0) + 1);
   }
 
   const singles: ExplorerFeedEntry[] = [];
   const burstByKey = new Map<string, BurstGroup>();
-  const bursts: BurstGroup[] = [];
-  // Units are collected in FIRST-SEEN order (a single at its own position, a burst
-  // at its first member's position) so equal-time units keep their original feed
-  // order after the stable sort below. Bursts are mutated in place as members are
-  // appended; `preview` + `latestAt` are finalized once all members are collected.
-  const orderedUnits: DayRenderUnit[] = [];
-  for (const e of entries) {
-    const pk = partitionKey(e);
-    if (burstKeys.has(pk)) {
-      const existing = burstByKey.get(pk);
-      if (existing) {
-        existing.entries.push(e);
-      } else {
-        // First member of this burst — reserve the burst's slot in feed order.
-        const burst: BurstGroup = { entries: [e], expanded: false, key: pk, preview: [] };
-        burstByKey.set(pk, burst);
-        bursts.push(burst);
-        orderedUnits.push({ burst, kind: "burst", latestAt: null });
-      }
+  const units: DayRenderUnit[] = [];
+  for (const record of entries) {
+    const { entry, day } = record;
+    const latestAt = day ? recordTimeValue(entry) : null;
+    const key = partitionKey(record);
+    if ((partitionCounts.get(key) ?? 0) < BURST_THRESHOLD) {
+      singles.push(entry);
+      units.push({ entry, kind: "single", latestAt });
+      continue;
+    }
+    const existing = burstByKey.get(key);
+    if (existing) {
+      existing.entries.push(entry);
     } else {
-      singles.push(e);
-      orderedUnits.push({ entry: e, kind: "single", latestAt: entryLatestAt(e) });
+      const burst: BurstGroup = { entries: [entry], expanded: false, key, preview: [] };
+      burstByKey.set(key, burst);
+      units.push({ burst, kind: "burst", latestAt });
     }
   }
-
-  // Finalize each burst. We SORT each burst's members newest-first ourselves rather
-  // than trusting the caller to pre-sort: `latestAt` (the burst's sort key) and
-  // `preview` (the rows shown by default) MUST be the newest member regardless of
-  // incoming member order. Same dated-desc / undated-last / stable comparator as
-  // render units, so a burst's members read newest-first and its header time == its
-  // first rendered row == its sort key (self-consistent, monotonic on scan).
-  for (const unit of orderedUnits) {
-    if (unit.kind === "burst") {
-      unit.burst.entries = sortEntriesNewestFirst(unit.burst.entries);
-      unit.burst.preview = unit.burst.entries.slice(0, PREVIEW_COUNT);
-      unit.latestAt = entryLatestAt(unit.burst.entries[0] as ExplorerFeedEntry);
-    }
+  const bursts = [...burstByKey.values()];
+  for (const burst of bursts) {
+    burst.preview = burst.entries.slice(0, PREVIEW_COUNT);
   }
-
-  return { bursts, day, label: dayLabel(day, nowMs, offset, language), singles, units: orderDayUnits(orderedUnits) };
+  return { bursts, singles, units };
 }
 
-/** Group entries into ordered day buckets (insertion order preserved → already-sorted feed). */
-function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): DayGroupWithBursts[] {
-  const dayMap = new Map<string, ExplorerFeedEntry[]>();
-  for (const entry of feed) {
-    const day = entryDay(entry, offset);
-    const bucket = dayMap.get(day) ?? [];
-    bucket.push(entry);
-    dayMap.set(day, bucket);
-  }
-  const days: DayGroupWithBursts[] = [];
-  for (const [day, entries] of dayMap) {
-    days.push(splitDayBursts(day, entries, nowMs, offset, language));
-  }
-  return days;
-}
-
-/**
- * Group an already-sorted (descending-by-date) feed into day buckets with burst
- * detection. The `nowMs` parameter lets tests pin the clock for relative labels.
- */
-export function groupFeedWithBursts(
-  feed: readonly ExplorerFeedEntry[],
-  nowMs: number,
-  offset: ViewerTimeZone,
-  language: string
+function groupDays(
+  feed: readonly ExplorerFeedEntry[], nowMs: number, zone: ViewerTimeZone, language: string,
+  bursts: boolean, direction: "newest" | "soonest" = "newest",
 ): DayGroupWithBursts[] {
-  return groupDays(feed, nowMs, offset, language);
-}
-
-/**
- * Day-group an already-sorted feed WITHOUT the inner burst collapse — every record
- * is a `single`, no `bursts`. Used inside the Upcoming section, which is ALREADY a
- * collapsed disclosure: re-bursting its loaded records would nest a second
- * "expand" inside the already-expanded section (the double-collapse clunk). The
- * Upcoming body is a flat, day-bucketed list of the records the owner asked to see.
- */
-export function groupFeedDaysNoBursts(
-  feed: readonly ExplorerFeedEntry[],
-  nowMs: number,
-  offset: ViewerTimeZone,
-  language: string
-): DayGroupWithBursts[] {
-  const dayMap = new Map<string, ExplorerFeedEntry[]>();
-  for (const entry of feed) {
-    const day = entryDay(entry, offset);
-    const bucket = dayMap.get(day) ?? [];
-    bucket.push(entry);
-    dayMap.set(day, bucket);
+  const dayMap = new Map<string, OrderedEntry[]>();
+  for (const record of orderRecordsByDay(feed, zone, direction)) {
+    const bucket = dayMap.get(record.day) ?? [];
+    bucket.push(record);
+    dayMap.set(record.day, bucket);
   }
-  const days: DayGroupWithBursts[] = [];
-  for (const [day, entries] of dayMap) {
-    // SCOPE GUARD: the Upcoming body is forward-chronological (soonest-first) by
-    // design — do NOT newest-first re-sort it. Every entry is a flat single, and
-    // `units` preserves the incoming order verbatim (no orderDayUnits call).
-    const units: DayRenderUnit[] = entries.map((entry) => ({
-      entry,
-      kind: "single",
-      latestAt: entryLatestAt(entry),
+  return Array.from(dayMap, ([day, records]) => {
+    const label = dayLabel(day, nowMs, zone, language);
+    if (bursts) return { day, label, ...splitDayBursts(records) };
+    const units: DayRenderUnit[] = records.map(({ entry }) => ({
+      entry, kind: "single", latestAt: day ? recordTimeValue(entry) : null,
     }));
-    days.push({ bursts: [], day, label: dayLabel(day, nowMs, offset, language), singles: entries, units });
-  }
-  return days;
+    return { bursts: [], day, label, singles: records.map(({ entry }) => entry), units };
+  });
+}
+
+export function groupFeedWithBursts(
+  feed: readonly ExplorerFeedEntry[], nowMs: number, zone: ViewerTimeZone, language: string,
+): DayGroupWithBursts[] {
+  return groupDays(feed, nowMs, zone, language, true);
+}
+
+/** Upcoming uses soonest-first days and flat rows to avoid nesting disclosures. */
+export function groupFeedDaysNoBursts(
+  feed: readonly ExplorerFeedEntry[], nowMs: number, zone: ViewerTimeZone, language: string,
+  direction: "newest" | "soonest" = "newest",
+): DayGroupWithBursts[] {
+  return groupDays(feed, nowMs, zone, language, false, direction);
 }
 
 export interface PartitionedFeed {
@@ -334,14 +256,8 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
     }
   }
 
-  // Upcoming is FORWARD-chronological (soonest first), so re-sort ascending; the
-  // incoming feed is descending (newest first), which for the future tail means
-  // farthest-out first — reverse it to soonest-first (Things/Todoist convention).
-  const dayOf = (e: ExplorerFeedEntry): string => (typeof e.displayAt === "string" ? e.displayAt : "");
-  const upcomingSorted = [...futureEntries].sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
-
-  const upcoming = groupDays(upcomingSorted, nowMs, offset, language);
-  const past = groupDays(pastEntries, nowMs, offset, language);
+  const upcoming = groupFeedDaysNoBursts(futureEntries, nowMs, offset, language, "soonest");
+  const past = groupFeedWithBursts(pastEntries, nowMs, offset, language);
   return { past, upcoming, upcomingCount: futureEntries.length };
 }
 

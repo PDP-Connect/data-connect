@@ -177,7 +177,7 @@ test("the first Home response shows relative time until the browser reports its 
   offsetCookie = "-360";
   const local = await render();
   assert.match(local, /rr-g-record-day">Today</);
-  assert.match(local, /06:00/);
+  assert.match(local, /6:00\sAM/);
   assert.match(local, /Practice author/);
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
 });
@@ -201,7 +201,7 @@ test("the subtitle counts today's records from the one newest-records read, and 
   blocked = ""; timelineCalls = 0; presentations = 0;
   offsetCookie = "0";
   const overview = await homeOverview(await Page({ searchParams: Promise.resolve({}) }));
-  assert.equal(await activityText(overview), "1 new record today from 1 data source.");
+  assert.equal(await activityText(overview), "1 new record today.");
   const region = overview.props.recordsSlot.props.children.props.children;
   const records = await region.type(region.props);
   assert.match(renderToStaticMarkup(await records.type(records.props)), /Practice author/, "the records section shows the record");

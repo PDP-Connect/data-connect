@@ -24,12 +24,9 @@ export const redesignScenes = [
     steps: [],
     pages: [{
       ...healthyAssistantPage("No way to reach this computer is ready."),
-      also: ["Get an address ChatGPT can reach", loopbackExplanation],
-      expectedConsole: [{
-        match: "status of 409.*\\[/api/reachability/(?:catalog|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
-        requireText: loopbackExplanation,
-        why: "Only the healthy host-state read is supplied; address setup providers are not installed in this scene.",
-      }],
+      absent: [serviceNotRunning, "This page didn’t finish loading."],
+      also: ["Get an address ChatGPT can reach", loopbackExplanation, "Add DataConnect in ChatGPT first."],
+      healthyReachability: "no-ways",
     }],
   }),
   defineScene({
@@ -57,8 +54,13 @@ export const redesignScenes = [
     advertisedOrigin: publicOrigin,
     steps: [],
     pages: [
-      healthyAssistantPage(`${publicOrigin}/mcp`),
-      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
+      { ...healthyAssistantPage(`${publicOrigin}/mcp`), also: ["Add custom MCP server"] },
+      {
+        path: "/connect-an-app/technical",
+        expect: `${publicOrigin}/mcp`,
+        also: ["Add custom MCP server", "Add custom connector", "ChatGPT’s menus differ by plan", "ChatGPT help"],
+        absent: ["Connected apps"],
+      },
     ],
   }),
   defineScene({

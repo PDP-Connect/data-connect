@@ -1080,8 +1080,8 @@ test("Data sources uses the same account labels as the approval picker", () => {
 
   const expected = ["SteamUser", "User", "Home"];
   assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
-  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
-  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowTitle), expected.map(label => `Steam · ${label}`));
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), [null, null, null]);
 });
 
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {
@@ -1114,13 +1114,29 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
   assert.equal(views[2]?.listKind, null);
 });
 
+test("an unnamed source has its added date beside a named account of the same service", () => {
+  const shared = { connector_id: "chase", connector_display_name: "Chase" };
+  const unnamed = summary({ ...shared, connection_id: "cin_unnamed", display_name: "Chase", connection_added_at: "2026-11-29T02:00:00Z" });
+  const named = summary({ ...shared, connection_id: "cin_named", display_name: "Chase - Household" });
+
+  const dates = { now: new Date("2026-12-14T12:00:00Z"), zone: "America/Chicago" } as const;
+  assert.deepEqual(toSourcesView([unnamed, named], dates).map(({ rowTitle, rowLabel }) => [rowTitle, rowLabel]), [
+    ["Chase", "added Nov\u00a028"],
+    ["Chase · Household", null],
+  ]);
+  assert.equal(toSourcesView([unnamed])[0]?.rowLabel, null);
+  const [paged] = toSourcesView([{ ...unnamed, connection_has_sibling: true }], dates);
+  assert.equal(paged?.displayName, "Chase, added Nov\u00a028");
+  assert.equal(paged?.rowLabel, "added Nov\u00a028");
+});
+
 test("toSourcesView prefers a recorded sign-in over a saved name or date", () => {
   const shared = { connector_id: "notebook", connector_display_name: "Notebook", display_name: "Work" };
   const views = toSourcesView([
     summary({ ...shared, connection_id: "cin_first", connection_added_at: "2026-03-03T12:00:00Z" }),
     summary({ ...shared, connection_id: "cin_second", connection_added_at: "2026-03-03T12:00:00Z", connection_account_identity: "practice@example.test" }),
   ]);
-  assert.deepEqual(views.map(view => view.displayName), ["Work", "Notebook · practice@example.test"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Notebook · Work", "Notebook · practice@example.test"]);
 });
 
 test("toSourcesView keeps the account label assigned before a page was filtered", () => {

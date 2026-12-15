@@ -634,7 +634,7 @@ let syncOfferMadeBeforeLoad: boolean | undefined;
 function readSyncOfferMadeBeforeLoad(): boolean {
   if (syncOfferMadeBeforeLoad === undefined) {
     try {
-      syncOfferMadeBeforeLoad = localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null;
+      syncOfferMadeBeforeLoad = window.localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null;
     } catch {
       // If remembering the choice is unavailable, do not offer it at all.
       syncOfferMadeBeforeLoad = true;
@@ -925,21 +925,22 @@ export function WebPushSettings({
     permission: permission === "granted" ? "default" : permission,
     offered: syncOfferMade,
   });
+  const rememberOffer = offerShown && !practice;
   useEffect(() => {
-    if (!offerShown) return;
+    if (!rememberOffer) return;
     try {
-      localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
+      window.localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
     } catch {
       // Storage refused the write; the offer may show again on a later visit.
     }
-  }, [offerShown]);
+  }, [rememberOffer]);
 
   if (offerOnWait) {
     if (!offerShown) return null;
-    return <div className="rr-g-stack">
-      <p>{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
+    return <div className="rr-g-stack rr-g-need-offer">
+      <p className="rr-g-second">{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
       <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
-      {!busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
+      {!practice && !busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
     </div>;
   }
   // These two Settings presentations never coexist; enable is the same action.

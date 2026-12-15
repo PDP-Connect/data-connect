@@ -1,0 +1,5 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Keep waiting text and its shared-row controls in the same list alignment. */
+.rr-app-pending-actions { display: inline-flex; align-items: center; gap: 8px; }
+/* The phone layout lives in styles/grammar.css, at the shared phone width. */

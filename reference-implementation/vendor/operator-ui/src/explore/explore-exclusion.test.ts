@@ -538,9 +538,9 @@ test("since/until + xstream excludes the stream from TIME-RANGE (excluded stream
 });
 
 test("feed rows name a connection by the shared rule: a saved connector key is not a name", async () => {
-  // The server saves the connector key as a new connection's name. Explore uses the
-  // same rule as the console (`formatConnectionDisplayName`): manifest name, else
-  // "this data source"; never "{connector} source".
+  // The server may save the connector key as a new connection’s name. The shared
+  // presentation uses the service’s display name, or formats the service key when
+  // that name is missing. It does not repeat the key as an account label.
   const ds: DashboardDataSource = {
     ...twoConnectorDs(),
     listConnectorSummaries: (async () =>
@@ -552,5 +552,5 @@ test("feed rows name a connection by the shared rule: a saved connector key is n
   const result = await assembleExplorerData({}, ds, "https://rs.test");
   const names = new Map(result.feed.map((e) => [e.connectorId, e.connectionDisplayName]));
   assert.equal(names.get("ynab"), "YNAB");
-  assert.equal(names.get("chase"), "this data source");
+  assert.equal(names.get("chase"), "Chase");
 });

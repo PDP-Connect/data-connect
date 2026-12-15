@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as history from "./day-cut.ts";
 
+// One clock style everywhere: en-US is 12-hour via Intl, for clockLabel too.
 const zoneCases = [
-  ["America/Los_Angeles", "23:30", "11:30\u00a0PM", "Yesterday", "yesterday", "01:58", "03:00"],
-  ["Asia/Tokyo", "16:30", "4:30\u00a0PM", "Today", "today", "18:58", "19:00"],
+  ["America/Los_Angeles", "11:30\u00a0PM", "11:30\u00a0PM", "Yesterday", "yesterday", "1:58\u00a0AM", "3:00\u00a0AM"],
+  ["Asia/Tokyo", "4:30\u00a0PM", "4:30\u00a0PM", "Today", "today", "6:58\u00a0PM", "7:00\u00a0PM"],
 ] as const;
 const clocks = ["2026-03-08T09:59:30Z", "2026-03-08T10:01:30Z"] as const;
 
@@ -22,7 +23,7 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
     const rejected = [unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable];
     const missing = [unavailable, "", unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable];
     const day = ["", "", "Today", "today", "Mar\u00a08", "Mar\u00a08", "Mar\u00a08,\u00a02026", "Sunday, March\u00a08", ""];
-    const wall = ["02:30", "Mar\u00a08, 2:30\u00a0AM", "Today", "today", "Mar\u00a08", "Mar\u00a08, 2:30\u00a0AM", unavailable, unavailable, "2:30\u00a0AM"];
+    const wall = ["2:30\u00a0AM", "Mar\u00a08, 2:30\u00a0AM", "Today", "today", "Mar\u00a08", "Mar\u00a08, 2:30\u00a0AM", unavailable, unavailable, "2:30\u00a0AM"];
     // dayLabel takes a day key and falls back for older instants and wall times.
     const isLosAngeles = zone === "America/Los_Angeles";
     const before = [beforeClock, beforeRelative, "Today", "today", "Mar\u00a08",
@@ -58,7 +59,7 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
     for (const [raw, words] of cases) {
       const at = raw as string; // Check absent runtime inputs for the string-only writers too.
       const actual = {
-        clockLabel: history.clockLabel(at, zone),
+        clockLabel: history.clockLabel(at, zone, language),
         personHistoryTime: history.personHistoryTime(at, zone, language, now),
         dayLabel: history.dayLabel(at, zone, language, now),
         sentenceDayLabel: history.sentenceDayLabel(at, zone, language, now),

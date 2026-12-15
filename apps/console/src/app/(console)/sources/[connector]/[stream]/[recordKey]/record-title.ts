@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, fieldForRole, humanRecordTitle, humanizeFieldLabel, isPageCode, parseFieldRole, type PreviewKind, type RecordPreview, recordWebUrl, rowPrimary } from "@pdpp/display";
+import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, fieldForRole, formattedRecordExcerpt, humanRecordTitle, humanizeFieldLabel, isPageCode, parseFieldRole, type PreviewKind, type RecordPreview, recordTextMediaType, recordWebUrl, rowPrimary } from "@pdpp/display";
 import { fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { resolveRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
@@ -19,12 +19,13 @@ export function recordTitlePreview(
   recordLabel: string | undefined,
   /** What a record with no text of its own is named from: the date it is from, else its source. */
   from: { displayAt?: string | undefined; language: string; now?: number | undefined; sourceName?: string | undefined; zone: ViewerTimeZone }
-): RecordPreview & { fromActor?: true } {
-  const { title, fromActor } = resolveRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone }, from);
+): RecordPreview & { fromActor?: true; recordTitle: boolean } {
+  const { title, fromActor, fromKind } = resolveRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone }, from, Infinity);
   return {
     ...preview,
     kind,
     title,
+    recordTitle: !fromActor && !fromKind,
     ...(fromActor ? { fromActor } : {}),
   };
 }
@@ -102,6 +103,17 @@ export function recordDetailModel(
     if (actor.undeclared) delete previewData[field];
   }
   const recordPreview = buildRecordPreview(kind, previewData, fieldTypes, declaredRoles, attachments, from.language, schemas);
+  const ownTitleField = fieldForRole(declaredRoles, "primary-title");
+  const ownBodyField = fieldForRole(declaredRoles, "secondary");
+  const ownTitle = ownTitleField ? previewData[ownTitleField] : undefined;
+  const ownBody = ownBodyField ? previewData[ownBodyField] : undefined;
+  if (recordPreview && ownTitleField && typeof ownTitle === "string" && !isPageCode(ownTitle, schemas[ownTitleField])) {
+    recordPreview.title = humanRecordTitle(ownTitle);
+  }
+  if (recordPreview?.titleFallback && ownBodyField && typeof ownBody === "string" && !isPageCode(ownBody, schemas[ownBodyField])) {
+    const excerpt = formattedRecordExcerpt(ownBody, recordTextMediaType(schemas[ownBodyField]));
+    recordPreview.titleFallback = { ...recordPreview.titleFallback, bodyFirstLine: excerpt.split(/\r?\n/u, 1)[0] ?? "" };
+  }
   const fallbackField = fieldForRole(declaredRoles, "actor");
   const fallbackActor = fallbackField ? actors.get(fallbackField) : undefined;
   const fallbackBy = fallbackActor?.undeclared && fallbackField && Object.hasOwn(text, fallbackField) &&

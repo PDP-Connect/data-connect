@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { personDate } from "@pdpp/display/date-words";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { dateFallbackRunLabel, exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
+import { dateFallbackRunLabel, exploreSourceName, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -158,10 +159,11 @@ test("the date fallback never appears twice in a row: a run of them is one row",
   assert.equal(groupDateFallbackRuns([fallback("a")]).length, 1);
 });
 
-test("a source is named plainly; the account is shown only for a second account of the same source", async () => {
+test("a record keeps the service, account and shared display name", async () => {
   const entries = await presentTimelineRecords([chatRecords[0]!], [source], noChildLookup);
   assert.equal(entries[0]!.sourceName, "ChatGPT");
-  assert.equal(entries[0]!.accountLabel, "ChatGPT · me@example.com");
+  assert.equal(entries[0]!.accountLabel, "me@example.com");
+  assert.equal(entries[0]!.connectionDisplayName, "ChatGPT · me@example.com");
   assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, 0, "en-US").source, "ChatGPT");
 });
 
@@ -313,7 +315,7 @@ test("records saved from a removed data source name it once, whole, next to a li
   // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
   const named = Object.fromEntries(entries.map(entry => [entry.connectionId, {
     home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
-    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+    explore: exploreSourceName(entry),
     source: entry.sourceName,
   }]));
   assert.deepEqual(named, {
@@ -354,7 +356,7 @@ test("every lens names a removed data source's records once, whole: the timeline
   // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
   const lines = (feed: readonly ExplorerFeedEntry[]) => Object.fromEntries(feed.map(entry => [entry.connectionId, {
     home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
-    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+    explore: exploreSourceName(entry),
   }]));
   const removed = { home: "Steam (removed)", explore: "Steam (removed)" };
   const named = { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)" };
@@ -403,7 +405,7 @@ test("a row on a paged view is named from its own connection, never a sibling of
     searchRecordsHybrid: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown], "hybrid"),
     searchRecordsLexical: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown]),
   }, { get: (target, name) => target[name as keyof typeof target] }) as never;
-  const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ")]));
+  const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, exploreSourceName(entry)]));
   const expected = {
     "steam-live": "Steam · added Jan 1",
     "steam-named": "Steam · scene-account (removed)",
@@ -427,6 +429,39 @@ test("a row on a paged view is named from its own connection, never a sibling of
     const home = await presentTimelineRecords([row(page.connection_id), row(offPage.connection_id), row(unreadable), row(unknown)], [page], world(page, offPage));
     assert.deepEqual(named(home), expected, `Home, ${at_}`);
   }
+});
+
+test("Explore names an unnamed account by its added date even when its sibling is on another page", async () => {
+  const unnamed = { ...gmailSource, connection_added_at: "2026-11-30T02:00:00Z", connection_has_sibling: true };
+  const formatSourceDate = (date: string) => personDate(date, "America/Chicago", "en-US", NOW_ROW);
+  const named = { ...gmailSource, connection_id: "gmail-2", connector_instance_id: "gmail-2", display_name: "Gmail · Household" };
+  for (const rows of [[unnamed, named], [unnamed]]) {
+    const world = {
+      listConnectorSummaries: async () => ({ data: rows, object: "list", has_more: rows.length === 1, next_cursor: rows.length === 1 ? "page-2" : null }),
+      listConnectorManifests: async () => [],
+      listExploreTimeline: async () => ({ data: [], has_more: false, next_cursor: null, object: "list", snapshot_at: "2026-12-05T12:00:00Z" }),
+    } as never;
+    const { connections } = await assembleExplorerData({}, world, "https://rs.test", formatSourceDate);
+    assert.equal(connections.find(row => row.connectionId === unnamed.connection_id)?.displayName, "Gmail, added Nov\u00a029");
+    if (rows.includes(named)) assert.equal(connections.find(row => row.connectionId === named.connection_id)?.displayName, "Gmail · Household");
+  }
+});
+
+test("Explore keeps the server's numbered names for unnamed accounts on separate facet pages", async () => {
+  const first = { ...gmailSource, connection_account_label: "Account 1" };
+  const second = { ...first, connection_id: "gmail-2", connector_instance_id: "gmail-2", connection_account_label: "Account 2" };
+  const facts = { connection_added_at: "2026-11-30T02:00:00Z", connection_has_sibling: true };
+  const world = {
+    listConnectorSummaries: async ({ cursor }: { cursor?: string }) => ({
+      data: [{ ...(cursor ? second : first), ...facts }], object: "list", has_more: !cursor, next_cursor: cursor ? null : "page-2",
+    }),
+    listConnectorManifests: async () => [],
+    listExploreTimeline: async () => ({ data: [], has_more: false, next_cursor: null, object: "list", snapshot_at: "2026-12-05T12:00:00Z" }),
+  } as never;
+  const formatSourceDate = (date: string) => personDate(date, "America/Chicago", "en-US", NOW_ROW);
+  const pageOne = await assembleExplorerData({}, world, "https://rs.test", formatSourceDate);
+  const pageTwo = await assembleExplorerData({ connections_page_cursor: pageOne.connectionsPageNextCursor }, world, "https://rs.test", formatSourceDate);
+  assert.deepEqual([...pageOne.connections, ...pageTwo.connections].map(row => row.displayName), ["Gmail · Account 1", "Gmail · Account 2"]);
 });
 
 test("one chosen connection hides the source only where every row's connection is known: an older search hit without one keeps it", async () => {

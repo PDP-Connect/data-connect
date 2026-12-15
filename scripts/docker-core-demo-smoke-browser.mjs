@@ -78,6 +78,26 @@ try {
   assert.ok(login.status() < 400, `owner sign-in returned ${login.status()}`);
   await page.waitForURL(`${origin}/`, { timeout: 45_000 });
   const smokeServices = ["claude-code", "codex"];
+  // A direct setup link on a fresh server explains which switch opens it.
+  const switchName = "Data sources that copy from your own devices";
+  await page.goto(`${origin}/data-sources/add/claude-code`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: /^Connect / }).waitFor({ state: "visible" });
+  await page.getByText(switchName, { exact: false }).waitFor({ state: "visible" });
+  await page.getByRole("link", { name: "Early features", exact: true }).click();
+  await page.waitForURL(`${origin}/settings#early-feature-device-sources`);
+  const deviceSources = page.getByRole("switch", { name: switchName, exact: true });
+  await deviceSources.waitFor({ state: "visible" });
+  await page.waitForFunction((label) => {
+    const button = [...document.querySelectorAll('button[role="switch"]')]
+      .find((element) => element.getAttribute("aria-label") === label);
+    return button !== undefined && Object.keys(button).some((key) => key.startsWith("__reactProps$"));
+  }, switchName);
+  assert.equal(await deviceSources.getAttribute("aria-checked"), "false");
+  const enableDeviceSources = await waitForResponse(page, "/settings", "POST", () => deviceSources.click());
+  assert.ok(enableDeviceSources.ok(), `Device sources setting returned ${enableDeviceSources.status()}`);
+  await page.getByRole("switch", { name: switchName, exact: true, checked: true }).waitFor({ state: "visible" });
+  await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+
   addSourceTrace = startAddSourceTrace(page, {
     origin,
     servicePaths: smokeServices.map((connector) => `/data-sources/add/${connector}`),

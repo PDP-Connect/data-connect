@@ -7,7 +7,7 @@ import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { shortestAccountLabel } from "./source-presentation-name.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
-import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+import { personDate, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
 
@@ -76,8 +76,12 @@ export const approvalCheckDates = "Check the dates you limited.";
 export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
 /** When Allow is pressed on a page drawn before the person's data sources changed: nothing was approved. */
 export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
+/** The result of sending the decision is unknown, so the requester needs to start again. */
+export const approvalSubmissionInterrupted = "This request could not be completed.";
+export const approvalTryAgainFromApp = "Go back to the app that asked and try again.";
+export const approvalSubmissionRetry = `${approvalSubmissionInterrupted} Try again.`;
 /** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
-export const approvalNotCompleted = "This request could not be completed. Nothing was shared.";
+export const approvalNotCompleted = `${approvalSubmissionInterrupted} Nothing was shared.`;
 
 export interface ConnectionAccount {
   id: string;
@@ -127,15 +131,6 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
   return "";
 }
 
-function preferredAccountLabel(account: ConnectionAccount): string {
-  const stated = statedConnectionAccount(account);
-  if (stated) return stated;
-  // The year is left off by passing the stored time itself as "now": the date is always in its own year.
-  const stored = account.addedAt?.trim();
-  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
-  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
-}
-
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
   const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
   return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -147,22 +142,13 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
-  // The date only tells two connections of one service apart. A service with one live connection needs none,
-  // and a recovered archive is no second connection, so it does not count.
-  const perService = new Map<string, Set<string>>();
-  for (const account of accounts) {
-    if (account.archived) continue;
-    const ids = perService.get(account.service) ?? new Set<string>();
-    perService.set(account.service, ids.add(account.id));
-  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
     if (account.archived) {
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const stated = statedConnectionAccount(account);
-    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
+    const label = statedConnectionAccount(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
@@ -323,6 +309,12 @@ export function approvalHeadline(name: string | null | undefined, sources: reado
     target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
   }
   return `${app} wants to read ${target}`;
+}
+
+/** A finished review names the service if it can. The data-source count belongs in the decision bar. */
+export function approvalReviewHeadline(name: string | null | undefined, sources: readonly string[]): string {
+  const services = [...new Set(sources)];
+  return approvalHeadline(name, services.length === 1 ? services : []);
 }
 
 export function approvalAllowed(app: string, source = "your data"): string {
@@ -549,7 +541,7 @@ export interface ApprovalClock {
 
 /**
  * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
- * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 14:05" under two days
+ * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 2:05 PM" under two days
  * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
  * for no end; anything unreadable gives "".
  *
@@ -567,7 +559,7 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const shown = new Intl.DateTimeFormat(clock.language ?? "en-US", {
     day: "numeric",
     month: "short",
-    ...(showTime ? (clock.language === undefined ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }) : {}),
+    ...(showTime ? { hour: "numeric", minute: "2-digit" } : {}),
     ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));

@@ -180,7 +180,7 @@ import {
   ConnectorInstanceResolutionError,
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
@@ -5267,7 +5267,11 @@ function readChangesSinceSnapshot({
     });
   }
 
-  response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
+  // Core: only the terminal page hands out the next session's token. An earlier copy would skip the changes the
+  // session has not yet returned.
+  if (!hasMore) {
+    response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
+  }
   attachRequestWarningsToResponse(response, requestWarnings);
   return response;
 }
@@ -5467,9 +5471,9 @@ async function validateQueryRecordsRequest(
   const recordIdentity = await resolveRecordIdentityForBinding(connectorInstanceId, connectorId);
 
   if (Array.isArray(requestParams.fields) && streamGrant.fields) {
-    const unauthorized = requestParams.fields.filter((field) => !streamGrant.fields?.includes(field));
-    if (unauthorized.length) {
-      throw codedError(fieldsNotInGrantMessage(grantFieldNames(streamGrant)), "field_not_granted");
+    const refusal = ungrantedFieldsError(requestParams.fields, grantFieldNames(streamGrant));
+    if (refusal) {
+      throw refusal;
     }
   }
 

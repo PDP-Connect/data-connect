@@ -39,7 +39,7 @@ import {
 	renderNewPasswordField,
 	renderPageIntro,
 } from "./hosted-ui.ts";
-import { adminName, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
+import { adminName, ADMIN_HELP_SETTING_LABEL, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import type { InstanceIdentity } from "./instance-identity.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
@@ -278,8 +278,10 @@ const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 const YOUR_NAME_REQUIRED_MESSAGE = "Add your name in Settings, then My sign-in, before inviting someone. The invitation shows it.";
 
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
-const RECOVER_ADMIN_HELP_WAY = `<h2 class="pdpp-heading">Ask ${adminName()}</h2>
-<p class="pdpp-body">If you turned on help, ask them for a link to choose a new password.</p>`;
+const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-intro hosted-ui-recovery-intro">
+<h2 class="pdpp-heading">Ask ${adminName()}</h2>
+<p class="pdpp-body">If you turned on “${ADMIN_HELP_SETTING_LABEL}”, ask your admin for a link to choose a new password.</p>
+</section>`;
 
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
@@ -380,9 +382,11 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const ways = await waysBackIn(req);
 		const words = FORGOT_PASSWORD_WORDS;
 		const codeWay = ways.code
-			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
-<p>${words.recoverWithCode}</p>
-<form class="hosted-ui-surface" method="POST" action="/owner/recover">
+			? `<form class="hosted-ui-surface" method="POST" action="/owner/recover">
+  <div class="hosted-ui-intro hosted-ui-recovery-intro">
+    <h2 class="pdpp-heading">${words.recoveryCode}</h2>
+    <p class="pdpp-body">${words.recoverWithCode}</p>
+  </div>
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
@@ -395,11 +399,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
 				: "";
 		const serviceWay = ways.service
-			? `<h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service.label)}</h2>
-<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+			? `<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+  <div class="hosted-ui-intro hosted-ui-recovery-intro">
+    <h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service.label)}</h2>
+    <p class="pdpp-body">${ways.service.known ? words.serviceThen : escapeHtml(words.serviceIfOffered(ways.service.label))}</p>
+  </div>
   ${renderCsrfHiddenField(csrf)}
   <input type="hidden" name="return_to" value="/settings/sign-in" />
-  <p class="pdpp-body">${ways.service.known ? words.serviceThen : escapeHtml(words.serviceIfOffered(ways.service.label))}</p>
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="${ways.code ? "ghost" : "primary"}">Sign in with ${escapeHtml(ways.service.label)}</button></div>
 </form>`
 			: "";

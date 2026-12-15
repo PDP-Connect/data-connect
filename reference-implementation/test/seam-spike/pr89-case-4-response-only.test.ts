@@ -45,6 +45,7 @@ test("captured introspection context enforces the response-only request matrix w
     assert.deepEqual(stream?.time_constraint, {
       field: "observed_at",
       since: "2026-01-01T00:00:00Z",
+      type: "date-time",
       until: "2026-04-01T00:00:00Z",
     });
 
@@ -84,9 +85,9 @@ test("captured introspection context enforces the response-only request matrix w
         url: `${harness.rsUrl}/v1/streams/top_artists/records?connection_id=account-b`,
       },
       {
-        code: "unknown_field",
+        code: "field_not_granted",
         name: "field",
-        status: 400,
+        status: 403,
         url: `${harness.rsUrl}/v1/streams/top_artists/records?fields=private_note`,
       },
     ] as const;

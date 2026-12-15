@@ -3,6 +3,8 @@
 // biome-ignore-all lint/performance/useTopLevelRegex: Keep copy assertions beside the states they exercise.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
 import test, { mock } from "node:test";
 import * as navigation from "next/navigation";
 import * as React from "react";
@@ -150,12 +152,27 @@ test("a verified empty result, missing evidence, and a failed result read each h
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
-    ["DataConnect couldn’t confirm that any Amazon records were saved.", { action: "retry", label: "Sync again" }],
+    ["DataConnect couldn’t confirm that any Amazon records were saved.", { action: "retry", label: "Try again" }],
     ["We couldn’t show the Amazon result right now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true, hasRetainedRecords: true }).secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true }).secondary, undefined);
+});
+
+test("the unverified result heading shows the whole sentence without clipping", async (t) => {
+  const outcome = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
+  const css = readFileSync(new URL("../../../../../styles/grammar.css", import.meta.url), "utf8");
+  const { window } = new JSDOM(`<style>${css}</style>${await markup(outcome)}`);
+  t.after(() => window.close());
+  const heading = window.document.querySelector("h1");
+  assert.ok(heading);
+  assert.equal(heading.textContent, "DataConnect couldn’t confirm that any Amazon records were saved");
+  const style = window.getComputedStyle(heading);
+  assert.equal(style.display, "block");
+  assert.equal(style.overflowWrap, "anywhere");
+  assert.notEqual(style.overflow, "hidden");
+  assert.equal(style.getPropertyValue("-webkit-line-clamp"), "");
 });
 
 test("zero counts, legacy zero yield and missing counts stay unverified without evidence of gaps", () => {
@@ -167,7 +184,7 @@ test("zero counts, legacy zero yield and missing counts stay unverified without 
     }
   }
   const retry = firstSyncOutcome(status({ setup_kind: "static_secret", setup_state: "first_sync_unverified_zero", credential: presentCredential }), "Amazon", noCounts);
-  assert.deepEqual(retry.primary, { action: "retry", label: "Sync again" });
+  assert.deepEqual(retry.primary, { action: "retry", label: "Try again" });
 });
 
 test("an empty export can be replaced for the same connection", () => {
@@ -541,14 +558,14 @@ test("a failure after some records leads with what was copied; one before any sa
   assert.equal(unproven.title, "Couldn’t sync Amazon.");
 });
 
-test("an unproven first sync says what is known, and its button says it syncs again", () => {
+test("an unproven first sync says what is known, and its button uses the list row word Try again", () => {
   const zero = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const noCount = firstSyncOutcome(status({ setup_state: "first_sync_unverified_missing_counts" }), "Amazon", noCounts);
   assert.deepEqual([zero.title, noCount.title], ["DataConnect couldn’t confirm that any Amazon records were saved.", "DataConnect couldn’t confirm that any Amazon records were saved."]);
   for (const outcome of [zero, noCount]) {
     // The button is the offer; no sentence tells the person what trying again would do.
     assert.doesNotMatch(outcome.note ?? "", /Trying again|syncs once more/);
-    assert.deepEqual(outcome.primary, { action: "retry", label: "Sync again" });
+    assert.deepEqual(outcome.primary, { action: "retry", label: "Try again" });
     assert.equal(outcome.technical?.label, "Technical details");
   }
 });

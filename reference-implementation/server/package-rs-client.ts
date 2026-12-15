@@ -76,7 +76,11 @@ interface PackageClientOptions {
   providerUrl: string;
   userAgent?: string;
 }
-type PackageClientFactoryOptions = PackageClientOptions & { accessToken: string };
+type PackageClientFactoryOptions = PackageClientOptions & {
+  accessToken: string;
+  /** Each instance handle this token's replies carry, to the stored id the assistant surface keeps showing. */
+  storedIdByHandle?: ReadonlyMap<string, string>;
+};
 type PackageClientPackageOptions = PackageClientOptions & { members: PackageRsMember[] };
 type Route =
   | {
@@ -160,11 +164,18 @@ export function createRsClient({
   accessToken,
   fetch = globalThis.fetch,
   userAgent,
+  storedIdByHandle,
 }: PackageClientFactoryOptions): RsClient {
   if (!providerUrl) {
     throw new TypeError("createRsClient requires providerUrl");
   }
-  return new RsClient({ accessToken, fetch, providerUrl, ...(userAgent === undefined ? {} : { userAgent }) });
+  return new RsClient({
+    accessToken,
+    fetch,
+    providerUrl,
+    ...(userAgent === undefined ? {} : { userAgent }),
+    ...(storedIdByHandle === undefined ? {} : { storedIdByHandle }),
+  });
 }
 
 /**
@@ -196,6 +207,8 @@ export function createPackageRsClient({
       fetch,
       providerUrl,
       ...(userAgent === undefined ? {} : { userAgent }),
+      // A package names its sources by the connection ids it already holds; a child's reply keeps that name.
+      ...(member.connection_id ? { connectionIdOverride: member.connection_id } : {}),
     }),
     member,
   }));

@@ -65,6 +65,7 @@ export interface ConsentSourceModel {
   readonly account: string;
   /** Records saved from a data source that was removed: its row shows the archive sentence even when alone. */
   readonly archived?: boolean;
+  readonly archiveNote?: string;
   readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
@@ -72,6 +73,8 @@ export interface ConsentSourceModel {
   readonly icon?: ConsentSourceIcon | null;
   readonly id: string;
   readonly name: string;
+  /** The name shown in Data sources when this account is reviewed. */
+  readonly presentationName?: string;
   readonly selectionValue: string;
   readonly streams: readonly ConsentStreamModel[];
 }
@@ -142,7 +145,8 @@ export interface ConsentReviewFacts {
 
 export type ConsentActionResult =
   | { readonly ok: true; readonly redirectUrl: string }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly message: string; readonly terminal?: true; readonly retryable?: never }
+  | { readonly ok: false; readonly message: string; readonly retryable: true; readonly terminal?: never };
 
 /** One source's decision: the source, and which of its streams the owner chose. */
 export interface ConsentSelectedSource {

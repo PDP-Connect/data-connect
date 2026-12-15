@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isArchivedSource } from "@pdpp/display";
-import { connectionDisplayName, connectionNameDisambiguators, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { sourceConnectionDisplayName, sourcePresentationLines } from "../lib/connection-display-name.ts";
 import type { ConnectionNameRow } from "../lib/connection-display-name.ts";
+import { personDate } from "../history/day-cut.ts";
+import { readPersonDateSettings } from "../history/server-day.ts";
 import { listConnectorSummaries } from "../lib/ref-client.ts";
 /** Lightweight identity inventory, once per page, never a read per app or permission. */
 export async function loadSourceNames(): Promise<Map<string, string>> {
@@ -21,20 +23,15 @@ export interface SourceInventory {
 export async function loadSourceInventory(): Promise<SourceInventory> {
   const rows: ConnectionNameRow[] = [];
   const archived = new Set<string>();
-  const finish = (): SourceInventory => {
-    const disambiguators = connectionNameDisambiguators(rows);
+  const finish = async (): Promise<SourceInventory> => {
+    const { language, zone } = await readPersonDateSettings();
+    const now = Date.now();
+    const lines = sourcePresentationLines(rows, date => personDate(date, zone, language, now));
     const names = new Map(
       rows.map((row) => [
         row.connection_id,
         // An archived entry stands alone on an app's page: "Steam (removed)".
-        isArchivedSource(row)
-          ? sourceConnectionDisplayName(row)
-          : connectionDisplayName(
-              row.display_name,
-              row.connector_display_name,
-              row.connector_id,
-              disambiguators.get(row.connection_id)
-            ),
+        isArchivedSource(row) ? sourceConnectionDisplayName(row) : lines.get(row.connection_id) ?? "Data source",
       ])
     );
     return { archived, names };

@@ -3,8 +3,9 @@
 
 "use client";
 
+import { SourceName } from "../../../components/source-name.tsx";
 import { formatRelative } from "@pdpp/display";
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { FilterBox } from "../components/filter-box.tsx";
@@ -28,7 +29,7 @@ import { CONTINUE_SETUP_LABEL, LAST_SYNCED_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_L
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, type SourceListSort } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, sourceRowSyncLabel, type SourceListSort } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -139,15 +140,19 @@ export function SourcesView({
           />
         ) : null}
 
-
-        {filteredRows.some((instance) => instance.listSync?.at) ? <div aria-hidden="true" className="rr-s-last-sync-heading">{LAST_SYNCED_LABEL}</div> : null}
-        {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
-        {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
-          {groups.running.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
-        {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
-          {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
+        {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} beforeEntries={<LastSyncHeading instances={groups.needs} />} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
+        {groups.running.length > 0 ? <RowGroup label="Syncing now">
+          <LastSyncHeading instances={groups.running} />
+          <ul className="rr-s-list">
+            {groups.running.map((instance) => <SourceRow inSyncingGroup instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
+        {groups.manual.length > 0 ? <RowGroup label="You sync these yourself">
+          <LastSyncHeading instances={groups.manual} />
+          <ul className="rr-s-list">
+            {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
         {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={groups.scheduled.length >= 2 ? (
           <span>Sort: <IcSelect
             aria-label="Sort scheduled sources"
@@ -157,12 +162,19 @@ export function SourcesView({
             }}
             options={[{ value: "name", label: "Name" }, { value: "last-synced", label: "Last synced" }]}
           /></span>
-        ) : undefined}><ul className="rr-s-list">
-          {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
-        {groups.device.length > 0 ? <RowGroup label="From your devices"><ul className="rr-s-list">
-          {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
-        </ul></RowGroup> : null}
+        ) : undefined}>
+          <LastSyncHeading instances={groups.scheduled} />
+          <ul className="rr-s-list">
+            {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
+        {groups.device.length > 0 ? <RowGroup label="From your devices">
+          <LastSyncHeading instances={groups.device} />
+          <ul className="rr-s-list">
+            {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+          </ul>
+        </RowGroup> : null}
+        <SourceGroup {...rowProps} instances={groups.paused} label="Paused" />
         {filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query) ? (
           <RowGroup><ul className="rr-s-list"><li className="rr-s-no-results">
             {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
@@ -237,9 +249,11 @@ function SourceRow({
   continueSetup = false,
   statusShown = true,
   manual = false,
+  inSyncingGroup = false,
 }: {
   continueSetup?: boolean;
   manual?: boolean;
+  inSyncingGroup?: boolean;
   /** False where the group's own label already says the state (the Disconnected group). */
   statusShown?: boolean;
   instance: SourceInstanceView;
@@ -252,7 +266,6 @@ function SourceRow({
 }) {
   const router = useRouter();
   const dates = usePersonDate();
-  const { language } = dates;
   const [now] = useState(() => Date.now());
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastState>({ kind: "none" });
@@ -281,30 +294,42 @@ function SourceRow({
       }
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
-  const last = instance.listSync?.at;
-  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
-  const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
+  const statusAction = instance.statusWords.action;
+  const rowActionShown = !continueSetup && (instance.statusWords.needsYou || rowOffersWayBack(instance) ||
+    (instance.statusWords.row === 16 && statusAction?.label === RETRY_AFTER_FAILURE_LABEL));
+  const manualStartShown = manual && !rowActionShown && !instance.manualStartWithheld && (
+    statusAction?.kind === "sync_now" || statusAction?.kind === "retry_first_sync" ||
+    sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync")
+  );
+  const manualStartNote = manual && !manualStartShown && !rowActionShown
+    ? (instance.manualStartNote ?? (instance.sourceKind === "manual"
+      ? "Add an export on this data source to copy more records."
+      : "Open this data source to see what it needs before it can sync."))
+    : null;
+  const last = lastSyncAt(instance);
+  const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={<SourceName value={instance.rowTitle} />}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
         time={syncAge} />
-      {manual && (sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ||
-        instance.statusWords.action?.kind === "sync_now" || instance.statusWords.action?.kind === "retry_first_sync") ?
-        <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync()} tone="outlined" type="button">Sync now</Button> : null}
-      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || rowOffersWayBack(instance) || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
+      {manualStartShown ?
+        <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : statusAction?.retryOlderItems ? statusAction.label : sourceRowSyncLabel(instance)}</Button> : null}
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : rowActionShown ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}
-        onSync={() => startSync(false, instance.statusWords.action?.retryOlderItems)}
+        onSync={() => startSync(false, statusAction?.retryOlderItems)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
       /> : null}
       <SourceRowMenu
         instance={instance}
+        manualStartShown={manualStartShown}
+        rowActionShown={rowActionShown}
         interactive={interactive}
         pending={pending}
         onSync={() => startSync()}
@@ -347,7 +372,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
       <Button className="rr-g-need-action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
-        {pending ? "Starting…" : action.label}
+        {pending ? "Starting…" : action.retryOlderItems ? action.label : sourceRowSyncLabel(instance)}
       </Button>
     );
   }
@@ -393,9 +418,11 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   );
 }
 
-function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, reactivateAction, revokeAction }: {
+function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, reactivateAction, revokeAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
+  manualStartShown: boolean;
+  rowActionShown: boolean;
   pending: boolean;
   onSync: () => void;
   onReprocess: () => void;
@@ -406,7 +433,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
 }) {
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
   const [confirmingReactivate, setConfirmingReactivate] = useState(false);
-  const menuItems = sourceRowMenuItems(instance, interactive);
+  const menuItems = sourceRowMenuItems(instance, interactive).filter(item => !manualStartShown || item.kind !== "sync");
 
   return (
     <>
@@ -415,7 +442,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
-              {instance.statusWords.needsYou || rowOffersWayBack(instance) ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
+              {rowActionShown || manualStartShown ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
@@ -505,6 +532,7 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
   if (instances.length === 0) return null;
   return (
     <RowGroup label={label === "Disconnected" ? label : `${label} · ${formatCount(instances.length, language)}`} note={note}>
+      <LastSyncHeading instances={instances} />
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
           <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
@@ -512,6 +540,16 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
       </ul>
     </RowGroup>
   );
+}
+
+function lastSyncAt(instance: SourceInstanceView): string | null {
+  const at = instance.listSync?.at;
+  return at && Number.isFinite(Date.parse(at)) ? at : null;
+}
+
+function LastSyncHeading({ instances }: { instances: readonly SourceInstanceView[] }) {
+  if (!instances.some(lastSyncAt)) return null;
+  return <div aria-hidden="true" className="rr-s-last-sync-heading">{LAST_SYNCED_LABEL}</div>;
 }
 
 function RuntimeNotice({ advisory }: { advisory: SourcesRuntimeAdvisory }) {
