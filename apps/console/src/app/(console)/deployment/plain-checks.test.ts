@@ -244,6 +244,16 @@ test("a search status that could not be read says so and is never ok", () => {
   assert.equal(row.status, "warn")
 })
 
+test("the summary counts checks that could not run separately from actionable checks", () => {
+  const model = buildServerPractice("fine")!
+  const unchecked = { ...model.inputs, embeddingBackendAvailable: false, embeddingModelCachePresent: null }
+  const rows = plainServerChecks(unchecked, model.address, model.probe)
+  assert.equal(checksHeadline(rows), "1 check could not run.")
+  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "unavailable" }), "2 checks could not run.")
+  const actionable = [...rows, { name: "Other", sentence: "This needs attention.", status: "warn" as const }]
+  assert.equal(checksHeadline(actionable), "1 check needs attention. 1 check could not run.")
+})
+
 test("Home excludes the browser probe even when a server check follows it", () => {
   const model = buildServerPractice("fine")!
   const rows = plainServerChecks(model.inputs, model.address, { state: "loading" })

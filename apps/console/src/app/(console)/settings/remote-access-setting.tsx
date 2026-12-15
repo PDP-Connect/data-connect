@@ -139,6 +139,8 @@ function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: Way
   );
 }
 
+export type RemoteAccessCheckStatus = "checking" | "complete" | "unavailable";
+
 export function RemoteAccessSetting({
   assistantName,
   assistantReach,
@@ -149,6 +151,7 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow = canOpenOwnerPasswordWindowAction,
   openPasswordWindow = requestOwnerPasswordWindowAction,
   frame,
+  onCheckStatus,
 }: {
   assistantName?: string;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
@@ -165,6 +168,7 @@ export function RemoteAccessSetting({
   frame?: { title: string; trail: readonly Crumb[] };
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
+  onCheckStatus?: (status: RemoteAccessCheckStatus) => void;
 }) {
   const dates = usePersonDate();
   const [answer, setAnswer] = useState<StateAnswer | null>(null);
@@ -279,6 +283,11 @@ export function RemoteAccessSetting({
     const timer = setTimeout(() => setReadAt(Date.now()), remaining);
     return () => clearTimeout(timer);
   }, [validUntil]);
+
+  const checkStatus = readError || noAnswer ? "unavailable" : gettingReady || !answer ? "checking" : "complete";
+  useEffect(() => {
+    onCheckStatus?.(checkStatus);
+  }, [onCheckStatus, checkStatus]);
 
   const reportedPlatform = capabilities["host.platform"];
   const reportedName =
@@ -645,16 +654,20 @@ export function RemoteAccessSetting({
           <RecoveryContext.Provider value={recover}>
             <ErrorNotice error={error} />
           </RecoveryContext.Provider>
-        ) : null}
+        ) : technical && noAnswer ? <p role="status">{DATACONNECT_NOT_RUNNING}</p> : null}
         {technical ? (
           <Diagnostics label="Remote access details">
             <RemoteAccessFiles request={request} />
-            {Object.entries(capabilities).map(([id, observation]) => (
-              <p key={id}>
-                {technicalCapabilityLabel(id) ?? id}:{" "}
-                {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
-              </p>
-            ))}
+            {Object.entries(capabilities).map(([id, observation]) => {
+              const label = technicalCapabilityLabel(id);
+              if (!label) return null;
+              return (
+                <p key={id}>
+                  {label}:{" "}
+                  {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
+                </p>
+              );
+            })}
             {host.known ? (
               <>
                 <p>
@@ -693,7 +706,7 @@ export function RemoteAccessSetting({
                 </div>
               </>
             ) : (
-              <p>Not known on this install.</p>
+              <p>Remote access host settings: Not known on this install.</p>
             )}
           </Diagnostics>
         ) : null}

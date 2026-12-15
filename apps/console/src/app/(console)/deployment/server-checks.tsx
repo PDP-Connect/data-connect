@@ -21,21 +21,29 @@ import {
 } from "../components/deployment-readiness-rows.ts";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
+import type { RemoteAccessCheckStatus } from "../settings/remote-access-setting.tsx";
 
-export function ServerChecks({ inputs, technical = false, desktop = false, practice }: { inputs: ServerInputs; technical?: boolean; desktop?: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
-  if (technical) return <TechnicalServerChecks inputs={inputs} />;
-  return <PlainServerChecks inputs={inputs} practice={practice} desktop={desktop} />;
+type PlainServerChecksProps = {
+  inputs: ServerInputs;
+  desktop?: boolean;
+  practice?: { address: string | null; probe: RefreshTokenProbe };
+  remoteAccessCheck?: RemoteAccessCheckStatus;
+};
+
+export function ServerChecks({ technical = false, ...plain }: PlainServerChecksProps & { technical?: boolean }) {
+  if (technical) return <TechnicalServerChecks inputs={plain.inputs} />;
+  return <PlainServerChecks {...plain} />;
 }
-function PlainServerChecks({ inputs, practice, desktop }: { inputs: ServerInputs; desktop: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
+function PlainServerChecks({ inputs, practice, desktop = false, remoteAccessCheck }: PlainServerChecksProps) {
   const { language } = usePersonDate();
   const address = useBrowserOrigin();
   const probe = useRefreshTokenProbe(Boolean(practice));
-  return <ServerChecksView rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop, language)} />;
+  return <ServerChecksView remoteAccessCheck={remoteAccessCheck} rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop, language)} />;
 }
-export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
+export function ServerChecksView({ rows, remoteAccessCheck }: { rows: PlainCheck[]; remoteAccessCheck?: RemoteAccessCheckStatus }) {
   const { language } = usePersonDate();
   const [restart, setRestart] = useState(false);
-  const headline = checksHeadline(rows, language);
+  const headline = checksHeadline(rows, language, { otherCheckStatus: remoteAccessCheck });
   const verdict = <p className="rr-g-verdict" role="status">{headline}</p>;
   const checking = headline === CHECKING_DATACONNECT;
   return (

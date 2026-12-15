@@ -555,6 +555,23 @@ test("a service that does not answer pauses the page without an error card; one 
   });
 });
 
+test("Troubleshooting reports an unavailable remote access check and labels the details", async () => {
+  const statuses: string[] = [];
+  await withScreen({
+    "/state": fail("service_unreachable"),
+    "/host-capabilities": ok({
+      "host.platform": { known: true, value: "linux" },
+      "unknown.capability": { known: true, value: true },
+    }),
+  }, async ({ text }) => {
+    assert.deepEqual(statuses, ["checking", "unavailable"]);
+    assert.match(text(), /DataConnect can’t check remote access right now/u);
+    assert.match(text(), /Operating system: linux/u);
+    assert.match(text(), /Remote access host settings: Not known on this install/u);
+    assert.doesNotMatch(text(), /host\.platform|unknown\.capability/u);
+  }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
+});
+
 test("a start the server refuses shows its words and the page stays Off", async () => {
   await withScreen({ "/state": stateOf(null), "/start": fail("owner_password_required") }, async ({ text }) => {
     const turnOn = [...document.querySelectorAll("button")].find((node) => node.textContent === "Turn on")!;

@@ -24,6 +24,7 @@ export interface PlainCheck {
   name: string
   sentence: string
   status: ReadinessStatus
+  couldNotRun?: boolean
   action?: string
   href?: string
 }
@@ -119,6 +120,7 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
             : unknownIndex
               ? "DataConnect could not check the search index."
               : "No search-index problems were reported.",
+    ...(unknownIndex ? { couldNotRun: true } : {}),
     ...(rebuilding
       ? { action: "Check again.", href: "/server-checks" }
       : (inputs.vectorIndexState === "stale" && !health) || unknownIndex
@@ -185,6 +187,7 @@ export function plainServerChecks(
     {
       name: "Search",
       status: searchStatus,
+      ...(searchUnchecked ? { couldNotRun: true } : {}),
       sentence: searchOff
         ? "Search by words works. Search by meaning is off."
         : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
@@ -200,6 +203,7 @@ export function plainServerChecks(
     },
     {
       id: BROWSER_REFRESH_CHECK_ID,
+      ...(probe.state === "unreachable" ? { couldNotRun: true } : {}),
       name: "Apps staying connected",
       status:
         probe.state === "loading"
@@ -229,16 +233,28 @@ export const EVERYTHING_WORKING = "Everything is working.";
 export function checksHeadline(
   allRows: PlainCheck[],
   language = DEFAULT_LANGUAGE,
-  { includeBrowserProbe = true }: { includeBrowserProbe?: boolean } = {},
+  { includeBrowserProbe = true, otherCheckStatus }: {
+    includeBrowserProbe?: boolean
+    otherCheckStatus?: "checking" | "complete" | "unavailable"
+  } = {},
 ): string {
   const rows = includeBrowserProbe ? allRows : allRows.filter(row => row.id !== BROWSER_REFRESH_CHECK_ID)
   const blocked = rows.filter(row => row.status === "error").length
-  const attention = rows.filter(row => row.status === "warn").length
-  if (blocked)
-    return `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
-  if (attention)
-    return `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
-  if (rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
+  const attention = rows.filter(row => row.status === "warn" && !row.couldNotRun).length
+  const unavailable = rows.filter(row => row.couldNotRun).length + Number(otherCheckStatus === "unavailable")
+  const unavailableMessage = unavailable
+    ? `${countWords(unavailable, { one: "check", other: "checks" }, language)} could not run.`
+    : ""
+  if (blocked) {
+    const message = `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
+    return [message, unavailableMessage].filter(Boolean).join(" ")
+  }
+  if (attention) {
+    const message = `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
+    return [message, unavailableMessage].filter(Boolean).join(" ")
+  }
+  if (unavailableMessage) return unavailableMessage
+  if (otherCheckStatus === "checking" || rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
     return "No checks need action."
   return EVERYTHING_WORKING

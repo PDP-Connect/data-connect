@@ -448,7 +448,7 @@ test("with several people, the Forgot password page lists every way back in", as
 		// #1404's sentence, ruled for this page with several people (design lead, #1418).
 		"A device that is still signed in keeps working. It can’t set a new password without the old one.",
 		"Ask an admin",
-		"If you turned on sign-in help, ask your admin for a link to choose a new password.",
+		"If you turned on “Let an admin help me get back in”, ask your admin for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",
 	]) {
 		assert.ok(html.includes(words), `the page says: ${words}`);
