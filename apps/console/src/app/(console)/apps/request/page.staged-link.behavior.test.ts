@@ -123,24 +123,49 @@ test("an http or https address that is not exactly the consent page for the stag
   }
 });
 
+
+function assertDisclosure(disclosure: Element) {
+  const control = disclosure.firstElementChild;
+  assert.equal(control?.localName, "summary");
+  assert.ok(control?.textContent?.trim());
+  assert.equal(control?.hasAttribute("hidden"), false);
+  assert.notEqual(control?.getAttribute("aria-hidden"), "true");
+  assert.notEqual(control?.getAttribute("tabindex"), "-1");
+  assert.equal(disclosure.querySelectorAll("script").length, 0);
+  for (const element of [disclosure, ...disclosure.querySelectorAll("*")]) {
+    for (const attribute of Array.from(element.attributes)) {
+      assert.ok(!/^on/i.test(attribute.name), `${attribute.name} handler in disclosure`);
+    }
+  }
+  assert.ok([...disclosure.children].slice(1).some((child) => child.textContent?.trim()));
+}
+
 test("staged request disclosures use native keyboard-operable controls without scripts", async () => {
   const html = await render(buildPendingConsentAuthorizationUrl(REQUEST, { baseUrl: "https://vault.example.com" }));
   const dom = new JSDOM(html);
   try {
     const disclosures = [...dom.window.document.querySelectorAll("details")];
     assert.ok(disclosures.length >= 2);
-    for (const disclosure of disclosures) {
-      const control = disclosure.firstElementChild;
-      assert.equal(control?.localName, "summary");
-      assert.ok(control?.textContent?.trim());
-      assert.equal(control?.hasAttribute("onclick"), false);
-      assert.ok([...disclosure.children].slice(1).some((child) => child.textContent?.trim()));
-    }
+    for (const disclosure of disclosures) assertDisclosure(disclosure);
     const decisions = disclosures.filter((disclosure) => disclosure.querySelector('input[name="expected_request_uri"]'));
     assert.equal(decisions.length, 2);
-    for (const decision of decisions) {
+    const bySummary = (summary: string) => decisions.find((d) => d.firstElementChild?.textContent?.trim() === summary);
+    const allow = bySummary("Allow");
+    const deny = bySummary("Don’t allow");
+    assert.ok(allow, "Allow decision form");
+    assert.ok(deny, "Don’t allow decision form");
+    for (const [decision, postPath] of [[allow, "POST /consent/approve"], [deny, "POST /consent/deny"]] as const) {
+      assert.equal(decision.querySelector('input[name="workspace_id"]')?.getAttribute("value"), "w1");
+      assert.equal(decision.querySelector('input[name="decision_confirmation"]')?.getAttribute("value"), "yes");
       assert.equal(decision.querySelector('input[name="expected_request_uri"]')?.getAttribute("value"), REQUEST);
+      assert.equal(decision.querySelector('input[name="decision"]'), null);
+      assert.ok(decision.querySelector("button")?.textContent?.includes(postPath), postPath);
     }
+    const confirm = allow.querySelector('input[name="confirm_reviewed_decision"]');
+    assert.equal(confirm?.getAttribute("type"), "checkbox");
+    assert.equal(confirm?.getAttribute("value"), "1");
+    assert.equal(confirm?.hasAttribute("required"), true);
+    assert.equal(deny.querySelector('input[name="confirm_reviewed_decision"]'), null);
   } finally { dom.window.close(); }
 });
 
@@ -185,13 +210,14 @@ test("the console batch review hands off exactly the reviewed approval ID withou
   try {
     const anchor = [...dom.window.document.querySelectorAll("a")].find((link) => link.textContent?.trim() === "Review what to share");
     assert.ok(anchor);
+    assert.equal(anchor.getAttribute("href"), `/consent?approval_id=${approvalId}`);
     const href = new URL(anchor.getAttribute("href") ?? "", "https://console.example.test");
     assert.equal(href.pathname, "/consent");
     assert.deepEqual([...href.searchParams], [["approval_id", approvalId]]);
-    for (const disclosure of dom.window.document.querySelectorAll("details")) {
-      assert.equal(disclosure.firstElementChild?.localName, "summary");
-      assert.ok(disclosure.firstElementChild?.textContent?.trim());
-    }
+    const disclosures = [...dom.window.document.querySelectorAll("details")];
+    // Exact count on this fixture: the batch hand-off renders no native disclosure.
+    assert.equal(disclosures.length, 0);
+    for (const disclosure of disclosures) assertDisclosure(disclosure);
   } finally { dom.window.close(); }
 });
 

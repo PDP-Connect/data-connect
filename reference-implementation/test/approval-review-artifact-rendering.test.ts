@@ -334,7 +334,15 @@ function nativeDisclosures(html: string, stageName: string): void {
     const control = disclosure.firstElementChild;
     assert.equal(control?.localName, "summary", stageName);
     assert.ok(control?.textContent?.trim(), stageName);
-    assert.ok(!control?.hasAttribute("onclick"), stageName);
+    assert.equal(control?.hasAttribute("hidden"), false, stageName);
+    assert.notEqual(control?.getAttribute("aria-hidden"), "true", stageName);
+    assert.notEqual(control?.getAttribute("tabindex"), "-1", stageName);
+    assert.equal(disclosure.querySelectorAll("script").length, 0, stageName);
+    for (const element of [disclosure, ...disclosure.querySelectorAll("*")]) {
+      for (const name of (element as unknown as { getAttributeNames(): string[] }).getAttributeNames()) {
+        assert.ok(!/^on/i.test(name), `${stageName}: ${name} handler in disclosure`);
+      }
+    }
     assert.ok([...disclosure.children].slice(1).some((child) => child.textContent?.trim()), stageName);
   }
 }
@@ -360,6 +368,16 @@ test("a staged batch keeps the reviewed request, client and sources, and refuses
     assert.deepEqual(reviewed.approval_review.sources?.map(({ source, purpose_description }) => [source.id, purpose_description]), [
       [SOURCE_ID, "SELECTED REQUEST SOURCE"],
     ]);
+    assert.equal(reviewed.approval_review.subject.id, "owner_local");
+    assert.deepEqual(
+      reviewed.approval_review.sources?.map(({ index, resolved_streams, source }) => [
+        index,
+        source.id,
+        source.kind,
+        resolved_streams.map((stream) => [stream.name, stream.instance_ids, stream.fields]),
+      ]),
+      [[1, SOURCE_ID, "connector", [["top_artists", [INSTANCE_ID], ["id", "name", "genres"]]]]]
+    );
     const consent = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(reviewed.request_uri)}`);
     assert.equal(consent.status, 200);
     const html = await consent.text();
