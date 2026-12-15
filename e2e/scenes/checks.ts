@@ -23,7 +23,7 @@ export interface PageFacts {
   findings: Finding[]
   controlBorders?: {
     minimumContrast: number
-    buttons: { name: string; width: number; alpha: number; contrast: number; textContrast: number }[]
+    buttons: { name: string; width: number; alpha: number; contrast: number; textContrast: number; fillLuminance: number }[]
   }
   /** Top-level outline for the loading-screen comparison. */
   outline: { selector: string; box: [number, number, number, number] }[]
@@ -458,6 +458,7 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       alpha: color[3] * opacity,
       contrast: borderContrast([...color.slice(0, 3), color[3]! * opacity], parent),
       textContrast: ratio(over([...ink.slice(0, 3), opacity], parent), renderedFill),
+      fillLuminance: luminance(renderedFill),
     }
   })
   return { ...facts, controlBorders: { minimumContrast: minimumControlBorderContrast, buttons } }

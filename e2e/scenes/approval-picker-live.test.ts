@@ -47,11 +47,16 @@ async function checkHostedControls(page: Page) {
   assert.ok(search.contrast >= 3, `search border has ${search.contrast.toFixed(2)}:1 contrast`)
   assert.ok(disabled.contrast >= 3, `disabled Allow border has ${disabled.contrast.toFixed(2)}:1 contrast`)
   assert.ok(disabled.textContrast >= 3, `disabled Allow text has ${disabled.textContrast.toFixed(2)}:1 contrast`)
-  const disabledFill = await allow.evaluate(el => getComputedStyle(el).backgroundColor)
   await page.getByRole("checkbox", { name: "Library 1", exact: true }).check()
   await page.getByRole("checkbox", { name: "This is what I want to share." }).check()
   await expect(allow).toBeEnabled()
-  assert.notEqual(await allow.evaluate(el => getComputedStyle(el).backgroundColor), disabledFill)
+  const active = await page.evaluate(pageChecks, {
+    phone: true,
+    inspectControlBorders: '[data-approval-action="allow"]',
+  })
+  const enabled = active.controlBorders?.buttons[0]
+  assert.ok(enabled)
+  assert.ok(disabled.fillLuminance < enabled.fillLuminance, "disabled Allow has a dimmer fill")
 }
 
 test("the large-account picker shows the whole title and visible duration borders on a phone", {
