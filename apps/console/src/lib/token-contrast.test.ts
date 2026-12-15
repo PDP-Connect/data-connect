@@ -245,3 +245,16 @@ test("connector tiles: the darkest possible brand colour and the logo outline st
   assert.ok(logoRule?.[1]);
   assert.deepEqual(atLeast(measure("dark", CONTROL_SURFACES.map((surface) => pair(logoRule[1] as string, surface))), AA_CONTROL), []);
 });
+
+test("controls: signed-out fields and the technical copy row have visible outlines in dark", () => {
+  const hostedField = paintedWith(read(HOSTED_UI), ".hosted-ui-field input", "border-color");
+  const copyRow = paintedWith(
+    read("reference-implementation/vendor/brand-react/src/components.css"),
+    '[data-theme="dark"] :is(.rr-copy-row__cmd, .rr-copy-row__btn)',
+    "border-color",
+  );
+  const results = measure("dark", [hostedField, copyRow].flatMap((edge) =>
+    CONTROL_SURFACES.map((surface) => pair(edge, surface)),
+  ));
+  assert.deepEqual(atLeast(results, AA_CONTROL), []);
+});

@@ -8,10 +8,11 @@ const collectorKey = "codex"
 const collectorPage = `/data-sources/add/${collectorKey}`
 const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
 const localSetup = [{ role: "button", name: programCopy.localSetup }] as const
+const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
 const installedCollector = [
   { register: [collectorKey] },
   { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] },
-  { enableEarlyFeature: "Data sources that copy from your own devices" },
+  showDeviceSources,
 ] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
@@ -44,7 +45,7 @@ export const desktopWalkScenes = [
   defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
-    steps: [{ enableEarlyFeature: "Data sources that copy from your own devices" }],
+    steps: [showDeviceSources],
     pages: [{ actions: addCollector, changesWorld: true, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({
@@ -78,7 +79,7 @@ export const desktopWalkScenes = [
       },
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
-      { expect: "Last synced", path: "/data-sources" },
+      { also: [{ in: "From your devices", text: "OpenAI Codex CLI · This computer" }], expect: "just now", heardOnce: ["time: Last synced just now"], path: "/data-sources" },
       { absent: ["This computer OpenAI Codex CLI"], also: ["This computer", "Copy everything again", "Remove OpenAI Codex CLI"], expect: "Synced ", path: "/data-sources/{conn:a}" },
       { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
