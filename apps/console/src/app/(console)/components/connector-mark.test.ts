@@ -60,7 +60,7 @@ test("Explore, Sync history and App Access share the same dark letter tile", asy
   assert.match(base, /rr-console-letter-tile/);
   assert.match(supplied, /rr-console-letter-tile/);
   const css = readFileSync(new URL("./connector-mark.css", import.meta.url), "utf8");
-  assert.match(css, /light-dark\(var\(--connector-letter-brand, var\(--foreground\)\), var\(--muted-foreground\)\)/);
+  assert.match(css, /\[data-theme="dark"\] \.pdpp-connector-icon--letter\.rr-console-letter-tile \{\s*background-color: var\(--muted-foreground\);/);
 });
 
 test("a letter tile passes its brand colour to the shared theme rule", () => {
