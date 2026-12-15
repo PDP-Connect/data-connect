@@ -263,9 +263,14 @@ test("many-source state keeps search and filters the source rows", () => {
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "person12@example.com" } });
   assert.ok(view.getByText("1 of 12 data sources match"));
-  assert.ok(view.getByRole("checkbox", { name: "person12@example.com" }));
+  const shown = view.getByRole("checkbox", { name: "person12@example.com" });
+  assert.equal(shown.checked, false);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
+  assert.ok(view.getByText("2 ticked, not shown."));
+  fireEvent.click(shown);
   assert.ok(view.getByText("2 more ticked, not shown."));
+  fireEvent.click(shown);
+  assert.ok(view.getByText("2 ticked, not shown."));
   assertPlainCopy(view.container);
 });
 
@@ -1306,12 +1311,12 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
  fireEvent.click(view.getByRole("checkbox",{name:"Bob"}));
  fireEvent.change(view.getByRole("searchbox"),{target:{value:"Alice"}});
  fireEvent.click(view.getByRole("button",{name:"Clear shown"}));
- assert.ok(view.getByText("1 more ticked, not shown."));
+ assert.ok(view.getByText("1 ticked, not shown."));
  await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-1"]);
  fireEvent.click(view.getByRole("button",{name:"Show all"}));
  assert.equal(view.getByRole("searchbox").value,"");
- assert.equal(view.queryByText(/more ticked, not shown/),null);
+ assert.equal(view.queryByText(/ticked, not shown/),null);
 });
 
 test("search announces its active account, restores focus and disables empty bulk", () => {

@@ -1273,6 +1273,16 @@ test("server picker keeps the checked choices when their accounts are closed and
       control.checked = true;
       p.fire(control, "change");
     };
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-summary]"), "the choice summary");
+    assert.match(summary.textContent ?? "", /2 ticked, not shown\./);
+    const shownSource = mustExist(p.sources().find(source => !source.hidden), "a source matching GitHub");
+    const shownStream = mustExist(p.streamsIn(shownSource)[0], "a selectable type in the matching source");
+    shownStream.checked = true;
+    p.fire(shownStream, "change");
+    assert.match(summary.textContent ?? "", /2 more ticked, not shown\./);
+    shownStream.checked = false;
+    p.fire(shownStream, "change");
+    assert.match(summary.textContent ?? "", /2 ticked, not shown\./);
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
     const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason above Allow");
     assert.equal(reason.hidden, false);
@@ -1287,7 +1297,7 @@ test("server picker keeps the checked choices when their accounts are closed and
       assert.equal(element.closest("[hidden], details:not([open])"), null);
       return element.textContent ?? "";
     };
-    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 more ticked, not shown/);
+    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 ticked, not shown\./);
     await p.awaitDecisionDigest();
     assert.equal(p.submit(), false, "Allow submits the reviewed choices");
     const window = p.dom.window as unknown as MinimalWindow;
@@ -1296,11 +1306,11 @@ test("server picker keeps the checked choices when their accounts are closed and
 
     search.value = "";
     p.fire(search, "input");
-    assert.doesNotMatch(before("[data-hosted-mcp-picker-summary]"), /more ticked, not shown/);
+    assert.doesNotMatch(before("[data-hosted-mcp-picker-summary]"), /ticked, not shown/);
     search.value = "GitHub";
     p.fire(search, "input");
     p.click("[data-hosted-mcp-clear-sources]");
-    assert.doesNotMatch(p.form.textContent ?? "", /more ticked, not shown/);
+    assert.doesNotMatch(p.form.textContent ?? "", /ticked, not shown/);
     for (const choice of choices) {
       choice.checked = true;
       p.fire(choice, "change");
