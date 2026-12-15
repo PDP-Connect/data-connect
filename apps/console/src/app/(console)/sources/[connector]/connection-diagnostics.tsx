@@ -137,6 +137,10 @@ export function ConnectionDiagnostics({
   person,
 }: ConnectionDiagnosticsProps) {
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
+  const recoverySummary = showRecoverySummary
+    ? renderConnectionRecoverySummary({ connectionHealth, localDeviceProgress, language, now, person, renderedVerdict, sourceInstances })
+    : null;
+  const precedingPanelOwnsBorder = Boolean(renderedVerdict || recoverySummary);
   return (
     <div className="rr-g-group-gap">
     <Section
@@ -144,19 +148,9 @@ export function ConnectionDiagnostics({
       title="Diagnostics"
     >
       {renderedVerdict ? <RenderedVerdictSummary verdict={renderedVerdict} /> : null}
-      {showRecoverySummary ? (
-        <ConnectionRecoverySummary
-          connectionHealth={connectionHealth}
-          localDeviceProgress={localDeviceProgress}
-          language={language}
-          now={now}
-          person={person}
-          renderedVerdict={renderedVerdict}
-          sourceInstances={sourceInstances}
-        />
-      ) : null}
+      {recoverySummary}
       <details
-        className={`group border-border/70 border-b ${renderedVerdict && !showRecoverySummary ? "" : "border-t"}`}
+        className={`group border-border/70 border-b ${precedingPanelOwnsBorder ? "" : "border-t"}`}
         data-testid="diagnostics-details"
         open={hasDeviceLocalRemediation || undefined}
       >
@@ -208,6 +202,11 @@ type ConnectionRecoverySummaryProps = Pick<
 >;
 
 export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps) {
+  return renderConnectionRecoverySummary(props);
+}
+
+/** Null exactly when no panel with a bottom border will be rendered. */
+function renderConnectionRecoverySummary(props: ConnectionRecoverySummaryProps) {
   const { connectionHealth, language = "en-US", localDeviceProgress, now, person, renderedVerdict, sourceInstances } = props;
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
@@ -232,6 +231,7 @@ export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps)
           now,
         })
       : null;
+  if (!recoveryPanel && !backgroundDrain) return null;
   return (
     <>
       {recoveryPanel ? <RecoveryPanel model={recoveryPanel} person={person} /> : null}
