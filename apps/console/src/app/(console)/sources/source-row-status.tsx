@@ -23,26 +23,14 @@ function splitStatusWhen(words: string): { head: string; when: string | null } {
   return { head: words.slice(0, at), when: words.slice(at + TIME_SEPARATOR.length) };
 }
 
-/**
- * The status words with their last-synced time taken out, for a row that
- * already shows that time once beside the status (the list row's trailing
- * "Last synced …", from the one relative-time function). Only the separable
- * time clause goes: "Up to date · synced 3 minutes ago" leaves "Up to date",
- * "Synced 3 minutes ago" leaves "Synced", and words that say nothing but the
- * time ("Last synced 3 minutes ago.") leave "Synced" — every row keeps a
- * status line, and the age sits in its one place beside it. A different time in the
- * words (a next sync, a failure sentence) is not this fact and stays.
- */
+/** Keep the row's reason when its last successful sync already has its own slot. */
 function withoutLastSync(words: string): string {
-  const manual = words.match(/^Last synced .+?\. (DataConnect checks .+)$/);
-  if (manual) return manual[1] ?? words;
-  if (/^Last synced .+$/.test(words)) return "Synced";
-  // "Synced 3 minutes ago" and "Imported 3 minutes ago" carry the age with no " · " to split on.
-  const ageAlone = words.match(/^(Synced|Imported) [^.·]+\.?$/u);
-  if (ageAlone) return ageAlone[1] ?? words;
+  const cadence = words.match(/^Last synced .+?\. ((?:DataConnect checks|It should sync) .+)$/);
+  if (cadence) return cadence[1] ?? words;
+  if (/^(?:Last synced|Synced|Imported) /u.test(words)) return "";
   const { head, when } = splitStatusWhen(words);
-  if (when && /^(last synced|synced) /i.test(when)) return head;
-  return words;
+  if (/^(Synced|Up to date|Imported)\.?$/u.test(head)) return "";
+  return when && /^(last synced|synced) /i.test(when) ? head : words;
 }
 
 /** "Started 5 minutes ago" for a running sync, or nothing when its start is unknown. */
@@ -68,9 +56,9 @@ export function SourceRowStatus({ instance, lastSyncShown = false, inSyncingGrou
   if (!head && !when) {
     return (
       <span
-        className="rr-s-row__status"
         data-source-id={instance.connectionId ?? instance.id}
         data-status-row={instance.statusWords.row}
+        hidden
       />
     );
   }

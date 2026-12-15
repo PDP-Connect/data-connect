@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFound, redirect } from "next/navigation";
+import Link from "next/link";
+import { redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import { isDeterministicSourcesReadError } from "../../../sources/read-error-classification.ts";
@@ -9,6 +10,7 @@ import { findCatalogEntry, readAddSourceCatalog } from "../../../sources/add/add
 import { AddSourceTask } from "../../../sources/add/add-source-header.tsx";
 import { AddSourceLoadFailed } from "../../../sources/add/add-source-list.tsx";
 import { addSourceOffer, setupGroup } from "../../../sources/add/add-source-list-model.ts";
+import { DEVICE_SOURCES_SWITCH } from "../../../lib/early-feature-flags.ts";
 import { readEarlyFeatures } from "../../../lib/ref-client.ts";
 import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../../../sources/add/connect-parts.tsx";
@@ -49,10 +51,22 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     const block = addSourceBlockCopy(connectorKey, read.catalogTransientlyUnavailable ? "unchecked" : "unsupported");
     return <RecordroomShellWithPalette><CannotBeAddedHere block={block} name={connectorKey} /></RecordroomShellWithPalette>;
   }
-  // A device source's setup page is not reachable while its Early features switch is off.
-  if (setupGroup(entry) === "computer" && !(await readEarlyFeatures())?.deviceSources) notFound();
-  const { card, block } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
   const service = { connectorKey: entry.connectorKey, definition: entry.definition, icon: entry.icon, name: entry.displayName };
+  if (setupGroup(entry) === "computer") {
+    const flags = await readEarlyFeatures();
+    if (!flags?.deviceSources) {
+      return (
+        <RecordroomShellWithPalette>
+          <ConnectTask {...service}>
+            {flags ? (
+              <p>To add this data source, turn on “{DEVICE_SOURCES_SWITCH.label}” in <Link className="text-primary underline" href={`/settings#${DEVICE_SOURCES_SWITCH.id}`}>Early features</Link>.</p>
+            ) : <AddSourceLoadFailed />}
+          </ConnectTask>
+        </RecordroomShellWithPalette>
+      );
+    }
+  }
+  const { card, block } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
   const development = entry.publicTier === "development";
   let body;
   if (block) {
