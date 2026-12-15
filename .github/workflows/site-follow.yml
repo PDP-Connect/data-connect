@@ -26,6 +26,9 @@ on:
       - "packages/**"
       - "e2e/scenes/**"
       - "e2e/package.json"
+      - "e2e/pnpm-lock.yaml"
+      - "connectors/lock.json"
+      - "connectors/connector-dependencies.json"
       - "pnpm-lock.yaml"
       - "package.json"
       - "pnpm-workspace.yaml"
@@ -48,7 +51,9 @@ permissions:
 jobs:
   follow:
     name: retake the site pictures and deploy the site
-    if: github.ref_name == (vars.SITE_FOLLOWS || 'integration')
+    # Real deploys only from the followed branch; a manual dry run from any branch, so a change to
+    # this workflow can be tried before it lands.
+    if: github.ref_name == (vars.SITE_FOLLOWS || 'integration') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
     # Job-level, so a run skipped by the branch check never enters the group. Dry runs have their
     # own group. A deploy is never cancelled part-way: a newer follow waits, and only the newest
     # waiting one runs.
@@ -251,7 +256,7 @@ jobs:
           cat > "$RUNNER_TEMP/live-gate.sh" <<'SH'
           live_gate() {
             local api="https://api.cloudflare.com/client/v4" accounts count account settings
-            local curl_opts=(-fsS --connect-timeout 10 --max-time 30 --retry 2 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+            local curl_opts=(-fsS --connect-timeout 10 --max-time 30 --retry 2 --retry-connrefused -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
             accounts="$(curl "${curl_opts[@]}" "$api/accounts")"
             count="$(jq '.result | length' <<< "$accounts")"
             if [[ "$count" != "1" ]]; then
@@ -297,8 +302,13 @@ jobs:
           pnpm --dir apps/site run types:check
 
       # Wrangler is called at a pinned version rather than added to apps/site: the site's
-      # manifest and the lockfile stay untouched by this workflow. Confirm the pin is the
-      # version the site deploys with by hand before the first real run.
+      # manifest and the lockfile stay untouched by this workflow.
+      # Installed in its own step, which has no Cloudflare token: install scripts in wrangler's
+      # dependency tree never run with the credential, and the deploy step does no download
+      # between its gate check and the deploy.
+      - name: Install wrangler
+        run: npm install --prefix "$RUNNER_TEMP/wrangler" --no-save --no-audit --no-fund wrangler@4.173.1
+
       - name: Deploy the site
         if: inputs.dry_run != true
         env:
@@ -306,6 +316,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
+          # Read the gate again right before deploying. A change in the seconds between this read
+          # and the deploy is still overwritten; nothing narrower is possible from here.
           source "$RUNNER_TEMP/live-gate.sh"
           now="$(live_gate)"
           if [[ "$now" != "$GATE" ]]; then
@@ -313,7 +325,7 @@ jobs:
             exit 1
           fi
           cd apps/site
-          pnpm dlx wrangler@4.173.1 deploy --var "SITE_GATE:$GATE"
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" deploy --var "SITE_GATE:$GATE"
 
       - name: Dry-run the deploy
         if: inputs.dry_run == true
@@ -321,7 +333,7 @@ jobs:
           GATE: ${{ steps.gate.outputs.gate }}
         run: |
           cd apps/site
-          pnpm dlx wrangler@4.173.1 deploy --dry-run --outdir "$RUNNER_TEMP/site-dry" --var "SITE_GATE:$GATE"
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" deploy --dry-run --outdir "$RUNNER_TEMP/site-dry" --var "SITE_GATE:$GATE"
 
       - name: Upload the dry-run site
         if: inputs.dry_run == true
@@ -337,4 +349,4 @@ jobs:
       - name: Say what failed
         if: failure()
         run: |
-          echo "site-follow failed before a successful deploy; the live site is unchanged. The failed step above names where; sanity failures name the picture and the rule." >> "$GITHUB_STEP_SUMMARY"
+          echo "site-follow failed. If the failed step is before 'Deploy the site', the live site is unchanged; if it is that step, check the live version in Cloudflare. The failed step above names where; sanity failures name the picture and the rule." >> "$GITHUB_STEP_SUMMARY"
