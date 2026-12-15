@@ -17,6 +17,7 @@
  *   - loud failure for unsupported query shapes
  */
 
+import { clientBlobUrl } from "./helpers/client-blob-url.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -2402,7 +2403,7 @@ test("owner Gmail message reads expand hydrated attachments with blob fetch_url"
     assert.equal(attachment.data.content_sha256, blob.body.sha256);
     assert.equal(attachment.data.hydration_status, "hydrated");
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/${blob.body.blob_id}`, {
+    const blobResp = await fetch(await clientBlobUrl(rsUrl, approved.token, blob.body.blob_id), {
       headers: { Authorization: `Bearer ${approved.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3283,7 +3284,8 @@ test("blob upload is content-addressed, idempotent, and fetch-safe through visib
       new RegExp(`^/v1/blobs/${first.body.blob_id}\\?instance_id=`)
     );
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/${first.body.blob_id}`, {
+    // The app follows the link its own record gave it.
+    const blobResp = await fetch(`${rsUrl}${recordResp.body.data[0].data.blob_ref.fetch_url}`, {
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3378,7 +3380,7 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
     assert.ok(blobRef?.fetch_url, "blob_ref should gain a fetch_url at read time");
     assert.match(blobRef.fetch_url, /^\/v1\/blobs\/blob_track_art\?instance_id=/);
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/blob_track_art`, {
+    const blobResp = await fetch(`${rsUrl}${blobRef.fetch_url}`, {
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3395,7 +3397,7 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
       streams: [{ fields: ["id", "name", "saved_at"], name: "saved_tracks" }],
     });
 
-    const hiddenBlobResp = await fetchJson(`${rsUrl}/v1/blobs/blob_track_art`, {
+    const hiddenBlobResp = await fetchJson(await clientBlobUrl(rsUrl, hiddenGrant.token, "blob_track_art"), {
       headers: { Authorization: `Bearer ${hiddenGrant.token}` },
     });
     assert.equal(hiddenBlobResp.status, 404);

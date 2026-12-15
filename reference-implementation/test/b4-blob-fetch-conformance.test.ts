@@ -20,6 +20,7 @@
  * Gate: all tests green; documented shapes match actual responses.
  */
 
+import { clientBlobUrl } from "./helpers/client-blob-url.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -533,7 +534,7 @@ test("blob grant enforcement: blob_not_found when token lacks visibility to the 
     });
 
     // Attempt to fetch the blob with the grant that cannot see it
-    const enforceResp = await fetch(`${rsUrl}/v1/blobs/${encodeURIComponent(blob.blob_id)}`, {
+    const enforceResp = await fetch(await clientBlobUrl(rsUrl, noBlob.token, blob.blob_id), {
       headers: { Authorization: `Bearer ${noBlob.token}` },
     });
 
