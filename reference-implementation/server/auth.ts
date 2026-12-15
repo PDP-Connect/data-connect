@@ -12986,8 +12986,9 @@ async function buildClientAuthorizationDetail(
 
 /**
  * What the projection reads of a client token (active, kind, client, subject, grant), taken from the refresh row's
- * bound grant before the refresh token rotates, so a projection fault leaves the old refresh token usable. Null when
- * the row is not a current grant-bound row of this client; rotation then answers with its own error.
+ * bound grant before the refresh token rotates, so a projection fault leaves the old refresh token usable. Null unless
+ * rotation would accept the row (it is a current, active, unexpired, grant-bound row of this client, on a live
+ * grant), so every refused token, a replayed one included, is answered by rotation exactly as before.
  */
 async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string): Promise<TokenIntrospectionResult | null> {
   const refreshRow = isPostgresStorageBackend()
@@ -12999,7 +13000,18 @@ async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string)
         [refreshTokenHash]
       )
     : getOne<RefreshTokenRow>(referenceQueries.authOauthRefreshTokensGetByToken, [refreshTokenHash]);
-  if (!(refreshRow && refreshRow.client_id === clientId && isNonEmptyString(refreshRow.grant_id))) {
+  // Rotation's own checks, from the same helpers (`rotate*OAuthRefreshToken`, `requireRefreshGrantRow`).
+  if (
+    !(
+      refreshRow &&
+      isCurrentRefreshFamilyRow(refreshRow) &&
+      refreshRowMatchesClientAndLifetime(refreshRow, clientId) &&
+      hasRefreshAuthorizationBinding(refreshRow) &&
+      isNonEmptyString(refreshRow.grant_id) &&
+      refreshRow.status === "active" &&
+      !refreshRow.revoked_at
+    )
+  ) {
     return null;
   }
   const grantRow = isPostgresStorageBackend()
@@ -13015,13 +13027,23 @@ async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string)
         [refreshRow.grant_id]
       )
     : getOne<GrantIssuanceRow>(referenceQueries.authGrantsGetForIssuance, [refreshRow.grant_id]);
-  if (!grantRow) {
+  if (!(grantRow && refreshAuthorizationRowMatches(grantRow, refreshRow))) {
+    return null;
+  }
+  if (deriveGrantLifecycle(grantRow.status, grantRow.grant_expires_at, Date.now()) !== "active") {
+    return null;
+  }
+  let grant: DbRow;
+  try {
+    grant = requirePersistedGrantState(grantRow).grant;
+  } catch {
+    // A malformed or legacy grant row is refused by rotation, with its own answer.
     return null;
   }
   return {
     active: true,
     client_id: refreshRow.client_id,
-    grant: requirePersistedGrantState(grantRow).grant,
+    grant,
     grant_id: refreshRow.grant_id,
     pdpp_token_kind: "client",
     subject_id: refreshRow.subject_id,
