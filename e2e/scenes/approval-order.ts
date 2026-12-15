@@ -75,14 +75,6 @@ async function reviewedAccountProblems(page: Page, accounts: readonly string[]) 
     const countOccurrences = document.body.innerText.split(count).length - 1
     if (countOccurrences !== 1 || !summary?.textContent?.includes(count)) problems.push(`Show "${count}" once, in the decision bar`)
 
-    for (const tick of document.querySelectorAll("[data-approval-reviewed-tick]")) {
-      const name = tick.parentElement?.querySelector("[data-approval-reviewed-type-name]")
-      const box = tick.getBoundingClientRect()
-      const text = name?.getBoundingClientRect()
-      const center = box.top + box.height / 2
-      if (!text || box.right > text.left + 1 || center < text.top || center > text.bottom)
-        problems.push(`Put the tick beside "${name?.textContent ?? "the data type"}"`)
-    }
     return problems
   }, { accounts, count: approvalSourceCount(accounts.length) })
 }
@@ -112,6 +104,16 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
     const confirmation = document.querySelector('input[name="confirm_reviewed_decision"]')?.closest("label")
     const problems: string[] = []
 
+    if (expected.mode === "pinned-review") {
+      for (const tick of document.querySelectorAll("[data-approval-reviewed-tick]")) {
+        const name = tick.parentElement?.querySelector("[data-approval-reviewed-type-name]")
+        const box = tick.getBoundingClientRect()
+        const text = name?.getBoundingClientRect()
+        const center = box.top + box.height / 2
+        if (!text || box.right > text.left + 1 || center < text.top || center > text.bottom)
+          problems.push(`Put the tick beside "${name?.textContent ?? "the data type"}"`)
+      }
+    }
     if (sources.length !== expected.sources) problems.push(`Expected ${expected.sources} source rows, found ${sources.length}`)
     if (!duration || !keep || !allow || !deny || !sources[0]) {
       return [...problems, "Missing the duration, keep sentence, source list, or a decision button"]

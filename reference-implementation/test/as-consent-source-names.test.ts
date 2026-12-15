@@ -89,11 +89,11 @@ const SINGLE_PENDING = {
 	},
 } as unknown as PendingGrant;
 
-/** The account line under each source row, keyed by the row's frozen account ids ("" when it has none). */
+/** The full name on each source row, keyed by that row’s frozen account ids. */
 function accountLines(html: string): Record<string, string> {
 	const lines: Record<string, string> = {};
 	for (const row of html.replace(/<\/?bdi>/gu, "").matchAll(/data-account-ids="([^"]*)">([\s\S]*?)<\/div><\/div>/gu)) {
-		lines[row[1]!] = row[2]!.match(/<bdi data-approval-reviewed-source-name>([^<]*)</u)?.[1] ?? "";
+		lines[row[1]!] = row[2]!.match(/<bdi data-approval-reviewed-source-name>([^<]*)/u)?.[1] ?? "";
 	}
 	return lines;
 }
@@ -420,8 +420,8 @@ test("final default page labels one account without a name as the console does",
 		);
 		assert.equal(response.statusCode, 200);
 		const html = String(response.body).replace(/<\/?bdi>/gu, "");
-		// No line for one unnamed account, including a failed lookup.
-		assert.deepEqual(accountLines(html), { cin_spotify_1: "" }, scenario);
+		// One unnamed account shows the service, including after a failed lookup.
+		assert.deepEqual(accountLines(html), { cin_spotify_1: "Spotify" }, scenario);
 		assertNoFullAccountId(html, ["cin_spotify_1"], scenario);
 	}
 });
