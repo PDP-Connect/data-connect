@@ -358,15 +358,16 @@ test("selector normalization leaves detail authentication failures intact", asyn
 	}
 });
 
-test("an unknown projected field is a 400 that names only the field the app sent", async (t) => {
+test("a projected field outside the grant is a 403 that names only the field the app sent", async (t) => {
 	const fx = await makeFixture(t);
 	const reply = await fx.client(
 		`/v1/streams/top_artists/records/shared?instance_id=${CLIENT_A}&fields=id,not_a_real_field`,
 	);
-	assert.equal(reply.status, 400, reply.text);
+	assert.equal(reply.status, 403, reply.text);
 	const error = reply.body.error as Record<string, unknown>;
-	assert.equal(error.code, "unknown_field");
-	// The sentence names the field the app sent, then the declared readable names.
-	assert.match(String(error.message), /^Unknown field: not_a_real_field\. This stream's readable fields: /);
+	assert.equal(error.code, "field_not_granted");
+	assert.equal(error.param, "fields");
+	// The sentence names only the field the app sent that the grant lacks.
+	assert.equal(error.message, "Fields are not in this grant: not_a_real_field.");
 	assertNoInternalIds(reply.text);
 });

@@ -172,16 +172,16 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const fieldsDenied = await request(`${base}/records?fields=secret&filter[absent]=x`, modern.token);
       assert.equal(fieldsDenied.status, 403, JSON.stringify(fieldsDenied.body));
       assert.equal(fieldsDenied.body.error.param, "fields");
-      // The error teaches the right names: only the grant's fields, never the stream's `secret`.
-      const grantedFields = ["id", "status", "amount", "time", "opaque", "fetched_at"];
-      assert.deepEqual(listedReadableFields(fieldsDenied.body.error.message), grantedFields);
-      assert.ok(!fieldsDenied.body.error.message.includes("secret"));
+      // Core: the refusal names exactly the requested fields the grant lacks, so it never describes the stream.
+      assert.equal(fieldsDenied.body.error.message, "Fields are not in this grant: secret.");
       const legacyDenied = await request(`${base}/records?fields=secret`, legacy.token);
       assert.equal(legacyDenied.body.error.code, "field_not_granted", JSON.stringify(legacyDenied.body));
-      assert.deepEqual(listedReadableFields(legacyDenied.body.error.message), grantedFields);
+      assert.equal(legacyDenied.body.error.message, "Fields are not in this grant: secret.");
+      // A well-formed name outside the grant is refused as not granted, whether or not the stream has it.
       const unknownField = await request(`${base}/records?fields=sort%3F,expand%3F`, legacy.token);
-      assert.equal(unknownField.body.error.code, "unknown_field", JSON.stringify(unknownField.body));
-      assert.deepEqual(listedReadableFields(unknownField.body.error.message), grantedFields);
+      assert.equal(unknownField.status, 403, JSON.stringify(unknownField.body));
+      assert.equal(unknownField.body.error.code, "field_not_granted", JSON.stringify(unknownField.body));
+      assert.equal(unknownField.body.error.message, "Fields are not in this grant: sort?, expand?.");
       const denied = await request(
         `${base}/records?filter[amount]=bad&filter[secret]=x&filter[absent]=x`,
         modern.token
