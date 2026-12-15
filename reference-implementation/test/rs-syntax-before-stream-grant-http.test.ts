@@ -25,7 +25,8 @@ function errorOf(reply: Reply): { code: string; message: string; param?: string 
 }
 
 const sameAnswer = (reply: Reply) => {
-	const { request_id: _requestId, ...error } = reply.body.error as Record<string, unknown>;
+	const error = { ...(reply.body.error as Record<string, unknown>) };
+	Reflect.deleteProperty(error, "request_id");
 	return { error, status: reply.status };
 };
 
