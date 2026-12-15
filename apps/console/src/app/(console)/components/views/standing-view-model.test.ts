@@ -663,7 +663,7 @@ test("needs-you rows contain their source or request details and follow the requ
     ["2 data sources are waiting for you to finish a step.", "Atlas Mortgage", "Northstar HR", "Amazon"],
   );
   assert.equal(data.moreSourceNeeds, "1 more data source needs you");
-  assert.equal(data.needs[0]?.detail, "Calendar and Browser");
+  assert.equal(data.needs[0]?.detail, "Browser and Calendar", "equal last syncs tie-break by name, not by when each step was observed");
   assert.equal(data.needs[0]?.syncNote, null);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
   assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
@@ -1590,6 +1590,49 @@ test("an old failed run does not date the Home waiting group", () => {
   assert.ok(group?.kind === "group");
   assert.equal(group.items[0]?.id, "waiting-failed");
   assert.equal(group.syncNote, null, "an old failure is not a successful sync");
+});
+
+test("never-synced waiting sources order by name, not by their failed-run times", () => {
+  const neverSynced = (name: string, failedAt: string) => {
+    const source = statusSource(8, name, {
+      connection_id: `waiting-${name.toLowerCase()}`,
+      connection_health: health({ last_success_at: null }),
+      last_device_sync_at: null, last_successful_run: null,
+      last_run: { run_id: `failed-${name}`, event_count: 0, started_at: failedAt,
+        finished_at: failedAt, first_at: failedAt, last_at: failedAt,
+        status: "failed", failure_reason: "unclassified_failure" },
+      owner_state: { ...HEALTHY_STATE, evidence_as_of: failedAt },
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: failedAt, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  // Swapping which source failed earlier must not swap the order.
+  for (const [alphaFailed, betaFailed] of [["2026-10-01T12:00:00Z", "2026-11-20T12:00:00Z"],
+    ["2026-11-20T12:00:00Z", "2026-10-01T12:00:00Z"]] as const) {
+    const rows = [neverSynced("Beta", betaFailed), neverSynced("Alpha", alphaFailed)];
+    const [group] = sourceNeedGroup("waiting", rows, NOW, PERSON);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Alpha", "Beta"]);
+    assert.equal(group.syncNote, null, "neither source has a successful sync to date the group by");
+  }
+});
+
+test("a stopped group keeps its Oldest date and puts a never-synced source last", () => {
+  const syncedAt = "2026-09-24T12:00:00Z";
+  const row = (name: string, lastSuccess: string | null) => {
+    const source = statusSource(8, name, {
+      connection_id: `stopped-${name.toLowerCase()}`,
+      connection_health: health({ last_success_at: lastSuccess }),
+      last_device_sync_at: lastSuccess, last_run: null,
+      last_successful_run: null,
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: lastSuccess, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  const [group] = sourceNeedGroup("stopped", [row("Never", null), row("Synced", syncedAt)], NOW, PERSON);
+  assert.ok(group?.kind === "group");
+  assert.deepEqual(group.items.map((item) => item.name), ["Synced", "Never"]);
+  assert.ok(group.syncNote?.startsWith("Oldest: "), `group keeps its date, got ${group.syncNote}`);
 });
 
 test("Home and the Data sources row name the same last synced date", () => {

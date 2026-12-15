@@ -376,20 +376,25 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
 
 export function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
   const ageAt = (row: PreparedSource) => lastSuccessfulSync(row.source);
-  const sorted = oldestFirst(sources, row => row.sortAt).sort((left, right) => {
-    // A never-synced source is oldest, but supplies no date. Stable ties retain observation order.
+  // Only waiting/collector put a never-synced source first (it supplies no date, so the group
+  // shows none); sign-in/install/stopped keep it last. Order and date come from the last
+  // successful sync only: ties break by name, then id, never by a failed or asking run's time.
+  const neverFirst = kind === "waiting" || kind === "collector";
+  const sorted = [...sources].sort((left, right) => {
     const at = (row: PreparedSource) => {
       const success = ageAt(row);
-      return success ? Date.parse(success) : Number.NEGATIVE_INFINITY;
+      return success ? Date.parse(success) : neverFirst ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
     };
     const a = at(left), b = at(right);
-    return a < b ? -1 : a > b ? 1 : 0;
+    if (a !== b) return a < b ? -1 : 1;
+    return compareNames(left.name, right.name) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
   });
   const [first] = sorted;
   if (!first) return [];
   if (sorted.length === 1) return [sourceNeedRow(kind, first, now, person)];
 
-  const when = whenOlderThanAWeek(ageAt(first), now, person);
+  const dated = neverFirst ? first : sorted.find((row) => ageAt(row)) ?? first;
+  const when = whenOlderThanAWeek(ageAt(dated), now, person);
   return [{
     detail: needGroupNames(sorted.map(({ name }) => name), 2),
     id: `group:${kind}`,
