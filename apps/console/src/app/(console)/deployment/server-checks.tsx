@@ -44,11 +44,12 @@ export function ServerChecksView({ rows, remoteAccessCheck }: { rows: PlainCheck
   const { language } = usePersonDate();
   const [restart, setRestart] = useState(false);
   const headline = checksHeadline(rows, language, { otherCheckStatus: remoteAccessCheck });
-  const verdict = <p className="rr-g-verdict" role="status">{headline}</p>;
   const checking = headline === CHECKING_DATACONNECT;
   return (
     <>
-      {checking ? <BoundedLoading>{verdict}</BoundedLoading> : verdict}
+      <p className="rr-g-verdict" role="status">
+        {checking ? <BoundedLoading inline>{headline}</BoundedLoading> : headline}
+      </p>
       <RowGroup label="Checks">
         {rows.map((row) => {
           if (row.status === "unknown") {
