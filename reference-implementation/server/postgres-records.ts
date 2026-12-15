@@ -68,7 +68,7 @@ import {
   INSTANT_KEY_SCALE,
   LEAP_SECOND_DAYS,
   nonNullSchemaTypes,
-  parseInstantKey,
+  parseInstantParts,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
@@ -1286,14 +1286,16 @@ export function __buildPostgresFilterClauseForTest(
 }
 
 /**
- * A grant bound as text for the SQL key expression, which reads it the way the in-process reader does. A bound it
- * cannot read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ * A grant bound as the exact instant key the SQL compares with, computed once by the JavaScript reader so a bound is
+ * never read a second way in SQL. A `since` rounds up to the next millisecond, an `until` is cut. A bound it cannot
+ * read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
  */
-function boundInstantText(bound: string | null): string {
-  if (bound === null || parseInstantKey(bound) === null) {
+function boundInstantKey(bound: string | null, rounding: "down" | "up"): string {
+  const parts = bound === null ? null : parseInstantParts(bound, undefined, rounding);
+  if (parts === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
-  return bound;
+  return (BigInt(parts.ms) * BigInt(INSTANT_KEY_SCALE) + BigInt(parts.slot)).toString();
 }
 
 function appendGrantTimeClauses(
@@ -1304,12 +1306,12 @@ function appendGrantTimeClauses(
   const grantTimeExpr = postgresGrantTimeExpr(timeConstraint.field, timeConstraint.type);
   whereParts.push(`${grantTimeExpr} IS NOT NULL`);
   if (timeConstraint.since !== undefined) {
-    params.push(boundInstantText(timeConstraint.since));
-    whereParts.push(`${grantTimeExpr} >= ${postgresInstantKeyExpr(`$${params.length}::text`)}`);
+    params.push(boundInstantKey(timeConstraint.since, "up"));
+    whereParts.push(`${grantTimeExpr} >= $${params.length}::numeric`);
   }
   if (timeConstraint.until !== undefined) {
-    params.push(boundInstantText(timeConstraint.until));
-    whereParts.push(`${grantTimeExpr} < ${postgresInstantKeyExpr(`$${params.length}::text`)}`);
+    params.push(boundInstantKey(timeConstraint.until, "down"));
+    whereParts.push(`${grantTimeExpr} < $${params.length}::numeric`);
   }
 }
 
@@ -1465,14 +1467,18 @@ export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-t
       ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
       : type === "date-time"
         ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]'`
-        : "TRUE";
+        : type === undefined
+          ? "TRUE"
+          : "FALSE"; // a type that is neither is an unreadable constraint; `requireTimeConstraint` refuses it first
   const base = postgresInstantExpr(`regexp_replace(${t}, ':60', ':59')`);
-  // The leap second read as second 59 is `23:59:59` UTC on a listed day; no other value is a valid `:60`.
-  const leapSeconds = LEAP_SECOND_DAYS.map((day) => `'${day} 23:59:59'`).join(", ");
+  // The leap second read as second 59 is `23:59:59` UTC on a listed day; no other value is a valid `:60`. Compared as
+  // timestamps, not text: the text of a timestamp changes with the session DateStyle.
+  const leapSeconds = LEAP_SECOND_DAYS.map((day) => `timestamp '${day} 23:59:59'`).join(", ");
   const wholeSecondMs = `(extract(epoch from date_trunc('second', ${base})) * 1000)`;
-  return `(CASE WHEN ${typeGate} THEN
+  // Year 0000 is accepted by PostgreSQL and by no other reader here.
+  return `(CASE WHEN ${typeGate} AND ${t} !~ '^0000' THEN
     CASE WHEN ${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:60' THEN
-      CASE WHEN date_trunc('second', ${base} AT TIME ZONE 'UTC')::text IN (${leapSeconds})
+      CASE WHEN date_trunc('second', ${base} AT TIME ZONE 'UTC') IN (${leapSeconds})
       THEN (${wholeSecondMs} + 999) * ${INSTANT_KEY_SCALE}
         + rpad(coalesce(substring(${t} from ':60[.]([0-9]{1,3})'), '0'), 3, '0')::int + 1
       END

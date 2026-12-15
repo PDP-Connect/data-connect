@@ -209,7 +209,26 @@ export const INSTANT_KEY_SCALE = 1001;
 // whole milliseconds cannot express; the key scales milliseconds by INSTANT_KEY_SCALE and puts it in the gap.
 // `type` is the frozen `time_constraint.type` of a stored value: a `date` value must be a full-date, a `date-time`
 // value must carry a time of day. Without a type any ISO date or date-time reads.
-export function parseInstantKey(value: unknown, type?: "date" | "date-time"): number | null {
+export function parseInstantKey(
+  value: unknown,
+  type?: "date" | "date-time",
+  rounding: "down" | "up" = "down"
+): number | null {
+  const parts = parseInstantParts(value, type, rounding);
+  return parts === null ? null : parts.ms * INSTANT_KEY_SCALE + parts.slot;
+}
+
+/**
+ * The key as two exact integers, `ms * INSTANT_KEY_SCALE + slot`, for a database that must compare the key exactly
+ * (a JS number is not exact above 2^53, which year 2255 reaches). `rounding: "up"` is for a `since` bound: digits
+ * below a millisecond round up to the next millisecond (a value is cut to the millisecond, so cutting the bound too
+ * would disclose a value that is before it); an `until` bound and a stored value are cut.
+ */
+export function parseInstantParts(
+  value: unknown,
+  type?: "date" | "date-time",
+  rounding: "down" | "up" = "down"
+): { ms: number; slot: number } | null {
   if (typeof value !== "string") {
     return null;
   }
@@ -227,12 +246,9 @@ export function parseInstantKey(value: unknown, type?: "date" | "date-time"): nu
     return null;
   }
   const leap = second === "60";
-  at.setUTCHours(
-    Number(hour ?? 0),
-    Number(minute ?? 0),
-    leap ? 0 : Number(second ?? 0),
-    leap || fraction === undefined ? 0 : Number(fraction.slice(0, 3).padEnd(3, "0"))
-  );
+  const fractionMs = fraction === undefined ? 0 : Number(fraction.slice(0, 3).padEnd(3, "0"));
+  const roundUp = rounding === "up" && fraction !== undefined && /[1-9]/.test(fraction.slice(3));
+  at.setUTCHours(Number(hour ?? 0), Number(minute ?? 0), leap ? 0 : Number(second ?? 0), leap ? 0 : fractionMs);
   const offsetMinutes =
     sign === undefined ? 0 : (sign === "-" ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute ?? 0));
   const instant = at.getTime() - offsetMinutes * 60_000;
@@ -240,15 +256,16 @@ export function parseInstantKey(value: unknown, type?: "date" | "date-time"): nu
     return null;
   }
   if (!leap) {
-    return instant * INSTANT_KEY_SCALE;
+    return { ms: instant + (roundUp ? 1 : 0), slot: 0 };
   }
   // `instant` is the start of the minute that holds the leap second, in UTC.
   const next = instant + 60_000;
   if (next % 86_400_000 !== 0 || !LEAP_SECOND_DAYS.includes(new Date(instant).toISOString().slice(0, 10))) {
     return null;
   }
-  const leapMs = fraction === undefined ? 0 : Number(fraction.slice(0, 3).padEnd(3, "0"));
-  return (next - 1) * INSTANT_KEY_SCALE + leapMs + 1;
+  // The leap second takes slots 1..1000 after `:59.999`; slot 1001 is the next minute, which is where rounding up
+  // from the last leap millisecond lands.
+  return { ms: next - 1, slot: fractionMs + 1 + (roundUp ? 1 : 0) };
 }
 
 /** Milliseconds since the epoch of a valid value; a leap second has no millisecond and reads as null here. */
@@ -287,7 +304,9 @@ export function requireTimeConstraint(value: unknown): TimeConstraint | null {
   const { since, until } = constraint;
   const sinceMs = since === undefined ? null : parseInstantKey(since);
   const untilMs = until === undefined ? null : parseInstantKey(until);
+  const typeUnknown = constraint.type !== undefined && constraint.type !== "date" && constraint.type !== "date-time";
   if (
+    typeUnknown ||
     unsupported.length > 0 ||
     !field ||
     (since === undefined && until === undefined) ||
@@ -552,7 +571,7 @@ export function passesTimeConstraint(data: JsonObject | null, value: unknown): b
   if (recordTime === null) {
     return false;
   }
-  const since = constraint.since === undefined ? null : parseInstantKey(constraint.since);
+  const since = constraint.since === undefined ? null : parseInstantKey(constraint.since, undefined, "up");
   const until = constraint.until === undefined ? null : parseInstantKey(constraint.until);
   // A bound the reader cannot read is never "no bound": the record is withheld. (`requireTimeConstraint` above already
   // refuses such a grant; this keeps the comparison closed on its own.)

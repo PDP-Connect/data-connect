@@ -3966,12 +3966,13 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
-function requireBoundMs(bound: string): number {
-  const ms = parseInstantKey(bound);
-  if (ms === null) {
+/** A grant bound as its instant key; a `since` rounds up to the next millisecond, an `until` is cut. */
+function requireBoundKey(bound: string, rounding: "down" | "up"): number {
+  const key = parseInstantKey(bound, undefined, rounding);
+  if (key === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
-  return ms;
+  return key;
 }
 
 function appendSqliteGrantTimeConstraint(
@@ -3992,10 +3993,10 @@ function appendSqliteGrantTimeConstraint(
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundMs(constraint.since)))}`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundKey(constraint.since, "up")))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundMs(constraint.until)))}`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundKey(constraint.until, "down")))}`);
   }
 }
 

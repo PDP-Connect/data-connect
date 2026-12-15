@@ -7870,11 +7870,14 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
-    // The grant's time bound is decided by the one reader every backend shares (parseDateValue), not by SQLite's own
+    // A grant's time value is decided by the one reader every backend shares (parseInstantKey), not by SQLite's own
     // julianday, which accepts "2026-02-29" and rejects surrounding space.
-    // `pdpp_instant_key(text, type)` is an instant key (`parseInstantKey`): milliseconds scaled so a leap second orders.
+    // `pdpp_instant_key(text, type)` is an instant key: milliseconds scaled so a leap second orders. A type that is
+    // not NULL, `date` or `date-time` reads nothing.
     raw.function("pdpp_instant_key", { deterministic: true }, (at, type) =>
-      typeof at === "string" ? parseInstantKey(at, type === "date" || type === "date-time" ? type : undefined) : null);
+      typeof at === "string" && (type === null || type === "date" || type === "date-time")
+        ? parseInstantKey(at, type ?? undefined)
+        : null);
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);

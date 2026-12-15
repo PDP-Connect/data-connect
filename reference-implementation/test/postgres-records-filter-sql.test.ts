@@ -16,8 +16,8 @@ const RE_DATE_LTE = / <= \(CASE WHEN regexp_replace\(btrim\(\$2::text/;
 const RE_BARE_DATE_CAST = /::date/;
 const RE_GRANT_TIME_FIELD = /record_json->>'occurred_at'/;
 const RE_GRANT_TIME_PARSE_GUARD = /pg_input_is_valid/;
-const RE_GRANT_TIME_SINCE = />= \(CASE WHEN[\s\S]*\$1::text/;
-const RE_GRANT_TIME_UNTIL = /< \(CASE WHEN[\s\S]*\$2::text/;
+const RE_GRANT_TIME_SINCE = />= \$1::numeric/;
+const RE_GRANT_TIME_UNTIL = /< \$2::numeric/;
 const RE_HYPHENATED_GRANT_TIME_FIELD = /record_json->>'event-time'/;
 const RE_UNSUPPORTED_OP = /Unsupported range operator 'between'/;
 
@@ -99,5 +99,5 @@ test("Postgres visibility SQL uses the frozen grant field with half-open bounds 
   assert.match(clause, RE_GRANT_TIME_PARSE_GUARD);
   assert.match(clause, RE_GRANT_TIME_SINCE);
   assert.match(clause, RE_GRANT_TIME_UNTIL);
-  assert.deepEqual(params, ["2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"]);
+  assert.deepEqual(params, ["1767225600000000", "1769904000000000"].map((ms) => String(BigInt(ms) / 1000n * 1001n)));
 });

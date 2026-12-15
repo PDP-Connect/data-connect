@@ -31,6 +31,9 @@ const getRecord = getRecordUntyped as unknown as Anything;
 const CONNECTOR_ID = "time-type-and-leap";
 const DAYS = "days";
 const MOMENTS = "moments";
+const WEIRD = "weird";
+// A field name with a quote, a backslash and a double quote must stay inside its literal on every path.
+const WEIRD_FIELD = `o'k\\x"y`;
 
 // The measured case: a date-time inside a date field.
 const DAY_VALUES: Record<string, string> = {
@@ -38,6 +41,7 @@ const DAY_VALUES: Record<string, string> = {
   d2: "2026-03-02",
   d3: "2026-03-03",
   d4: "2026-03-01T00:00:00Z",
+  year0: "0000-06-01", // no year 0 in the Gregorian calendar the readers share
 };
 
 const MOMENT_VALUES: Record<string, string> = {
@@ -54,6 +58,14 @@ const MOMENT_VALUES: Record<string, string> = {
   nextMinute: "2017-01-01T00:00:00Z",
   earlier: "2016-12-31T12:00:00Z",
   dateOnly: "2016-12-31", // a date in a date-time field
+  year0: "0000-06-01T00:00:00Z",
+  subMs: "2016-12-31T12:00:00.0005Z", // cut to 12:00:00.000
+  leapSub: "2016-12-31T23:59:60.0005Z", // cut to 23:59:60.000
+};
+
+const WEIRD_VALUES: Record<string, string> = {
+  w1: "2016-12-31T12:00:00Z",
+  w2: "2017-01-01T12:00:00Z",
 };
 
 const manifestStream = (name: string, field: string, format: string) => ({
@@ -78,7 +90,11 @@ const manifest = withFixtureSourceDeclaration(
     display_name: "Time type and leap test connector",
     manifest_uri: `https://sources.example/${CONNECTOR_ID}`,
     protocol_version: "0.1.0",
-    streams: [manifestStream(DAYS, "day", "date"), manifestStream(MOMENTS, "at", "date-time")],
+    streams: [
+      manifestStream(DAYS, "day", "date"),
+      manifestStream(MOMENTS, "at", "date-time"),
+      manifestStream(WEIRD, WEIRD_FIELD, "date-time"),
+    ],
     version: "1.0.0",
   },
   { sourceId: `https://sources.example/${CONNECTOR_ID}` }
@@ -89,6 +105,7 @@ async function seed(): Promise<void> {
   for (const [stream, field, values] of [
     [DAYS, "day", DAY_VALUES],
     [MOMENTS, "at", MOMENT_VALUES],
+    [WEIRD, WEIRD_FIELD, WEIRD_VALUES],
   ] as const) {
     for (const [id, value] of Object.entries(values)) {
       // biome-ignore lint/performance/noAwaitInLoops: seeding keeps a fixed order.
@@ -109,8 +126,12 @@ interface Scenario {
   timeConstraint: Record<string, string>;
 }
 
-const FIELD: Record<string, string> = { [DAYS]: "day", [MOMENTS]: "at" };
-const VALUES: Record<string, Record<string, string>> = { [DAYS]: DAY_VALUES, [MOMENTS]: MOMENT_VALUES };
+const FIELD: Record<string, string> = { [DAYS]: "day", [MOMENTS]: "at", [WEIRD]: WEIRD_FIELD };
+const VALUES: Record<string, Record<string, string>> = {
+  [DAYS]: DAY_VALUES,
+  [MOMENTS]: MOMENT_VALUES,
+  [WEIRD]: WEIRD_VALUES,
+};
 
 const SCENARIOS: Scenario[] = [
   {
@@ -122,7 +143,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     // Measured exchange 2: the leap second is inside [2016-12-31, 2017-01-01).
-    expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "lastOfMinute", "m1", "earlier"].sort(),
+    expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "lastOfMinute", "m1", "earlier", "subMs", "leapSub"].sort(),
     name: "a valid leap second is inside an until that is the next midnight",
     stream: MOMENTS,
     timeConstraint: { since: "2016-12-31T00:00:00Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
@@ -135,13 +156,13 @@ const SCENARIOS: Scenario[] = [
   },
   {
     // A bound may itself be a leap second: it orders after :59.999 and keeps every leap second at or after it.
-    expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "m1", "nextMinute"].sort(),
+    expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "leapSub", "m1", "nextMinute"].sort(),
     name: "a since that is the leap second keeps it and everything after it",
     stream: MOMENTS,
     timeConstraint: { since: "2016-12-31T23:59:60Z", type: "date-time" },
   },
   {
-    expected: ["lastOfMinute", "earlier"].sort(),
+    expected: ["lastOfMinute", "earlier", "subMs"].sort(),
     name: "an until that is the leap second excludes it",
     stream: MOMENTS,
     timeConstraint: { type: "date-time", until: "2016-12-31T23:59:60Z" },
@@ -151,6 +172,45 @@ const SCENARIOS: Scenario[] = [
     name: "a since inside the leap second orders by its fraction",
     stream: MOMENTS,
     timeConstraint: { since: "2016-12-31T23:59:60.25Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
+  },
+  {
+    // Year 0000 is no valid year; an until-only grant must not disclose it.
+    expected: ["d1", "d2"],
+    name: "year 0000 is withheld under an until-only date grant",
+    stream: DAYS,
+    timeConstraint: { type: "date", until: "2026-03-03" },
+  },
+  {
+    expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "lastOfMinute", "m1", "earlier", "subMs", "leapSub"].sort(),
+    name: "year 0000 is withheld under an until-only date-time grant",
+    stream: MOMENTS,
+    timeConstraint: { type: "date-time", until: "2017-01-01T00:00:00Z" },
+  },
+  {
+    // A since with digits below a millisecond rounds up, so a value cut to the millisecond before it stays out.
+    expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "lastOfMinute", "leapSub", "m1"].sort(),
+    name: "a since finer than a millisecond rounds up",
+    stream: MOMENTS,
+    timeConstraint: { since: "2016-12-31T12:00:00.0009Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
+  },
+  {
+    expected: ["leapFraction"],
+    name: "a since finer than a millisecond rounds up inside a leap second",
+    stream: MOMENTS,
+    timeConstraint: { since: "2016-12-31T23:59:60.0009Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
+  },
+  {
+    // An until finer than a millisecond is cut, the safe side: the value cut to the same millisecond is excluded.
+    expected: ["earlier", "lastOfMinute", "leapFraction", "leapLower", "leapNegZero", "leapOffset", "leapSub", "m1", "subMs"].sort(),
+    name: "an until finer than a millisecond is cut",
+    stream: MOMENTS,
+    timeConstraint: { since: "2016-12-31T12:00:00.000Z", type: "date-time", until: "2016-12-31T23:59:60.9999Z" },
+  },
+  {
+    expected: ["w1"],
+    name: "a field name with a quote and a backslash stays inside its literal",
+    stream: WEIRD,
+    timeConstraint: { since: "2016-12-31T00:00:00Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
   },
 ];
 
@@ -200,6 +260,17 @@ function check(scenario: Scenario, got: Record<string, string[]>): void {
   }
 }
 
+// A `type` that is present but not `date` or `date-time` makes the constraint unreadable: nothing is disclosed.
+async function assertUnknownTypeRefused(): Promise<void> {
+  for (const type of ["datetime", "", "DATE"]) {
+    const grant = { streams: [{ fields: ["id", "at"], name: MOMENTS, time_constraint: { field: "at", since: "2016-12-31T00:00:00Z", type } }] };
+    // biome-ignore lint/performance/noAwaitInLoops: one grant at a time.
+    await assert.rejects(queryRecords(CONNECTOR_ID, MOMENTS, grant, { limit: 100 }, manifest), { code: "grant_invalid" }, `list, type ${type}`);
+    await assert.rejects(getRecord(CONNECTOR_ID, MOMENTS, "m1", grant, manifest, {}), { code: "grant_invalid" }, `single, type ${type}`);
+    assert.throws(() => passesTimeConstraint({ at: "2016-12-31T23:59:60Z" }, { field: "at", since: "2016-12-31T00:00:00Z", type }), { code: "grant_invalid" });
+  }
+}
+
 test("in process: type and leap-second rules", () => {
   for (const scenario of SCENARIOS) {
     assert.deepEqual(inProcess(scenario), [...scenario.expected].sort(), scenario.name);
@@ -214,6 +285,7 @@ test("SQLite: the list and the single read give the in-process verdicts", async 
       // biome-ignore lint/performance/noAwaitInLoops: one scenario at a time.
       check(scenario, await everyPath(scenario));
     }
+    await assertUnknownTypeRefused();
   } finally {
     closeDb();
   }
@@ -228,11 +300,20 @@ async function cleanupPostgres(): Promise<void> {
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 if (POSTGRES_URL) {
-  for (const zone of ["UTC", "Pacific/Kiritimati", "America/Los_Angeles"]) {
-    test(`Postgres session in ${zone}: the list and the single read give the in-process verdicts`, async () => {
+  // The session zone and the session DateStyle (which changes how a timestamp prints) must not change a verdict.
+  const SESSIONS = [
+    ["timezone=UTC", "UTC"],
+    ["timezone=Pacific/Kiritimati", "Pacific/Kiritimati"],
+    ["timezone=America/Los_Angeles", "America/Los_Angeles"],
+    ["DateStyle=SQL,\\ MDY", "DateStyle SQL, MDY"],
+    ["DateStyle=German", "DateStyle German"],
+    ["DateStyle=Postgres", "DateStyle Postgres"],
+  ] as const;
+  for (const [option, label] of SESSIONS) {
+    test(`Postgres session ${label}: the list and the single read give the in-process verdicts`, async () => {
       initDb(":memory:");
       const savedOptions = process.env.PGOPTIONS;
-      process.env.PGOPTIONS = `-c timezone=${zone}`;
+      process.env.PGOPTIONS = `-c ${option}`;
       await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
       try {
         await cleanupPostgres();
@@ -241,6 +322,7 @@ if (POSTGRES_URL) {
           // biome-ignore lint/performance/noAwaitInLoops: one scenario at a time.
           check(scenario, await everyPath(scenario));
         }
+        await assertUnknownTypeRefused();
       } finally {
         await cleanupPostgres();
         await closePostgresStorage();
