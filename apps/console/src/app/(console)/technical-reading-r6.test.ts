@@ -12,9 +12,11 @@ test("source diagnostics share one seam with a verdict when no recovery block is
   assert.doesNotMatch(diagnostics, /className="group border-border\/70 border-y"/);
 });
 
-test("the trace actor divider cannot wrap away from its preceding word", () => {
+test("the trace actor line has no separator that can end a line alone", () => {
   const trace = source("./activity/[traceId]/page.tsx");
-  assert.ok(trace.includes("\\u00a0· ${first.actor_id}"));
+  // A long id wraps to its own line on a phone; in brackets it never leaves a bare "·" at a line's end.
+  assert.ok(trace.includes('.join(" ")} (${first.actor_id})`'));
+  assert.ok(!trace.includes("· ${first.actor_id}`"));
 });
 
 test("the access list gives its raw identifier a readable label", () => {
