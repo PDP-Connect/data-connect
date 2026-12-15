@@ -16,6 +16,7 @@ import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -100,18 +101,6 @@ async function fetchJson(
   const response = await fetch(url, options);
   const text = await response.text();
   return { body: text ? (JSON.parse(text) as JsonObject) : {}, headers: response.headers, status: response.status };
-}
-
-async function closeServer(server: TestServer | null): Promise<void> {
-  if (!server) {
-    return;
-  }
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
 }
 
 async function issueOwnerToken(asUrl: string): Promise<string> {
@@ -279,7 +268,9 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
     }
 
   } finally {
-    await closeServer(server);
+    if (server) {
+      await closeTestServer(server as unknown as Parameters<typeof closeTestServer>[0]);
+    }
     configureNativeManifest(null);
     if (backend.databaseUrl) {
       await postgresQuery(
