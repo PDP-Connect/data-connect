@@ -11,7 +11,7 @@
  * Invariant: no import from index.js; this leaf imports spine reads directly.
  */
 
-import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 import type { PersonScope } from "./person-scope.ts";
@@ -112,8 +112,9 @@ export async function getSavingStop(
 
 /**
  * Newest run of one connection with `status` that ended strictly before `beforeMs`. A run that ended inside the
- * interval still open is skipped, so the answer is the newest one in an interval that has closed. Looks at the
- * newest 50 matching runs; null when none of them ended before the bound.
+ * interval still open is skipped, so the answer is the newest one in an interval that has closed. Pages newest
+ * first until one ends before the bound, so any number of runs inside the open interval cannot hide an older one;
+ * null when no run of that status ended before it.
  */
 export async function getLatestConnectorRunSummaryBefore(
   connectorId: string | null | undefined,
@@ -125,16 +126,26 @@ export async function getLatestConnectorRunSummaryBefore(
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
-  const { summaries } = await listSpineCorrelations("run", {
-    connectorInstanceId,
-    limit: 50,
-    sourceId: connectorId,
-    sourceKind: "connector",
-    status,
-    subjectId: person.personId,
-  });
-  const found = summaries.find((summary) => Date.parse(summary.last_at) < beforeMs);
-  return found ? { last_at: found.last_at, status: found.status } : null;
+  let cursor: string | null = null;
+  for (;;) {
+    const page: SpineCorrelationPage = await listSpineCorrelations("run", {
+      connectorInstanceId,
+      cursor,
+      limit: 50,
+      sourceId: connectorId,
+      sourceKind: "connector",
+      status,
+      subjectId: person.personId,
+    });
+    const found = page.summaries.find((summary) => Date.parse(summary.last_at) < beforeMs);
+    if (found) {
+      return { last_at: found.last_at, status: found.status };
+    }
+    if (!page.hasMore || !page.nextCursor) {
+      return null;
+    }
+    cursor = page.nextCursor;
+  }
 }
 
 /** Latest run among the given connections only; none when the list is empty. */

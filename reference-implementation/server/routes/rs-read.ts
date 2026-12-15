@@ -108,6 +108,7 @@ import {
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
+import { listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
 import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -1679,23 +1680,29 @@ interface StreamsListPlan {
   dependencies: Record<string, unknown>;
   operationInput: Record<string, unknown>;
   /** The `freshness` array of one listed stream, or null when the token's scope names no instance for it. */
-  freshnessEntries: (summary: Record<string, unknown>, rows: Record<string, unknown>[]) => Promise<RsFreshnessEntry[] | null>;
+  freshnessEntries: (summary: Record<string, unknown>) => Promise<RsFreshnessEntry[] | null>;
 }
 
-/** Owner scope: the instances this listing shows for the stream (and connector, on an owner-wide listing). */
+/**
+ * Owner scope: every instance the owner reads the stream from, the same source the detail route uses. Neither the
+ * request's selector nor the rows the page holds narrow it (Core "Freshness metadata": one entry for each
+ * instance the query context authorizes, whatever the page contains).
+ */
 function ownerFreshnessReader(
   person: PersonScope,
   defaultConnectorId: string | null
 ): StreamsListPlan["freshnessEntries"] {
-  return (summary, rows) => {
+  return async (summary) => {
     const connectorId = typeof summary.connector_id === "string" ? summary.connector_id : defaultConnectorId;
-    const instanceIds = rows
-      .filter((row) => row.name === summary.name && (row.connector_id ?? null) === (summary.connector_id ?? null))
-      .map((row) => row.connection_id ?? row.connector_instance_id)
-      .filter((id): id is string => typeof id === "string" && id.length > 0);
-    return instanceIds.length === 0
-      ? Promise.resolve(null)
-      : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
+    if (!connectorId || typeof summary.name !== "string") {
+      return null;
+    }
+    const instanceIds = await listOwnerStreamInstanceIds({
+      person,
+      storageBinding: { connector_id: connectorId },
+      streamName: summary.name,
+    });
+    return instanceIds.length === 0 ? null : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
   };
 }
 
@@ -2038,8 +2045,8 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
 
         const streamsListBody: Record<string, unknown> = {
           data: await Promise.all(
-            (result.streams as unknown as Record<string, unknown>[]).map(async (summary, _index, rows) => {
-              const freshness = await freshnessEntries(summary, rows);
+            (result.streams as unknown as Record<string, unknown>[]).map(async (summary) => {
+              const freshness = await freshnessEntries(summary);
               return freshness ? { ...summary, freshness } : summary;
             })
           ),

@@ -48,6 +48,23 @@ export interface ReadRsFreshnessInput {
   person: PersonScope | null;
 }
 
+/**
+ * Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
+ * cancelled, or was closed unfinished (abandoned) ended without success; a skipped run never started, so it is
+ * not a failure.
+ */
+const RUN_STATUSES_ENDED_WITHOUT_SUCCESS = ["failed", "cancelled", "abandoned"] as const;
+
+function newestRun(runs: readonly ({ last_at: string } | null)[]): { last_at: string } | null {
+  let newest: { last_at: string } | null = null;
+  for (const run of runs) {
+    if (run && (!newest || Date.parse(run.last_at) > Date.parse(newest.last_at))) {
+      newest = run;
+    }
+  }
+  return newest;
+}
+
 /** One entry for each instance, once. No instance means no entry. */
 export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFreshnessEntry[]> {
   const nowMs = input.now ?? Date.now();
@@ -69,10 +86,13 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
         );
         return { instance_id: instanceId, last_success_at: success ? truncateToGranularity(success.last_at) : null };
       }
-      const [success, failure] = await Promise.all([
-        getLatestConnectorRunSummary(input.connectorId, input.person.personId, "succeeded", instanceId),
-        getLatestConnectorRunSummary(input.connectorId, input.person.personId, "failed", instanceId),
-      ]);
+      const { connectorId, person } = input;
+      const [success, ...unsuccessful] = await Promise.all(
+        ["succeeded", ...RUN_STATUSES_ENDED_WITHOUT_SUCCESS].map((status) =>
+          getLatestConnectorRunSummary(connectorId, person.personId, status, instanceId)
+        )
+      );
+      const failure = newestRun(unsuccessful);
       return {
         instance_id: instanceId,
         last_failure_at: failure ? new Date(Date.parse(failure.last_at)).toISOString() : null,

@@ -1328,7 +1328,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
   );
 });
 
-test("an owner list narrowed to one connection shows that connection's last sync, not a sibling's newer one", async () => {
+test("an owner list narrowed to one connection still lists every instance, each with its own last sync", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
@@ -1365,10 +1365,13 @@ test("an owner list narrowed to one connection shows that connection's last sync
       const narrowed = await list(`&connection_id=${connectionB}`);
       assert.equal(narrowed.status, 200);
       const narrowedStream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
-      // Narrowed to B: the listing shows B only, so B is the one entry, with B's own last success.
+      // Narrowed to B the page holds B's row only, but the array still lists every instance of the stream (Core
+      // "Freshness metadata": whatever the page contains), each with its own last success and never a sibling's.
       assert.deepEqual(
-        freshnessEntries(narrowedStream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at]),
-        [[connectionB, bAt]]
+        Object.fromEntries(
+          freshnessEntries(narrowedStream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
+        ),
+        { [connectionA]: aAt, [connectionB]: bAt }
       );
 
       // Without narrowing the owner list names every instance, each with its own last success (never a sibling's).
@@ -1387,7 +1390,7 @@ test("an owner list narrowed to one connection shows that connection's last sync
   );
 });
 
-test("a native source's owner list narrowed to one connection shows that connection's last sync", async () => {
+test("a native source's owner list narrowed to one connection still lists every instance's last sync", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
@@ -1421,9 +1424,12 @@ test("a native source's owner list narrowed to one connection shows that connect
       });
       assert.equal(narrowed.status, 200, JSON.stringify(narrowed.body));
       const stream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
+      // The page is narrowed to B; the array still names both instances, each with its own last success.
       assert.deepEqual(
-        freshnessEntries(stream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at]),
-        [[connectionB, bAt]]
+        Object.fromEntries(
+          freshnessEntries(stream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
+        ),
+        { [connectionA]: aAt, [connectionB]: bAt }
       );
     },
     { mutateManifest: addTestRefreshPolicy, native: true }
