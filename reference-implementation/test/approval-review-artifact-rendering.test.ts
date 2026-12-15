@@ -161,18 +161,29 @@ function sourceManifest(tuple: ApprovalTuple = TUPLE_A) {
     coverage_strategy: _coverageStrategy,
     freshness_strategy: _freshnessStrategy,
     incremental: _incremental,
+    query,
+    relationships: _relationships,
     ...declarationStream
   } = topArtists;
+  // Each synthetic declaration contains one stream; don't carry expansions into an omitted stream.
+  const { expand: _expand, ...localQuery } = (query ?? {}) as Record<string, unknown>;
+  const connectorKey = canonicalConnectorKey(tuple.connectorId);
+  assert.ok(connectorKey);
   return {
     ...manifest,
     connector_id: tuple.connectorId,
+    connector_key: connectorKey,
     source_declaration: {
       declaration_version: "approval-artifact-declaration-v1",
       display: { name: tuple.displayName },
       protocol_version: "0.1.0",
       publisher: { id: "https://publishers.example.test/approval-artifact" },
       source: { id: tuple.sourceId, kind: "connector" },
-      streams: [{ ...declarationStream, display: { label: tuple.streamLabel } }],
+      streams: [{
+        ...declarationStream,
+        ...(Object.keys(localQuery).length > 0 ? { query: localQuery } : {}),
+        display: { label: tuple.streamLabel },
+      }],
     },
   };
 }
@@ -187,39 +198,44 @@ async function setup(tuples: ApprovalTuple[] = [TUPLE_A]): Promise<{ asUrl: stri
   });
   const server = (await startServer({ asPort: 0, connectorInstallService, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
-  for (const tuple of tuples) {
-    const manifest = { ...loadSpotifyManifest(), connector_id: tuple.connectorId, source_declaration: sourceManifest(tuple).source_declaration };
-    const registered = await fetch(`${asUrl}/connectors`, {
-      body: JSON.stringify(manifest),
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      method: "POST",
-    });
-    assert.equal(registered.status, 201, await registered.text());
-    await registerConnector(sourceManifest(tuple));
+  try {
+    for (const tuple of tuples) {
+      const manifest = sourceManifest(tuple);
+      const registered = await fetch(`${asUrl}/connectors`, {
+        body: JSON.stringify(manifest),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(registered.status, 201, await registered.text());
+      await registerConnector(manifest);
+    }
+    await seedPreRegisteredClients(tuples.map((tuple) => ({
+      client_id: tuple.clientId,
+      client_name: tuple.clientName,
+      client_uri: tuple === TUPLE_A ? "https://client.example.test/frozen" : `https://client.example.test/${tuple.clientId}`,
+      registration_mode: "pre_registered_public",
+    })));
+    const now = new Date().toISOString();
+    for (const tuple of tuples) {
+      const connectorId = canonicalConnectorKey(tuple.connectorId) ?? tuple.connectorId;
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId: tuple.instanceId,
+        createdAt: now,
+        displayName: tuple === TUPLE_A ? "Frozen approval account" : `Frozen approval account ${tuple.instanceId}`,
+        ownerSubjectId: "owner_local",
+        sourceBinding: { fixture: tuple.instanceId },
+        sourceBindingKey: tuple.instanceId,
+        sourceKind: "account",
+        status: "active",
+        updatedAt: now,
+      });
+    }
+    return { asUrl, server };
+  } catch (error) {
+    await closeServer(server);
+    throw error;
   }
-  await seedPreRegisteredClients(tuples.map((tuple) => ({
-    client_id: tuple.clientId,
-    client_name: tuple.clientName,
-    client_uri: tuple === TUPLE_A ? "https://client.example.test/frozen" : `https://client.example.test/${tuple.clientId}`,
-    registration_mode: "pre_registered_public",
-  })));
-  const now = new Date().toISOString();
-  for (const tuple of tuples) {
-    const connectorId = canonicalConnectorKey(tuple.connectorId) ?? tuple.connectorId;
-    await createSqliteConnectorInstanceStore().upsert({
-      connectorId,
-      connectorInstanceId: tuple.instanceId,
-      createdAt: now,
-      displayName: tuple === TUPLE_A ? "Frozen approval account" : `Frozen approval account ${tuple.instanceId}`,
-      ownerSubjectId: "owner_local",
-      sourceBinding: { fixture: tuple.instanceId },
-      sourceBindingKey: tuple.instanceId,
-      sourceKind: "account",
-      status: "active",
-      updatedAt: now,
-    });
-  }
-  return { asUrl, server };
 }
 
 async function stage(asUrl: string, details: Record<string, unknown>[], clientId: string = CLIENT_ID): Promise<string> {
