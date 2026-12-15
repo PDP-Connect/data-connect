@@ -819,6 +819,7 @@ test("client schema and stream metadata remain a closed resolved-grant projectio
           assert.deepEqual(stream.time_constraint, {
             field: "received_at",
             since: "2026-01-01T00:00:00Z",
+            type: "date-time",
           });
           assert.equal(JSON.stringify(stream).includes("secret"), false);
         })
