@@ -85,7 +85,7 @@ test("three choices, the standing sentence, who was turned away and who is not l
       assert.equal(radio(root, "Only people I invite").checked, true);
       assert.equal(radio(root, "People in a group at Hearth").disabled, false);
       assert.equal(radio(root, "Anyone Hearth lets in").checked, false);
-      assert.equal(root.querySelector('a[href="/settings/people"]'), null);
+      assert.equal(root.querySelector('a[href="/settings/people"]')?.textContent, "People");
       const text = root.textContent ?? "";
       assert.match(text, /People who already have a DataConnect here keep it\. To end someone’s access, pause or remove them in People\./u);
       // Each is a row: the name, then when (the shared date words: the year only when it is not this one) and why. The date's no-break spaces read as plain ones here.
