@@ -572,11 +572,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const placeholderTotal = typeof summaryHint === "number" && Number.isFinite(summaryHint) && (summaryHint > 0 || (summaryHint === 0 && input.summary?.projection?.state === "fresh"))
     ? summaryHint
     : sourceHint > 0 ? sourceHint : recordTotal;
-  const subtitle = dataSourceTotal
+  const subtitle = dataSourceTotal !== null && dataSourceTotal > 1
     ? [
-        dataSourceTotal === 1
-          ? connectedSources[0]?.name
-          : countWords(dataSourceTotal, { one: "data source", other: "data sources" }, language),
+        countWords(dataSourceTotal, { one: "data source", other: "data sources" }, language),
         recordTotal === null ? null : countWords(recordTotal, { one: "record", other: "records" }, language),
       ].filter(Boolean).join(" · ")
     : null;
