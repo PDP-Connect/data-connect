@@ -102,7 +102,7 @@ async function approveDirect(asUrl: string, client: RegisteredClient, spotify: C
   });
   const approvedAt = Date.now();
   const response = await exchangePackageCode({ asUrl, client, params });
-  assert.equal(response.status, 302, await response.clone().text());
+  assert.equal(response.status, 302, await response.text());
   return (await grantsFromCode(asUrl, client, verifier, response.headers.get("location"))).map((grant) => grantShape(grant, approvedAt));
 }
 
@@ -138,6 +138,7 @@ async function approveReviewed(asUrl: string, client: RegisteredClient, spotify:
     redirect: "manual",
   });
   assert.equal(confirmed.status, 302);
+  await confirmed.arrayBuffer();
   const issued = await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"));
   return { expiresAt: issued[0]?.expires_at, grants: issued.map((grant) => grantShape(grant, approvedAt)), page };
 }
@@ -191,6 +192,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         const response = await exchangePackageCode({ asUrl, client, params });
         assert.equal(response.status, 400, `"${bad}" must be refused`);
         assert.equal(response.headers.get("location"), null);
+        await response.arrayBuffer();
       }
     });
 
@@ -215,6 +217,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
           const response = await exchangePackageCode({ asUrl, client, params });
           assert.equal(response.status, 400, `${JSON.stringify(mix)} with ${choice.id} must be refused`);
           assert.equal(response.headers.get("location"), null);
+          await response.arrayBuffer();
         }
       }
     });
@@ -233,6 +236,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const response = await exchangePackageCode({ asUrl, client, params });
       assert.equal(response.status, 400);
       assert.equal(response.headers.get("location"), null);
+      await response.arrayBuffer();
     });
 
     // Every route that reads the length must see the new field. The console's
@@ -328,7 +332,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const date = dayFromNow(40);
       const end = `${date}T23:59:59.999Z`;
       const direct = await issueDirect("custom-direct", { grantDuration: pickDay(date) });
-      assert.equal(direct.response.status, 302, await direct.response.clone().text());
+      assert.equal(direct.response.status, 302, await direct.response.text());
       const [directGrant] = await grantsFromCode(asUrl, client, direct.verifier, direct.response.headers.get("location"));
       assert.equal(Date.parse(String(directGrant?.expires_at)), Date.parse(end), "picker: the grant ends at the end of the picked day");
       assert.equal(directGrant?.access_mode, "continuous");
@@ -354,7 +358,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const end = new Date(startOfNextZoneDayMs(date, zone) - 1).toISOString();
       const zoned = { digestTerms: { accessMode: "continuous", grantExpiry: date, grantExpiryZone: zone }, endDate: date, value: "custom", zone };
       const direct = await issueDirect("custom-zone-direct", { grantDuration: zoned });
-      assert.equal(direct.response.status, 302, await direct.response.clone().text());
+      assert.equal(direct.response.status, 302, await direct.response.text());
       const [directGrant] = await grantsFromCode(asUrl, client, direct.verifier, direct.response.headers.get("location"));
       assert.equal(new Date(String(directGrant?.expires_at)).toISOString(), end, "picker: the end of the picked day in Tokyo");
 
@@ -379,6 +383,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       ] as const) {
         const swapped = await issueDirect(`custom-zone-${tag}`, { grantDuration });
         assert.equal(swapped.response.status, 400, `${tag}: refused`);
+        await swapped.response.arrayBuffer();
       }
       assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
     });
@@ -410,6 +415,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "never" }, endDate: dayFromNow(10), value: "never" },
       });
       assert.equal(ignored.response.status, 302, "the chosen length decides; a stray day is not a second answer");
+      await ignored.response.arrayBuffer();
       const [grant] = await grantsFromCode(asUrl, client, ignored.verifier, ignored.response.headers.get("location"));
       assert.equal(grant?.expires_at ?? null, null, "Until I remove it");
 
@@ -425,6 +431,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       params.set("grant_end_date", dayFromNow(400));
       const stale = await exchangePackageCode({ asUrl, client, params });
       assert.equal(stale.status, 400, "the page's digest covers the day");
+      await stale.arrayBuffer();
       assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
     });
 
@@ -466,6 +473,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const approvedAt = Date.now();
       const confirmed = await confirm([]);
       assert.equal(confirmed.status, 302, "the refusal did not spend the saved decision");
+      await confirmed.arrayBuffer();
       const [grant] = await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"));
       assert.equal(grantShape(mustExist(grant, "a grant"), approvedAt).expiresIn, Math.round(365 * DAY_MS / 60_000) * 60_000, "it is the saved 1 year");
     });
