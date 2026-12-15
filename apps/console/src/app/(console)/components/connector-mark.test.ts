@@ -45,8 +45,20 @@ test("single-colour SVG marks are masked while multi-colour marks stay full colo
     name: "Tiled mask test",
   }));
   assert.doesNotMatch(tiledMark, /mask-image:/);
+  assert.match(tiledMark, /pdpp-connector-icon--branded/);
   assert.match(tiledMark, /background-color:#FF9900/i);
   assert.match(tiledMark, /fill="#fff"/i);
+});
+
+test("a letter tile passes its brand colour to the shared theme rule", () => {
+  const tile = renderToStaticMarkup(createElement(ConnectorMark, {
+    connectorId: "letter-test",
+    icon: { kind: "letter-tile", backgroundColor: "#222222" },
+    name: "Readwise",
+  }));
+  assert.match(tile, /pdpp-connector-icon--letter/);
+  assert.match(tile, /--connector-letter-brand:#222222/);
+  assert.match(tile, />R<\/span>/);
 });
 
 test("one connector tile distinguishes the subject from a compact list", () => {

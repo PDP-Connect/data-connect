@@ -1550,10 +1550,11 @@ function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, nam
   if (icon?.kind === "inline_svg" && icon.svg) {
     // The display resolver has validated the artwork and stripped active SVG content.
     const style = `${backdrop ? `background-color:${backdrop};` : ""}${color ? `color:${color};` : ""}`;
-    return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-glyph" aria-hidden="true"${style ? ` style="${style}"` : ""}>${icon.svg}</span>`;
+    const branded = backdrop ? " pdpp-connector-icon--branded" : "";
+    return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-glyph${branded}" aria-hidden="true"${style ? ` style="${style}"` : ""}>${icon.svg}</span>`;
   }
-  const style = icon?.kind === LETTER_TILE_KIND && backdrop ? ` style="background-color:${backdrop}"` : "";
-  return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-letter" aria-hidden="true" data-approval-source-letter${style}>${escapeHtml(approvalSourceMarkLetter(name))}</span>`;
+  const style = icon?.kind === LETTER_TILE_KIND && backdrop ? ` style="--connector-letter-brand:${backdrop}"` : "";
+  return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-letter pdpp-connector-icon--letter" aria-hidden="true" data-approval-source-letter${style}>${escapeHtml(approvalSourceMarkLetter(name))}</span>`;
 }
 
 function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean): string {
