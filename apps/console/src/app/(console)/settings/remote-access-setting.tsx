@@ -247,12 +247,13 @@ export function RemoteAccessSetting({
       return;
     }
     setReadError(null);
-    const data = stateRead.data as { passwordSet?: boolean | null; route?: RouteSnapshot | null; exposure?: StateAnswer["exposure"] };
+    const data = stateRead.data as { passwordSet?: boolean | null; route?: RouteSnapshot | null; exposure?: StateAnswer["exposure"]; exposurePending?: boolean };
     const next: StateAnswer = {
       passwordSet: data.passwordSet ?? null,
       route: data.route ?? null,
       stayOn: stayOnOf(stateRead.data),
       ...(data.exposure ? { exposure: data.exposure } : {}),
+      ...(data.exposurePending === true ? { exposurePending: true } : {}),
     };
     answerNow.current = next;
     setAnswer(next);
@@ -291,7 +292,10 @@ export function RemoteAccessSetting({
   }, [validUntil]);
 
   const stayOn = stayOnForDisplay(answer);
-  const checking = gettingReady || !answer || stayOn?.state === "checking";
+  const route = answer?.route;
+  const changingAddress = route && route.cleanup.state !== "unconfirmed" &&
+    (route.status === "starting" || route.status === "stopping" || (route.status === "down" && route.down?.retrying));
+  const checking = gettingReady || !answer || answer.exposurePending || stayOn?.state === "checking" || changingAddress;
   const exposure = answer?.exposure ?? answer?.route?.exposure;
   const exposureUnconfirmed = exposure === "unknown" || stayOn?.state === "cleanup-unconfirmed";
   const checkFailed = readError || noAnswer || detailsUnavailable || (!checking && exposureUnconfirmed);
@@ -669,8 +673,13 @@ export function RemoteAccessSetting({
           noAnswer ? <p role="status">{DATACONNECT_NOT_RUNNING}</p>
             : detailsUnavailable ? <p role="status">DataConnect couldn’t read remote access details.</p>
             : checkStatus === "checking" ? <p role="status">Checking remote access…</p>
-            : exposureUnconfirmed ? <p role="status">DataConnect couldn’t confirm whether a remote access address is open.</p>
             : null
+        ) : null}
+        {technical && !checking && !readError && !noAnswer && exposureUnconfirmed ? (
+          <p role="status">
+            DataConnect couldn’t confirm whether a remote access address is open.{" "}
+            <a className="underline" href="/settings/remote-access">Open Remote access</a>.
+          </p>
         ) : null}
         {technical ? (
           <Diagnostics label="Remote access details">

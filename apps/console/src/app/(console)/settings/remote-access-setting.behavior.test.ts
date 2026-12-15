@@ -577,11 +577,12 @@ test("Troubleshooting reports an unavailable remote access check and labels the 
 test("Troubleshooting reports a failed details read even when the remote access state answers", async () => {
   const statuses: string[] = [];
   await withScreen({
-    "/state": stateOf(null),
+    "/state": stateOf(null, { exposure: "unknown" }),
     "/host-settings": fail("service_unreachable"),
   }, async ({ text }) => {
     assert.deepEqual(statuses, ["checking", "unavailable"]);
     assert.match(text(), /DataConnect couldn’t read remote access details/u);
+    assert.match(text(), /couldn’t confirm whether a remote access address is open/u);
     assert.match(text(), /Remote access host settings: Could not read/u);
     assert.match(text(), /Operating system: linux/u);
   }, { technical: true, onCheckStatus: (status: string) => statuses.push(status) });
@@ -591,18 +592,30 @@ test("Troubleshooting waits for the saved remote access address check and keeps 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const statuses: string[] = [];
   let response = stateOf(null, { stayOn: { state: "checking", routeId: null } });
-  await withScreen({ "/state": () => response }, async ({ settle, text }) => {
+  await withScreen({ "/state": () => response }, async ({ container, settle, text }) => {
     assert.deepEqual(statuses, ["checking"]);
     assert.match(text(), /Checking remote access/u);
-    response = fail("service_unreachable");
+    response = stateOf(null, { exposure: "unknown", exposurePending: true, stayOn: { state: "off", routeId: null } });
     await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking"]);
+    assert.doesNotMatch(text(), /couldn’t confirm/u);
+    response = stateOf(snapshot({ intent: "on", status: "starting" }), {
+      exposure: "unknown", stayOn: { state: "returning", routeId: null },
+    });
+    await act(async () => t.mock.timers.tick(5000));
+    await settle();
+    assert.deepEqual(statuses, ["checking"]);
+    response = fail("service_unreachable");
+    await act(async () => t.mock.timers.tick(2000));
     await settle();
     assert.deepEqual(statuses, ["checking", "unavailable"]);
     response = stateOf(null, { exposure: "unknown", stayOn: { state: "off", routeId: null } });
-    await act(async () => t.mock.timers.tick(5000));
+    await act(async () => t.mock.timers.tick(2000));
     await settle();
     assert.deepEqual(statuses, ["checking", "unavailable"]);
     assert.match(text(), /couldn’t confirm whether a remote access address is open/u);
+    assert.equal(container.querySelector('a[href="/settings/remote-access"]')?.textContent, "Open Remote access");
     response = stateOf(null, { exposure: "none" });
     await act(async () => t.mock.timers.tick(5000));
     await settle();

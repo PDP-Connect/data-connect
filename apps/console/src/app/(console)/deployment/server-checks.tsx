@@ -45,10 +45,11 @@ export function ServerChecksView({ rows, remoteAccessCheck }: { rows: PlainCheck
   const [restart, setRestart] = useState(false);
   const headline = checksHeadline(rows, language, { otherCheckStatus: remoteAccessCheck });
   const checking = headline === CHECKING_DATACONNECT;
+  const waitingForPageChecks = checking && remoteAccessCheck !== "checking";
   return (
     <>
       <p className="rr-g-verdict" role="status">
-        {checking ? <BoundedLoading inline>{headline}</BoundedLoading> : headline}
+        {waitingForPageChecks ? <BoundedLoading inline>{headline}</BoundedLoading> : headline}
       </p>
       <RowGroup label="Checks">
         {rows.map((row) => {
