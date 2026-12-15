@@ -2983,6 +2983,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS issuer TEXT;
+      ALTER TABLE oauth_authorization_codes
+        ADD COLUMN IF NOT EXISTS pushed_request_claimed_at TEXT;
       ALTER TABLE oauth_refresh_tokens
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens

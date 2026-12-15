@@ -1063,7 +1063,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
       const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
       const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      const requestedRecordId = decodeURIComponent(req.params.id ?? "");
+      const requestedRecordId = req.params.id ?? "";
       const mutationContext = ctx.buildMutationContext(req, res, {
         connectorId,
         connectorInstanceId,

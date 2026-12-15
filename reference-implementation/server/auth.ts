@@ -11894,6 +11894,42 @@ export async function issueOAuthAuthorizationCodeForPackageDeviceCode(
   return await issueOrRecoverOAuthAuthorizationCode(deviceCode, { kind: "package", packageId, token });
 }
 
+/**
+ * Uses a pushed authorization request's request_uri once, at the authorization endpoint (RFC 9126 Section 4).
+ * It returns the consent address to send the person to, or null when the request_uri is unknown, expired, already
+ * used, or was pushed by another client. Each of those looks the same to the caller.
+ */
+export async function claimPushedAuthorizationRequest({
+  baseUrl,
+  clientId,
+  requestUri,
+}: {
+  baseUrl?: string;
+  clientId: string;
+  requestUri: string;
+}): Promise<string | null> {
+  if (!requestUri.startsWith(PENDING_CONSENT_REQUEST_URI_PREFIX)) {
+    return null;
+  }
+  const deviceCode = requestUri.slice(PENDING_CONSENT_REQUEST_URI_PREFIX.length);
+  if (!deviceCode) {
+    return null;
+  }
+  const now = nowIso();
+  const claimed = isPostgresStorageBackend()
+    ? await pgExec(
+        `UPDATE oauth_authorization_codes SET pushed_request_claimed_at = $1
+          WHERE device_code = $2 AND client_id = $3 AND status = 'pending'
+            AND pushed_request_claimed_at IS NULL AND expires_at > $1`,
+        [now, deviceCode, clientId]
+      )
+    : exec(referenceQueries.authOauthAuthorizationCodesClaimPushedRequest, [now, deviceCode, clientId, now]);
+  if (!claimed || claimed.changes < 1) {
+    return null;
+  }
+  return buildPendingConsentAuthorizationUrl(requestUri, baseUrl ? { baseUrl } : {});
+}
+
 export async function stageOAuthAuthorizationCodeRequest({
   deviceCode,
   clientId,
