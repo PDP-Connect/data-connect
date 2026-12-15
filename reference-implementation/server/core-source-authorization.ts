@@ -263,7 +263,15 @@ function requireBoundsOfFieldType(
   const fieldSchema = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[
     stream.consent_time_field as string
   ];
-  const type = fieldSchema?.format === "date" ? "date" : "date-time";
+  // Fail closed: only a `date` or `date-time` field can carry a time_range. A missing field schema, a missing
+  // format or any other format has no bound type to hold the request to.
+  if (fieldSchema?.format !== "date" && fieldSchema?.format !== "date-time") {
+    fail(
+      `Stream '${stream.name}' time_range needs a consent_time_field of format date or date-time, and '${stream.consent_time_field}' declares neither`,
+      [stream.name]
+    );
+  }
+  const type = fieldSchema.format;
   const expected = type === "date" ? "full-date" : "date-time";
   for (const [name, bound] of [
     ["since", timeRange.since],

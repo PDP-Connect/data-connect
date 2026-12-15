@@ -2,5 +2,5 @@
   "kind": "response",
   "path": "pdpp.subject_id",
   "value": "wrong-subject",
-  "expected": "context.identity_mismatch"
+  "expected": "authentication_error"
 }
