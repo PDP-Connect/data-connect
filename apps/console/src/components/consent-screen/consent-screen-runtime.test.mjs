@@ -238,8 +238,8 @@ test("many-source state keeps search and filters the source rows", () => {
     ...template,
     id: `spotify:account-${index + 1}`,
     connectionId: `account-${index + 1}`,
-    name: `Source ${index + 1}`,
-    account: `Source ${index + 1} - person${index + 1}@example.com`,
+    name: "Spotify",
+    account: `Spotify - person${index + 1}@example.com`,
     accountLabel: `person${index + 1}@example.com`,
     streams: template.streams.map((stream) => ({
       ...stream,
@@ -261,7 +261,7 @@ test("many-source state keeps search and filters the source rows", () => {
   confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
-  fireEvent.change(search, { target: { value: "Source 12" } });
+  fireEvent.change(search, { target: { value: "person12@example.com" } });
   assert.ok(view.getByText("1 of 12 data sources match"));
   assert.ok(view.getByRole("checkbox", { name: "person12@example.com" }));
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
@@ -276,8 +276,8 @@ test("a tick stands only for the choice it was given for: any later edit needs a
     ...template,
     id: `spotify:account-${n}`,
     connectionId: `account-${n}`,
-    name: `Source ${n}`,
-    account: `Source ${n} - person${n}@example.com`,
+    name: "Spotify",
+    account: `Spotify - person${n}@example.com`,
     accountLabel: `person${n}@example.com`,
     streams: template.streams.map((stream) => ({ ...stream, id: `spotify:account-${n}:${stream.name}`, selected: false })),
   }));
