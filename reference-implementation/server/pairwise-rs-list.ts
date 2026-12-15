@@ -192,7 +192,7 @@ export function projectClientPlainEnvelope(
 		if (links) out.links = links;
 		else delete out.links;
 	}
-	if ("meta" in body) out.meta = projectClientMeta(body.meta, scope.all, scope.storedIds);
+	if (body.meta !== undefined) out.meta = projectClientMeta(body.meta, scope.all, scope.storedIds);
 	assertNoStoredIds(out, scope.storedIds);
 	return out;
 }
@@ -299,7 +299,7 @@ export function projectClientListEnvelope(
 		if (links) out.links = links;
 		else delete out.links;
 	}
-	if ("meta" in body) out.meta = projectClientMeta(body.meta, readMap, storedIds);
+	if (body.meta !== undefined) out.meta = projectClientMeta(body.meta, readMap, storedIds);
 	assertNoStoredIds(out, storedIds);
 	return out;
 }
