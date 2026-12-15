@@ -57,10 +57,6 @@ const APP_VIEWS = [
 
 /** The pictures' own sizes, so nothing jumps as they load: the laptop's 1440x900 and the phone's 390x844, both at twice the scale (public/shots/MAKING.md). */
 const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688, width: 780 } } as const;
-// LF Decentralized Trust's own horizontal logo, as supplied (public/lfdt/MAKING.md), in colour by day and white by night; its drawn size is the stylesheet's.
-const LFDT_LOGO = { height: 39, width: 699 } as const;
-// The legal text carries the year the page was built; LF Decentralized Trust asks for it to be kept current.
-const BUILD_YEAR = new Date().getFullYear();
 
 /** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */
 const EXAMPLE_ADDRESS = "https://your-address/mcp";
@@ -563,29 +559,19 @@ export default async function Page() {
             </a>
           </nav>
         </div>
-        {/* What LF Decentralized Trust asks of a lab's site (its Project & Lab Website Guidelines): its logo in the footer, unaltered, by the
-            legal text; the line that says whose lab this is; and the legal text in its exact words, with this year's date. */}
+        {/* The first two paragraphs are the words LF Decentralized Trust asked PDP-Connect to put on pdpp.dev in August 2026; this site says the same. */}
         <div className="site-footer__legal">
-          <a className="site-footer__lfdt" href="https://www.lfdecentralizedtrust.org">
-            {(["light", "dark"] as const).map((theme) => (
-              <img
-                alt="LF Decentralized Trust"
-                className="site-footer__lfdt-logo"
-                data-for={theme}
-                height={LFDT_LOGO.height}
-                key={theme}
-                loading="lazy"
-                src={theme === "light" ? "/lfdt/lfdt-horizontal-color.svg" : "/lfdt/lfdt-horizontal-white.svg"}
-                width={LFDT_LOGO.width}
-              />
-            ))}
-          </a>
-          <p>DataConnect is part of PDP-Connect, an LF Decentralized Trust Lab.</p>
           <p>
-            © {BUILD_YEAR} The Linux Foundation. All rights reserved. The Linux Foundation has registered trademarks and uses trademarks. For a list of trademarks
-            of The Linux Foundation, please see our{" "}
-            <a className="site-inline" href="https://www.linuxfoundation.org/trademark-usage">
-              Trademark Usage page
+            DataConnect is part of PDP-Connect, an{" "}
+            <a className="site-inline" href="https://www.lfdecentralizedtrust.org/">
+              LF Decentralized Trust
+            </a>{" "}
+            Lab.
+          </p>
+          <p>
+            Copyright © LF Decentralized Trust Labs a Series of LF Projects, LLC. For web site terms of use, trademark policy and other project policies please see{" "}
+            <a className="site-inline" href="https://lfprojects.org">
+              lfprojects.org
             </a>
             .
           </p>
