@@ -1750,18 +1750,18 @@ test("Sync history appears once on the source page, running or not", async (t) =
   assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a source with past syncs offers the history once");
 });
 
-// Row 37: the panel's heading is the row's own name; the question under it is a different sentence.
-test("the remove panel is headed Remove <name> and asks what happens to the saved records", async () => {
+test("the remove panel carries the source name and replaces its action row", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const base = buildRecoveryDemoModel(19);
   const model = { ...base, initialDialog: "disconnect" as const };
   const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
   const panel = doc.querySelector('[role="alertdialog"]:has(input[name="remove_choice"])');
   assert.ok(panel, "the remove panel is open");
-  assert.equal(panel.querySelector(".rr-g-value")?.textContent, "What should happen to its saved records?");
-  const heading = panel.closest('[data-testid="danger-zone"]')?.querySelector('[data-row="action"]')?.textContent ?? "";
-  assert.match(heading, /^Remove \S/);
-  assert.notEqual(panel.querySelector(".rr-g-value")?.textContent, `${heading}?`, "the heading is not asked again as a question");
+  const heading = doc.getElementById(panel.getAttribute("aria-labelledby") ?? "");
+  assert.match(heading?.textContent ?? "", /^Remove \S/);
+  const description = panel.getAttribute("aria-describedby")?.split(" ").map((id) => doc.getElementById(id)?.textContent) ?? [];
+  assert.ok(description.includes("What should happen to its saved records?"));
+  assert.equal(panel.closest('[data-testid="danger-zone"]')?.querySelector('[data-row="action"]'), null);
 });
 
 // Risk: the source page took an omitted permission as "allowed" (Dot, #1458).
