@@ -748,6 +748,7 @@ export interface RefConnectorSummary {
   connection_health: RefConnectionHealthSnapshot;
   connection_id: string;
   connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connection_account_identity?: string | null;
   connection_account_label?: string;
   connector_display_name?: string;
@@ -933,6 +934,8 @@ export interface RefConnectorIdentitySummary {
   viewer_is_run_owner?: boolean;
   connection_id: string;
   connection_account_label?: string | undefined;
+  connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;

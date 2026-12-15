@@ -4,7 +4,7 @@ import { isActiveOrRawRunStatus, isDetailStoppedRunStatus, isFailedRunStatus, is
 import { selectNewestRecords } from "./newest-records.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
-import type { PersonZone } from "../../history/day-cut.ts";
+import { personDate, type PersonZone } from "../../history/day-cut.ts";
 import { collectorDeviceName } from "../add/connect-copy.ts";
 import { LAST_SYNCED_LABEL } from "../sources-copy.ts";
 import { recordDateLabel, sourceDateLabel } from "./source-dates.ts";
@@ -17,7 +17,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow, RecordRunRow } from "../../components/record-row.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { recordTimeValue } from "../../explore/record-calendar-day.ts";
-import { readPersonLanguage, readPersonOffset, readPersonZone } from "../../history/server-day.ts";
+import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
@@ -510,6 +510,8 @@ export default async function ConnectorPage({
   // its stall watchdog against real time. This page is `force-dynamic`, so the
   // instant is fresh on every request.
   const now = new Date().toISOString();
+  const [{ language, zone: personZone }, offset] = await Promise.all([readPersonDateSettings(), practiceModel ? 0 : readPersonOffset()]);
+  const zone = practiceModel ? 0 : personZone;
   if (!practiceModel) {
     try {
       // Defer the shared assembler until the real route loads; renderer tests
@@ -518,7 +520,8 @@ export default async function ConnectorPage({
         import("@pdpp/operator-ui/explore/explore-data-assembler"),
         import("../../lib/data-source.ts"),
       ]);
-      const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
+      const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "", date =>
+        personDate(date, zone, language, Date.parse(now)));
       model.newestRecords = selectNewestRecords(records.feed.filter(entry => isMixedFeedRow(entry)), model.manifest.streams ?? [], NEWEST_RECORDS_SAMPLE);
     } catch (error) {
       unstable_rethrow(error);
@@ -541,11 +544,6 @@ export default async function ConnectorPage({
   const updateReady = updates
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
     : practiceModel || archived ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
-  const [offset, zone, language] = await Promise.all([
-    practiceModel ? 0 : readPersonOffset(),
-    practiceModel ? 0 : readPersonZone(),
-    readPersonLanguage(),
-  ]);
   // Said on this page, where the choice to keep the data source is made, and not on every row of a list.
   const originNote = definitionOriginNote(practiceModel || archived ? undefined : await readSourceDefinition(model.connectorId));
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
