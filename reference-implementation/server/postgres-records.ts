@@ -67,8 +67,10 @@ import {
 } from "./record-field-window.ts";
 import {
   compileRequestFilters,
+  INSTANT_KEY_SCALE,
+  LEAP_SECOND_DAYS,
   nonNullSchemaTypes,
-  parseDateValue,
+  parseInstantParts,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
@@ -220,7 +222,7 @@ interface PgRow {
 interface EffectiveFilter {
   fields?: string[] | null;
   resources?: string[] | null;
-  timeConstraint?: { field: string; since?: string; until?: string } | null;
+  timeConstraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | null;
   timeConstraintField?: string | null;
 }
 
@@ -1285,29 +1287,38 @@ export function __buildPostgresFilterClauseForTest(
 }
 
 /**
- * A grant bound as the ISO instant the SQL compares against, read by the one reader every backend shares. A bound it
- * cannot read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ * A grant bound as the exact instant key the SQL compares with, computed once by the JavaScript reader so a bound is
+ * never read a second way in SQL. A `since` rounds up to the next millisecond, an `until` is cut. A bound it cannot
+ * read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
  */
-function boundInstantIso(bound: string | null): string {
-  const ms = bound === null ? null : parseDateValue(bound);
-  if (ms === null) {
+function boundInstantKey(bound: string | null, rounding: "down" | "up"): string {
+  const parts = bound === null ? null : parseInstantParts(bound, undefined, rounding);
+  if (parts === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
-  return new Date(ms).toISOString();
+  return (BigInt(parts.ms) * BigInt(INSTANT_KEY_SCALE) + BigInt(parts.slot)).toString();
+}
+
+function appendGrantTimeClauses(
+  whereParts: string[],
+  params: unknown[],
+  timeConstraint: NonNullable<EffectiveFilter["timeConstraint"]>
+): void {
+  const grantTimeExpr = postgresGrantTimeExpr(timeConstraint.field, timeConstraint.type);
+  whereParts.push(`${grantTimeExpr} IS NOT NULL`);
+  if (timeConstraint.since !== undefined) {
+    params.push(boundInstantKey(timeConstraint.since, "up"));
+    whereParts.push(`${grantTimeExpr} >= $${params.length}::numeric`);
+  }
+  if (timeConstraint.until !== undefined) {
+    params.push(boundInstantKey(timeConstraint.until, "down"));
+    whereParts.push(`${grantTimeExpr} < $${params.length}::numeric`);
+  }
 }
 
 export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
-    const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
-    whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (effective.timeConstraint.since !== undefined) {
-      params.push(boundInstantIso(effective.timeConstraint.since));
-      whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
-    }
-    if (effective.timeConstraint.until !== undefined) {
-      params.push(boundInstantIso(effective.timeConstraint.until));
-      whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
-    }
+    appendGrantTimeClauses(whereParts, params, effective.timeConstraint);
   }
 
   if (effective.resources && effective.resources.length > 0) {
@@ -1432,10 +1443,53 @@ export function postgresInstantExpr(textExpr: string): string {
   END)`;
 }
 
-export function postgresGrantTimeExpr(field: string): string {
+/**
+ * A stored value or bound as an instant key, the number `parseInstantKey` (record-filters.ts) computes: epoch
+ * milliseconds times INSTANT_KEY_SCALE, with a valid leap second (23:59:60.fff UTC on a day in LEAP_SECOND_DAYS) in the
+ * slots between `:59.999` and the next minute. `timestamptz` cannot hold second 60, so the leap second is read as
+ * second 59 and moved. `type` is the grant's frozen type: a `date` value must be a full-date, a `date-time` value must
+ * carry a time of day. Anything else is NULL, so the row is withheld.
+ */
+export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-time"): string {
+  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const typeGate =
+    type === "date"
+      ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
+      : type === "date-time"
+        ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]'`
+        : type === undefined
+          ? "TRUE"
+          : "FALSE"; // a type that is neither is an unreadable constraint; `requireTimeConstraint` refuses it first
+  const base = postgresInstantExpr(`regexp_replace(${t}, ':60', ':59')`);
+  // The leap second read as second 59 is `23:59:59` UTC on a listed day; no other value is a valid `:60`. Compared as
+  // timestamps, not text: the text of a timestamp changes with the session DateStyle.
+  const leapSeconds = LEAP_SECOND_DAYS.map((day) => `timestamp '${day} 23:59:59'`).join(", ");
+  const wholeSecondMs = `(extract(epoch from date_trunc('second', ${base})) * 1000)`;
+  // Year 0000 is accepted by PostgreSQL and by no other reader here.
+  return `(CASE WHEN ${typeGate} AND ${t} !~ '^0000' THEN
+    CASE WHEN ${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:60' THEN
+      CASE WHEN date_trunc('second', ${base} AT TIME ZONE 'UTC') IN (${leapSeconds})
+      THEN (${wholeSecondMs} + 999) * ${INSTANT_KEY_SCALE}
+        + rpad(coalesce(substring(${t} from ':60[.]([0-9]{1,3})'), '0'), 3, '0')::int + 1
+      END
+    ELSE round(extract(epoch from ${base}) * 1000) * ${INSTANT_KEY_SCALE}
+    END
+  END)`;
+}
+
+/**
+ * A stored field as a `timestamptz` instant (`postgresInstantExpr`), for a caller that does arithmetic on it. It reads
+ * no leap second and checks no type; a grant's visibility uses `postgresGrantTimeExpr`, which returns an instant key.
+ */
+export function postgresGrantInstantExpr(field: string): string {
+  const literal = field.replace(/'/g, "''");
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(postgresTopLevelJsonExpr(field))} END)`;
+}
+
+export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(value)} END)`;
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
 }
 
 function childResponseRecord({
@@ -1636,16 +1690,7 @@ async function hydratePostgresExpansion({
   const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
 
   if (childEffective.timeConstraint) {
-    const grantTimeExpr = postgresGrantTimeExpr(childEffective.timeConstraint.field);
-    whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (childEffective.timeConstraint.since !== undefined) {
-      params.push(boundInstantIso(childEffective.timeConstraint.since));
-      whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
-    }
-    if (childEffective.timeConstraint.until !== undefined) {
-      params.push(boundInstantIso(childEffective.timeConstraint.until));
-      whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
-    }
+    appendGrantTimeClauses(whereParts, params, childEffective.timeConstraint);
   }
 
   if (childEffective.resources && childEffective.resources.length > 0) {

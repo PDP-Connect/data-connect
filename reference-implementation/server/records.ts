@@ -154,6 +154,7 @@ import {
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
   parseDateValue as parseInstantValue,
+  parseInstantKey,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -3966,12 +3967,13 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
-function requireBoundMs(bound: string): number {
-  const ms = parseInstantValue(bound);
-  if (ms === null) {
+/** A grant bound as its instant key; a `since` rounds up to the next millisecond, an `until` is cut. */
+function requireBoundKey(bound: string, rounding: "down" | "up"): number {
+  const key = parseInstantKey(bound, undefined, rounding);
+  if (key === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
-  return ms;
+  return key;
 }
 
 function appendSqliteGrantTimeConstraint(
@@ -3987,15 +3989,15 @@ function appendSqliteGrantTimeConstraint(
 
   const timeExpr = sqliteTopLevelJsonExpr(constraint.field);
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
-  // Compared as milliseconds, read by the shared reader (see `pdpp_instant_ms` in db.ts), the way Postgres reads them.
-  const instantExpr = `pdpp_instant_ms(${timeExpr})`;
+  // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
+  const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundMs(constraint.since)))}`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundKey(constraint.since, "up")))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundMs(constraint.until)))}`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundKey(constraint.until, "down")))}`);
   }
 }
 
