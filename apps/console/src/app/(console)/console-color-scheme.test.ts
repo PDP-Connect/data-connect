@@ -13,5 +13,6 @@ test("compiled Console theme sets light and dark color schemes", async () => {
     }
   });
   assert.equal(rules.get(":root"), "light");
+  assert.equal(rules.get('[data-theme="light"]'), "light");
   assert.equal(rules.get('[data-theme="dark"]'), "dark");
 });

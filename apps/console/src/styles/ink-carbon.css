@@ -163,6 +163,11 @@
   text-transform: none;
 }
 
+/* A light panel inside a dark page must not inherit the dark scheme. */
+[data-theme="light"] {
+  color-scheme: light;
+}
+
 /* ─── Dark mode — the operator's console ─────────────────────────
    Charcoal with a cool cast; same semantics, lifted lightness.
    The console is DARK-FIRST: this is the primary rendering context.
