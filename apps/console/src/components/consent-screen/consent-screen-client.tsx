@@ -69,6 +69,7 @@ import {
   approvalReviewNote,
   approvalSummaryLine,
   approvalSubmissionInterrupted,
+  approvalTryAgainFromApp,
   recordIdentifierDisclosure,
   approvalSourceCount,
   approvalSourceMatches,
@@ -82,7 +83,7 @@ import { approvalFoot, approvalSections } from "../../../../../reference-impleme
 import { approvalAccountRowName, approvalTypePreview } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
-import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
@@ -247,9 +248,10 @@ function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenMode
   });
   return (
     <RowGroup label={approvalLabels.identity}>
-      <div className={styles.identity}>
-        <Row name={<bdi>{identity.title}</bdi>} second={identity.address ? <bdi>{identity.address}</bdi> : undefined} />
-        {identity.warning ? <p><StateMark tone="attention" className="rr-g-state--sentence">{identity.warning}</StateMark></p> : null}
+      <div className={styles.identity} data-approval-identity>
+        <p data-approval-claim><bdi>{identity.title}</bdi></p>
+        {identity.address ? <p data-approval-address><bdi>{identity.address}</bdi></p> : null}
+        {identity.warning ? <p data-approval-warning>{identity.warning}</p> : null}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
     </RowGroup>
@@ -345,16 +347,16 @@ function StreamRow({
         value={formId ? stream.id : undefined}
       />
       <div className={styles.streamContent}>
-        <div className={styles.kindSummary} ref={kindSummaryRef}>
-          <label className={styles.kindLabel} htmlFor={tickId}>
+        <div className={styles.kindSummary} data-approval-stream-head ref={kindSummaryRef}>
+          <label className={styles.kindLabel} data-approval-stream-name htmlFor={tickId}>
             <span id={labelId}><bdi>{stream.label}</bdi></span>
-            {stream.sentence ? <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi> : null}
+            {stream.sentence ? <bdi className={styles.kindDescription} data-approval-stream-description data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi> : null}
             {stream.nothingCopied ? <span className={styles.kindDescription} data-nothing-copied>{approvalNothingCopied}</span> : null}
           </label>
           {descriptionClamped || descriptionExpanded ? <Button tone="link"
             aria-controls={descriptionId}
             aria-expanded={descriptionExpanded}
-            className={styles.description}
+            className={styles.description} data-approval-stream-more
             onClick={() => {
               // Closing a fitting description removes this button before layout effects run.
               if (descriptionExpanded && !descriptionClamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
@@ -476,6 +478,10 @@ function displayedAccounts(sources: readonly ConsentSourceModel[]): Map<string, 
   return labels;
 }
 
+function ApprovalSourceMark({ source }: { source: ConsentSourceModel }) {
+  return <ConnectorMark sourceId={source.connectorId ?? ""} icon={source.icon} name={source.name} />;
+}
+
 function SourceRow({
   formId,
   source,
@@ -535,23 +541,22 @@ function SourceRow({
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
-  // An archived entry is always named by its service and the account it had ("GitHub · scene-account"), even among
-  // its service's accounts, with its line beside it: what it saved and when. Its checkbox names both.
-  const rowLabel = approvalAccountRowName(source.name, grouped && !source.archived ? shownAccount : null);
-  const archiveLine = source.archived ? shownAccount : "";
+  const archiveLine = source.archived ? source.archiveNote ?? shownAccount : "";
+  const account = source.archived && source.archiveNote === undefined ? "" : shownAccount;
+  const rowLabel = approvalAccountRowName(source.name, grouped, account);
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
-      <div className={styles.sourceHead} data-account-head>
+      <div className={styles.sourceHead} data-account-head data-approval-source-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ApprovalSourceMark source={source} />
         </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
               if every flex ancestor is allowed to shrink below its content,
               which needs min-width:0 on this label too. */}
           <label
-            className={styles.sourceLabel}
+            className={styles.sourceLabel} data-approval-source-label
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               if (event.key === " " || event.key === "Enter") {
@@ -574,19 +579,21 @@ function SourceRow({
               />
             )}
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={source.archived ? styles.sourcePreview : styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
-            {showAllTypes ? null : <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
-            {!expanded && !showAllTypes ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
+            {!grouped && account ? <span className={styles.sourceAccount}><SourceName value={account} /></span> : null}
+            {archiveLine ? <span className={styles.sourcePreview}><bdi>{archiveLine}</bdi></span> : null}
+            {showAllTypes ? null : <span className={styles.sourceCount} data-approval-type-count>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
+            {!expanded && !showAllTypes ? <span className={styles.sourcePreview} data-approval-type-preview><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
           </label>
         </span>
-        {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton}
+        {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton} data-approval-disclosure
           aria-label={`${expanded ? "Hide" : "Show"} types of data for ${rowLabel}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
+          <span>{expanded ? "Hide data" : "Choose data"}</span>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
         </Button> : null}
       </div>
-      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded && !showAllTypes}>
+      <div className={styles.streamList} data-approval-streams id={`types-${source.id}`} hidden={!expanded && !showAllTypes}>
         {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
             formId={formId}
@@ -635,14 +642,14 @@ function ReviewSourceRow({
   const [isOpen, setIsOpen] = useState(!collapsible);
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
-  const label = approvalAccountRowName(source.name, grouped && !source.archived ? shownAccount : null);
+  const label = approvalAccountRowName(source.name, grouped && !source.archived, shownAccount);
   // One type of data needs no count: the ticked one below it is the whole list.
   const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ApprovalSourceMark source={source} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
@@ -1188,13 +1195,14 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   }
 
   if (submitError?.terminal) {
-    return <ConsentInterrupted appName={vouchedName} message={submitError.message} />;
+    return <ConsentInterrupted address={dataConnectAddress} message={submitError.message} />;
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
   // In a plain form Allow is enabled in the HTML: until the page's scripts run, the server is what checks the choice.
   const allow = (
     <PendingButton
+      data-approval-action="allow"
       disabled={busy || (allowBlocked && (hydrated || !plainForm))}
       onClick={review || plainForm ? undefined : () => submit("accept")}
       pendingLabel="Working…"
@@ -1206,7 +1214,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     </PendingButton>
   );
   const buttons = (
-    <div key="actions" className="rr-g-buttons">
+    <div key="actions" className="rr-g-buttons" data-approval-actions>
       {review ? (
         <form action={review.approveAction} id={REVIEW_FORM_ID}>
           <input name="approval_id" type="hidden" value={review.facts.approvalId} />
@@ -1227,16 +1235,16 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
           <input name="approval_id" type="hidden" value={review.facts.approvalId} />
           <input name="kind" type="hidden" value="consent" />
           <input name="deny_confirmation" type="hidden" value="yes" />
-          <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+          <PendingButton tone="outlined" size="large" type="submit" data-approval-action="deny" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
         </form>
       ) : denyFormAction ? (
         <form action={denyFormAction} onSubmit={event => { event.preventDefault(); void submit("reject"); }}>
-          <Button tone="outlined" size="large" disabled={busy} type="submit">
+          <Button tone="outlined" size="large" data-approval-action="deny" disabled={busy} type="submit">
             {approvalLabels.deny}
           </Button>
         </form>
       ) : (
-        <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+        <Button tone="outlined" size="large" data-approval-action="deny" disabled={busy} onClick={() => submit("reject")} type="button">
           {approvalLabels.deny}
         </Button>
       )}
@@ -1270,7 +1278,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     </aside>
   );
   const duration = (
-    <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
+    <section className={styles.duration} data-approval-duration aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
       {review || scriptsPending ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{!review && durationChoice === "custom" && customEnd ? approvalCustomEndLine : durationSentence}</p>
@@ -1278,11 +1286,13 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   );
   const afterYouAllow = model.sources.length ? (
     <RowGroup label={approvalLabels.after}>
-      <p>{approvalCopies(approvalSentenceName(vouchedName))}</p>
-      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, approvalSentenceName(vouchedName))}</bdi></p> : null}
-      {model.afterGrant ? <div className={styles.endNotes}>
+      <div data-approval-outcomes>
+        <p>{approvalCopies(approvalSentenceName(vouchedName))}</p>
+        {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, approvalSentenceName(vouchedName))}</bdi></p> : null}
+      </div>
+      {model.afterGrant ? <div className={styles.endNotes} data-approval-held>
         {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
-        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />{approvalHeldDataLabel}</Button>
+        <Button tone="link" className={styles.heldDataToggle} data-approval-held-toggle aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />{approvalHeldDataLabel}</Button>
         <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
       </div> : null}
     </RowGroup>
@@ -1293,6 +1303,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     <>
       <div className={styles.searchRow}>
         <IcInput
+          data-approval-search
           aria-label={approvalSourceWords.find}
           ref={searchRef}
           onChange={(e) => {
@@ -1328,7 +1339,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const singleService = services.length === 1 && services[0]![1].length > 1;
   const dataSourceCount = singleService || model.sources.length < 2 ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
+    <div className={styles.serviceHead} data-approval-service><ApprovalSourceMark source={accounts[0]!} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
@@ -1381,7 +1392,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
             {search_}
             <div className={styles.listHeading}>
               {dataSourceCount ? <span>{dataSourceCount}</span> : null}
-              {scriptsPending ? null : <div className={styles.fieldBulkActions}>
+              {scriptsPending ? null : <div className={styles.fieldBulkActions} data-approval-bulk>
                 <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
                 <span aria-hidden="true">·</span>
                 <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
@@ -1463,7 +1474,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   });
 
   return (
-    <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
+    <div ref={pageRef} className={styles.page} data-approval-page data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
       {review?.technicalHref ? null : <DataConnectMark address={dataConnectAddress} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
@@ -1481,10 +1492,12 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
             <StateMark tone="attention">{failure}</StateMark>
           </p>
         ) : null}
-        {identity}
-        <fieldset disabled={busy} className={styles.controls}>
-          {controls}
-        </fieldset>
+        <div data-approval-terms>
+          {identity}
+          <fieldset disabled={busy} className={styles.controls} data-approval-groups>
+            {controls}
+          </fieldset>
+        </div>
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>
             {policyLinks.map((link) => (
@@ -1519,34 +1532,35 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bo
   // input still accepts any date the server's bounds allow.
   return <div className={styles.grantExpiryRow}>
     {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:approvalDurationChoiceLabels.custom,days:null}].map(option =>
-      <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
+      <Button tone="outlined" className={styles.chip} data-approval-duration-choice aria-pressed={choice === option.id} key={option.id}
         onClick={() => setChoice(option.id)}>
         {option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>
       <span>{zone ? approvalEndDateLabel : approvalEndDateLabelUtc}</span>
-      <CalendarDateInput aria-label={zone ? approvalEndDateLabel : approvalEndDateLabelUtc} className={styles.dateInput} min={bounds.min} max={bounds.max} value={expiry} onChange={event => setExpiry(event.target.value)} />
+      <CalendarDateInput data-approval-end-date aria-label={zone ? approvalEndDateLabel : approvalEndDateLabelUtc} className={styles.dateInput} min={bounds.min} max={bounds.max} value={expiry} onChange={event => setExpiry(event.target.value)} />
     </label> : null}
   </div>;
 }
 
-export function ConsentInterrupted({ appName = null, message = approvalSubmissionInterrupted }: {
-  appName?: string | null;
+export function ConsentInterrupted({ address, message = approvalSubmissionInterrupted }: {
+  address?: string | undefined;
   message?: string;
 }) {
   return (
-    <div className={styles.page}>
+    <main className={styles.page} data-approval-page>
+      <DataConnectMark address={address} />
       <TaskPage
         title={message}
-        intro={<span role="alert">Go back to {approvalSentenceName(appName, "middle")} and try again.</span>}
+        intro={<span role="alert">{approvalTryAgainFromApp}</span>}
         submit={<BackToApps />}
       />
-    </div>
+    </main>
   );
 }
 
 function BackToApps() {
-  return <a className={buttonClass({ tone: "outlined" })} href="/apps">Apps</a>;
+  return <a className={buttonClass({ tone: "outlined" })} href="/apps">Back to Apps</a>;
 }
 
 /** `appName` is the name this server vouches for, or null: the page then says "this app" and repeats no claimed name. */
@@ -1572,11 +1586,11 @@ export function ConsentFinished({ appName, allowed, reopened }: {
   );
 }
 
-function DataConnectMark({ address }: { address?: string }) {
+function DataConnectMark({ address }: { address?: string | undefined }) {
   // An address that cannot be read is left out, not shown as given.
   const place = address ? approvalServerPlace(address) : "";
   return (
-    <header className={styles.railFooter}>
+    <header className={styles.railFooter} data-approval-brand>
       <a className={styles.railFooter} href="/">
         <BrandMark />
         <span>DataConnect</span>

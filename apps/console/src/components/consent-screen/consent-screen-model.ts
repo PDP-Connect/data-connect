@@ -65,6 +65,7 @@ export interface ConsentSourceModel {
   readonly account: string;
   /** Records saved from a data source that was removed: its row shows the archive sentence even when alone. */
   readonly archived?: boolean;
+  readonly archiveNote?: string;
   readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */

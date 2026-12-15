@@ -18,7 +18,7 @@ const durationChoices = ["24 hours", "90 days", "1 year", "Until I remove it", "
 async function checkPicker(page: Page) {
   const { controlBorders, findings } = await page.evaluate(pageChecks, {
     phone: true,
-    inspectControlBorders: '[aria-labelledby="duration-heading"] button',
+    inspectControlBorders: "[data-approval-duration-choice]",
   })
   assert.ok(controlBorders)
   const { buttons, minimumContrast } = controlBorders
@@ -29,6 +29,29 @@ async function checkPicker(page: Page) {
     assert.ok(contrast >= minimumContrast, `"${name}" border contrast ${contrast.toFixed(2)}:1, needs ${minimumContrast}:1`)
   }
   assert.deepEqual(findings.filter(finding => finding.rule === "cut-off" && finding.detail.includes("34 data sources")), [])
+}
+
+async function checkHostedControls(page: Page) {
+  await checkPicker(page)
+  const find = page.locator("[data-approval-search]")
+  const allow = page.locator('[data-approval-action="allow"]')
+  await expect(find).toBeVisible()
+  await expect(allow).toBeDisabled()
+  const { controlBorders } = await page.evaluate(pageChecks, {
+    phone: true,
+    inspectControlBorders: '[data-approval-search], [data-approval-action="allow"]',
+  })
+  assert.ok(controlBorders)
+  const [search, disabled] = controlBorders.buttons
+  assert.ok(search && disabled)
+  assert.ok(search.contrast >= 3, `search border has ${search.contrast.toFixed(2)}:1 contrast`)
+  assert.ok(disabled.contrast >= 3, `disabled Allow border has ${disabled.contrast.toFixed(2)}:1 contrast`)
+  assert.ok(disabled.textContrast >= 3, `disabled Allow text has ${disabled.textContrast.toFixed(2)}:1 contrast`)
+  const disabledFill = await allow.evaluate(el => getComputedStyle(el).backgroundColor)
+  await page.getByRole("checkbox", { name: "Library 1", exact: true }).check()
+  await page.getByRole("checkbox", { name: "This is what I want to share." }).check()
+  await expect(allow).toBeEnabled()
+  assert.notEqual(await allow.evaluate(el => getComputedStyle(el).backgroundColor), disabledFill)
 }
 
 test("the large-account picker shows the whole title and visible duration borders on a phone", {
@@ -59,6 +82,14 @@ test("the large-account picker shows the whole title and visible duration border
         await expect(cutoff).toBeVisible()
         await expect(cutoff).toHaveText(/^If you allow now, access ends [A-Z][a-z]{2}\u00a0\d{1,2},\u00a0\d{1,2}:\d{2}\u00a0(?:AM|PM)\.$/u)
         await checkPicker(page)
+
+        // Use the same saved scene's authorize handoff, then ask the reference server to draw it.
+        const authorize = await owner.request.get(stack.baseUrl + fillPath(scene.pages[0]!.path, seeded), { maxRedirects: 0 })
+        const challenge = new URL(authorize.headers().location ?? "", stack.baseUrl).searchParams.get("challenge")
+        assert.ok(challenge)
+        await page.goto(`${stack.baseUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}`)
+        await expect(page.locator("[data-hosted-mcp-picker-enhanced]")).toBeAttached()
+        await checkHostedControls(page)
       } finally {
         await owner.close()
         for (const proxy of stack.proxies) {

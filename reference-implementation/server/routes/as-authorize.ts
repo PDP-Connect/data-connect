@@ -66,6 +66,8 @@ import {
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
   consentSentenceName,
   parseAuthorizeAuthorizationDetails,
+  prefersHtmlErrorPage,
+  renderHostedErrorPage,
   renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
   requireAuthorizeString,
@@ -1077,7 +1079,7 @@ type HostedMcpPkce = Parameters<MountAsAuthorizeContext["stageOAuthAuthorization
 type HostedMcpRedirect = Pick<HostedMcpPkce, "clientId" | "codeChallenge" | "codeChallengeMethod" | "redirectUri" | "state">;
 type HostedMcpIssuingContext = Pick<MountAsAuthorizeContext,
   "createHostedMcpGrantPackage" | "issueOAuthAuthorizationCodeForPackageDeviceCode"
-  | "oauthError" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
+  | "consentUi" | "oauthError" | "providerName" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
 >;
 interface HostedMcpApprovalLifecycle {
   consumeChallenge: () => Promise<boolean>;
@@ -1312,6 +1314,9 @@ async function issueHostedMcpDecision(
     if (!packageId) {
       // A failed mint can be retried only after the store confirms that it reopened the request.
       const retryable = await approval.releaseChallenge();
+      if (!retryable && !req.wantsJson && prefersHtmlErrorPage(req.headers?.accept)) {
+        return res.status(500).send(renderHostedErrorPage({ code: "interrupted", providerName: ctx.providerName, ui: ctx.consentUi }));
+      }
       if (!req.wantsJson) throw err;
       return ctx.oauthError(
         res,
@@ -1328,6 +1333,9 @@ async function issueHostedMcpDecision(
       } catch {
         // Cleanup is best effort. The challenge remains accepted.
       }
+    }
+    if (!req.wantsJson && prefersHtmlErrorPage(req.headers?.accept)) {
+      return res.status(500).send(renderHostedErrorPage({ code: "interrupted", providerName: ctx.providerName, ui: ctx.consentUi }));
     }
     return ctx.oauthError(
       res,

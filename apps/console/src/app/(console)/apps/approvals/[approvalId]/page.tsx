@@ -96,6 +96,7 @@ export default async function ApprovalReviewPage({
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
+      ...(manifest.source?.id ? ([[manifest.source.id, manifest.icon]] as const) : []),
       ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
     ])
   );
