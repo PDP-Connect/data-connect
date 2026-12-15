@@ -899,6 +899,7 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
+  const hasSynced = sourceHasSynced(source);
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
     (pill?.code === undefined ? pill?.label === "Import complete" : pill.code === "import_complete");
@@ -1097,14 +1098,14 @@ export function ConnectorPageView({
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
             />
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
-            {!restoring ? <ConnectionDangerZone
+            {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
               section="manage"
               appNames={removalAppNames}
               connectorNotInstalled={connectorNotInstalled || installedFilesInvalid}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
-              firstCopy={deviceSource && !sourceHasSynced(source)}
+              firstCopy={!hasSynced}
               serviceName={serviceName}
               credentialKind={manifestCredentialKind(manifest)}
               initialDialog={model.initialDialog}
@@ -1981,12 +1982,14 @@ function ConnectionIdentityLine({
  * pause with revoke, so the owner can tell the two apart before acting.
  */
 function PauseConnectionSection({ connectionId, language }: { connectionId: string | null; language: string }) {
-  // GRAMMAR.md 4: an action on a Thing is a row; this one submits its form.
+  // Keep the group’s normal row padding when this row submits a form.
   return (
-    <form action={pauseConnectionAction}>
-      {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-      <Row label="pause" name="Pause syncing" second={`Stops checking for now. ${recordsKept(language)}`} submit testId="detail-action-pause-connection" />
-    </form>
+    <div>
+      <form action={pauseConnectionAction}>
+        {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
+        <Row label="pause" name="Pause syncing" second={`Stops checking for now. ${recordsKept(language)}`} submit testId="detail-action-pause-connection" />
+      </form>
+    </div>
   );
 }
 
