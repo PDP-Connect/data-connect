@@ -125,7 +125,7 @@ function SetupScreen({
       ) : active ? null : (
         <p role="status">
           This server has no address people can reach it at yet, so there is no return address to copy.{" "}
-          <Link href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
+          <Link className="underline" href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
         </p>
       )}
 
@@ -224,7 +224,7 @@ function SetupScreen({
             // The service is on, but a sign-in service elsewhere cannot send anyone back to this server: say so here, not beside "on".
             <p role="status">
               {active.label} is on, but this server has no address people can reach it at yet, so no one can sign in with it
-              from another device. <Link href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
+              from another device. <Link className="underline" href={REMOTE_ACCESS_PATH}>Set one in Remote access.</Link>
             </p>
           )}
           <WhoCanJoin />
@@ -282,8 +282,8 @@ function saveBlockedReason({
 function AddPasswordHint() {
   return (
     <p>
-      A person adds their own password under <a href="/settings/sign-in#owner-password">My sign-in</a> in Settings. Or remove them
-      under <a href="/settings/people">People</a>.
+      A person adds their own password under <Link className="underline" href="/settings/password-and-sign-in#owner-password">My sign-in</Link> in Settings. Or remove them
+      under <Link className="underline" href="/settings/people">People</Link>.
     </p>
   );
 }
