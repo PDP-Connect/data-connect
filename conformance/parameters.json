@@ -78,6 +78,7 @@
             "primary_key": "{stream.primaryKey}",
             "cursor_field": "{stream.cursorField?}",
             "consent_time_field": "{stream.consentTimeField?}",
+            "views": "{stream.views?}",
             "selection": {
               "fields": true,
               "resources": true
