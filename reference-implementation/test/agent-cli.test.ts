@@ -2203,7 +2203,7 @@ test("agent-connect: schema verification fails cleanly for invalid bearer", asyn
     });
     const body = await schemaResp.json();
     assert.equal(schemaResp.status, 401);
-    assert.equal(errorCode(body), "context.active_false");
+    assert.equal(errorCode(body), "authentication_error");
     assert.doesNotMatch(JSON.stringify(body), INVALID_TOKEN_PATTERN);
   } finally {
     await closeServer(server);

@@ -1832,7 +1832,7 @@ function LostPageStage({
   return (
     <div className="relative flex h-full w-full flex-col bg-media-black">
       {wayBackHref ? <StreamWayBack connectorName={connectorName} href={wayBackHref} /> : null}
-      <div className="relative flex-1">
+      <div className="relative isolate flex-1">
         <SurfaceNotice
           actions={onRetry ? [{ label: "Try again", onClick: onRetry }] : []}
           detail={LOST_BROWSER_MEANS}
@@ -5007,7 +5007,7 @@ function SurfaceNotice({
         <div className="pdpp-stream-notice-actions mt-4">
           {actions.map((action) => (
             <button
-              className="rr-g-text-small rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
+              className="pdpp-stream-notice-button rr-g-text-small rounded-md bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
               key={action.label}
               onClick={action.onClick}
               type="button"
