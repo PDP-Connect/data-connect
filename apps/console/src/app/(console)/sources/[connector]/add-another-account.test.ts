@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,8 +61,12 @@ test("a kept catalog cannot say whether a source that is not installed can be ad
   try {
     const { AddAnotherAccount } = await component;
     const html = renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" }));
-    assert.match(html, /Could not confirm whether another account can be added/);
-    assert.doesNotMatch(html, /Add another Amazon account/);
+    const { document } = new JSDOM(html).window;
+    const row = document.querySelector(".rr-g-row");
+    assert.equal(row?.querySelector(".rr-g-row__name")?.textContent, "Add another account");
+    assert.equal(row?.querySelector(".rr-g-row__second")?.textContent, "Could not confirm whether another account can be added.");
+    assert.equal(row?.querySelector(".rr-g-row__trail button")?.textContent, "Try again");
+    assert.equal(row?.querySelector("a"), null);
   } finally {
     notFresh = false;
     installedHere = true;
