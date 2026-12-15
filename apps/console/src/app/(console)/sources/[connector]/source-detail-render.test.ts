@@ -1759,7 +1759,8 @@ test("the remove panel carries the source name and replaces its action row", asy
   assert.ok(panel, "the remove panel is open");
   const heading = doc.getElementById(panel.getAttribute("aria-labelledby") ?? "");
   assert.match(heading?.textContent ?? "", /^Remove \S/);
-  assert.ok([...panel.querySelectorAll("p")].some((paragraph) => paragraph.textContent === "What should happen to its saved records?"));
+  const description = panel.getAttribute("aria-describedby")?.split(" ").map((id) => doc.getElementById(id)?.textContent) ?? [];
+  assert.ok(description.includes("What should happen to its saved records?"));
   assert.equal(panel.closest('[data-testid="danger-zone"]')?.querySelector('[data-row="action"]'), null);
 });
 

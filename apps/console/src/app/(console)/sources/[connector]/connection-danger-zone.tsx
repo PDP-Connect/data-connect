@@ -186,7 +186,7 @@ function ActionQuestion({
 	const id = useId();
 	return (
 		<div
-			aria-describedby={`${id}-sentence`}
+			aria-describedby={heading ? `${id}-sentence ${id}-question` : `${id}-sentence`}
 			aria-labelledby={`${id}-title`}
 			className="rr-g-stack"
 			onKeyDown={(event) => {
@@ -202,7 +202,7 @@ function ActionQuestion({
 			<p className="rr-g-second" id={`${id}-sentence`}>
 				{sentence}
 			</p>
-			{heading ? <p>{question}</p> : null}
+			{heading ? <p id={`${id}-question`}>{question}</p> : null}
 			{children}
 		</div>
 	);
