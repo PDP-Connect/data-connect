@@ -1503,6 +1503,19 @@ test("Home names the first two sources in a group, then how many more", () => {
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
 });
 
+test("Home uses the viewer's added date to name a source with an off-page sibling", () => {
+  const source = statusSource(4, "Gmail", {
+    connection_added_at: "2026-11-24T02:00:00Z",
+    connection_has_sibling: true,
+  });
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: true, kind: "ok", sources: [source] } }),
+    language: "en-US",
+    zone: "America/Chicago",
+  });
+  assert.equal(home.needs.find(need => need.kind === "source")?.name, "Gmail, added Nov\u00a023");
+});
+
 test("Home keeps the saved account name regardless of inventory size", () => {
   const office = statusSource(20, "Parcel service - Office", {
     connection_id: "parcel-office",

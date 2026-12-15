@@ -447,6 +447,23 @@ test("Explore names an unnamed account by its added date even when its sibling i
   }
 });
 
+test("Explore keeps the server's numbered names for unnamed accounts on separate facet pages", async () => {
+  const first = { ...gmailSource, connection_account_label: "Account 1" };
+  const second = { ...first, connection_id: "gmail-2", connector_instance_id: "gmail-2", connection_account_label: "Account 2" };
+  const facts = { connection_added_at: "2026-11-30T02:00:00Z", connection_has_sibling: true };
+  const world = {
+    listConnectorSummaries: async ({ cursor }: { cursor?: string }) => ({
+      data: [{ ...(cursor ? second : first), ...facts }], object: "list", has_more: !cursor, next_cursor: cursor ? null : "page-2",
+    }),
+    listConnectorManifests: async () => [],
+    listExploreTimeline: async () => ({ data: [], has_more: false, next_cursor: null, object: "list", snapshot_at: "2026-12-05T12:00:00Z" }),
+  } as never;
+  const formatSourceDate = (date: string) => personDate(date, "America/Chicago", "en-US", NOW_ROW);
+  const pageOne = await assembleExplorerData({}, world, "https://rs.test", formatSourceDate);
+  const pageTwo = await assembleExplorerData({ connections_page_cursor: pageOne.connectionsPageNextCursor }, world, "https://rs.test", formatSourceDate);
+  assert.deepEqual([...pageOne.connections, ...pageTwo.connections].map(row => row.displayName), ["Gmail · Account 1", "Gmail · Account 2"]);
+});
+
 test("one chosen connection hides the source only where every row's connection is known: an older search hit without one keeps it", async () => {
   const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
   const sources = [steam("steam-a"), steam("steam-b")];

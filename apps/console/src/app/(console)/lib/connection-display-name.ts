@@ -11,7 +11,7 @@ export { connectionPresentationNames } from "../../../../../../reference-impleme
  * or "Spotify · Weekend". Callers pass every row they hold so duplicates are told apart the same
  * way everywhere. A paged row may also carry the server’s sibling fact.
  */
-export function sourcePresentationLines(rows: readonly ConnectionNameRow[], formatDate?: (date: string) => string): Map<string, string> {
+export function sourcePresentationLines(rows: readonly ConnectionNameRow[], formatDate: (date: string) => string): Map<string, string> {
   return new Map([...connectionPresentationNames(rows, formatDate)].map(([id, name]) => [id, name.line]));
 }
 export { soleLiveConnectionIds, sourceNameBreakParts, sourcePresentationName, type SourceInventoryLiveness, type SourcePresentationName } from "../../../../../../reference-implementation/vendor/display/src/identity/source-presentation-name.ts";
