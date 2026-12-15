@@ -1,3 +1,6 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * A stream's `consent_time_field` can be a plain date (`format: "date"`) or an
  * instant (`format: "date-time"`). Core requires each time_range bound to have
@@ -18,6 +21,12 @@ const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/chatgpt";
 const entry = readShippedManifests().find((candidate) => candidate.file === "chatgpt.json");
 assert.ok(entry, "expected the shipped ChatGPT manifest");
 
+type TimeDeclaration = {
+	selection_presets?: unknown[];
+	source: unknown;
+	streams: { consent_time_field?: string; name: string; schema: { properties: Record<string, unknown> } }[];
+};
+
 /** One stream whose consent_time_field has the given format. */
 function declarationWithTimeFieldFormat(format: "date" | "date-time") {
 	const decl = structuredClone(
@@ -27,10 +36,10 @@ function declarationWithTimeFieldFormat(format: "date" | "date-time") {
 			publisherId: "https://registry.pdpp.dev",
 			sourceId: CONNECTOR_ID,
 		}),
-	) as any;
-	const stream = decl.streams.find((candidate: any) => candidate.consent_time_field);
+	) as unknown as TimeDeclaration;
+	const stream = decl.streams.find((candidate) => candidate.consent_time_field);
 	assert.ok(stream, "expected a stream with a consent_time_field");
-	stream.schema.properties[stream.consent_time_field] = { format, type: "string" };
+	stream.schema.properties[stream.consent_time_field as string] = { format, type: "string" };
 	decl.streams = [stream];
 	decl.selection_presets = [];
 	return { decl, stream };
@@ -39,7 +48,7 @@ function declarationWithTimeFieldFormat(format: "date" | "date-time") {
 const rangeOf = (since: string, until: string) => ({ since, until });
 
 /** The path a request takes: schema check, then resolution against the declaration. */
-function resolve(decl: any, streamName: string, time_range: { since: string; until: string }) {
+function resolve(decl: TimeDeclaration, streamName: string, time_range: { since: string; until: string }) {
 	const request = validateCoreSelectionRequest({
 		access_mode: "single_use",
 		purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -47,7 +56,7 @@ function resolve(decl: any, streamName: string, time_range: { since: string; unt
 		streams: [{ name: streamName, time_range }],
 		type: "https://pdpp.dev/data-access",
 	});
-	return resolveCoreSelection(request, decl);
+	return resolveCoreSelection(request, decl as never);
 }
 
 test("a full-date time_range on a date field is accepted and kept as sent", () => {
