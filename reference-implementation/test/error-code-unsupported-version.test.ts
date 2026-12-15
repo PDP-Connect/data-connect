@@ -118,6 +118,30 @@ if (POSTGRES_URL) {
         });
       }
 
+      // Core API versioning: version validation does not override the
+      // authentication requirements, so a request with no active token gets
+      // the 401 Bearer challenge whatever version it names. Only an
+      // authenticated request reaches the unsupported_version 400.
+      for (const [label, headers] of [
+        ["no token", {}],
+        ["an unknown token", { authorization: "Bearer not-a-real-token" }],
+      ] as const) {
+        await t.test(`an unknown version with ${label} still gets the 401 Bearer challenge`, async () => {
+          const resp = await fetch(streamsUrl, { headers: { ...headers, "PDPP-Version": "1999-01-01" } });
+          assert.equal(resp.status, 401);
+          assert.match(resp.headers.get("WWW-Authenticate") ?? "", /^Bearer\b/);
+          assert.equal(resp.headers.get("PDPP-Version"), null, "no contract was selected, so no version field");
+          await resp.json();
+        });
+
+        await t.test(`a supported version with ${label} gets the 401 with the selected version`, async () => {
+          const resp = await fetch(streamsUrl, { headers: { ...headers, "PDPP-Version": CORE_VERSION } });
+          assert.equal(resp.status, 401);
+          assert.equal(resp.headers.get("PDPP-Version"), CORE_VERSION);
+          await resp.json();
+        });
+      }
+
       await t.test("protected-resource discovery ignores an unknown version", async () => {
         const url = `${rsUrl}/.well-known/oauth-protected-resource`;
         const baseline = await fetch(url);

@@ -2693,24 +2693,44 @@ function requireClient(req: ReqLike, res: ResLike, next: () => void) {
   next();
 }
 
+const UNSUPPORTED_CORE_VERSION_LOCAL = "pdpp.unsupportedCoreVersion";
+const CORE_API_VERSION = "0.1";
+// Clients may still send the date advertised by earlier reference servers.
+const LEGACY_API_VERSION = "2026-04-06";
+
+// First half of Core version negotiation, run before authentication. A
+// supported or absent version selects 0.1 and tags every later response,
+// including the 401. An unsupported one selects nothing; it is parked on
+// res.locals for rejectUnsupportedCoreVersion, because Core says version
+// validation does not override the authentication requirements.
 function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
   const requestedVersion = req.headers?.["pdpp-version"];
-  const coreVersion = "0.1";
-  // Clients may still send the date advertised by earlier reference servers.
-  const legacyVersion = "2026-04-06";
   if (
     requestedVersion !== undefined &&
-    requestedVersion !== coreVersion &&
-    requestedVersion !== legacyVersion
+    requestedVersion !== CORE_API_VERSION &&
+    requestedVersion !== LEGACY_API_VERSION
   ) {
+    if (res.locals) {
+      res.locals[UNSUPPORTED_CORE_VERSION_LOCAL] = requestedVersion;
+    }
+    return next();
+  }
+  res.setHeader("PDPP-Version", CORE_API_VERSION);
+  next();
+}
+
+// Second half, run after the route's authentication middleware: only a
+// request that is otherwise admissible reaches the unsupported_version 400.
+function rejectUnsupportedCoreVersion(_req: ReqLike, res: ResLike, next: () => void) {
+  const requestedVersion = res.locals?.[UNSUPPORTED_CORE_VERSION_LOCAL];
+  if (requestedVersion !== undefined) {
     return pdppError(
       res,
       400,
       "unsupported_version",
-      `PDPP-Version '${requestedVersion}' is not supported. Send ${coreVersion} or ${legacyVersion}, or omit the header.`
+      `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION} or ${LEGACY_API_VERSION}, or omit the header.`
     );
   }
-  res.setHeader("PDPP-Version", coreVersion);
   next();
 }
 
@@ -8055,6 +8075,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       ).recordRecordProvenance?.(record),
     rejectMutation,
     rejectState,
+    rejectUnsupportedCoreVersion,
     requireClient,
     requireCoreEndpointToken,
     requireBlobUploadAuth,
@@ -8252,6 +8273,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
+    rejectUnsupportedCoreVersion,
     requireCoreEndpointToken,
     requireToken,
     resolveGrantManifest: (tokenInfo: unknown, options: unknown) =>

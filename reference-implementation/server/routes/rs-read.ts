@@ -491,6 +491,7 @@ export interface MountRsReadContext {
     param?: string | null
   ) => Promise<unknown>;
   readonly negotiateCoreVersion: MiddlewareHandler;
+  readonly rejectUnsupportedCoreVersion: MiddlewareHandler;
   readonly requireCoreEndpointToken: MiddlewareHandler;
   readonly requireToken: MiddlewareHandler;
   resolveGrantManifest: (tokenInfo: TokenInfo, opts: unknown) => Promise<ResolvedManifest>;
@@ -1788,6 +1789,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
     ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
@@ -1874,6 +1876,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
     ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
@@ -2236,6 +2239,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
     ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
@@ -2423,6 +2427,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
     pairwiseSelectorPrelude(ctx, safePairwiseDetailError),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
@@ -3220,6 +3225,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
     ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         validateReadQueryKeys("blob", req.query);
