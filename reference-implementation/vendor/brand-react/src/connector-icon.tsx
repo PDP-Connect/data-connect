@@ -52,7 +52,7 @@ export function ConnectorIcon({ icon, name, className }: ConnectorIconProps) {
     return (
       <span
         aria-hidden="true"
-        className={cls}
+        className={backgroundColor ? `${cls} pdpp-connector-icon--branded` : cls}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: `svg` passed the shape-only SVG allowlist just above.
         dangerouslySetInnerHTML={{ __html: svg }}
         style={

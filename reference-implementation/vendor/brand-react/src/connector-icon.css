@@ -47,6 +47,22 @@
   }
 }
 
+.pdpp-connector-icon--letter {
+  background-color: var(--connector-letter-brand, var(--foreground));
+  color: var(--background);
+}
+
+[data-theme="dark"] .pdpp-connector-icon--letter {
+  /* Even a black brand colour gives a mid-grey tile and a readable dark initial. */
+  background-color: color-mix(in srgb, var(--connector-letter-brand, var(--foreground)), white 50%);
+}
+
+[data-theme="dark"] .pdpp-connector-icon--branded {
+  /* A tile can have a readable glyph and still disappear into the page. */
+  outline: 1px solid var(--control-border, var(--muted-foreground));
+  outline-offset: -1px;
+}
+
 /* The shared Monogram owns its initials and hue. Only its enclosing tile's
    geometry changes here; unrelated app/client monograms are unaffected. */
 .pdpp-connector-icon > .pdpp-monogram {
