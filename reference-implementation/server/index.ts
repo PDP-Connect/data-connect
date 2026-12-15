@@ -2693,43 +2693,50 @@ function requireClient(req: ReqLike, res: ResLike, next: () => void) {
   next();
 }
 
-const UNSUPPORTED_CORE_VERSION_LOCAL = "pdpp.unsupportedCoreVersion";
+const CORE_VERSION_REFUSAL_LOCAL = "pdpp.coreVersionRefusal";
 const CORE_API_VERSION = "0.1";
 // Clients may still send the date advertised by earlier reference servers.
 const LEGACY_API_VERSION = "2026-04-06";
+// RFC 9110 5.6.2 token: Core's PDPP-Version value must be one.
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 // First half of Core version negotiation, run before authentication. A
 // supported or absent version selects 0.1 and tags every later response,
-// including the 401. An unsupported one selects nothing; it is parked on
-// res.locals for rejectUnsupportedCoreVersion, because Core says version
-// validation does not override the authentication requirements.
+// including the 401. An unsupported or invalid one selects nothing; it is
+// parked on res.locals for rejectUnsupportedCoreVersion, because Core says
+// version validation does not override the authentication requirements.
 function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
   const requestedVersion = req.headers?.["pdpp-version"];
   if (
-    requestedVersion !== undefined &&
-    requestedVersion !== CORE_API_VERSION &&
-    requestedVersion !== LEGACY_API_VERSION
+    requestedVersion === undefined ||
+    requestedVersion === CORE_API_VERSION ||
+    requestedVersion === LEGACY_API_VERSION
   ) {
-    if (res.locals) {
-      res.locals[UNSUPPORTED_CORE_VERSION_LOCAL] = requestedVersion;
-    }
+    res.setHeader("PDPP-Version", CORE_API_VERSION);
     return next();
   }
-  res.setHeader("PDPP-Version", CORE_API_VERSION);
+  if (res.locals) {
+    // An empty, quoted, listed or repeated field is not one HTTP token:
+    // invalid_request. Any other token names a contract this RS lacks.
+    res.locals[CORE_VERSION_REFUSAL_LOCAL] = HTTP_TOKEN.test(String(requestedVersion))
+      ? {
+          code: "unsupported_version",
+          message: `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION} or ${LEGACY_API_VERSION}, or omit the header.`,
+        }
+      : {
+          code: "invalid_request",
+          message: "PDPP-Version must be one HTTP token naming a supported contract.",
+        };
+  }
   next();
 }
 
 // Second half, run after the route's authentication middleware: only a
-// request that is otherwise admissible reaches the unsupported_version 400.
+// request that is otherwise admissible reaches the version-field 400.
 function rejectUnsupportedCoreVersion(_req: ReqLike, res: ResLike, next: () => void) {
-  const requestedVersion = res.locals?.[UNSUPPORTED_CORE_VERSION_LOCAL];
-  if (requestedVersion !== undefined) {
-    return pdppError(
-      res,
-      400,
-      "unsupported_version",
-      `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION} or ${LEGACY_API_VERSION}, or omit the header.`
-    );
+  const refusal = res.locals?.[CORE_VERSION_REFUSAL_LOCAL] as { code: string; message: string } | undefined;
+  if (refusal) {
+    return pdppError(res, 400, refusal.code, refusal.message, "PDPP-Version");
   }
   next();
 }

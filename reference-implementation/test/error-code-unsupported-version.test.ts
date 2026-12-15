@@ -142,6 +142,54 @@ if (POSTGRES_URL) {
         });
       }
 
+      // Core rules 8.16-7, 8.L2036a-c: the 401 challenge carries the
+      // resource_metadata pointer, and an inactive bearer gets it whatever
+      // the version field says, including a malformed one.
+      for (const version of [undefined, CORE_VERSION, LEGACY_VERSION, "1999-01-01", "", '"0.1"', "0.1, 0.1"]) {
+        await t.test(`an inactive bearer with version ${JSON.stringify(version)} gets 401 invalid_token`, async () => {
+          const headers = new Headers({ authorization: "Bearer not-a-real-token" });
+          if (version !== undefined) {
+            headers.set("PDPP-Version", version);
+          }
+          const resp = await fetch(streamsUrl, { headers });
+          assert.equal(resp.status, 401);
+          const challenge = resp.headers.get("WWW-Authenticate") ?? "";
+          assert.match(challenge, /^Bearer\b/);
+          assert.match(challenge, /error="invalid_token"/);
+          await resp.json();
+        });
+      }
+
+      await t.test("a request with no credential and version 0.1 gets the 401 challenge with a metadata pointer", async () => {
+        const resp = await fetch(streamsUrl, { headers: { "PDPP-Version": CORE_VERSION } });
+        assert.equal(resp.status, 401);
+        assert.match(resp.headers.get("WWW-Authenticate") ?? "", /^Bearer\b.*resource_metadata="[^"]+"/);
+        assert.equal(resp.headers.get("PDPP-Version"), CORE_VERSION);
+        await resp.json();
+      });
+
+      // Core API versioning: a syntactically valid identifier this RS does
+      // not support is "HTTP 400 and error code `unsupported_version`"; an
+      // invalid field (empty, quoted, a list or a repeated field line) is
+      // "HTTP 400 and error code `invalid_request`". For a version-field
+      // error "the structured error's `param` MUST be `PDPP-Version`".
+      for (const [version, code] of [
+        ["0.1.0", "unsupported_version"],
+        ["v0.1", "unsupported_version"],
+        ["", "invalid_request"],
+        ['"0.1"', "invalid_request"],
+        ["0.1, 0.1", "invalid_request"],
+      ] as const) {
+        await t.test(`an authenticated request with version ${JSON.stringify(version)} gets 400 ${code}`, async () => {
+          const resp = await fetch(streamsUrl, { headers: { authorization, "PDPP-Version": version } });
+          assert.equal(resp.status, 400);
+          const body = (await resp.json()) as ErrorEnvelope & { error: { param?: string } };
+          assert.equal(body.error.code, code);
+          assert.equal(body.error.param, "PDPP-Version");
+          assert.equal(resp.headers.get("PDPP-Version"), null);
+        });
+      }
+
       await t.test("protected-resource discovery ignores an unknown version", async () => {
         const url = `${rsUrl}/.well-known/oauth-protected-resource`;
         const baseline = await fetch(url);
