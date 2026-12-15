@@ -110,7 +110,7 @@ export class RemoteAccessRoute {
   // disposal stays there, never dropped). Retry is armed only inside the boot window: any settle or
   // owner action disarms it. Release/shutdown cancels and drains the in-flight retry.
   private route: ManagedRoute | null = null;
-  private disposing = new Map<ManagedRoute, Promise<void>>();
+  private disposing = new Map<ManagedRoute, { act: () => Promise<unknown>; attempt: Promise<void>; error: unknown; failed: boolean }>();
   private unfollows = new Map<ManagedRoute, () => void>();
   private inFlightRetry: Promise<void> | null = null;
   private chosen: ChosenWay | null = null;
@@ -265,6 +265,8 @@ export class RemoteAccessRoute {
     if (this.released) return Promise.reject(new ReachabilityError("host_runtime_unavailable"));
     if (!this.booted) return Promise.reject(new ReachabilityError("busy"));
     const next = this.queue.then(async () => {
+      // Shutdown may have begun while this action waited: it must not publish or forget the saved way.
+      if (this.released) throw new ReachabilityError("host_runtime_unavailable");
       if (settleFirst && this.bootFailed) await this.boot();
       // Turn off may have ended the repeated check; earlier queued actions must not open the route.
       if (settleFirst && this.offAsked) throw new ReachabilityError("busy");
@@ -279,7 +281,7 @@ export class RemoteAccessRoute {
     const snapshot = this.snapshot();
     // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
     if (this.conflictRetryPending || (this.leftOn && this.exposureCheckPending())) return { routeId: null, state: "checking" };
-    const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
+    const status: StayOnStatus = this.held ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
     return offOnlyWhenKnown(status, this.exposure());
   }
 
@@ -338,18 +340,24 @@ export class RemoteAccessRoute {
     this.unfollow = unfollow;
   }
 
-  /** Dispose of a handle we own: tracked in `disposing` until disposal is confirmed; rejection retains it. */
+  /** Dispose of a handle we own: the action itself is retained, so a rejection can be retried later. */
   private async dispose(route: ManagedRoute, act: () => Promise<unknown>): Promise<boolean> {
-    const attempt = (async () => { await act(); })();
-    this.disposing.set(route, attempt.catch(() => undefined));
-    try {
-      await attempt;
-      this.disposing.delete(route);
-      this.unfollows.get(route)?.();
-      return true;
-    } catch {
-      return false;
-    }
+    const entry = { act, attempt: Promise.resolve(), error: null as unknown, failed: false };
+    entry.attempt = (async () => { await act(); })().catch((error: unknown) => { entry.error = error; entry.failed = true; });
+    this.disposing.set(route, entry);
+    await entry.attempt;
+    if (entry.failed) return false;
+    this.disposing.delete(route);
+    this.unfollows.get(route)?.();
+    return true;
+  }
+
+  /** Retry every disposal that previously rejected; throws the first error if any is still unconfirmed. */
+  private async retryDisposals(): Promise<void> {
+    const failed = [...this.disposing.entries()].filter(([, entry]) => entry.failed);
+    const results = await Promise.all(failed.map(([route, entry]) => this.dispose(route, entry.act)));
+    const first = [...this.disposing.values()].find((entry) => entry.failed);
+    if (results.includes(false) && first) throw first.error;
   }
 
   private cancelConflictRetry(): void {
@@ -371,7 +379,7 @@ export class RemoteAccessRoute {
     const delay = Math.min(250 * 2 ** this.conflictRetries, 2000);
     if (this.conflictRetries >= 6 || Date.now() + delay > this.conflictRetryDeadline) {
       this.conflictRetryEnabled = false;
-      if (!this.route) this.held = { cause: "route_conflict", oldAddress: chosen.address ?? null, since: new Date().toISOString() };
+      this.held = { cause: "route_conflict", oldAddress: chosen.address ?? null, since: new Date().toISOString() };
       return;
     }
     const epoch = this.conflictEpoch;
@@ -488,6 +496,8 @@ export class RemoteAccessRoute {
     this.suppliedOrigin = saved?.origin ?? null;
     if (saved) this.acknowledged.add(saved.host);
     this.refuseOpening(retryEpoch);
+    // A disposal that rejected earlier gets another attempt before any new handle starts.
+    await this.retryDisposals().catch(() => undefined);
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       appName: REMOTE_ACCESS_APP_NAME,
@@ -584,6 +594,8 @@ export class RemoteAccessRoute {
     this.held = null;
     this.memory = { changedFrom: null, lastOn: null, seenAt: new Date().toISOString() };
     if (!route) {
+      // A handle whose stop/release rejected earlier is still owned: retry it before settling.
+      await this.retryDisposals();
       // Nothing runs here now: the library turns off what an earlier run left on, without starting it.
       this.settled = await this.library.settle({ app: REMOTE_ACCESS_APP, intent: "off", owner: this.options.owner });
       // That settle answered for what an earlier run left: it is known now.
@@ -597,8 +609,8 @@ export class RemoteAccessRoute {
       this.unfollow = null;
       return snapshot;
     } catch (error) {
-      // Still owned: tracked in `disposing` until a later disposal is confirmed.
-      this.disposing.set(route, Promise.resolve());
+      // Still owned: the stop action is retained so a later stop/release retries this same handle.
+      this.disposing.set(route, { act: () => route.stop(), attempt: Promise.resolve(), error, failed: true });
       throw error;
     } finally {
       this.settled = route.snapshot();
@@ -615,27 +627,40 @@ export class RemoteAccessRoute {
   async release(deadlineMs: number): Promise<RouteSnapshot | null> {
     this.released = true;
     this.cancelConflictRetry();
-    // Drain the in-flight retry (its saveChosen/superseded release included) and pending disposals,
-    // bounded so shutdown never hangs: nothing completes after release returns within the deadline.
-    const drain = Promise.allSettled([this.inFlightRetry ?? Promise.resolve(), ...this.disposing.values()]);
-    let drainTimer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([drain, new Promise<void>((resolve) => { drainTimer = setTimeout(resolve, deadlineMs + 1_000); drainTimer.unref?.(); })]);
-    clearTimeout(drainTimer);
+    // One absolute deadline covers the retry/disposal drain, the route release and saving, so the
+    // whole shutdown stays inside the supervisor grace instead of stacking per-phase bounds.
+    const deadlineAt = Date.now() + Math.max(0, deadlineMs);
+    const remaining = () => Math.max(0, deadlineAt - Date.now());
+    const bounded = async <T>(work: Promise<T>, fallback: () => T): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([work, new Promise<T>((resolve) => {
+          timer = setTimeout(() => resolve(fallback()), remaining());
+          timer.unref?.();
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const drain = Promise.allSettled([
+      this.inFlightRetry ?? Promise.resolve(),
+      this.retryDisposals(),
+      ...[...this.disposing.values()].map((entry) => entry.attempt),
+    ]).then(() => undefined);
+    await bounded(drain, () => undefined);
     const route = this.route;
-    if (!route) return this.settled;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // The library bounds its own release; this bound holds even if it does not, so shutdown never hangs here.
-    const late = new Promise<RouteSnapshot>((resolve) => {
-      timer = setTimeout(() => resolve(route.snapshot()), deadlineMs + 1_000);
-      timer.unref?.();
-    });
+    if (!route) {
+      await bounded(this.saving, () => undefined);
+      return this.settled;
+    }
+    // Start the library release even if the drain used the budget; only the wait is bounded.
+    const releasing = route.release({ deadlineMs: remaining() });
     try {
-      return await Promise.race([route.release({ deadlineMs }), late]);
+      return await bounded(releasing, () => route.snapshot());
     } finally {
-      clearTimeout(timer);
       this.unfollow?.();
       this.unfollow = null;
-      await this.saving;
+      await bounded(this.saving, () => undefined);
     }
   }
 

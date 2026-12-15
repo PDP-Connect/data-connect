@@ -980,3 +980,47 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   });
   return { promise, resolve };
 }
+
+test("a Turn off whose stop rejects keeps the handle reachable: the next Turn off retries the same handle", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const handle = world.last()!;
+  const stop = handle.route.stop.bind(handle.route);
+  let stops = 0;
+  handle.route.stop = async () => {
+    if (++stops === 1) throw new Error("the library could not stop it yet");
+    return stop();
+  };
+  await assert.rejects(world.route.stop(), /could not stop it yet/);
+  assert.equal(stops, 1);
+  const off = await world.route.stop();
+  assert.equal(stops, 2, "the retained handle is retried, not silently dropped");
+  assert.equal(handle.stopped, true);
+  assert.equal(off.intent, "off");
+});
+
+test("shutdown retries a rejected disposal and honours one absolute release deadline", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const handle = world.last()!;
+  const stop = handle.route.stop.bind(handle.route);
+  let stops = 0;
+  handle.route.stop = async () => {
+    if (++stops === 1) throw new Error("the library could not stop it yet");
+    return stop();
+  };
+  await assert.rejects(world.route.stop(), /could not stop it yet/);
+  await world.route.release(1000);
+  assert.equal(stops, 2, "release retries the retained disposal instead of only draining its promise");
+  assert.equal(handle.stopped, true);
+
+  const hanging = routeOver(t);
+  await hanging.route.boot();
+  await hanging.route.start({ need: "internet", way: WAY });
+  hanging.last()!.route.release = () => new Promise<never>(() => {});
+  const began = Date.now();
+  await hanging.route.release(40);
+  assert.ok(Date.now() - began < 400, "release returns within its deadline, not deadline plus a second bound");
+});
