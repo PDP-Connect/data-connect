@@ -624,8 +624,8 @@ fanInCase("D4 cursors are bound to the binding set, order and token space", asyn
   );
   await expectCode(
     fanIn(f, two, EVENTS, grant, { changes_since: "beginning", cursor: fanInCursor }),
-    "invalid_request",
-    "cursor plus changes_since is an unsupported query shape (Core §8)"
+    "invalid_cursor",
+    "a list page cursor is bound to its query context and must not resume a changes_since session (Core §8)"
   );
 });
 
