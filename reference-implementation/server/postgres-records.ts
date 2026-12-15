@@ -2913,6 +2913,13 @@ export async function postgresQueryRecords(
   const { compiledFilters, connectorInstanceId, effective, identity, requestWarnings } = read;
   if (requestParams.changes_since !== null && requestParams.changes_since !== undefined) {
     rejectFiltersWithChangesFeed(compiledFilters);
+    if (requestParams.cursor !== null && requestParams.cursor !== undefined && requestParams.cursor !== "") {
+      // PostgreSQL answers a change window in one page and issues no change cursor, so any cursor beside
+      // changes_since belongs to another query context: refused, as on SQLite.
+      const err: PgQueryError = new Error("Cursor does not belong to this changes_since session");
+      err.code = "invalid_cursor";
+      throw err;
+    }
     return queryPostgresChangesSince({
       compiledFilters,
       connectorInstanceId,
