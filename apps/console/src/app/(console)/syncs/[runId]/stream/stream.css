@@ -188,7 +188,7 @@ html:has(.pdpp-stream-dialog) {
   pointer-events: auto;
   outline: none;
   background: color-mix(in oklch, var(--background) 90%, transparent);
-  border: var(--scale-1) solid color-mix(in oklch, var(--border) 70%, transparent);
+  border: var(--scale-1) solid var(--control-border);
   border-radius: var(--pill);
   box-shadow: 0 var(--scale-1) var(--scale-2) color-mix(in oklch, var(--foreground) 12%, transparent);
   backdrop-filter: blur(var(--scale-8));
@@ -517,6 +517,10 @@ html:has(.pdpp-stream-dialog) {
   display: flex;
   justify-content: center;
   gap: var(--scale-8);
+}
+
+.pdpp-stream-notice-button {
+  border: var(--scale-1) solid var(--control-border);
 }
 
 /*
