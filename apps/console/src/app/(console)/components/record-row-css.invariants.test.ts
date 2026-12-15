@@ -13,7 +13,7 @@ test("shared record names clip to one desktop line or three phone lines", async 
   assert.match(base, /-webkit-box-orient:\s*vertical;/);
   assert.match(base, /-webkit-line-clamp:\s*1;/);
   assert.match(base, /overflow:\s*hidden;/);
-  assert.match(base, /overflow-wrap:\s*break-word;/);
+  assert.match(base, /overflow-wrap:\s*anywhere;/);
   assert.match(phone, /-webkit-line-clamp:\s*3;/);
   assert.doesNotMatch(phone, /overflow:\s*visible|text-overflow:\s*clip/);
 });

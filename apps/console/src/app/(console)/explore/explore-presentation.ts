@@ -46,6 +46,8 @@ export function presentRecordRowDate({
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
+/** The shared record row cuts its title by lines in CSS; this only bounds the text it is given. */
+export const ROW_TITLE_MAX_CHARS = 400;
 /** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
 const UNBROKEN_TOKEN_MIN_CHARS = 32;
 const OPAQUE_TOKEN_MIN_CHARS = 16;
@@ -122,8 +124,9 @@ function humanTitleText(value: string | undefined, strict = false, limit = TITLE
 function firstHumanField(preview: ExplorerFeedEntry["preview"], limit: number): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const full = limit === Infinity && field ? preview?.rowTitleFields?.[field.name] : undefined;
-    const text = humanTitleText(full ?? field?.value, true, limit);
+    const full = limit > TITLE_MAX_CHARS && field ? preview?.rowTitleFields?.[field.name] : undefined;
+    // The longer text can carry a link or code past the compact cut; then the compact text still names the row.
+    const text = humanTitleText(full, true, limit) ?? humanTitleText(field?.value, true, limit);
     if (text) return text;
   }
   return undefined;
@@ -138,7 +141,8 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_MAX_CHARS): { title: string; fromActor?: true } | undefined {
-  const named = humanTitleText((limit === Infinity ? preview?.rowTitle : undefined) ?? preview?.title, false, limit);
+  const named = humanTitleText(limit > TITLE_MAX_CHARS ? preview?.rowTitle : undefined, false, limit) ??
+    humanTitleText(preview?.title, false, limit);
   const fallback = preview?.titleFallback;
   const declared = preview?.declaredAuthor;
   const legacyActor = declared === undefined && !isMessageRoleWord(fallback?.actor) ? fallback?.actor : undefined;
@@ -148,9 +152,9 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_M
     ? humanTitleText(fallbackActor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview, limit);
-  const firstLine = (limit === Infinity ? preview?.rowBodyFirstLine : undefined) ??
-    (fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0]);
-  const bodyText = humanTitleText(firstLine, true, limit);
+  const compactLine = fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0];
+  const bodyText = humanTitleText(limit > TITLE_MAX_CHARS ? preview?.rowBodyFirstLine : undefined, true, limit) ??
+    humanTitleText(compactLine, true, limit);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
   // Explicit title/body keeps the existing ordering. Files replace only the
@@ -265,7 +269,7 @@ export function oneChosenSourceShown(selectedConnectionIds: readonly string[], r
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string, titleLimit = TITLE_MAX_CHARS) {
   // The time cell keeps the day the record was placed on. A declared date is said, and labelled, only when it is another day.
   const declaredDay = entry.declaredListEventAt ? recordCalendarDay(entry.declaredListEventAt, zone) : undefined;
   const otherDay = declaredDay !== undefined && declaredDay !== recordCalendarDay(entry.displayAt, zone);
@@ -277,7 +281,7 @@ export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "co
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
-    title: resolveRecordTitle({ ...entry, zone }, { language, now }, Infinity).title,
+    title: resolveRecordTitle({ ...entry, zone }, { language, now }, titleLimit).title,
     ...(subtitle ? { subtitle } : {}),
   };
 }

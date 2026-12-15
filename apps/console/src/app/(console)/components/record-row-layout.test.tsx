@@ -21,7 +21,7 @@ const titleMarkup = () => titles.map((title, index) => {
   assert.notEqual(preview.title, title, "compact preview stays compact");
   return renderToStaticMarkup(
     React.createElement(RecordRow, {
-      entry: { connectorId: "fixture", connectionId: "fixture-account", stream: "messages",
+      entry: { connectorId: "fixture", connectionId: "fixture-account", connectionDisplayName: "Fixture", stream: "messages",
         recordId: `record-${index}`, emittedAt: "2026-11-29T12:00:00Z", displayAt: "2026-11-29T12:00:00Z",
         displayIsSemantic: false, preview },
       language: "en-US", now: Date.parse("2026-11-29T13:00:00Z"), zone: 0,
