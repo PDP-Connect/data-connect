@@ -547,6 +547,23 @@ function recordIdentityGeneration(connectorInstanceId: string): number {
   return row.generation;
 }
 
+test("a later identity checkpoint fences a stale invalidation on the same instance", withTmpDb(async () => {
+  await registerConnector(generationManifestV1());
+  await seedGenerationInstance("cin_gen_guarded", "guarded@example.test");
+  const { reconcileInstanceRecordIdentity, setRecordIdentityGeneration } = await import("../server/records.ts");
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: "cin_gen_guarded" });
+  assert.equal((await reconcileInstanceRecordIdentity(GENERATION_STORAGE_CONNECTOR_ID, "cin_gen_guarded", 3)).deletedCount, 2);
+  assert.equal(recordIdentityGeneration("cin_gen_guarded"), 3);
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: "cin_gen_guarded" });
+  for (const generation of [3, 2]) {
+    assert.deepEqual(await reconcileInstanceRecordIdentity(GENERATION_STORAGE_CONNECTOR_ID, "cin_gen_guarded", generation),
+      { advanced: false, deletedCount: 0, streams: [] });
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  }
+  await setRecordIdentityGeneration("cin_gen_guarded", 1);
+  assert.equal(recordIdentityGeneration("cin_gen_guarded"), 3);
+}));
+
 test(
   "reconciliation invalidates prior-generation records for an instance behind the shipped manifest's declared record_identity.generation",
   withTmpDb(async ({ dir }) => {
@@ -564,12 +581,21 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let attempts = 0;
+    __setCrashPointHookForTest(point => {
+      if (point === "connector-teardown:before-durable-delete" && ++attempts === 1) {
+        throw Object.assign(new Error("fixture lock contention"), { code: "connector_instance_busy" });
+      }
+    });
     const summary = await reconcilePolyfillManifests({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
       referenceFixturesDir,
-    });
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.equal(attempts, 2, "one failed attempt then one fenced success");
+    assert.ok(lines.some(line => line.includes("retrying")), "exercised the real retry branch");
 
     assert.equal(
       recordCount(GENERATION_STORAGE_CONNECTOR_ID),

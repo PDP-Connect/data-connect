@@ -265,6 +265,24 @@ if (POSTGRES_URL) {
     })
   );
 
+  test("[postgres] a fenced identity transition never deletes records at or beyond its generation", withPostgresFixture(async () => {
+    await registerConnector(generationManifestV1());
+    await seedGenerationInstance("cin_gen_pg_guarded", "guarded@example.test");
+    await ingestOldGenerationItems("cin_gen_pg_guarded");
+    const { reconcileInstanceRecordIdentity, setRecordIdentityGeneration } = await import("../server/records.ts");
+    const advance = await reconcileInstanceRecordIdentity(CONNECTOR_ID, "cin_gen_pg_guarded", 3);
+    assert.equal(advance.deletedCount, 2);
+    assert.equal(await recordIdentityGeneration("cin_gen_pg_guarded"), 3);
+    await ingestOldGenerationItems("cin_gen_pg_guarded");
+    for (const generation of [3, 2]) {
+      const retry = await reconcileInstanceRecordIdentity(CONNECTOR_ID, "cin_gen_pg_guarded", generation);
+      assert.deepEqual(retry, { advanced: false, deletedCount: 0, streams: [] });
+      assert.equal(await recordCount("cin_gen_pg_guarded"), 2);
+    }
+    await setRecordIdentityGeneration("cin_gen_pg_guarded", 1);
+    assert.equal(await recordIdentityGeneration("cin_gen_pg_guarded"), 3);
+  }));
+
   test(
     "[postgres] listRecordIdentityGenerationsByConnector and setRecordIdentityGeneration round-trip against the real Postgres branch",
     withPostgresFixture(async () => {

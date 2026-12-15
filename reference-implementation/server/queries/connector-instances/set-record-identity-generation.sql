@@ -7,3 +7,4 @@
 UPDATE connector_instances
    SET record_identity_generation = ?
  WHERE connector_instance_id = ?
+   AND record_identity_generation < ?

@@ -93,6 +93,7 @@ import { type PersonScope, requirePersonScope, requireSystemScope, type SystemSc
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
+  deletePostgresRecordsWithinInstanceTransaction,
   postgresDeleteRecord,
   postgresGetDatasetBlobBytes,
   postgresGetDatasetRecordChangesBytes,
@@ -6827,6 +6828,81 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
   return { deletedCount, streams };
 }
 
+/**
+ * Reconcile exactly one instance under the writer fence. A retry can only
+ * enter a fresh transaction; an already-current checkpoint never deletes.
+ */
+export async function reconcileInstanceRecordIdentity(
+  connectorId: string, connectorInstanceId: string, generation: number,
+): Promise<{ advanced: boolean; deletedCount: number; streams: string[] }> {
+  return withConnectorInstanceWrite(connectorInstanceId, async () => {
+    const unchanged = { advanced: false, deletedCount: 0, streams: [] as string[] };
+    const postgres = isPostgresStorageBackend();
+    const result = postgres ? await withPostgresTransaction(async client => {
+      const current = await client.query<{ record_identity_generation: number | string }>(
+        `SELECT record_identity_generation FROM connector_instances
+          WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+        [connectorInstanceId, connectorId]
+      );
+      const row = current.rows[0];
+      if (!row || Number(row.record_identity_generation) >= generation) return unchanged;
+      const pairs = await client.query<{ stream: string }>(
+        `SELECT stream FROM records WHERE connector_instance_id = $1
+          UNION SELECT stream FROM record_changes WHERE connector_instance_id = $1
+          UNION SELECT stream FROM version_counter WHERE connector_instance_id = $1
+          UNION SELECT stream FROM blob_bindings WHERE connector_instance_id = $1
+          ORDER BY stream`,
+        [connectorInstanceId]
+      );
+      const streams = pairs.rows.map(pair => pair.stream);
+      let deletedCount = 0;
+      crashPoint("connector-teardown:before-durable-delete");
+      for (const stream of streams) {
+        // biome-ignore lint/performance/noAwaitInLoops: one fenced transaction, in stable stream order.
+        deletedCount += await deletePostgresRecordsWithinInstanceTransaction(client, connectorInstanceId, stream);
+      }
+      const unbound = await client.query<{ blob_id: string }>(
+        "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id", [connectorInstanceId]
+      );
+      await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, unbound.rows.map(row => row.blob_id)));
+      await client.query(
+        "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
+        [generation, connectorInstanceId]
+      );
+      crashPoint("connector-teardown:before-commit");
+      return { advanced: true, deletedCount, streams };
+    }, { lockConnectorInstanceId: connectorInstanceId }) : writeTransaction(() => {
+      const current = getDb().prepare(
+        "SELECT record_identity_generation FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
+      ).get(connectorInstanceId, connectorId) as { record_identity_generation: number } | undefined;
+      if (!current || current.record_identity_generation >= generation) return unchanged;
+      const streams = allowUnboundedReadAcknowledged<ConnectionStreamRow>(
+        referenceQueries.recordsDeleteListStreamsByInstance, [connectorInstanceId]
+      ).map(row => row.stream);
+      const deletedCount = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [connectorInstanceId])?.count ?? 0;
+      crashPoint("connector-teardown:before-durable-delete");
+      advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, streams);
+      for (const stream of streams) {
+        exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
+        exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
+        exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+        deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
+      }
+      exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
+      crashPoint("connector-teardown:before-commit");
+      return { advanced: true, deletedCount, streams };
+    });
+    if (!result.advanced) return result;
+    // These are rebuildable projections, not part of the reclaimable source-of-truth record set.
+    await mapWithConcurrency(result.streams, 1, async stream => {
+      await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
+      await markConnectorSummaryEvidenceDirty({ connectorInstanceId, reason: "record identity generation advanced" });
+      if (!postgres) await teardownConnectionSearchProjection({ connectorId, connectorInstanceId, streams: [stream], deletedRecordCount: result.deletedCount });
+    });
+    return result;
+  }, undefined, { purpose: "other" });
+}
+
 interface RecordIdentityGenerationRow {
   connector_instance_id: string;
   record_identity_generation: number | string;
@@ -6875,12 +6951,12 @@ export async function listRecordIdentityGenerationsByConnector(
 export async function setRecordIdentityGeneration(connectorInstanceId: string, generation: number): Promise<void> {
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2",
+      "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
       [generation, connectorInstanceId]
     );
     return;
   }
-  exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId]);
+  exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
 }
 
 /**

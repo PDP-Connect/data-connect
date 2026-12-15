@@ -55,7 +55,7 @@ import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 import {
   deleteAllRecordsForConnector,
   listRecordIdentityGenerationsByConnector,
-  setRecordIdentityGeneration,
+  reconcileInstanceRecordIdentity,
 } from "./records.ts";
 
 // Auth.js wires these as untyped JS functions; until that file
@@ -342,6 +342,7 @@ async function withContentionRetry<T>(
   what: string,
   extraCodes?: ReadonlySet<string>
 ): Promise<T> {
+  const deadline = Date.now() + 15_000;
   for (let attempt = 1; ; attempt += 1) {
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Retry attempts are intentionally sequential.
@@ -350,7 +351,8 @@ async function withContentionRetry<T>(
       if (attempt >= CONTENTION_MAX_ATTEMPTS || !isContentionError(err, extraCodes)) {
         throw err;
       }
-      const delayMs = Math.min(100 * 2 ** (attempt - 1), 2000);
+      const delayMs = Math.min(100 * 2 ** (attempt - 1), 2000) + Math.floor(Math.random() * 100);
+      if (Date.now() + delayMs > deadline) throw err;
       log(
         `[manifest-reconcile] ${what} hit concurrent-writer contention (${errorMessage(err)}); retrying in ${delayMs}ms (attempt ${attempt + 1}/${CONTENTION_MAX_ATTEMPTS})`
       );
@@ -366,11 +368,7 @@ async function invalidatePriorRecords(
   instanceIdFilter?: ReadonlySet<string>
 ): Promise<{ ok: true; invalidatedConnectors: number; invalidatedRecords: number } | { ok: false }> {
   try {
-    const invalidation = await withContentionRetry(
-      () => deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter),
-      log,
-      `invalidation for ${connectorId}`
-    );
+    const invalidation = await deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter);
     if (invalidation.deletedCount > 0) {
       log(
         `[manifest-reconcile] invalidated ${connectorId}: ${invalidation.deletedCount} record(s) across streams [${invalidation.streams.join(", ")}] before applying new manifest`
@@ -538,37 +536,28 @@ async function reconcileRecordIdentityGeneration(
   if (behindInstanceIds.size === 0) {
     return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
   }
-  const invalidation = await invalidatePriorRecords(connectorId, log, behindInstanceIds);
-  if (!invalidation.ok) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: false };
-  }
-  for (const connectorInstanceId of behindInstanceIds) {
+  let invalidatedRecords = 0;
+  for (const connectorInstanceId of [...behindInstanceIds].sort()) {
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: Sequential to keep each instance's checkpoint write clearly attributable if one fails.
-      await withContentionRetry(
-        () => setRecordIdentityGeneration(connectorInstanceId, shippedGeneration),
+      // biome-ignore lint/performance/noAwaitInLoops: Each attempt owns exactly one instance fence.
+      const step = await withContentionRetry(
+        () => reconcileInstanceRecordIdentity(connectorId, connectorInstanceId, shippedGeneration),
         log,
-        `checkpoint advance for instance ${connectorInstanceId}`
+        `record identity generation for instance ${connectorInstanceId}`
       );
+      invalidatedRecords += step.deletedCount;
+      if (step.deletedCount > 0) {
+        log(`[manifest-reconcile] invalidated ${connectorId}: ${step.deletedCount} record(s) across streams [${step.streams.join(", ")}] before applying new manifest`);
+      }
+      log(step.advanced
+        ? `[manifest-reconcile] advanced record_identity_generation to ${shippedGeneration} for ${connectorInstanceId}`
+        : `[manifest-reconcile] ${connectorInstanceId} is already reconciled or no longer present`);
     } catch (err) {
-      log(
-        `[manifest-reconcile] failed to advance record_identity_generation for instance ${connectorInstanceId}: ${errorMessage(err)}`
-      );
-      return {
-        invalidatedConnectors: invalidation.invalidatedConnectors,
-        invalidatedRecords: invalidation.invalidatedRecords,
-        ok: false,
-      };
+      log(`[manifest-reconcile] failed to reconcile record_identity_generation for ${connectorInstanceId}: ${errorMessage(err)}`);
+      return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok: false };
     }
   }
-  log(
-    `[manifest-reconcile] advanced record_identity_generation to ${shippedGeneration} for ${behindInstanceIds.size} instance(s) of ${connectorId}`
-  );
-  return {
-    invalidatedConnectors: invalidation.invalidatedConnectors,
-    invalidatedRecords: invalidation.invalidatedRecords,
-    ok: true,
-  };
+  return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok: true };
 }
 
 function isFixtureToPolyfillTransition(

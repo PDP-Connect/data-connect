@@ -3786,19 +3786,26 @@ export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: s
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
   return withPostgresTransaction(
     async (client) => {
-      const countResult = await client.query(
-        `SELECT COUNT(*)::int AS count FROM records
-       WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE`,
-        [connectorInstanceId, stream]
-      );
-      const deletedRecordCount = Number(countResult.rows[0]?.count || 0);
-      await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
-      await deletePostgresRecordTailForPair(client, connectorInstanceId, stream);
+      const count = await deletePostgresRecordsWithinInstanceTransaction(client, connectorInstanceId, stream);
       crashPoint("connector-teardown:before-commit");
-      return deletedRecordCount;
+      return count;
     },
     { lockConnectorInstanceId: connectorInstanceId }
   );
+}
+
+/** Delete a record tail using the instance fence already held by the caller. */
+export async function deletePostgresRecordsWithinInstanceTransaction(
+  client: PgClient, connectorInstanceId: string, stream: string,
+): Promise<number> {
+  const countResult = await client.query(
+    `SELECT COUNT(*)::int AS count FROM records
+       WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE`,
+    [connectorInstanceId, stream]
+  );
+  await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
+  await deletePostgresRecordTailForPair(client, connectorInstanceId, stream);
+  return Number(countResult.rows[0]?.count || 0);
 }
 
 /**
