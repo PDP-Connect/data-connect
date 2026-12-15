@@ -953,6 +953,37 @@ async function removeAround(path: string, keep: HomeKeep | null, where: HomeWher
   }
 }
 
+/**
+ * Remove a tree, going through every entry even when one cannot be removed, then throw the first failure.
+ * With `rm(recursive)` a failure can be reported before sibling entries are removed, so whether the rest
+ * of the tree was removed depended on entry order and timing, not on what could be removed.
+ */
+async function removeTree(path: string): Promise<void> {
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (info === null) return;
+  if (!info.isDirectory()) {
+    await rm(path, { force: true });
+    return;
+  }
+  let failure: unknown = null;
+  for (const name of await readdir(path)) {
+    try {
+      await removeTree(join(path, name));
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  try {
+    await rmdir(path);
+  } catch (error) {
+    failure ??= error;
+  }
+  if (failure !== null) throw failure;
+}
+
 /** The reset leaves a whole root it was asked to remove: it is the hand-set home or lies inside it. A root that cannot be checked is not "kept" here; the wipe leaves it and says so. */
 async function keptAsHome(root: string, keep: HomeKeep | null, identify: Identify, where: HomeWhere): Promise<boolean> {
   if (keep === null || await lstatMaybe(root, where) === null) return false;
@@ -1044,7 +1075,7 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
     return await holding(await homesToLock(dataDir, where, recorded), async () => {
       const remove = async (path: string) => {
         attempting = path;
-        await rm(path, { recursive: true, force: true });
+        await removeTree(path);
         attempting = null;
         removed.push(path);
       };

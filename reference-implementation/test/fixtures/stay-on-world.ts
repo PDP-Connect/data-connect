@@ -69,16 +69,19 @@ export async function stayOnWorld(input: {
       },
       '["network","fetch"]': async (request) => {
         const url = new URL(String(request.url));
-        const resource = [...transports.values()].find((item) => item.url === url.origin);
-        if (!resource) {
-          throw new Error("no fixture transport");
-        }
+        // The relay answers for the address itself: a carried address whose transport this world never
+        // opened (the detached controller kept the earlier world's) still gets the relay's answer, not a
+        // fixture error the library retries until its start timeout.
         if (relay.status !== null) {
           return {
             status: relay.status,
             headers: { "content-type": "text/plain" },
             chunks: [{ data: Buffer.from("no tunnel").toString("base64"), delayMs: 0 }],
           };
+        }
+        const resource = [...transports.values()].find((item) => item.url === url.origin);
+        if (!resource) {
+          throw new Error("no fixture transport");
         }
         const response = await fetch(`http://${resource.target}${url.pathname}${url.search}`, {
           method: String(request.method),
