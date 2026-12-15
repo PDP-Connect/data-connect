@@ -50,7 +50,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { archivedEntryName, connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -732,9 +732,14 @@ export function toSourceInstanceView(
   });
   const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
+  // A removed entry is named by the one shared naming function, like every other place, so beside live
+  // siblings ("Steam · Account 1") it reads "Steam (removed)", not plain "Steam".
   const displayName = archived
-    ? archivedEntryName(service, accountLabel)
+    ? options.presentationName ?? sourceConnectionDisplayName({
+        ...summary,
+        connector_display_name: service,
+        archive: summary.archive ? { ...summary.archive, name_detail: null } : summary.archive,
+      }, accountLabel)
     : options.presentationName ?? (options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel));
 
   const listKind = listKindForDisplayName(displayName, kind);
@@ -978,7 +983,11 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  const names = connectionPresentationNames(summaries, date =>
+  // In this list a removed entry's line already says what it saved and over which days, so its name leaves out
+  // the words that tell it apart where it stands alone.
+  const names = connectionPresentationNames(summaries.map(summary => summary.archive?.name_detail
+    ? { ...summary, archive: { ...summary.archive, name_detail: null } }
+    : summary), date =>
     personDate(date, options.zone ?? options.offset ?? 0, options.language ?? "en-US", now.getTime()));
   return summaries.map(summary => {
     const name = names.get(summary.connection_id);
