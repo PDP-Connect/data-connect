@@ -1617,7 +1617,7 @@ test("never-synced waiting sources order by name, not by their failed-run times"
   }
 });
 
-test("a stopped group keeps its Oldest date and puts a never-synced source last", () => {
+test("only waiting and collector groups put never-synced first and omit the Oldest date", () => {
   const syncedAt = "2026-09-24T12:00:00Z";
   const row = (name: string, lastSuccess: string | null) => {
     const source = statusSource(8, name, {
@@ -1629,10 +1629,26 @@ test("a stopped group keeps its Oldest date and puts a never-synced source last"
     return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
       actionSurface: null, sortAt: lastSuccess, status: sourceStatusWords(source, { now: NOW }) };
   };
-  const [group] = sourceNeedGroup("stopped", [row("Never", null), row("Synced", syncedAt)], NOW, PERSON);
-  assert.ok(group?.kind === "group");
-  assert.deepEqual(group.items.map((item) => item.name), ["Synced", "Never"]);
-  assert.ok(group.syncNote?.startsWith("Oldest: "), `group keeps its date, got ${group.syncNote}`);
+  const rows = [row("Never", null), row("Synced", syncedAt)];
+  for (const kind of ["sign_in", "install", "stopped"] as const) {
+    const [group] = sourceNeedGroup(kind, rows, NOW, PERSON);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Synced", "Never"]);
+    assert.equal(group.syncNote, "Oldest: Sep\u00a024");
+  }
+  for (const kind of ["waiting", "collector"] as const) {
+    const [group] = sourceNeedGroup(kind, rows, NOW, PERSON);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Never", "Synced"]);
+    assert.equal(group.syncNote, null);
+  }
+
+  const alpha = { ...row("Alpha", syncedAt), sortAt: "2026-11-20T12:00:00Z" };
+  const beta = { ...row("Beta", syncedAt), sortAt: "2026-10-01T12:00:00Z" };
+  const [tied] = sourceNeedGroup("waiting", [beta, alpha], NOW, PERSON);
+  assert.ok(tied?.kind === "group");
+  assert.deepEqual(tied.items.map((item) => item.name), ["Alpha", "Beta"]);
+  assert.equal(tied.syncNote, "Oldest: Sep\u00a024");
 });
 
 test("missing, empty and invalid sync dates sort with never-synced sources", () => {
