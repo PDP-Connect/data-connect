@@ -817,7 +817,7 @@ test("the retained service name formats account labels only on a frozen review",
   }),
  } as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
  const lookup = createConsentSourceNameLookup(caps);
- const consentDisplay = { sourceName: retained, streamLabels: {} };
+ const consentDisplay = { sourceName: retained, streamLabels: {}, allStreamsCount: null };
  const names = await Promise.all([SINGLE_PENDING, PENDING].map(pending =>
   resolvePendingSourceNames({ ...pending, consentDisplay }, lookup, "owner_local")));
  const presentation = names.map(([name]) => typeof name === "object" ? name?.presentationName : undefined);
