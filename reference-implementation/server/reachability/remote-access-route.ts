@@ -202,6 +202,8 @@ export class RemoteAccessRoute {
       const snapshot = await this.open(chosen, this.conflictEpoch);
       if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") {
         this.scheduleConflictRetry(this.route);
+      } else if (snapshot.status === "on" || snapshot.status === "needs-you") {
+        this.cancelConflictRetry();
       }
     } catch (error) {
       // Shutting down, or the owner turned it off meanwhile: that decides, not this restart.
@@ -302,7 +304,7 @@ export class RemoteAccessRoute {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
-      if (snapshot.status === "on" || snapshot.status === "needs-you") this.conflictRetryEnabled = false;
+      if (snapshot.status === "on" || snapshot.status === "needs-you") this.cancelConflictRetry();
       // A restart can open while the earlier process's retained session still owns the directory: the
       // library reports that as off/route_conflict and never retries on its own, so try again here.
       if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") this.scheduleConflictRetry(route);
@@ -355,13 +357,20 @@ export class RemoteAccessRoute {
       this.conflictTimer = undefined;
       let next: ManagedRoute | null | undefined;
       void this.exclusive(async () => {
-        if (epoch !== this.conflictEpoch || (failed && this.route !== failed)) return;
+        const stillConflicted = () => {
+          if (epoch !== this.conflictEpoch || !this.conflictRetryEnabled || this.route !== failed) return false;
+          const snapshot = failed?.snapshot();
+          return failed === null || (snapshot?.status === "off" && snapshot.error?.code === "route_conflict");
+        };
+        if (!stillConflicted()) return;
         try {
           this.refuseOpening(epoch);
           await this.options.gate.prepare();
           this.refuseOpening(epoch);
-          const snapshot = await this.open(chosen, epoch);
+          if (!stillConflicted()) return;
+          const snapshot = await this.open(chosen, epoch, failed ?? undefined);
           if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") next = this.route;
+          else if (snapshot.status === "on" || snapshot.status === "needs-you") this.cancelConflictRetry();
         } catch (error) {
           if (epoch !== this.conflictEpoch) return;
           const code = codeOf(error);
@@ -401,6 +410,8 @@ export class RemoteAccessRoute {
   async start(input: { way: unknown; need: unknown }): Promise<RouteSnapshot> {
     const { need, way } = input;
     if (typeof way !== "string" || !way || !isReach(need)) throw new ReachabilityError("invalid_input");
+    if (this.released) throw new ReachabilityError("host_runtime_unavailable");
+    if (!this.booted) throw new ReachabilityError("busy");
     this.cancelConflictRetry();
     return this.exclusive(async () => {
       await this.options.gate.prepare();
@@ -419,6 +430,8 @@ export class RemoteAccessRoute {
     if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
       throw new ReachabilityError("invalid_input");
     }
+    if (this.released) throw new ReachabilityError("host_runtime_unavailable");
+    if (!this.booted) throw new ReachabilityError("busy");
     this.cancelConflictRetry();
     return this.exclusive(async () => {
       await this.options.gate.prepare();
@@ -435,7 +448,7 @@ export class RemoteAccessRoute {
     return this.open(chosen);
   }
 
-  private async open(chosen: ChosenWay, retryEpoch?: number): Promise<RouteSnapshot> {
+  private async open(chosen: ChosenWay, retryEpoch?: number, superseded?: ManagedRoute): Promise<RouteSnapshot> {
     const port = portOf(await this.options.gate.currentTarget());
     this.refuseOpening(retryEpoch);
     await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
@@ -467,6 +480,10 @@ export class RemoteAccessRoute {
     this.route = route;
     this.held = null;
     this.follow(route);
+    if (superseded && superseded !== route) {
+      // Release only the old handle; retain the owner’s saved way.
+      await superseded.release({ deadlineMs: REMOTE_ACCESS_RELEASE_DEADLINE_MS });
+    }
     return route.snapshot();
   }
 

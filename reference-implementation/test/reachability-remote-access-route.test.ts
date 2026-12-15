@@ -161,6 +161,46 @@ const conflictSnapshot = (): Partial<RouteSnapshot> => ({
   exposure: "unknown", intent: "on", status: "off",
 });
 
+test("a boot handle that recovers clears the pending automatic retry", async (t) => {
+  const world = routeOver(t, {
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: conflictSnapshot,
+  });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  try {
+    await world.route.boot();
+    const first = world.last();
+    assert.ok(first);
+    first.set({ status: "needs-you", error: null });
+    assert.notEqual(world.route.stayOn().state, "checking");
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(world.routes.length, 1, "resolved work creates no replacement handle");
+  } finally {
+    await world.route.release(100);
+  }
+});
+
+test("an already settled boot does not keep automatic retry armed", async (t) => {
+  const world = routeOver(t, {
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    replayOnSubscribe: false,
+    started: () => ({ status: "needs-you" }),
+  });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  try {
+    await world.route.boot();
+    const current = world.last();
+    assert.ok(current);
+    current.set(conflictSnapshot());
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(world.routes.length, 1);
+  } finally {
+    await world.route.release(100);
+  }
+});
+
 test("a cancelled retry does not publish a new route or restore the owner’s saved way", async t => {
   let hold = false;
   let reachedRetryGate = false;
@@ -213,6 +253,9 @@ test("a persistent boot conflict honours the bounded retry budget", async t => {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     assert.equal(world.routes.length, 7, "one startup attempt plus six retries");
+    assert.ok(world.routes.slice(0, -1).every(handle => handle.released), "each replaced handle is released");
+    assert.equal(world.last()?.released, false, "the current handle stays available");
+    assert.ok(existsSync(world.file), "release preserves the owner's saved way");
     assert.notEqual(world.route.stayOn().state, "checking");
     assert.equal(world.route.snapshot()?.error?.code, "route_conflict");
   } finally {
