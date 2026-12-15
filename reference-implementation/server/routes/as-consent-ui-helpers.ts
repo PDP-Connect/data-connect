@@ -3507,7 +3507,7 @@ function renderStreamScopeControls(
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
     JSON.stringify(scope.requiredFields)
   )}">
-      <summary class="hosted-ui-scope-summary"><bdi>${ui.escapeHtml(summary)}</bdi></summary>
+      <summary class="hosted-ui-scope-summary"><span aria-hidden="true" data-approval-chevron></span><bdi>${ui.escapeHtml(summary)}</bdi></summary>
       ${fieldControls}
       ${dateControls}
     </details>`;
@@ -4024,6 +4024,16 @@ export async function renderHostedMcpSourceSelection(
   list-style: none;
   padding: 0;
 }
+.hosted-ui-scope-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+.hosted-ui-scope-summary::-webkit-details-marker {
+  display: none;
+}
 .hosted-ui-option-summary > .hosted-ui-option-mark {
   flex: none;
 }
@@ -4113,7 +4123,8 @@ export async function renderHostedMcpSourceSelection(
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  color: var(--primary);
+  color: var(--muted-foreground);
+  text-decoration: underline;
   cursor: pointer;
 }
 .hosted-ui-picker-error {
