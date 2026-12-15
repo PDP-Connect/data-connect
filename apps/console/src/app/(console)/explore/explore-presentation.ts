@@ -48,6 +48,8 @@ const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
 /** The shared record row cuts its title by lines in CSS; this only bounds the text it is given. */
 export const ROW_TITLE_MAX_CHARS = 400;
+/** A row's longer title copies are bounded; the record page (no limit) reads its preview's own full text. */
+const usesRowCopy = (limit: number) => limit > TITLE_MAX_CHARS && Number.isFinite(limit);
 /** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
 const UNBROKEN_TOKEN_MIN_CHARS = 32;
 const OPAQUE_TOKEN_MIN_CHARS = 16;
@@ -124,7 +126,7 @@ function humanTitleText(value: string | undefined, strict = false, limit = TITLE
 function firstHumanField(preview: ExplorerFeedEntry["preview"], limit: number): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const full = limit > TITLE_MAX_CHARS && field ? preview?.rowTitleFields?.[field.name] : undefined;
+    const full = usesRowCopy(limit) && field ? preview?.rowTitleFields?.[field.name] : undefined;
     // The longer text can carry a link or code past the compact cut; then the compact text still names the row.
     const text = humanTitleText(full, true, limit) ?? humanTitleText(field?.value, true, limit);
     if (text) return text;
@@ -141,7 +143,7 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_MAX_CHARS): { title: string; fromActor?: true } | undefined {
-  const named = humanTitleText(limit > TITLE_MAX_CHARS ? preview?.rowTitle : undefined, false, limit) ??
+  const named = humanTitleText(usesRowCopy(limit) ? preview?.rowTitle : undefined, false, limit) ??
     humanTitleText(preview?.title, false, limit);
   const fallback = preview?.titleFallback;
   const declared = preview?.declaredAuthor;
@@ -153,7 +155,7 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_M
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview, limit);
   const compactLine = fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0];
-  const bodyText = humanTitleText(limit > TITLE_MAX_CHARS ? preview?.rowBodyFirstLine : undefined, true, limit) ??
+  const bodyText = humanTitleText(usesRowCopy(limit) ? preview?.rowBodyFirstLine : undefined, true, limit) ??
     humanTitleText(compactLine, true, limit);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
