@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { byOffered, type Catalog, countsAt, fillStep, isNewer, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
+import { byOffered, type Catalog, countsAt, fillStep, isNewer, newerWall, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
 import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 import { wallAreas } from "./built-catalog.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
@@ -117,16 +117,70 @@ test("the wall offers a tier exactly when the app's Add page does", () => {
   }
 });
 
+/** A fixed "now", so the tests do not depend on the day they run. */
+const NOW = Date.parse("2026-12-15T12:00:00.000Z");
+const DAY = 24 * 60 * 60 * 1000;
+const at = (ms: number): string => new Date(ms).toISOString();
+
 test("an older live catalog never replaces the built one", () => {
-  assert.equal(isNewer({ ...BUILT, generated_at: "2020-01-01T00:00:00Z" }, BUILT), false);
-  assert.equal(isNewer(BUILT, BUILT), true);
-  assert.equal(isNewer({ ...BUILT, generated_at: "2030-01-01T00:00:00Z" }, BUILT), true);
+  assert.equal(isNewer({ ...BUILT, generated_at: "2020-01-01T00:00:00Z" }, BUILT, NOW), false);
+  assert.equal(isNewer(BUILT, BUILT, NOW), true);
+  assert.equal(isNewer({ ...BUILT, generated_at: "2026-12-14T00:00:00Z" }, { generated_at: "2026-12-01T00:00:00Z" }, NOW), true);
   // A date that does not parse on either side: the page cannot tell, so it keeps the catalog it was built with.
   for (const bad of ["", "not a date", "2026-13-45", "yesterday"]) {
-    assert.equal(isNewer({ ...BUILT, generated_at: bad }, BUILT), false, `live date ${JSON.stringify(bad)}`);
-    assert.equal(isNewer({ ...BUILT, generated_at: "2030-01-01T00:00:00Z" }, { generated_at: bad }), false, `built date ${JSON.stringify(bad)}`);
+    assert.equal(isNewer({ ...BUILT, generated_at: bad }, BUILT, NOW), false, `live date ${JSON.stringify(bad)}`);
+    assert.equal(isNewer({ ...BUILT, generated_at: "2026-12-14T00:00:00Z" }, { generated_at: bad }, NOW), false, `built date ${JSON.stringify(bad)}`);
   }
-  assert.equal(isNewer({ ...BUILT, generated_at: "nope" }, { generated_at: "nope" }), false);
+  assert.equal(isNewer({ ...BUILT, generated_at: "nope" }, { generated_at: "nope" }, NOW), false);
+});
+
+test("a catalog dated in the future is refused: up to a day ahead of now is taken, later is not", () => {
+  const built = { generated_at: "2026-12-01T00:00:00Z" };
+  assert.equal(isNewer({ ...BUILT, generated_at: at(NOW + DAY) }, built, NOW), true);
+  assert.equal(isNewer({ ...BUILT, generated_at: at(NOW + DAY + 1000) }, built, NOW), false);
+  assert.equal(isNewer({ ...BUILT, generated_at: "2030-01-01T00:00:00Z" }, built, NOW), false);
+  assert.equal(isNewer({ ...BUILT, generated_at: "9999-12-31T00:00:00Z" }, built, NOW), false);
+  // Without a clock given it asks the real one: a catalog from next year is refused today.
+  assert.equal(isNewer({ ...BUILT, generated_at: at(Date.now() + 365 * DAY) }, built), false);
+});
+
+const AREAS = [{ sources: [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }] }];
+const listing = (generatedAt: string, connectors: Catalog["connectors"]): Catalog => ({ connectors, generated_at: generatedAt, source_commit: "made-up" });
+const BUILT_AT = { generated_at: "2026-12-01T00:00:00Z" };
+
+test("a bad newer catalog can never empty the wall: future-dated, empty, and one that lists nothing the wall draws are all refused; an ordinary newer one is taken", () => {
+  const yesterday = "2026-12-14T00:00:00Z";
+  const listsAlpha: Catalog["connectors"] = [{ key: "alpha", name: "Alpha", tier: "supported" }];
+  // The ordinary newer catalog is taken, and its state is the wall's.
+  const taken = newerWall(listing(yesterday, listsAlpha), BUILT_AT, AREAS, {}, NOW);
+  assert.deepEqual(taken?.tiers, { alpha: "offered" });
+  // Future-dated: refused although it lists the wall's service.
+  assert.equal(newerWall(listing(at(NOW + 2 * DAY), listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
+  // Empty.
+  assert.equal(newerWall(listing(yesterday, []), BUILT_AT, AREAS, {}, NOW), null);
+  // One that would remove every chip: it lists services, none of which the wall draws (they would only fill "New").
+  assert.equal(newerWall(listing(yesterday, [{ key: "gamma", name: "Gamma", tier: "supported" }, { key: "delta", name: "Delta", tier: "development" }]), BUILT_AT, AREAS, {}, NOW), null);
+  // Older than the built one, and undated: still refused.
+  assert.equal(newerWall(listing("2026-11-01T00:00:00Z", listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
+  assert.equal(newerWall(listing("not a date", listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
+  // A catalog that lists a service only under another way of collecting it (sameService) still draws the wall's chip, so it is taken.
+  assert.deepEqual(newerWall(listing(yesterday, [{ key: "alpha_browser", name: "Alpha (Browser)", tier: "preview" }]), BUILT_AT, AREAS, { alpha_browser: "alpha" }, NOW)?.tiers, { alpha: "development" });
+});
+
+test("a catalog that lists the same key twice gives one extra, with the best tier, not two", () => {
+  const twice: Catalog = listing("2026-12-14T00:00:00Z", [
+    { key: "gamma", name: "Gamma", tier: "development" },
+    { key: "gamma", name: "Gamma", tier: "supported" },
+    { key: "gamma", name: "Gamma Pro", tier: "preview" },
+    { key: "alpha", name: "Alpha", tier: "development" },
+    { key: "alpha", name: "Alpha", tier: "supported" },
+  ]);
+  const state = wallState(twice, AREAS, {});
+  assert.deepEqual(state.extras, [{ key: "gamma", name: "Gamma", tier: "offered" }]);
+  assert.deepEqual(state.tiers, { alpha: "offered" });
+  assert.deepEqual(state.counts, { development: 0, offered: 2 });
+  // Two different keys that are one service by name stay one, as before.
+  assert.equal(wallState(listing("2026-12-14T00:00:00Z", [{ key: "delta_a", name: "Delta (A)", tier: "preview" }, { key: "delta_b", name: "Delta (B)", tier: "development" }]), AREAS, {}).extras.length, 1);
 });
 
 test("the fill takes the same time however many chips there are, and counts only chips that are in", () => {

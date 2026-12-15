@@ -105,8 +105,40 @@ const best = (a: Tier | undefined, b: Tier): Tier => (a === undefined || RANK[b]
 /** Offered exactly when the app's Add page offers it to a person who has not turned on early features. */
 const wallTier = (value: Tier | undefined): WallTier => (value !== undefined && isConnectorTierShownInAdd(value, false) ? "offered" : "development");
 
+/** What the page says over the "New" card: the one line both the build and the browser show, since the card holds services of either. */
+export const NEW_CARD_LINE = "Newly added to the catalog.";
+
 /** A connector's name without its way of collecting: "Oura (Browser Sign-In)" is Oura. */
 export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/g, "").trim();
+
+/**
+ * The catalog's entries with a key listed more than once made one, before anything is told apart as a wall service or an extra: the best tier of the
+ * entries, and one name, the first name the wall knows (it matches a wall service) when any does, else the first. So a service listed twice under names
+ * that would be classified differently is still one service, on the wall or in "New", never both. The build and the browser both read the catalog
+ * through wallState, which does this first, so they cannot differ.
+ */
+export function collapseConnectors(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): CatalogEntry[] {
+  const index = wallIndex(areas, sameService);
+  const one = new Map<string, { entry: CatalogEntry; known: boolean }>();
+  for (const connector of catalog.connectors) {
+    const known = index.of(connector) !== undefined;
+    const have = one.get(connector.key);
+    if (!have) one.set(connector.key, { entry: connector, known });
+    else one.set(connector.key, { entry: { ...(known && !have.known ? connector : have.entry), tier: best(have.entry.tier, connector.tier) }, known: have.known || known });
+  }
+  return [...one.values()].map((value) => value.entry);
+}
+
+/** Which wall service a connector is, if any: its own key, else the one it is another way to collect (sameService), else the one its name says. */
+function wallIndex(areas: readonly WallArea[], sameService: Readonly<Record<string, string>>) {
+  const ids = areas.flatMap((area) => area.sources.map((source) => source.id));
+  const byName = new Map(areas.flatMap((area) => area.sources.map((source) => [source.name.toLowerCase(), source.id] as const)));
+  const of = (connector: CatalogEntry): string | undefined => {
+    const id = ids.includes(connector.key) ? connector.key : sameService[connector.key] ?? byName.get(serviceName(connector.name).toLowerCase());
+    return id !== undefined && ids.includes(id) ? id : undefined;
+  };
+  return { ids, of };
+}
 
 /**
  * What the catalog says about each service on the wall. A service takes the best tier of its connectors; it is
@@ -114,15 +146,15 @@ export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/
  * supported only, never preview. A wall service the catalog has no connector for is not in `tiers` at all: the wall
  * shows only what the catalog lists, and a service returns by itself when a catalog lists it. A connector neither on the wall
  * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
+ * A key listed twice is one connector first (collapseConnectors).
  */
 export function wallState(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): WallState {
-  const ids = areas.flatMap((area) => area.sources.map((source) => source.id));
-  const byName = new Map(areas.flatMap((area) => area.sources.map((source) => [source.name.toLowerCase(), source.id] as const)));
+  const { ids, of } = wallIndex(areas, sameService);
   const found = new Map<string, Tier>();
   const extras = new Map<string, { key: string; name: string; tier: Tier }>();
-  for (const connector of catalog.connectors) {
-    const id = ids.includes(connector.key) ? connector.key : sameService[connector.key] ?? byName.get(serviceName(connector.name).toLowerCase());
-    if (id !== undefined && ids.includes(id)) {
+  for (const connector of collapseConnectors(catalog, areas, sameService)) {
+    const id = of(connector);
+    if (id !== undefined) {
       found.set(id, best(found.get(id), connector.tier));
       continue;
     }
@@ -140,14 +172,51 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
   };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Whether a fetched catalog may replace the built one: only when both can be dated and it is not older. A date that does not parse on either side is
- * "cannot tell", and the page keeps the catalog it was built with rather than swap to one it cannot show to be newer.
+ * Whether a fetched catalog may replace the built one: only when both can be dated, it is not older, and it is not dated later than a day from now (a
+ * catalog from the future would outrank every real one). A date that does not parse on either side is "cannot tell", and the page keeps the catalog it
+ * was built with rather than swap to one it cannot show to be newer.
  */
-export function isNewer(live: Catalog, built: { readonly generated_at: string }): boolean {
+export function isNewer(live: Catalog, built: { readonly generated_at: string }, now: number = Date.now()): boolean {
   const at = Date.parse(live.generated_at);
   const was = Date.parse(built.generated_at);
-  return !Number.isNaN(at) && !Number.isNaN(was) && at >= was;
+  return !Number.isNaN(at) && !Number.isNaN(was) && at >= was && at <= now + DAY_MS;
+}
+
+/**
+ * What a fetched catalog makes of the wall, or null when the page keeps what it was built with: the catalog is not newer (isNewer), or it lists no service
+ * the wall draws, so taking it would leave the wall with no chip at all.
+ */
+export function newerWall(live: Catalog, built: { readonly generated_at: string }, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>, now: number = Date.now()): WallState | null {
+  if (!isNewer(live, built, now)) return null;
+  const state = wallState(live, areas, sameService);
+  return Object.keys(state.tiers).length > 0 ? state : null;
+}
+
+/** What to do to the chips already on the wall (by key) to show a wall state: the tier each keeps, the keys that go, and the chips to add, in order. */
+export interface ChipPlan {
+  readonly keep: Readonly<Record<string, WallTier>>;
+  readonly remove: readonly string[];
+  readonly arrivals: readonly WallExtra[];
+}
+
+/**
+ * One chip for every service the wall state counts: each service the catalog lists for the wall (named by `names`, else by its key) and each extra, once
+ * by key. A chip on the wall that is none of them goes; one that is keeps its place and takes its tier; a service with no chip yet is an arrival. So the
+ * chips left are exactly the services the counts count, which the page's copy relies on (the opening's number and the key above the wall).
+ */
+export function planChips(state: WallState, names: ReadonlyMap<string, string>, shown: readonly string[]): ChipPlan {
+  const wanted = new Map<string, WallExtra>();
+  for (const [key, tier] of Object.entries(state.tiers)) wanted.set(key, { key, name: names.get(key) ?? key, tier });
+  for (const extra of state.extras) if (!wanted.has(extra.key)) wanted.set(extra.key, extra);
+  const have = new Set(shown);
+  return {
+    arrivals: [...wanted.values()].filter((entry) => !have.has(entry.key)),
+    keep: Object.fromEntries([...have].flatMap((key) => (wanted.has(key) ? [[key, wanted.get(key)?.tier ?? "development"] as const] : []))),
+    remove: [...have].filter((key) => !wanted.has(key)),
+  };
 }
 
 /**

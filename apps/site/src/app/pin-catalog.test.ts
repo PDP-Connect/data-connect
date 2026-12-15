@@ -17,6 +17,13 @@ const SITE = join(new URL(import.meta.url).pathname, "../../..");
 const published = readCatalog(JSON.parse(readFileSync(join(SITE, "public/catalog.json"), "utf8")));
 const LISTED = published.connectors[0]?.key ?? "";
 
+test("holdProblems compares keys as the catalog writes them: a hyphen and an underscore are the same key", () => {
+  assert.deepEqual(holdProblems(["zz_two_words"], ["zz-two-words"]), []);
+  assert.deepEqual(holdProblems(["zz-two-words"], ["zz_two_words"]), []);
+  assert.equal(holdProblems(["zz-two-words"], []).length, 1);
+  assert.match(holdProblems([], ["zz-two-words"]).join("\n"), /zz-two-words/);
+});
+
 test("holdProblems: an unlisted manifest not named as held, and a held name that is not unlisted, are both problems", () => {
   assert.deepEqual(holdProblems([], []), []);
   assert.deepEqual(holdProblems(["github"], ["github"]), []);
@@ -27,14 +34,15 @@ test("holdProblems: an unlisted manifest not named as held, and a held name that
   assert.equal(holdProblems(["github"], ["slack"]).length, 2);
 });
 
-/** A repository with one manifest for a connector the published catalog lists and one for a connector it does not; returns its path and the commit. */
-function repository(dir: string): string {
+/** A repository with one manifest for a connector the published catalog lists and one for a connector it does not; returns its path and the commit.
+ *  The folders are written as given (`folders`), so a test can write a key with hyphens, as a connector's folder may be. */
+function repository(dir: string, folders: readonly [folder: string, key: string][] = [[LISTED, LISTED], ["zz_unlisted", "zz_unlisted"]]): string {
   const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_INDEX_FILE: undefined, GIT_WORK_TREE: undefined } });
   git("init", "-q");
   const manifest = (key: string) => JSON.stringify({ capabilities: { public_listing: { tier: "supported" } }, connector_key: key, display_name: key });
-  for (const key of [LISTED, "zz_unlisted"]) {
-    mkdirSync(join(dir, "connectors", key), { recursive: true });
-    writeFileSync(join(dir, "connectors", key, "manifest.json"), manifest(key));
+  for (const [folder, key] of folders) {
+    mkdirSync(join(dir, "connectors", folder), { recursive: true });
+    writeFileSync(join(dir, "connectors", folder, "manifest.json"), manifest(key));
   }
   git("add", "connectors");
   git("commit", "-q", "-m", "manifests");
@@ -72,6 +80,52 @@ test("the pin run stops and names an unlisted manifest, passes when it is named 
     const listed = pin(dir, commit, out, "zz_unlisted", LISTED);
     assert.notEqual(listed.status, 0);
     assert.ok(listed.output.includes(LISTED));
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("a connector whose folder is written with hyphens is read, not dropped, and a hyphenated folder can be held by either spelling", () => {
+  // A published connector whose key has an underscore, with its folder written with hyphens at the commit.
+  const underscored = published.connectors.map((entry) => entry.key).find((key) => key.includes("_"));
+  assert.ok(underscored, "the published catalog has a key with an underscore");
+  const hyphenated = underscored.replace(/_/g, "-");
+  const dir = mkdtempSync(join(tmpdir(), "pin-test-"));
+  try {
+    const commit = repository(dir, [[hyphenated, underscored], ["zz-hyphen-thing", "zz_hyphen_thing"]]);
+    const out = join(dir, "pinned.json");
+    // The hyphenated folder of a published connector is that connector, not an unlisted manifest: it is neither dropped from the pin nor reported as unlisted.
+    const unnamed = pin(dir, commit, out);
+    assert.notEqual(unnamed.status, 0);
+    assert.match(unnamed.output, /not named as held: zz_hyphen_thing/);
+    assert.doesNotMatch(unnamed.output.split("\n").filter((line) => /not named as held/.test(line)).join("\n"), new RegExp(`${hyphenated}|${underscored}`));
+    for (const spelling of ["zz-hyphen-thing", "zz_hyphen_thing"]) {
+      const held = pin(dir, commit, out, spelling);
+      assert.equal(held.status, 0, held.output);
+      const pinned = JSON.parse(readFileSync(out, "utf8")) as { connectors: { key: string }[] };
+      assert.ok(pinned.connectors.some((connector) => connector.key === underscored), `${underscored} stays in the pin (held as ${spelling})`);
+      assert.equal(pinned.connectors.some((connector) => connector.key.startsWith("zz")), false, "the held one is absent from the pin");
+      rmSync(out);
+    }
+    // The published connector itself named as held, in either spelling, is a stale hold.
+    assert.notEqual(pin(dir, commit, out, "zz-hyphen-thing", hyphenated).status, 0);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("two folders for one key (foo-bar and foo_bar) stop the run, naming both, and write nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pin-test-"));
+  try {
+    const commit = repository(dir, [[LISTED, LISTED], ["zz-twin-thing", "zz_twin_thing"], ["zz_twin_thing", "zz_twin_thing"]]);
+    const out = join(dir, "pinned.json");
+    // Held does not matter: the clash is its own stop.
+    for (const held of [[], ["zz_twin_thing"]]) {
+      const run = pin(dir, commit, out, ...held);
+      assert.notEqual(run.status, 0, run.output);
+      assert.ok(run.output.includes("connectors/zz-twin-thing") && run.output.includes("connectors/zz_twin_thing"), run.output);
+      assert.equal(existsSync(out), false, "nothing is written when the run stops");
+    }
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
