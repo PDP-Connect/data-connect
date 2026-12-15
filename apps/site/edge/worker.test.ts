@@ -299,6 +299,23 @@ test("an ordinary build is unaffected: open or gated, it behaves as before, and 
   }
 });
 
+test("a marker read that answers neither 200 nor 404 is not remembered: the next request asks again and finds the preview build", async () => {
+  const site = createSite({ cache: memoryCache, fetch: registry().fetch });
+  let markerReads = 0;
+  const flaky: Env["ASSETS"] = {
+    fetch: async (request) => {
+      if (new URL(request.url).pathname === PREVIEW_MARKER_PATH && (markerReads += 1) === 1) return new Response("busy", { status: 500 });
+      return preview().fetch(request);
+    },
+  };
+  const env: Env = { ASSETS: flaky, SITE_GATE: "open" };
+  await site.fetch(at("/"), env, context());
+  const after = await site.fetch(at("/"), env, context());
+  assert.equal(after.status, 503);
+  assert.equal(await after.text(), PREVIEW_REFUSAL);
+  assert.equal(markerReads, 2);
+});
+
 test("nothing in a request can make an ordinary build a preview build, or a preview build an ordinary one", async () => {
   const site = createSite({ cache: memoryCache, fetch: registry().fetch });
   const forged = { "x-preview-build": "1", "x-catalog-source": "pinned", Cookie: `kind=${PREVIEW_MARKER_KIND}` };

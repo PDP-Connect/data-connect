@@ -64,19 +64,22 @@ function password(request: Request): string | null {
  * Whether the deployed assets are a preview build: they hold the marker file, with JSON whose kind is ours. Only the build writes that file into the
  * assets, and the answer depends on nothing in the request, so a visitor cannot set it; an HTML page at that path (or anything but our JSON) is not it.
  * Assets do not change within a deployment, so each is asked once. A failed read is not remembered, and counts as a preview build: closed, not open.
+ * Only a definite answer (200 or 404) is remembered; any other status decides this request alone, and the next request asks again.
  */
 const previewBuilds = new WeakMap<object, boolean>();
 async function isPreviewBuild(request: Request, env: Env): Promise<boolean> {
   const known = previewBuilds.get(env.ASSETS);
   if (known !== undefined) return known;
   let preview: boolean;
+  let definite: boolean;
   try {
     const response = await env.ASSETS.fetch(new Request(new URL(PREVIEW_MARKER_PATH, request.url).toString(), { method: "GET" }));
     preview = response.status === 200 && isPreviewMarker(await response.text());
+    definite = response.status === 200 || response.status === 404;
   } catch {
     return true;
   }
-  previewBuilds.set(env.ASSETS, preview);
+  if (definite) previewBuilds.set(env.ASSETS, preview);
   return preview;
 }
 
