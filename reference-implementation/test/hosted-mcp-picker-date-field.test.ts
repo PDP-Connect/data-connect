@@ -1,0 +1,150 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A date the owner picks in the hosted-MCP consent picker becomes a bound of
+ * the field's own type: a full-date on a `date` field, an instant on a
+ * `date-time` field. Core forbids converting one into the other, so the picker
+ * has to look at the declared format before it builds the bound.
+ *
+ * The fixtures are real shipped manifests (Amazon `orders.order_date` is a
+ * `date` field; ChatGPT `messages` is a `date-time` field; Steam
+ * `owned_games.rtime_last_played` is an integer), not shapes made up to pass.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+
+import { resolveCoreSelection } from "../server/core-source-authorization.ts";
+import {
+  parseSubmittedStreamScopes,
+  resolveStreamScopeSelection,
+  scopeSinceInputName,
+  scopeUntilInputName,
+  type StreamScopeSelection,
+} from "../server/hosted-mcp-stream-scope.ts";
+import { buildHostedMcpAuthorizationDetailForConnector } from "../server/routes/as-consent-ui-helpers.ts";
+import { sourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
+
+type ManifestStream = Record<string, unknown> & { name: string };
+
+function shipped(file: string, connectorId: string) {
+  const entry = readShippedManifests().find((candidate) => candidate.file === file);
+  assert.ok(entry, `expected the shipped ${file}`);
+  const manifest = entry.manifest as { streams: ManifestStream[] };
+  const declaration = sourceDeclarationFromLegacyConnectorManifest(manifest as never, {
+    connectorImplementationId: connectorId,
+    declarationVersion: "1",
+    publisherId: "https://registry.pdpp.dev",
+    sourceId: connectorId,
+  });
+  const stream = (name: string) => {
+    const found = manifest.streams.find((candidate) => candidate.name === name);
+    assert.ok(found, `expected ${file} to declare ${name}`);
+    return found;
+  };
+  return { declaration, stream };
+}
+
+/** The path a picked date takes: picker validation, detail builder, resolver. */
+function pick(
+  source: ReturnType<typeof shipped>,
+  connectorId: string,
+  streamName: string,
+  since: string,
+  until: string
+) {
+  const sourceKey = JSON.stringify([connectorId, ""]);
+  const body = {
+    [scopeSinceInputName(sourceKey, streamName)]: since,
+    [scopeUntilInputName(sourceKey, streamName)]: until,
+  };
+  const entry = parseSubmittedStreamScopes(body, sourceKey).get(streamName);
+  assert.ok(entry);
+  const resolved = resolveStreamScopeSelection(source.stream(streamName) as never, entry);
+  const scopes = new Map<string, StreamScopeSelection>();
+  if ("selection" in resolved) {
+    scopes.set(streamName, resolved.selection);
+  }
+  return { resolved, scopes };
+}
+
+const AMAZON = "https://registry.pdpp.dev/connectors/amazon";
+const CHATGPT = "https://registry.pdpp.dev/connectors/chatgpt";
+const STEAM = "https://registry.pdpp.dev/connectors/steam";
+
+test("a day picked on a date field becomes full-dates and resolves", () => {
+  const source = shipped("amazon.json", AMAZON);
+  const { resolved, scopes } = pick(source, AMAZON, "orders", "2026-03-01", "2026-03-03");
+  assert.ok("selection" in resolved, JSON.stringify(resolved));
+  // `until` is exclusive, so the last picked day is the one before the bound.
+  assert.deepEqual(resolved.selection.timeRange, { since: "2026-03-01", until: "2026-03-04" });
+  const detail = buildHostedMcpAuthorizationDetailForConnector(
+    AMAZON,
+    ["orders"],
+    "continuous",
+    null,
+    { id: AMAZON, kind: "connector" },
+    scopes
+  );
+  const [issued] = resolveCoreSelection({ streams: detail.streams }, source.declaration);
+  assert.deepEqual(issued?.time_constraint, { field: "order_date", since: "2026-03-01", until: "2026-03-04" });
+});
+
+test("one picked day on a date field still covers that day", () => {
+  const source = shipped("amazon.json", AMAZON);
+  const { resolved } = pick(source, AMAZON, "orders", "2026-03-01", "2026-03-01");
+  assert.ok("selection" in resolved);
+  assert.deepEqual(resolved.selection.timeRange, { since: "2026-03-01", until: "2026-03-02" });
+});
+
+test("a day picked on a date-time field stays an instant", () => {
+  const source = shipped("chatgpt.json", CHATGPT);
+  const { resolved, scopes } = pick(source, CHATGPT, "messages", "2026-03-01", "2026-03-03");
+  assert.ok("selection" in resolved);
+  assert.deepEqual(resolved.selection.timeRange, {
+    since: "2026-03-01T00:00:00.000Z",
+    until: "2026-03-04T00:00:00.000Z",
+  });
+  const detail = buildHostedMcpAuthorizationDetailForConnector(
+    CHATGPT,
+    ["messages"],
+    "continuous",
+    null,
+    { id: CHATGPT, kind: "connector" },
+    scopes
+  );
+  const [issued] = resolveCoreSelection({ streams: detail.streams }, source.declaration);
+  assert.equal(issued?.time_constraint?.since, "2026-03-01T00:00:00.000Z");
+});
+
+test("a stream whose time field is neither a date nor a date-time cannot be limited by date", () => {
+  const source = shipped("steam.json", STEAM);
+  const { resolved } = pick(source, STEAM, "owned_games", "2026-03-01", "2026-03-03");
+  assert.ok("error" in resolved, "the picker refuses a date limit on an epoch-seconds field");
+});
+
+test("the resolver refuses a time field whose format is missing, unknown, or not a time", () => {
+  const source = shipped("amazon.json", AMAZON);
+  for (const field of [undefined, { type: "string" }, { format: "time", type: "string" }, { format: "uri", type: "string" }]) {
+    const declaration = structuredClone(source.declaration) as typeof source.declaration;
+    const stream = declaration.streams.find((candidate) => candidate.name === "orders");
+    assert.ok(stream?.consent_time_field);
+    const properties = stream.schema.properties as Record<string, unknown>;
+    if (field === undefined) {
+      delete properties[stream.consent_time_field];
+    } else {
+      properties[stream.consent_time_field] = field;
+    }
+    for (const bound of ["2026-03-01", "2026-03-01T00:00:00Z"]) {
+      // Declaration validation (its range filters) already refuses such a time field, before the bound check runs;
+      // the bound check also fails closed on its own. Either way nothing is issued.
+      assert.throws(
+        () => resolveCoreSelection({ streams: [{ name: "orders", time_range: { since: bound } }] }, declaration),
+        Error,
+        `${JSON.stringify(field)} ${bound}`
+      );
+    }
+  }
+});

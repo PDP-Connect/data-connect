@@ -248,6 +248,43 @@ function resolveResources(
   return [...resources];
 }
 
+const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Core: each bound has the type of the stream's `consent_time_field`, a
+ * full-date for a `date` field and a date-time for a `date-time` field, and the
+ * server never converts one into the other. The request schema accepts either
+ * type; this is where it is held to the field's own.
+ */
+function requireBoundsOfFieldType(
+  timeRange: NonNullable<CoreStreamSelection["time_range"]>,
+  stream: SourceDeclaration["streams"][number]
+): void {
+  const fieldSchema = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[
+    stream.consent_time_field as string
+  ];
+  // Fail closed: only a `date` or `date-time` field can carry a time_range. A missing field schema, a missing
+  // format or any other format has no bound type to hold the request to.
+  if (fieldSchema?.format !== "date" && fieldSchema?.format !== "date-time") {
+    fail(
+      `Stream '${stream.name}' time_range needs a consent_time_field of format date or date-time, and '${stream.consent_time_field}' declares neither`,
+      [stream.name]
+    );
+  }
+  const expected = fieldSchema.format === "date" ? "full-date" : "date-time";
+  for (const [name, bound] of [
+    ["since", timeRange.since],
+    ["until", timeRange.until],
+  ] as const) {
+    if (bound !== undefined && FULL_DATE.test(bound) !== (expected === "full-date")) {
+      fail(
+        `Stream '${stream.name}' time_range.${name} must be a ${expected}, the type of its consent_time_field '${stream.consent_time_field}'`,
+        [stream.name]
+      );
+    }
+  }
+}
+
 function resolveTimeConstraint(
   timeRange: CoreStreamSelection["time_range"],
   stream: SourceDeclaration["streams"][number]
@@ -258,6 +295,7 @@ function resolveTimeConstraint(
   if (!stream.consent_time_field) {
     fail(`Stream '${stream.name}' does not support time_range`, [stream.name]);
   }
+  requireBoundsOfFieldType(timeRange, stream);
   if (timeRange.since && timeRange.until && Date.parse(timeRange.since) > Date.parse(timeRange.until)) {
     fail(`Stream '${stream.name}' time_range.since must not follow time_range.until`, [stream.name]);
   }
