@@ -510,13 +510,11 @@
 
 @media (min-width: 861px) {
   .rr-x.explore-page {
-    --explore-source-column: clamp(280px, 23vw, 320px);
-    grid-template-columns: var(--explore-source-column) minmax(0, 1fr);
+    grid-template-columns: clamp(280px, 23vw, 320px) minmax(0, 1fr);
   }
 
   .rr-x.explore-page.has-selection {
-    --explore-source-column: clamp(250px, 23vw, 320px);
-    grid-template-columns: var(--explore-source-column) minmax(0, 1fr) minmax(0, min(38%, 420px));
+    grid-template-columns: 250px minmax(0, 1fr) minmax(0, min(38%, 420px));
   }
 
   .explore-page .rr-x-rail {
