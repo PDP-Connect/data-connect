@@ -10,7 +10,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
 import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
-import { appSourceName, canonicalReturnHost, returnHostMatchesVerifiedDomain } from "./app-access.ts";
+import { appSourceName, returnHostMatchesVerifiedDomain } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Row } from "../components/row.tsx";
 import "./pending-approval-row.css";
@@ -26,17 +26,16 @@ export function PendingDenyAddress({ clients, unchecked }: {
   if (unchecked) return null;
   // Denying a grouped row refuses every request in the group, so the confirmation names every
   // distinct return address those requests will go back to, each with its own verified warning.
-  // Spellings of one host (www., port, trailing dot, case) are one address; it counts as verified
-  // only when every request returning there is verified, so doubt keeps the warning.
+  // Keep the literal address, including its www. and port, attached to its own
+  // trust result. If the very same literal occurs twice, retain any warning.
   const addresses = new Map<string, { address: string; verified: boolean }>();
   for (const client of clients) {
     const address = client?.return_host?.trim();
     if (!address || address.toLowerCase() === "this computer") continue;
     const verified = returnHostMatchesVerifiedDomain(address, client?.verified_domain);
-    const key = canonicalReturnHost(address) ?? address.toLowerCase();
-    const seen = addresses.get(key);
+    const seen = addresses.get(address);
     if (seen) seen.verified = seen.verified && verified;
-    else addresses.set(key, { address, verified });
+    else addresses.set(address, { address, verified });
   }
   const lines = [...addresses.values()];
   if (lines.length === 0) return null;

@@ -74,7 +74,7 @@ test("deny confirmation explains a claimed address without presenting it as veri
     assert.doesNotMatch(html, /hasn’t verified/, return_host);
   }
   // Grouped deny refuses every grouped request, so every distinct return address is named, each
-  // with its own warning; spellings of one host are one line.
+  // with its own warning, including spellings with different www. or port.
   const grouped = render([
     { ...client, return_host: "www.notebook.example", verified_domain: "notebook.example" },
     { ...client, return_host: "notebook.example:8443", verified_domain: "notebook.example" },
@@ -82,8 +82,21 @@ test("deny confirmation explains a claimed address without presenting it as veri
   ]);
   assert.match(grouped, /Addresses included with these requests:/);
   assert.match(grouped, /<bdi>www\.notebook\.example<\/bdi>/);
+  assert.match(grouped, /<bdi>notebook\.example:8443<\/bdi>/);
   assert.match(grouped, /<bdi>elsewhere\.example<\/bdi>\. DataConnect hasn’t verified this address\./);
   assert.equal(grouped.match(/hasn’t verified/g)?.length, 1);
+});
+
+test("a grouped denial attributes the warning to the exact unverified return address in either order", () => {
+  const client = { display_name: "Notebook", registered_at: null };
+  const verified = { ...client, return_host: "www.notebook.example", verified_domain: "notebook.example" };
+  const unverified = { ...client, return_host: "notebook.example:8443", verified_domain: null };
+  for (const clients of [[verified, unverified], [unverified, verified]]) {
+    const html = renderToStaticMarkup(React.createElement(PendingDenyAddress, { clients, unchecked: false }));
+    assert.match(html, /<bdi>www\.notebook\.example<\/bdi>\.<\/p>/);
+    assert.match(html, /<bdi>notebook\.example:8443<\/bdi>\. DataConnect hasn’t verified this address\./);
+    assert.equal(html.match(/hasn’t verified/g)?.length, 1);
+  }
 });
 
 test("the waiting row names no return address; only the deny confirmation does", () => {
