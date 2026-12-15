@@ -960,7 +960,8 @@ async function removeAround(path: string, keep: HomeKeep | null, where: HomeWher
  * `rm(force)`, an entry that is already gone is not a failure, and a folder that cannot be listed is still
  * removed when it is empty. A symlink is removed, never followed; a folder is checked to be the same real
  * folder (device and inode) just before it is listed, so one swapped for a link is refused, not emptied.
- * Node has no handle-relative listing, so a swap between that check and the listing is not caught.
+ * Node has no handle-relative listing, so a swap after that check, while the folder is listed and emptied, is not
+ * caught; the old `rm(recursive)` had the same limit.
  */
 async function removeTree(path: string): Promise<void> {
   const info = await lstatOrGone(path);
