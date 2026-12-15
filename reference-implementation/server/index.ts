@@ -1,3 +1,4 @@
+import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
@@ -4362,7 +4363,11 @@ interface DecorateBlobRefOptions {
 
 type MaybeAsync<T> = T | Promise<T>;
 
-function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions = {}): MaybeAsync<unknown> {
+function decorateBlobRefValue(
+  blobRef: unknown,
+  options: DecorateBlobRefOptions = {},
+  instanceId: string | null = null
+): MaybeAsync<unknown> {
   if (!blobRef || typeof blobRef !== "object") {
     return blobRef;
   }
@@ -4373,7 +4378,7 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   const blobId = ref.blob_id;
   const decorated: Record<string, unknown> = {
     ...ref,
-    fetch_url: `/v1/blobs/${encodeURIComponent(blobId)}`,
+    fetch_url: blobFetchUrl(blobId, instanceId),
   };
   if (!options.withBlobSize) {
     return decorated;
@@ -4387,25 +4392,41 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   });
 }
 
-function decorateRecordBlobRefs(record: unknown, options: DecorateBlobRefOptions = {}): MaybeAsync<unknown> {
+/** The stored id of the instance a record row belongs to. The client projection turns it into the app's handle. */
+function recordInstanceId(rec: Record<string, unknown>): string | null {
+  for (const key of ["connection_id", "connector_instance_id", "instance_id"]) {
+    const value = rec[key];
+    if (typeof value === "string" && value.length > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function decorateRecordBlobRefs(
+  record: unknown,
+  options: DecorateBlobRefOptions = {},
+  inheritedInstanceId: string | null = null
+): MaybeAsync<unknown> {
   if (!record || typeof record !== "object") {
     return record;
   }
   const rec = record as Record<string, unknown>;
+  const instanceId = recordInstanceId(rec) ?? inheritedInstanceId;
   const next: Record<string, unknown> = { ...rec };
   if (rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)) {
     const data = rec.data as Record<string, unknown>;
     if (data.blob_ref) {
-      const decoratedRef = decorateBlobRefValue(data.blob_ref, options);
+      const decoratedRef = decorateBlobRefValue(data.blob_ref, options, instanceId);
       if (decoratedRef instanceof Promise) {
         const withData = decoratedRef.then((blob_ref) => ({ ...data, blob_ref }));
-        return withData.then((decoratedData) => decorateRecordExpanded(rec, next, decoratedData, options));
+        return withData.then((decoratedData) => decorateRecordExpanded(rec, next, decoratedData, options, instanceId));
       }
       next.data = { ...data, blob_ref: decoratedRef };
-      return decorateRecordExpanded(rec, next, next.data, options);
+      return decorateRecordExpanded(rec, next, next.data, options, instanceId);
     }
   }
-  return decorateRecordExpanded(rec, next, next.data, options);
+  return decorateRecordExpanded(rec, next, next.data, options, instanceId);
 }
 
 /**
@@ -4419,7 +4440,8 @@ function decorateRecordExpanded(
   rec: Record<string, unknown>,
   next: Record<string, unknown>,
   resolvedData: unknown,
-  options: DecorateBlobRefOptions
+  options: DecorateBlobRefOptions,
+  instanceId: string | null
 ): MaybeAsync<unknown> {
   next.data = resolvedData;
   if (!(rec.expanded && typeof rec.expanded === "object" && !Array.isArray(rec.expanded))) {
@@ -4428,13 +4450,13 @@ function decorateRecordExpanded(
   const entries = Object.entries(rec.expanded as Record<string, unknown>).map(([name, value]) => {
     if (value && typeof value === "object" && Array.isArray((value as Record<string, unknown>).data)) {
       const v = value as Record<string, unknown>;
-      const decoratedItems = (v.data as unknown[]).map((item) => decorateRecordBlobRefs(item, options));
+      const decoratedItems = (v.data as unknown[]).map((item) => decorateRecordBlobRefs(item, options, instanceId));
       if (decoratedItems.some((item) => item instanceof Promise)) {
         return Promise.all(decoratedItems).then((data) => [name, { ...v, data }] as const);
       }
       return [name, { ...v, data: decoratedItems }] as const;
     }
-    const decorated = decorateRecordBlobRefs(value, options);
+    const decorated = decorateRecordBlobRefs(value, options, instanceId);
     if (decorated instanceof Promise) {
       return decorated.then((resolved) => [name, resolved] as const);
     }

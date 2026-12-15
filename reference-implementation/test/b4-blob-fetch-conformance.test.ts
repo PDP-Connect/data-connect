@@ -414,10 +414,11 @@ test("blob lifecycle: upload → seed record → grant with blob_ref → fetch b
     const attachment = recBody.data.find((r) => r.id === "msg-b4:2");
     assert.ok(attachment, "attachment record found");
     assert.ok(attachment.data.blob_ref, "blob_ref present on record");
-    assert.equal(
-      attachment.data.blob_ref.fetch_url,
-      `/v1/blobs/${blob.blob_id}`,
-      "fetch_url matches /v1/blobs/:blob_id shape"
+    // A blob id is unique only within one instance, so the link names the instance (Core, "Get a blob").
+    assert.match(
+      String(attachment.data.blob_ref.fetch_url),
+      new RegExp(`^/v1/blobs/${blob.blob_id}\\?instance_id=inst_v1_[A-Za-z0-9_-]+$`),
+      "fetch_url matches /v1/blobs/:blob_id?instance_id=:handle shape"
     );
 
     // Step 5 — fetch blob bytes via fetch_url using the same client token
