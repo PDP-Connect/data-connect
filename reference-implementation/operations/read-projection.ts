@@ -61,7 +61,8 @@ export function withRequiredFields(
   if (actorKind === "owner") {
     return [...new Set([...fields, ...schema])];
   }
-  return [...new Set([...fields, ...projectionRequiredFields(streamGrant, schema)])];
+  // A client read adds only the grant's frozen set; a grant without one adds nothing (the current schema is never used).
+  return [...new Set([...fields, ...projectionRequiredFields(streamGrant, [])])];
 }
 
 export function projectRecordEnvelope<T extends Record<string, unknown>>(
