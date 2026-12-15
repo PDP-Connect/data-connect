@@ -6894,7 +6894,7 @@ async function reconcileRecordIdentityUnderScope(
       crashPoint("connector-teardown:before-durable-delete");
       for (const stream of streams) {
         // biome-ignore lint/performance/noAwaitInLoops: one fenced transaction, in stable stream order.
-        deletedCount += await deletePostgresRecordsWithinInstanceTransaction(scope, client, connectorInstanceId, stream);
+        deletedCount += await deletePostgresRecordsWithinInstanceTransaction(scope, client, connectorInstanceId, stream, { deleteSearchProjections: false });
       }
       const unbound = await client.query<{ blob_id: string }>(
         "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id", [connectorInstanceId]

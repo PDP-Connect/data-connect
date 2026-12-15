@@ -303,8 +303,8 @@ if (POSTGRES_URL) {
       assert.deepEqual(
         [...initial].sort((a, b) => a.connectorInstanceId.localeCompare(b.connectorInstanceId)),
         [
-          { connectorInstanceId: "cin_gen_pg_list_a", generation: 0 },
-          { connectorInstanceId: "cin_gen_pg_list_b", generation: 0 },
+          { connectorInstanceId: "cin_gen_pg_list_a", generation: 0, pendingTeardown: false },
+          { connectorInstanceId: "cin_gen_pg_list_b", generation: 0, pendingTeardown: false },
         ],
         "both freshly-seeded instances start at generation 0 under a manifest with no declared generation"
       );

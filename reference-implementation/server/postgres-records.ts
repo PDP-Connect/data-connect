@@ -3799,6 +3799,7 @@ export function postgresDeleteAllRecords(scope: SystemScope, storageTarget: Stor
 /** Delete a record tail using the instance fence already held by the caller. */
 export async function deletePostgresRecordsWithinInstanceTransaction(
   scope: SystemScope, client: PgClient, connectorInstanceId: string, stream: string,
+  options: { deleteSearchProjections?: boolean } = {},
 ): Promise<number> {
   requireSystemScope(scope);
   const countResult = await client.query(
@@ -3807,7 +3808,7 @@ export async function deletePostgresRecordsWithinInstanceTransaction(
     [connectorInstanceId, stream]
   );
   await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
-  await deletePostgresRecordTailForPair(client, connectorInstanceId, stream);
+  await deletePostgresRecordTailForPair(client, connectorInstanceId, stream, options.deleteSearchProjections ?? true);
   return Number(countResult.rows[0]?.count || 0);
 }
 
@@ -3878,7 +3879,8 @@ async function advancePostgresRecordResetGenerationForStreams(
 async function deletePostgresRecordTailForPair(
   client: PgClient,
   connectorInstanceId: string,
-  stream: string
+  stream: string,
+  deleteSearchProjections: boolean
 ): Promise<void> {
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
@@ -3892,6 +3894,14 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
+  if (!deleteSearchProjections) {
+    // The record-identity generation path deletes search projections after
+    // the checkpoint commits, guarded by the durable pending-teardown
+    // marker, so an interruption leaves them for the restart redo (SQLite
+    // parity). Deleting them here would clear them before that marker
+    // could ever be observed.
+    return;
+  }
   await client.query("DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
