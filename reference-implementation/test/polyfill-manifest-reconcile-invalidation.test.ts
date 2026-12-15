@@ -552,14 +552,17 @@ test("a later identity checkpoint fences a stale invalidation on the same instan
   await seedGenerationInstance("cin_gen_guarded", "guarded@example.test");
   const { reconcileInstanceRecordIdentity, setRecordIdentityGeneration } = await import("../server/records.ts");
   await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: "cin_gen_guarded" });
-  assert.equal((await reconcileInstanceRecordIdentity(GENERATION_STORAGE_CONNECTOR_ID, "cin_gen_guarded", 3)).deletedCount, 2);
+  const fromRegistry = `https://registry.pdpp.dev/connectors/${GENERATION_STORAGE_CONNECTOR_ID}`;
+  assert.equal((await reconcileInstanceRecordIdentity(fromRegistry, "cin_gen_guarded", 3)).deletedCount, 2);
   assert.equal(recordIdentityGeneration("cin_gen_guarded"), 3);
   await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: "cin_gen_guarded" });
   for (const generation of [3, 2]) {
     assert.deepEqual(await reconcileInstanceRecordIdentity(GENERATION_STORAGE_CONNECTOR_ID, "cin_gen_guarded", generation),
-      { advanced: false, deletedCount: 0, streams: [] });
+      { advanced: false, instanceFound: true, deletedCount: 0, streams: [] });
     assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
   }
+  assert.deepEqual(await reconcileInstanceRecordIdentity("another-connector", "cin_gen_guarded", 4),
+    { advanced: false, instanceFound: false, deletedCount: 0, streams: [] });
   await setRecordIdentityGeneration("cin_gen_guarded", 1);
   assert.equal(recordIdentityGeneration("cin_gen_guarded"), 3);
 }));

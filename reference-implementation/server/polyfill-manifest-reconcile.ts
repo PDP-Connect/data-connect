@@ -545,13 +545,16 @@ async function reconcileRecordIdentityGeneration(
         log,
         `record identity generation for instance ${connectorInstanceId}`
       );
+      if (!step.instanceFound) {
+        throw new Error("The selected instance no longer belongs to this connector");
+      }
       invalidatedRecords += step.deletedCount;
       if (step.deletedCount > 0) {
         log(`[manifest-reconcile] invalidated ${connectorId}: ${step.deletedCount} record(s) across streams [${step.streams.join(", ")}] before applying new manifest`);
       }
       log(step.advanced
         ? `[manifest-reconcile] advanced record_identity_generation to ${shippedGeneration} for ${connectorInstanceId}`
-        : `[manifest-reconcile] ${connectorInstanceId} is already reconciled or no longer present`);
+        : `[manifest-reconcile] ${connectorInstanceId} is already reconciled`);
     } catch (err) {
       log(`[manifest-reconcile] failed to reconcile record_identity_generation for ${connectorInstanceId}: ${errorMessage(err)}`);
       return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok: false };

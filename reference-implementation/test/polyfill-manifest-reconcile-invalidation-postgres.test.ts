@@ -270,15 +270,18 @@ if (POSTGRES_URL) {
     await seedGenerationInstance("cin_gen_pg_guarded", "guarded@example.test");
     await ingestOldGenerationItems("cin_gen_pg_guarded");
     const { reconcileInstanceRecordIdentity, setRecordIdentityGeneration } = await import("../server/records.ts");
-    const advance = await reconcileInstanceRecordIdentity(CONNECTOR_ID, "cin_gen_pg_guarded", 3);
+    const fromRegistry = `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}`;
+    const advance = await reconcileInstanceRecordIdentity(fromRegistry, "cin_gen_pg_guarded", 3);
     assert.equal(advance.deletedCount, 2);
     assert.equal(await recordIdentityGeneration("cin_gen_pg_guarded"), 3);
     await ingestOldGenerationItems("cin_gen_pg_guarded");
     for (const generation of [3, 2]) {
       const retry = await reconcileInstanceRecordIdentity(CONNECTOR_ID, "cin_gen_pg_guarded", generation);
-      assert.deepEqual(retry, { advanced: false, deletedCount: 0, streams: [] });
+      assert.deepEqual(retry, { advanced: false, instanceFound: true, deletedCount: 0, streams: [] });
       assert.equal(await recordCount("cin_gen_pg_guarded"), 2);
     }
+    assert.deepEqual(await reconcileInstanceRecordIdentity("another-connector", "cin_gen_pg_guarded", 4),
+      { advanced: false, instanceFound: false, deletedCount: 0, streams: [] });
     await setRecordIdentityGeneration("cin_gen_pg_guarded", 1);
     assert.equal(await recordIdentityGeneration("cin_gen_pg_guarded"), 3);
   }));

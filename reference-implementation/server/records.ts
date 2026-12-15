@@ -6834,18 +6834,21 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
  */
 export async function reconcileInstanceRecordIdentity(
   connectorId: string, connectorInstanceId: string, generation: number,
-): Promise<{ advanced: boolean; deletedCount: number; streams: string[] }> {
+): Promise<{ advanced: boolean; instanceFound: boolean; deletedCount: number; streams: string[] }> {
+  const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   return withConnectorInstanceWrite(connectorInstanceId, async () => {
-    const unchanged = { advanced: false, deletedCount: 0, streams: [] as string[] };
+    const unchanged = { advanced: false, instanceFound: true, deletedCount: 0, streams: [] as string[] };
+    const missing = { ...unchanged, instanceFound: false };
     const postgres = isPostgresStorageBackend();
     const result = postgres ? await withPostgresTransaction(async client => {
       const current = await client.query<{ record_identity_generation: number | string }>(
         `SELECT record_identity_generation FROM connector_instances
           WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
-        [connectorInstanceId, connectorId]
+        [connectorInstanceId, storageConnectorId]
       );
       const row = current.rows[0];
-      if (!row || Number(row.record_identity_generation) >= generation) return unchanged;
+      if (!row) return missing;
+      if (Number(row.record_identity_generation) >= generation) return unchanged;
       const pairs = await client.query<{ stream: string }>(
         `SELECT stream FROM records WHERE connector_instance_id = $1
           UNION SELECT stream FROM record_changes WHERE connector_instance_id = $1
@@ -6870,12 +6873,13 @@ export async function reconcileInstanceRecordIdentity(
         [generation, connectorInstanceId]
       );
       crashPoint("connector-teardown:before-commit");
-      return { advanced: true, deletedCount, streams };
+      return { advanced: true, instanceFound: true, deletedCount, streams };
     }, { lockConnectorInstanceId: connectorInstanceId }) : writeTransaction(() => {
       const current = getDb().prepare(
         "SELECT record_identity_generation FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
-      ).get(connectorInstanceId, connectorId) as { record_identity_generation: number } | undefined;
-      if (!current || current.record_identity_generation >= generation) return unchanged;
+      ).get(connectorInstanceId, storageConnectorId) as { record_identity_generation: number } | undefined;
+      if (!current) return missing;
+      if (current.record_identity_generation >= generation) return unchanged;
       const streams = allowUnboundedReadAcknowledged<ConnectionStreamRow>(
         referenceQueries.recordsDeleteListStreamsByInstance, [connectorInstanceId]
       ).map(row => row.stream);
@@ -6890,14 +6894,14 @@ export async function reconcileInstanceRecordIdentity(
       }
       exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
       crashPoint("connector-teardown:before-commit");
-      return { advanced: true, deletedCount, streams };
+      return { advanced: true, instanceFound: true, deletedCount, streams };
     });
     if (!result.advanced) return result;
     // These are rebuildable projections, not part of the reclaimable source-of-truth record set.
     await mapWithConcurrency(result.streams, 1, async stream => {
       await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId, reason: "record identity generation advanced" });
-      if (!postgres) await teardownConnectionSearchProjection({ connectorId, connectorInstanceId, streams: [stream], deletedRecordCount: result.deletedCount });
+      if (!postgres) await teardownConnectionSearchProjection({ connectorId: storageConnectorId, connectorInstanceId, streams: [stream], deletedRecordCount: result.deletedCount });
     });
     return result;
   }, undefined, { purpose: "other" });
