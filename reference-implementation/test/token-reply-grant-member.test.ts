@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
 import test from "node:test";
+import { introspect } from "../server/auth.ts";
 import {
   closeServer,
   fetchJson,
@@ -21,6 +22,57 @@ import {
   registerAuthorizedSpotify,
   startOpenTestServer,
 } from "./hosted-mcp-oauth.fixture.ts";
+
+/**
+ * Every stored id the server holds for this token (the subject and each connection's instance id), read from the
+ * server's own introspection of the token, plus the `cin_` prefix stored instance ids carry.
+ */
+async function storedIdsFor(accessToken: string): Promise<string[]> {
+  const info = await introspect(accessToken);
+  const grant = info.grant as { streams?: { instance_ids?: string[] }[] } | undefined;
+  return [
+    mustExist(info.subject_id as string | undefined, "the stored subject id"),
+    ...(grant?.streams ?? []).flatMap((stream) => stream.instance_ids ?? []),
+  ];
+}
+
+/** Scan the WHOLE reply, not only `grant`, for a stored id. Returns the leaks as `path: value`. */
+function findStoredIdLeaks(reply: unknown, stored: readonly string[]): string[] {
+  const leaks: string[] = [];
+  const walk = (value: unknown, path: string): void => {
+    if (typeof value === "string") {
+      if (stored.some((id) => value.includes(id)) || /\bcin_/.test(value)) {
+        leaks.push(`${path}: ${value}`);
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, `${path}[${index}]`));
+    } else if (value && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) {
+        walk(item, `${path}.${key}`);
+      }
+    }
+  };
+  walk(reply, "reply");
+  return leaks;
+}
+
+type ReplyStream = { instance_ids?: string[] };
+type ReplyGrant = { grant_id: string; streams: ReplyStream[]; subject: { id: string } };
+
+async function assertNoStoredIdAnywhere(body: Record<string, unknown>): Promise<void> {
+  const stored = await storedIdsFor(body.access_token as string);
+  const grant = (body.authorization_details as { grant: ReplyGrant; streams: ReplyStream[] }[])[0];
+  const element = mustExist(grant, "one element per covered grant");
+  const handles = element.grant.streams.flatMap((stream) => stream.instance_ids ?? []);
+  assert.ok(handles.length > 0, "the grant names at least one instance handle");
+  assert.notEqual(element.grant.subject.id, stored[0], "subject.id is a handle, not the stored subject");
+  // The flat members name the same handles as `grant`, in the same order.
+  assert.deepEqual(
+    element.streams.map((stream) => stream.instance_ids),
+    element.grant.streams.map((stream) => stream.instance_ids)
+  );
+  assert.deepEqual(findStoredIdLeaks(body, stored), []);
+}
 
 test("the token reply carries the grant beside the flat members, with the app's own handles", async () => {
   const server = await startOpenTestServer();
@@ -83,6 +135,7 @@ test("the token reply carries the grant beside the flat members, with the app's 
     }
     assert.match(grant.subject.id, /^[A-Za-z0-9_-]+$/);
     assert.doesNotMatch(JSON.stringify(grant), /"cin_/);
+    await assertNoStoredIdAnywhere(reply.body);
   } finally {
     await closeServer(server);
   }
@@ -139,6 +192,7 @@ test("a refresh reply carries the same grant element, with the app's own handles
       (firstGrant.streams as { instance_ids?: string[] }[]).map((s) => s.instance_ids)
     );
     assert.doesNotMatch(JSON.stringify(grant), /"cin_/);
+    await assertNoStoredIdAnywhere(refreshed.body);
   } finally {
     await closeServer(server);
   }
