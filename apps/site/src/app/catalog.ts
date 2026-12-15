@@ -105,8 +105,40 @@ const best = (a: Tier | undefined, b: Tier): Tier => (a === undefined || RANK[b]
 /** Offered exactly when the app's Add page offers it to a person who has not turned on early features. */
 const wallTier = (value: Tier | undefined): WallTier => (value !== undefined && isConnectorTierShownInAdd(value, false) ? "offered" : "development");
 
+/** What the page says over the "New" card: the one line both the build and the browser show, since the card holds services of either. */
+export const NEW_CARD_LINE = "Newly added to the catalog.";
+
 /** A connector's name without its way of collecting: "Oura (Browser Sign-In)" is Oura. */
 export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/g, "").trim();
+
+/**
+ * The catalog's entries with a key listed more than once made one, before anything is told apart as a wall service or an extra: the best tier of the
+ * entries, and one name, the first name the wall knows (it matches a wall service) when any does, else the first. So a service listed twice under names
+ * that would be classified differently is still one service, on the wall or in "New", never both. The build and the browser both read the catalog
+ * through wallState, which does this first, so they cannot differ.
+ */
+export function collapseConnectors(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): CatalogEntry[] {
+  const index = wallIndex(areas, sameService);
+  const one = new Map<string, { entry: CatalogEntry; known: boolean }>();
+  for (const connector of catalog.connectors) {
+    const known = index.of(connector) !== undefined;
+    const have = one.get(connector.key);
+    if (!have) one.set(connector.key, { entry: connector, known });
+    else one.set(connector.key, { entry: { ...(known && !have.known ? connector : have.entry), tier: best(have.entry.tier, connector.tier) }, known: have.known || known });
+  }
+  return [...one.values()].map((value) => value.entry);
+}
+
+/** Which wall service a connector is, if any: its own key, else the one it is another way to collect (sameService), else the one its name says. */
+function wallIndex(areas: readonly WallArea[], sameService: Readonly<Record<string, string>>) {
+  const ids = areas.flatMap((area) => area.sources.map((source) => source.id));
+  const byName = new Map(areas.flatMap((area) => area.sources.map((source) => [source.name.toLowerCase(), source.id] as const)));
+  const of = (connector: CatalogEntry): string | undefined => {
+    const id = ids.includes(connector.key) ? connector.key : sameService[connector.key] ?? byName.get(serviceName(connector.name).toLowerCase());
+    return id !== undefined && ids.includes(id) ? id : undefined;
+  };
+  return { ids, of };
+}
 
 /**
  * What the catalog says about each service on the wall. A service takes the best tier of its connectors; it is
@@ -114,25 +146,21 @@ export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/
  * supported only, never preview. A wall service the catalog has no connector for is not in `tiers` at all: the wall
  * shows only what the catalog lists, and a service returns by itself when a catalog lists it. A connector neither on the wall
  * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
+ * A key listed twice is one connector first (collapseConnectors).
  */
 export function wallState(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): WallState {
-  const ids = areas.flatMap((area) => area.sources.map((source) => source.id));
-  const byName = new Map(areas.flatMap((area) => area.sources.map((source) => [source.name.toLowerCase(), source.id] as const)));
+  const { ids, of } = wallIndex(areas, sameService);
   const found = new Map<string, Tier>();
   const extras = new Map<string, { key: string; name: string; tier: Tier }>();
-  // The name an extra was first filed under, by connector key: a key listed twice (or under two names) is the same service, one chip.
-  const extraOfKey = new Map<string, string>();
-  for (const connector of catalog.connectors) {
-    const id = ids.includes(connector.key) ? connector.key : sameService[connector.key] ?? byName.get(serviceName(connector.name).toLowerCase());
-    if (id !== undefined && ids.includes(id)) {
+  for (const connector of collapseConnectors(catalog, areas, sameService)) {
+    const id = of(connector);
+    if (id !== undefined) {
       found.set(id, best(found.get(id), connector.tier));
       continue;
     }
     const name = serviceName(connector.name) || connector.name;
-    const at = extraOfKey.get(connector.key) ?? name.toLowerCase();
-    const extra = extras.get(at);
-    extras.set(at, extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
-    extraOfKey.set(connector.key, at);
+    const extra = extras.get(name.toLowerCase());
+    extras.set(name.toLowerCase(), extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
   }
   const tiers: Record<string, WallTier> = Object.fromEntries(ids.filter((id) => found.has(id)).map((id) => [id, wallTier(found.get(id))]));
   const extraList = [...extras.values()].map((extra) => ({ key: extra.key, name: extra.name, tier: wallTier(extra.tier) }));

@@ -17,7 +17,7 @@ import { DownloadLink } from "../download-link.tsx";
 import { FreshSources } from "../fresh-chips.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_ON_WALL, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
 import { Legend, OpeningParagraph } from "../count-lines.tsx";
-import { IN_DEVELOPMENT } from "../catalog.ts";
+import { IN_DEVELOPMENT, NEW_CARD_LINE } from "../catalog.ts";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "../life.ts";
 import { KindsSentence } from "../kinds-sentence.tsx";
 import { LiveCatalog } from "../live-catalog.tsx";
@@ -289,7 +289,7 @@ export default async function Page() {
             {/* Services the catalog lists that the wall has no place for (none until the catalog gains one), and those a newer catalog brings after this page was built; live-catalog.tsx fills it. */}
             <li className="site-area" data-area="more" hidden={BUILT_WALL.extras.length === 0}>
               <h3 className="site-area__title">New</h3>
-              <p className="site-area__line">Added to the catalog since this page was built.</p>
+              <p className="site-area__line">{NEW_CARD_LINE}</p>
               <FreshSources extras={BUILT_WALL.extras} />
             </li>
             <li className="site-area site-area--more">

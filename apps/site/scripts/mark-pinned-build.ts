@@ -38,8 +38,8 @@ export function isPublishedFile(path: string, siblings: ReadonlySet<string>): bo
   return false;
 }
 
-/** Every file under a folder that is not a kind the site publishes (isPublishedFile), as paths relative to it. Such a file would be published at its address. */
-export function unexpectedFilesUnder(root: string): string[] {
+/** Every file under a folder, as paths relative to it (with "/"). */
+function listFiles(root: string): string[] {
   const all: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
@@ -49,18 +49,33 @@ export function unexpectedFilesUnder(root: string): string[] {
     }
   };
   if (existsSync(root)) walk("");
+  return all;
+}
+
+/** Every file under a folder that is not a kind the site publishes (isPublishedFile), as paths relative to it. Such a file would be published at its address. */
+export function unexpectedFilesUnder(root: string): string[] {
+  const all = listFiles(root);
   const siblings = new Set(all);
   return all.filter((path) => !isPublishedFile(path, siblings));
 }
 
 /**
- * Check the export, then (only when it is clean) add what a preview build adds. Returns what is wrong, as lines to print, and the paths written. Nothing is
+ * Every file in the site's `public/` folder that must never be published: a `.txt` or `.md` of any name (the framework writes its own text payloads when
+ * it builds, never from public/, so one found here is a note, whatever it is called, `index.txt` included), and any other file that is not a kind the site
+ * publishes (isPublishedFile, with nothing beside it). Paths are relative to public/.
+ */
+export function strayFilesInPublic(publicRoot: string): string[] {
+  return listFiles(publicRoot).filter((path) => /\.(txt|md)$/i.test(path) || !isPublishedFile(path, new Set()));
+}
+
+/**
+ * Check public/ (when given) and the export, then (only when both are clean) add what a preview build adds. Returns what is wrong, as lines to print, and the paths written. Nothing is
  * written when anything is wrong, so a failed build leaves no half-marked export.
  */
-export function prepareExport(root: string, setting: string | undefined, pinnedText: string): { problems: string[]; written: string[] } {
-  const stray = unexpectedFilesUnder(root);
+export function prepareExport(root: string, setting: string | undefined, pinnedText: string, publicRoot?: string): { problems: string[]; written: string[] } {
+  const stray = [...new Set([...(publicRoot ? strayFilesInPublic(publicRoot).map((path) => `public/${path}`) : []), ...unexpectedFilesUnder(root).map((path) => `out/${path}`)])];
   if (stray.length > 0) {
-    return { problems: [`the export holds files the site does not publish, which would be published at their addresses: ${stray.map((path) => `out/${path}`).join(", ")} (working notes belong in apps/site/notes/, not public/)`], written: [] };
+    return { problems: [`the build holds files the site does not publish, which would be published at their addresses: ${stray.join(", ")} (working notes belong in apps/site/notes/, not public/)`], written: [] };
   }
   const files = previewFiles(setting, pinnedText);
   for (const [path, text] of files) writeFileSync(join(root, path), text);
@@ -69,7 +84,7 @@ export function prepareExport(root: string, setting: string | undefined, pinnedT
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   const root = new URL("../out", import.meta.url).pathname;
-  const { problems, written } = prepareExport(root, process.env.SITE_PINNED_CATALOG, readFileSync(new URL("../pinned/catalog.json", import.meta.url), "utf8"));
+  const { problems, written } = prepareExport(root, process.env.SITE_PINNED_CATALOG, readFileSync(new URL("../pinned/catalog.json", import.meta.url), "utf8"), new URL("../public", import.meta.url).pathname);
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exitCode = 1;
   else console.log(written.length > 0 ? `preview build: wrote ${written.map((path) => `out${path}`).join(" and ")}` : "ordinary build: nothing added");

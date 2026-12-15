@@ -113,3 +113,20 @@ test("a connector whose folder is written with hyphens is read, not dropped, and
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test("two folders for one key (foo-bar and foo_bar) stop the run, naming both, and write nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pin-test-"));
+  try {
+    const commit = repository(dir, [[LISTED, LISTED], ["zz-twin-thing", "zz_twin_thing"], ["zz_twin_thing", "zz_twin_thing"]]);
+    const out = join(dir, "pinned.json");
+    // Held does not matter: the clash is its own stop.
+    for (const held of [[], ["zz_twin_thing"]]) {
+      const run = pin(dir, commit, out, ...held);
+      assert.notEqual(run.status, 0, run.output);
+      assert.ok(run.output.includes("connectors/zz-twin-thing") && run.output.includes("connectors/zz_twin_thing"), run.output);
+      assert.equal(existsSync(out), false, "nothing is written when the run stops");
+    }
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

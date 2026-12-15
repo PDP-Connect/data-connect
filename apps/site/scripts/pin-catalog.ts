@@ -114,13 +114,22 @@ function main(): void {
   // Folders under connectors/ that hold a manifest at the commit. A folder may be written with hyphens where the connector's key has underscores: the
   // scan keys each folder by the normalised key, the one the published catalog and --held use, and keeps the folder's own name to read it with.
   const folderOf = new Map<string, string>();
+  const clashes: string[] = [];
   for (const folder of git(repo, "ls-tree", "-d", "--name-only", commit, "connectors/").split("\n").filter(Boolean).map((path) => path.replace(/^connectors\//, ""))) {
     try {
       git(repo, "cat-file", "-e", `${commit}:connectors/${folder}/manifest.json`);
-      folderOf.set(normaliseKey(folder), folder);
+      const key = normaliseKey(folder);
+      const other = folderOf.get(key);
+      if (other !== undefined) clashes.push(`connectors/${other} and connectors/${folder} are both manifests for the key ${key}`);
+      folderOf.set(key, other ?? folder);
     } catch {
       // No manifest in this folder.
     }
+  }
+  if (clashes.length > 0) {
+    for (const clash of clashes) console.error(`stopped, nothing written: ${clash} (keep one folder)`);
+    process.exitCode = 1;
+    return;
   }
   const manifestKeys = [...folderOf.keys()];
   const readManifest = (key: string): unknown | null => {
