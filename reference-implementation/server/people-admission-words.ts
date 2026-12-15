@@ -28,7 +28,6 @@ export const WHO_CAN_JOIN = {
 	didYouMean: (seen: string) => `Did you mean ${seen}?`,
 	claimName: "Name of the groups claim",
 	claimNameHelp: (service: string) => `Change this only if ${service} sends groups under another name.`,
-	standing: "People who already have a DataConnect here keep it. To end someone’s access, pause or remove them in People.",
 	save: "Save",
 	saved: "Saved.",
 	turnedAwayHeading: "Turned away recently",
