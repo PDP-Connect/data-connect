@@ -51,6 +51,7 @@ class FakeBootstrapClient {
   triggers = new Map<string, string>();
   triggerEnabled = new Map<string, string>();
   failNextIndexCreate = false;
+  undroppable = new Set<string>();
 
   async query(sql: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> {
     const statement = sql.trim().replace(/\s+/g, " ");
@@ -87,6 +88,9 @@ class FakeBootstrapClient {
       this.indexOnSpineEvents.delete(createIndex[1]);
     }
     const dropIndex = statement.match(/^DROP INDEX CONCURRENTLY IF EXISTS (\w+)/);
+    if (dropIndex?.[1] && this.undroppable.has(dropIndex[1])) {
+      throw new Error(`cannot drop index ${dropIndex[1]} because constraint requires it`);
+    }
     if (dropIndex?.[1]) {
       this.indexes.delete(dropIndex[1]);
       this.indexDefinitions.delete(dropIndex[1]);
@@ -318,4 +322,15 @@ test("triggers set to fire always or on replica only are left as the operator se
   client.triggerEnabled.set("semantic_proof_after_delete", "R");
   await ensurePostgresSemanticProofTriggers(client.asClient());
   assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
+});
+
+test("a predecessor that something else depends on is left in place with a log, not a failed boot", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(RECENT, true);
+  client.undroppable.add(RECENT);
+  const logs: string[] = [];
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient(), (line) => logs.push(line));
+  assert.equal(client.indexes.get(NEWEST), true);
+  assert.ok(client.indexes.has(RECENT));
+  assert.ok(logs.some((line) => line.includes(`could not drop ${RECENT}`)));
 });

@@ -8143,7 +8143,9 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
       return;
     }
     log("[PDPP] Spine migration: dropping invalid newest-runs index before rebuild");
-    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_NEWEST_INDEX}`);
+    if (!(await dropIndexOrLog(client, SPINE_RUN_NEWEST_INDEX, log))) {
+      return;
+    }
     newest = undefined;
   }
   if (!newest) {
@@ -8163,7 +8165,22 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
     log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
   }
   if (state.get(SPINE_RUN_RECENT_INDEX)?.onSpineEvents) {
-    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_RECENT_INDEX}`);
+    await dropIndexOrLog(client, SPINE_RUN_RECENT_INDEX, log);
+  }
+}
+
+/**
+ * Drop an index this migration owns. If something else depends on it (a
+ * constraint an operator added, say), leave it and log instead of failing
+ * every boot: the server works with or without it.
+ */
+async function dropIndexOrLog(client: Pick<PoolClient, "query">, name: string, log: StorageLog): Promise<boolean> {
+  try {
+    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+    return true;
+  } catch (error) {
+    log(`[PDPP] Spine migration: could not drop ${name}, leaving it in place: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
   }
 }
 
