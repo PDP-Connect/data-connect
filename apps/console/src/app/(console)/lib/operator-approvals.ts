@@ -87,7 +87,7 @@ async function fetchAs(path: string, init: RequestInit): Promise<Response> {
  * `request_uri` it received back. Distinct from the /_ref/approvals path,
  * which projects only the opaque `approval_id`.
  */
-export async function approveConsentRequest(requestUri: string, confirmed: boolean) {
+async function fetchConsentReview(requestUri: string) {
   const reviewResponse = await fetchAs("/consent/review", {
     body: JSON.stringify({
       request_uri: requestUri,
@@ -101,6 +101,22 @@ export async function approveConsentRequest(requestUri: string, confirmed: boole
   const reviewBody = await readStagedConsentBody(reviewResponse, "Consent review");
   const review = readConsentReview(reviewBody, requestUri);
   requireOneClickConsentApproval(review);
+  return review;
+}
+
+/** The revision of the request as rendered, so Allow can be bound to what the person saw. */
+export async function getConsentReviewRevision(requestUri: string): Promise<string> {
+  return (await fetchConsentReview(requestUri)).revision;
+}
+
+export async function approveConsentRequest(requestUri: string, confirmed: boolean, expectedRevision: string) {
+  const review = await fetchConsentReview(requestUri);
+  // The tick approves exactly the version that was shown. If the request was
+  // re-staged since the page rendered, refuse and let the caller re-render
+  // instead of granting the newer, unseen version.
+  if (!expectedRevision || review.revision !== expectedRevision) {
+    throw new Error("The request changed since you reviewed it. Reload it before deciding.");
+  }
 
   const response = await fetchAs("/consent/approve", {
     body: JSON.stringify({

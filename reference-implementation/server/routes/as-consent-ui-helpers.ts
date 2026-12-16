@@ -1903,7 +1903,7 @@ export interface PendingGrant {
   returnHost?: string | null | undefined;
 }
 
-export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; connectionId?: string | null; icon?: ConnectorIconLike | null; presentationName?: string } | null;
 
 /** Names one source for the person reading the page; connection names are read for that person only. */
 export type ConsentSourceNameLookup = (
@@ -1949,8 +1949,9 @@ export async function resolvePendingSourceNames(
         ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}),
         ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}),
       }, ownerSubjectId);
+      const connectionId = connectionIds.length === 1 ? connectionIds[0] as string : null;
       return typeof resolved === "object" && resolved !== null
-        ? { ...resolved, name: resolved.name || fallbackName }
+        ? { ...resolved, connectionId: resolved.connectionId ?? connectionId, name: resolved.name || fallbackName }
         : resolved || fallbackName;
     } catch {
       return display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));

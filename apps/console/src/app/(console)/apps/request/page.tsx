@@ -20,6 +20,7 @@ import {
   getGrantRequestWorkspace,
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
+import { getConsentReviewRevision } from "../../lib/operator-approvals.ts";
 import { getOwnerLoginPath } from "../../lib/owner-token.ts";
 import { stagedConsentHref } from "./authorization-link.ts";
 import {
@@ -311,7 +312,7 @@ function WorkspaceStateSection({ workspace }: { workspace: Workspace | null }) {
   );
 }
 
-function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: string; workspace: Workspace }) {
+function DriveConsentSection({ approvalReviewRevision, ownerLoginUrl, workspace }: { approvalReviewRevision: string; ownerLoginUrl: string; workspace: Workspace }) {
   const expectedRequestUri = String(workspace.stagedRequest?.request_uri ?? "");
   return (
     <Section description="Choose how to answer the staged request." title="3. Decide the request">
@@ -323,6 +324,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
+            <input name="approval_review_revision" type="hidden" value={approvalReviewRevision} />
             <label>
               <input name="confirm_reviewed_decision" required type="checkbox" value="1" /> {approvalConfirmation}
             </label>
@@ -392,6 +394,10 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
   const examples = workspace ? await buildGrantRequestExamples(workspace) : null;
   const connectionPinOptions = await loadConnectionPinOptions(draft);
   const error = workspace?.lastError ?? null;
+  const stagedRequestUri = typeof workspace?.stagedRequest?.request_uri === "string" ? workspace.stagedRequest.request_uri : "";
+  // Bind Allow to the revision rendered here; an unreadable review renders an
+  // empty revision, which approval refuses rather than approving unseen.
+  const approvalReviewRevision = stagedRequestUri ? await getConsentReviewRevision(stagedRequestUri).catch(() => "") : "";
   const ownerLoginUrl = getOwnerLoginPath();
 
   return (
@@ -409,7 +415,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
 
         <DraftSection connectionOptions={connectionPinOptions.options} draft={draft} workspace={workspace} />
         <WorkspaceStateSection workspace={workspace} />
-        {workspace?.stagedRequest ? <DriveConsentSection ownerLoginUrl={ownerLoginUrl} workspace={workspace} /> : null}
+        {workspace?.stagedRequest ? <DriveConsentSection approvalReviewRevision={approvalReviewRevision} ownerLoginUrl={ownerLoginUrl} workspace={workspace} /> : null}
         {examples ? <EquivalentsSection examples={examples} /> : null}
       </DeveloperModeGate>
     </RecordroomShellWithPalette>

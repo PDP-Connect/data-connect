@@ -875,9 +875,16 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
-                accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map(source => (
-                  typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel, presentationName: source.presentationName } : source
-                )),
+                accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map((source, position) => {
+                  const reviewIds = pending.review?.version === "reference.approval-review.v1"
+                    ? [...new Set(pending.review.resolved_streams.flatMap(stream => stream.instance_ids))]
+                    : [];
+                  const connectionId = (typeof source === "object" && source !== null ? source.connectionId : null)
+                    ?? reviewIds[position] ?? reviewIds[0] ?? null;
+                  return typeof source === "object" && source !== null
+                    ? { name: source.name, accountLabel: source.accountLabel, connectionId, presentationName: source.presentationName }
+                    : { name: source, connectionId };
+                }),
               }
             : undefined;
           res.json({

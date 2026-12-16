@@ -102,7 +102,14 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       return model;
     });
     const connectionId = account ?? accountIds[0] ?? null;
-    const stored = display?.accounts?.[position];
+    // Join the label to its account by id, never by position: display order
+    // need not match stream order. Legacy entries carrying no id at all keep
+    // the positional join; once ids are carried, no match drops the label.
+    const accounts = display?.accounts ?? [];
+    const carriesIds = accounts.some((entry) => typeof entry === "object" && entry !== null && entry.connectionId);
+    const stored = carriesIds
+      ? accounts.find((entry) => typeof entry === "object" && entry !== null && entry.connectionId === connectionId) ?? null
+      : accounts[position];
     const savedName = typeof stored === "string" ? stored : stored?.name;
     const savedLabel = typeof stored === "object" ? stored?.accountLabel : undefined;
     const prefix = `${display?.sourceName || sourceName} · `;
