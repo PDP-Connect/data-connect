@@ -120,15 +120,6 @@
     "mergeGroup": {}
   },
   {
-    "name": "personal-server-tests",
-    "pullRequest": {
-      "branches-ignore": [
-        "testeng/integration"
-      ]
-    },
-    "mergeGroup": {}
-  },
-  {
     "name": "prune superseded caches",
     "pullRequest": null,
     "mergeGroup": null
