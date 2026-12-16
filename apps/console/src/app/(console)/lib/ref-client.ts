@@ -3347,7 +3347,7 @@ export interface ConsentApprovalReview {
     allStreamsCount?: number | null;
     fieldCounts?: Readonly<Record<string, number>>;
     streamLabels: Readonly<Record<string, string | null>>;
-    accounts?: readonly (string | { name: string | null; accountLabel?: string; presentationName?: string } | null)[];
+    accounts?: readonly (string | { name: string | null; accountLabel?: string; connectionId?: string | null; presentationName?: string } | null)[];
   };
   kind: "consent";
   object: "approval_review";

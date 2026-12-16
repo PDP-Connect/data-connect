@@ -119,7 +119,7 @@ export async function approveGrantRequestAction(formData: FormData) {
   }
   const personScope = await currentPersonScope(workspaceReturnTo(workspaceId));
   try {
-    await approveGrantRequestWorkspace(personScope, workspaceId, expectedRequestUri, formData.get("confirm_reviewed_decision") === "1");
+    await approveGrantRequestWorkspace(personScope, workspaceId, expectedRequestUri, formData.get("confirm_reviewed_decision") === "1", asString(formData.get("approval_review_revision")));
   } catch (err) {
     setGrantRequestWorkspaceError(personScope, workspaceId, errorMessage(err));
   }
