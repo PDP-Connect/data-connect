@@ -130,7 +130,8 @@ if (POSTGRES_URL) {
         );
         await seedProjection("items", "new:0");
       });
-      await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      const stale = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      assert.equal(stale.deletedCount, 0, "stale teardown reports deletedCount 0 so reconcile counting stays right");
       assert.equal(await projectionCount("items"), 2, "newer generation's lexical+semantic rows survive the stale teardown");
       assert.equal(await marker(), newerMarker, "newer generation's marker is not cleared by the stale teardown");
       const listed = await listRecordIdentityGenerationsByConnector(CONNECTOR_ID);
@@ -148,5 +149,55 @@ if (POSTGRES_URL) {
       assert.equal(redo.deletedCount, 3, "completed redo reports the durable deletedCount");
       assert.equal(await projectionCount("ghost"), 0, "projection-only stream is enumerated and cleared");
       assert.equal(await marker(), null, "marker cleared only after teardown completes");
+    }));
+
+  test("[postgres] redo tears down blob-only and backfill-progress-only streams",
+    withFixture(async () => {
+      await postgresQuery(
+        "UPDATE connector_instances SET record_identity_generation=1, record_identity_pending_teardown=$1 WHERE connector_instance_id=$2",
+        [JSON.stringify({ streams: ["items"], deletedCount: 0 }), INSTANCE]
+      );
+      await postgresQuery(
+        "INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding) VALUES ($1,$2,$3,'blob:0','[0,0,0]')",
+        [CONNECTOR_ID, INSTANCE, JSON.stringify(["blobonly", "content"])]
+      );
+      await postgresQuery(
+        "INSERT INTO semantic_search_backfill_progress (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at) VALUES ($1,$2,'backfillonly','fp','model',3,'cosine','2026-06-01T00:00:00Z')",
+        [CONNECTOR_ID, INSTANCE]
+      );
+      await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      const left = (await postgresQuery<{ n: string }>(
+        "SELECT (SELECT COUNT(*) FROM semantic_search_blob WHERE connector_instance_id=$1) + (SELECT COUNT(*) FROM semantic_search_backfill_progress WHERE connector_instance_id=$1 AND stream='backfillonly') AS n",
+        [INSTANCE]
+      )).rows[0];
+      assert.equal(Number(left?.n ?? 0), 0, "blob-only and backfill-only streams are enumerated and torn down");
+      assert.equal(await marker(), null);
+    }));
+
+  test("[postgres] same-generation ingest after the checkpoint defers publish and stays dirty",
+    withFixture(async () => {
+      await ingestRecord(
+        { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+        { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
+      );
+      __setPendingTeardownPauseHookForTest(async () => {
+        __setPendingTeardownPauseHookForTest(null);
+        await ingestRecord(
+          { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+          { data: { content: "fresh", id: "fresh:0" }, emitted_at: "2026-06-05T09:16:22Z", key: "fresh:0", stream: "items" }
+        );
+      });
+      await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      assert.equal(await marker(), null, "teardown completes and clears the marker");
+      const kept = (await postgresQuery<{ n: string }>(
+        "SELECT COUNT(*) AS n FROM records WHERE connector_instance_id=$1 AND record_key='fresh:0'",
+        [INSTANCE]
+      )).rows[0];
+      assert.equal(Number(kept?.n ?? 0), 1, "same-generation record written after the checkpoint survives");
+      const dirty = (await postgresQuery<{ n: string }>(
+        "SELECT COUNT(*) AS n FROM search_index_dirty WHERE connector_instance_id=$1 AND stream='items' AND dirty=1",
+        [INSTANCE]
+      )).rows[0];
+      assert.equal(Number(dirty?.n ?? 0), 1, "deferred publish leaves the scope dirty so rebuild publishes it after the marker clears");
     }));
 }

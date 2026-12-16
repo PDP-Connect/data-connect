@@ -3032,6 +3032,17 @@ async function maintainRecordIndexesWithinPermit(
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           return;
         }
+        // Defer projection publish while a teardown marker is pending:
+        // same-generation rows published now would be deleted by the
+        // teardown fence. The scope-dirty mark written atomically with
+        // the record schedules the rebuild once the marker clears.
+        const pendingTeardown = await client.query<{ record_identity_pending_teardown: string | null }>(
+          "SELECT record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = $1",
+          [connectorInstanceId]
+        );
+        if (pendingTeardown.rows[0]?.record_identity_pending_teardown != null) {
+          return;
+        }
         if (computedLexical) {
           await lexicalModule.applyLexicalFieldsWithClient(client, {
             computed: computedLexical,
@@ -3069,6 +3080,14 @@ async function maintainRecordIndexesWithinPermit(
     if (op === "delete") {
       lexicalModule.applyLexicalDeleteSync({ connectorInstanceId, recordKey, stream });
       semanticModule.applySemanticDeleteSync({ connectorId, connectorInstanceId, recordKey, stream });
+      return;
+    }
+    // Defer projection publish while a teardown marker is pending (see
+    // the Postgres branch); the atomic dirty mark schedules the rebuild.
+    const pendingTeardown = getDb().prepare(
+      "SELECT record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ?"
+    ).get(connectorInstanceId) as { record_identity_pending_teardown: string | null } | undefined;
+    if (pendingTeardown?.record_identity_pending_teardown != null) {
       return;
     }
     if (computedLexical) {
@@ -6944,7 +6963,15 @@ async function reconcileRecordIdentityUnderScope(
         if (pending) {
           expectedMarker = row.record_identity_pending_teardown;
           expectedGeneration = Number(row.record_identity_generation);
-          return { ...unchanged, deletedCount: pending.deletedCount, streams: pending.streams, pendingTeardown: true };
+          // Union in projection streams: a marker written by an older
+          // server may not list projection-only streams. Safe because
+          // publish is deferred while the marker exists.
+          const projectionStreams = await postgresProjectionStreams(
+            (sql, params) => client.query(sql, params as never[]),
+            connectorInstanceId
+          );
+          const streams = [...new Set([...pending.streams, ...projectionStreams])];
+          return { ...unchanged, deletedCount: pending.deletedCount, streams, pendingTeardown: true };
         }
         return unchanged;
       }
@@ -6990,7 +7017,9 @@ async function reconcileRecordIdentityUnderScope(
         if (pending) {
           expectedMarker = current.record_identity_pending_teardown;
           expectedGeneration = current.record_identity_generation;
-          return { ...unchanged, deletedCount: pending.deletedCount, streams: pending.streams, pendingTeardown: true };
+          // Union in projection streams for old markers (see Postgres).
+          const streams = [...new Set([...pending.streams, ...sqliteProjectionStreams(connectorInstanceId)])];
+          return { ...unchanged, deletedCount: pending.deletedCount, streams, pendingTeardown: true };
         }
         return unchanged;
       }
@@ -7024,9 +7053,10 @@ async function reconcileRecordIdentityUnderScope(
     // rebuilds. Enumerate projection-only streams here too so they are
     // dirtied; the locked transaction below re-enumerates before deleting.
     // Enumerate once: the checkpoint marker already carries every
-    // projection stream (redo carries the pending marker's streams), so
-    // neither dirty marking nor the fence re-enumerates. Streams first
-    // published after the checkpoint are not in this list and survive.
+    // projection stream (redo unions the marker's streams with a fresh
+    // projection enumeration for old markers), so neither dirty marking
+    // nor the fence re-enumerates. Publish is deferred while the marker
+    // exists, so no same-generation rows are written after the checkpoint.
     const dirtyStreams = result.streams;
     await mapWithConcurrency(dirtyStreams, 1, async stream => {
       await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
