@@ -22,7 +22,10 @@ import {
   renderPageIntro,
   renderSurface,
 } from "./hosted-ui.ts";
-import { DEFAULT_REFERENCE_BROWSER_ORIGIN, resolveReferenceBrowserOrigin } from "./reference-topology.ts";
+import { heldRoutePublicOrigin } from "./metadata.ts";
+import { getReachabilityRequestContext } from "./reachability-contract.ts";
+import { DEFAULT_REFERENCE_BROWSER_ORIGIN } from "./reference-topology.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 /** Matches an `Accept` header that declares `text/html`. */
 const ACCEPTS_HTML_PATTERN = /\btext\/html\b/;
@@ -51,27 +54,75 @@ interface LandingOptions {
 }
 
 /**
- * Resolve the operator console origin to advertise on the landing page.
+ * Resolve the operator console origin to advertise on the landing page, or
+ * null when no console address is known to serve this visitor (the page then
+ * omits the link rather than guessing one).
  *
- * Order of preference:
- *   1. explicit `consoleOrigin` argument (used by tests),
- *   2. `PDPP_REFERENCE_ORIGIN` env var (the documented composed-mode hint),
- *   3. the bare-default `http://localhost:3002` so a developer hitting the
- *      port directly always sees a working link.
+ * Which address serves the console, by layout (the same rule
+ * `consentConsoleUrl` in routes/as-authorize.ts already applies):
+ *   - Desktop install with a held public route: the console answers at the
+ *     route's published origin. `heldRoutePublicOrigin` (metadata.ts) reads
+ *     that from the reachability request context, which only names a route
+ *     this server holds and the request actually arrived for — no Host or
+ *     X-Forwarded-Host header is parsed here, so a forged Host cannot change
+ *     the printed link. It overrides a loopback-only configured address.
+ *   - Composed deployment: `PDPP_REFERENCE_ORIGIN` (else `CONSOLE_PUBLIC_URL`)
+ *     is the configured browser/console origin; a non-loopback value is
+ *     printed as configured.
+ *   - Bare reference server / loopback-only configuration: there is no
+ *     public console address. A loopback link is printed only for a request
+ *     proven to come from this device (`provenLocal` in the reachability
+ *     context); a remote visitor gets no console link at all. With nothing
+ *     configured, a proven-local request keeps the bare-default
+ *     `http://localhost:3002` developer link.
  */
 export function resolveConsoleOriginForLanding({
   consoleOrigin,
   env = process.env,
+  req,
 }: {
   consoleOrigin?: string | null | undefined;
   env?: NodeJS.ProcessEnv | undefined;
-} = {}): string {
-  return (
-    resolveReferenceBrowserOrigin({
-      env,
-      explicitOrigin: consoleOrigin ?? null,
-    }) || DEFAULT_REFERENCE_BROWSER_ORIGIN
-  );
+  req?: LandingRequest | undefined;
+} = {}): string | null {
+  const configured = [consoleOrigin, env.PDPP_REFERENCE_ORIGIN, env.CONSOLE_PUBLIC_URL]
+    .map((value) => value?.trim())
+    .find((value) => value);
+  const configuredOrigin = configured ? parseHttpOrigin(configured) : null;
+  if (req) {
+    const heldOrigin = heldRoutePublicOrigin(
+      req as Parameters<typeof heldRoutePublicOrigin>[0],
+      configuredOrigin
+    );
+    if (heldOrigin) {
+      return heldOrigin;
+    }
+  }
+  if (configuredOrigin && !isLoopbackOrigin(configuredOrigin)) {
+    return configuredOrigin;
+  }
+  const provenLocal = req
+    ? getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal ===
+      true
+    : false;
+  if (!provenLocal) {
+    return null;
+  }
+  return configuredOrigin ?? DEFAULT_REFERENCE_BROWSER_ORIGIN;
+}
+
+function parseHttpOrigin(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  const { hostname } = new URL(origin);
+  return isThisDeviceHost(hostname) || hostname === "0.0.0.0";
 }
 
 function renderRootLanding({
@@ -84,7 +135,7 @@ function renderRootLanding({
   role: string;
   providerName: string;
   referenceRevision: string;
-  consoleOrigin: string;
+  consoleOrigin: string | null;
   themeChoice?: string;
 }): string {
   const isAs = role === "authorization_server";
@@ -94,9 +145,10 @@ function renderRootLanding({
 
   const intro = renderPageIntro({
     eyebrow: `PDPP reference · ${roleLabel}`,
-    lede:
-      "You are looking at the bare reference server. Operator UIs live on the console origin below; " +
-      "discovery JSON is available at the well-known endpoints.",
+    lede: consoleOrigin
+      ? "You are looking at the bare reference server. Operator UIs live on the console origin below; " +
+        "discovery JSON is available at the well-known endpoints."
+      : "You are looking at the bare reference server. Discovery JSON is available at the well-known endpoints.",
     title: providerName,
   });
 
@@ -114,10 +166,14 @@ function renderRootLanding({
         key: "Discovery JSON",
         value: `<code><a href="${wellKnownPath}">${wellKnownLabel}</a></code>`,
       },
-      {
-        key: "Operator console",
-        value: `<code><a href="${consoleOrigin}/">${consoleOrigin}/</a></code>`,
-      },
+      ...(consoleOrigin
+        ? [
+            {
+              key: "Operator console",
+              value: `<code><a href="${consoleOrigin}/">${consoleOrigin}/</a></code>`,
+            },
+          ]
+        : []),
     ] as unknown as Parameters<typeof renderKeyValueList>[0]),
     surface: "protocol",
   });
@@ -129,11 +185,15 @@ function renderRootLanding({
         JSON clients receive the discovery index unchanged — re-request this URL with
         <code>Accept: application/json</code>.
       </p>
-      <p class="pdpp-body">
+      ${
+        consoleOrigin
+          ? `<p class="pdpp-body">
         Browsers should use the operator console for run, schedule, grant, and connector surfaces.
         The console origin shown above is taken from <code>PDPP_REFERENCE_ORIGIN</code>; override it
         per deployment if your console lives elsewhere.
-      </p>
+      </p>`
+          : ""
+      }
     `,
   });
 
@@ -205,6 +265,7 @@ export function servedRootLandingIfBrowser(
   const consoleOrigin = resolveConsoleOriginForLanding({
     consoleOrigin: options.consoleOrigin,
     env: options.env,
+    req,
   });
   const themeChoice = readHostedThemeChoiceFromCookieHeader(req.headers?.cookie);
   const html = renderRootLanding({
