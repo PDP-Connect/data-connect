@@ -8111,8 +8111,9 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
 ): Promise<void> {
   interface IndexState {
     valid: boolean;
+    /** On spine_events, not unique, and the exact definition this server builds under that name. */
+    knownShape: boolean;
     intended: boolean;
-    onSpineEvents: boolean;
   }
   const readState = async (): Promise<Map<string, IndexState>> => {
     const result = await client.query<{
@@ -8135,19 +8136,14 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
     return new Map(
       result.rows.map((row) => {
         const body = (row.definition ?? "").split(" USING ").slice(1).join(" USING ").trim().toLowerCase().replace(/\s+/g, " ");
-        const onSpineEvents = row.on_spine_events === true;
         const valid = row.valid === true;
+        const knownShape =
+          row.on_spine_events === true &&
+          row.is_unique !== true &&
+          body === (row.relname === SPINE_RUN_RECENT_INDEX ? SPINE_RUN_RECENT_INDEX_BODY : SPINE_RUN_NEWEST_INDEX_BODY);
         return [
           row.relname,
-          {
-            valid,
-            onSpineEvents,
-            intended:
-              valid &&
-              onSpineEvents &&
-              row.is_unique !== true &&
-              body === (row.relname === SPINE_RUN_RECENT_INDEX ? SPINE_RUN_RECENT_INDEX_BODY : SPINE_RUN_NEWEST_INDEX_BODY),
-          },
+          { valid, knownShape, intended: valid && knownShape },
         ];
       })
     );
@@ -8155,7 +8151,7 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
   let state = await readState();
   let newest = state.get(SPINE_RUN_NEWEST_INDEX);
   if (newest && !newest.intended) {
-    if (newest.valid || !newest.onSpineEvents) {
+    if (!newest.knownShape) {
       log(
         `[PDPP] Spine migration: ${SPINE_RUN_NEWEST_INDEX} exists but is not the expected index on spine_events; ` +
           "leaving it and the previous index in place. Drop it by hand to let the server rebuild it."
@@ -8185,7 +8181,7 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
     log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
   }
   const recent = state.get(SPINE_RUN_RECENT_INDEX);
-  if (recent?.intended || (recent?.onSpineEvents && !recent.valid)) {
+  if (recent?.knownShape) {
     await dropIndexOrLog(client, SPINE_RUN_RECENT_INDEX, log);
   } else if (recent) {
     log(`[PDPP] Spine migration: ${SPINE_RUN_RECENT_INDEX} is not the index this server built; leaving it in place`);

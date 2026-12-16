@@ -367,3 +367,15 @@ test("a predecessor that something else depends on is left in place with a log, 
   assert.ok(client.indexes.has(RECENT));
   assert.ok(logs.some((line) => line.includes(`could not drop ${RECENT}`)));
 });
+
+test("an invalid index under either name is dropped only when it has the shape this server builds", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(NEWEST, false);
+  client.indexUnique.set(NEWEST, true);
+  client.indexes.set(RECENT, false);
+  client.indexDefinitions.set(RECENT, `CREATE UNIQUE INDEX ${RECENT} ON public.spine_events USING btree (run_id)`);
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+  assert.deepEqual(indexDdl(client), []);
+  assert.ok(client.indexes.has(NEWEST));
+  assert.ok(client.indexes.has(RECENT));
+});
