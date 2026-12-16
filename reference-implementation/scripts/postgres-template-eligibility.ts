@@ -33,6 +33,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
   "test/connector-auto-update-state-postgres.test.ts",
+  // Evaluates the grant time-range SQL expression on a seeded row; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/grant-time-range-values.test.ts",
   // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
   "test/person-scope.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.

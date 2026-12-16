@@ -7883,8 +7883,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       if (key === null) {
         return null;
       }
-      const int64Max = 9223372036854775807n;
-      const int64Min = -9223372036854775808n;
+      const int64Max = BigInt("9223372036854775807");
+      const int64Min = BigInt("-9223372036854775808");
       return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
     });
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
