@@ -20,7 +20,7 @@ import {
   getGrantRequestWorkspace,
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
-import { getStagedConsentReviewRevision, REQUEST_CHANGED_MESSAGE } from "../../lib/operator-approvals.ts";
+import { getConsentReviewRevision } from "../../lib/operator-approvals.ts";
 import { getOwnerLoginPath } from "../../lib/owner-token.ts";
 import { stagedConsentHref } from "./authorization-link.ts";
 import {
@@ -401,20 +401,18 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
   const connectionPinOptions = await loadConnectionPinOptions(draft);
   const error = workspace?.lastError ?? null;
   const stagedRequestUri = typeof workspace?.stagedRequest?.request_uri === "string" ? workspace.stagedRequest.request_uri : "";
-  // Bind Allow only to a fetched review that still matches the staged draft
-  // this page shows. A re-staged request is refused with the changed-request
-  // message, and an unreadable review hides Allow, rather than either one
-  // silently adopting a revision the person was not shown.
+  // Bind Allow to the review revision fetched here; approval refuses if the
+  // request was re-staged after that. This developer tool shows the draft its
+  // own user staged, so it does not re-compare the review with the draft.
+  // With no readable review, or no request address, Allow is hidden.
   let approvalReviewRevision = "";
   let approvalRefusal: string | null = null;
-  if (stagedRequestUri && workspace) {
+  if (workspace?.stagedRequest) {
     try {
-      const stagedReview = await getStagedConsentReviewRevision(stagedRequestUri, draft);
-      if (stagedReview.changed) {
-        approvalRefusal = REQUEST_CHANGED_MESSAGE;
-      } else {
-        approvalReviewRevision = stagedReview.revision;
+      if (!stagedRequestUri) {
+        throw new Error("no request address");
       }
+      approvalReviewRevision = await getConsentReviewRevision(stagedRequestUri);
     } catch {
       approvalRefusal = "The request could not be read, so it cannot be approved here. Reload it before deciding.";
     }

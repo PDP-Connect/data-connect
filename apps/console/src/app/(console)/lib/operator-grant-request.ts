@@ -522,7 +522,7 @@ export async function approveGrantRequestWorkspace(
   if (requestUri !== expectedRequestUri) {
     throw new Error("The staged request changed. Reload it before deciding.");
   }
-  await approveConsentRequest(requestUri, confirmed, expectedRevision, workspace.draft);
+  await approveConsentRequest(requestUri, confirmed, expectedRevision);
   const currentWorkspace = currentWorkspaceAfterAsyncOperation(personScope, workspaceId);
   if (currentWorkspace !== workspace) {
     return currentWorkspace;

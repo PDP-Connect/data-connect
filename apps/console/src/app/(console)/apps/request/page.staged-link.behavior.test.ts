@@ -40,14 +40,13 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
   },
 });
 
-let stagedReview: { changed: boolean; revision: string } | Error = { changed: false, revision: "revision-shown" };
+let stagedReview: string | Error = "revision-shown";
 mock.module(new URL("../../lib/operator-approvals.ts", import.meta.url).href, {
   namedExports: {
     REQUEST_CHANGED_MESSAGE: "The request changed since you reviewed it. Reload it before deciding.",
     approveConsentRequest: async () => ({}),
     denyConsentRequest: async () => ({}),
-    getConsentReviewRevision: async () => "revision-broader",
-    getStagedConsentReviewRevision: async () => {
+    getConsentReviewRevision: async () => {
       if (stagedReview instanceof Error) throw stagedReview;
       return stagedReview;
     },
@@ -140,25 +139,16 @@ test("with no address offered there is no link", async () => {
   assert.deepEqual(consentAnchors(await render(null)), []);
 });
 
-test("a request re-staged after staging is refused with the changed-request message and no Allow", async () => {
-  stagedReview = { changed: true, revision: "" };
-  const html = await render(`https://vault.example.com/consent?request_uri=${encodeURIComponent(REQUEST)}`);
-  assert.match(html, /The request changed since you reviewed it\. Reload it before deciding\./);
-  assert.ok(!html.includes("POST /consent/approve"), "Allow is not offered for the unseen revision");
-  assert.ok(!html.includes("revision-broader"), "the unseen revision is not bound into the page");
-  stagedReview = { changed: false, revision: "revision-shown" };
-});
-
 test("an unreadable review hides Allow and says the request could not be read", async () => {
   stagedReview = new Error("review unavailable");
   const html = await render(`https://vault.example.com/consent?request_uri=${encodeURIComponent(REQUEST)}`);
   assert.match(html, /The request could not be read, so it cannot be approved here\./);
   assert.ok(!html.includes("POST /consent/approve"), "Allow is not offered without a readable review");
-  stagedReview = { changed: false, revision: "revision-shown" };
+  stagedReview = "revision-shown";
 });
 
-test("a review matching the staged snapshot offers Allow bound to its revision", async () => {
-  stagedReview = { changed: false, revision: "revision-shown" };
+test("a readable review offers Allow bound to the revision fetched for this page", async () => {
+  stagedReview = "revision-shown";
   const html = await render(`https://vault.example.com/consent?request_uri=${encodeURIComponent(REQUEST)}`);
   assert.ok(html.includes("POST /consent/approve"), "Allow is offered");
   assert.match(html, /name="approval_review_revision"[^>]*value="revision-shown"/);
