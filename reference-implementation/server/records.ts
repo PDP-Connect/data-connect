@@ -6944,13 +6944,19 @@ async function reconcileRecordIdentityUnderScope(
 ): Promise<{ advanced: boolean; instanceFound: boolean; deletedCount: number; streams: string[] }> {
   requireSystemScope(scope);
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
-  return withConnectorInstanceWrite(connectorInstanceId, async () => {
+  const postgres = isPostgresStorageBackend();
+  let expectedMarker: string | null = null;
+  let expectedGeneration: number | null = null;
+  // Only the checkpoint runs under the instance write gate. Holding the
+  // gate across the whole teardown would refuse same-generation ingest
+  // for its full duration (and forever against the test pause seam);
+  // after the checkpoint commit the pending marker defers projection
+  // publish, Postgres chunks fence under the advisory lock, and SQLite
+  // chunks re-acquire the gate per stream below.
+  const result = await withConnectorInstanceWrite(connectorInstanceId, async () => {
     const unchanged = { advanced: false, instanceFound: true, deletedCount: 0, streams: [] as string[] };
     const missing = { ...unchanged, instanceFound: false };
-    const postgres = isPostgresStorageBackend();
-    let expectedMarker: string | null = null;
-    let expectedGeneration: number | null = null;
-    const result = postgres ? await withPostgresTransaction(async client => {
+    return postgres ? await withPostgresTransaction(async client => {
       const current = await client.query<{ record_identity_generation: number | string; record_identity_pending_teardown: string | null }>(
         `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
           WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
@@ -7043,6 +7049,8 @@ async function reconcileRecordIdentityUnderScope(
       crashPoint("connector-teardown:before-commit");
       return { advanced: true, instanceFound: true, deletedCount, streams: teardownStreams, pendingTeardown: true };
     });
+  }, undefined, { purpose: "other" });
+  return await (async () => {
     if (!result.advanced && !("pendingTeardown" in result && result.pendingTeardown)) return result;
     crashPoint("connector-teardown:after-checkpoint-commit");
     if (pendingTeardownPauseHookForTest) await pendingTeardownPauseHookForTest();
@@ -7116,13 +7124,16 @@ async function reconcileRecordIdentityUnderScope(
           return false;
         }, { lockConnectorInstanceId: connectorInstanceId });
       }
-      if (stale && !result.advanced) return { ...result, deletedCount: 0 };
+      // Stale at any point: the newer marker's owner reports the count
+      // when its teardown completes, so this pass must report 0 whether
+      // it advanced the generation itself or was redoing a marker.
+      if (stale) return { ...result, deletedCount: 0 };
       return result;
     }
     // SQLite fence, mirroring Postgres: re-read marker+generation before
     // each stream delete; on mismatch (a second process advanced) skip
-    // the remaining deletes and the clear, and zero the count on a stale
-    // redo so the reconcile caller does not double-count.
+    // the remaining deletes and the clear, and zero the count whenever
+    // stale so the reconcile caller does not double-count.
     const sqliteFenceCurrent = () => {
       const row = getDb().prepare(
         "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
@@ -7132,24 +7143,33 @@ async function reconcileRecordIdentityUnderScope(
     };
     let sqliteStale = false;
     for (const stream of result.streams) {
-      if (!sqliteFenceCurrent()) { sqliteStale = true; break; }
-      const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
-      // biome-ignore lint/performance/noAwaitInLoops: fenced per stream, in stable stream order.
-      await lexicalIndexDeleteByConnectorStream(scope);
-      crashPoint("connector-teardown:after-lexical-delete");
-      // biome-ignore lint/performance/noAwaitInLoops: fenced per stream, in stable stream order.
-      await semanticIndexDeleteByConnectorStream(scope);
-      crashPoint("connector-teardown:after-semantic-delete");
+      // Re-acquire the gate per stream so the fence check and its
+      // deletes are atomic against same-process writers, while ingest
+      // is admitted between streams.
+      // biome-ignore lint/performance/noAwaitInLoops: chunked fenced deletes, in stable stream order.
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () => {
+        if (!sqliteFenceCurrent()) return true;
+        const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
+        await lexicalIndexDeleteByConnectorStream(scope);
+        crashPoint("connector-teardown:after-lexical-delete");
+        await semanticIndexDeleteByConnectorStream(scope);
+        crashPoint("connector-teardown:after-semantic-delete");
+        return false;
+      }, undefined, { purpose: "other" });
+      if (sqliteStale) break;
     }
-    if (sqliteStale || !sqliteFenceCurrent()) {
-      if (!result.advanced) return { ...result, deletedCount: 0 };
-      return result;
+    if (!sqliteStale) {
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () => {
+        if (!sqliteFenceCurrent()) return true;
+        getDb().prepare(
+          "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = ? AND record_identity_pending_teardown = ?"
+        ).run(connectorInstanceId, expectedMarker);
+        return false;
+      }, undefined, { purpose: "other" });
     }
-    getDb().prepare(
-      "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = ? AND record_identity_pending_teardown = ?"
-    ).run(connectorInstanceId, expectedMarker);
+    if (sqliteStale) return { ...result, deletedCount: 0 };
     return result;
-  }, undefined, { purpose: "other" });
+  })();
 }
 
 interface RecordIdentityGenerationRow {

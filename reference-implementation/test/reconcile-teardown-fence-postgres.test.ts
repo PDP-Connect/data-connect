@@ -119,21 +119,30 @@ if (POSTGRES_URL) {
         { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
         { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
       );
-      const newerMarker = JSON.stringify({ streams: ["items"], deletedCount: 5 });
-      // Pause process A after its checkpoint commit; process B then advances
-      // to generation 2, writes its marker and newer projection rows.
+      // Pause process A after its checkpoint commit; process B then really
+      // advances to generation 2 (not a raw UPDATE) and crashes after its
+      // own checkpoint, leaving its marker and newer projection rows.
       __setPendingTeardownPauseHookForTest(async () => {
-        __setPendingTeardownPauseHookForTest(null);
-        await postgresQuery(
-          "UPDATE connector_instances SET record_identity_generation=2, record_identity_pending_teardown=$1 WHERE connector_instance_id=$2",
-          [newerMarker, INSTANCE]
-        );
         await seedProjection("items", "new:0");
+        __setPendingTeardownPauseHookForTest(async () => {
+          __setPendingTeardownPauseHookForTest(null);
+          throw new Error("simulated crash after newer checkpoint");
+        });
+        await assert.rejects(
+          reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 2),
+          /simulated crash after newer checkpoint/
+        );
       });
       const stale = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
       assert.equal(stale.deletedCount, 0, "stale teardown reports deletedCount 0 so reconcile counting stays right");
       assert.equal(await projectionCount("items"), 2, "newer generation's lexical+semantic rows survive the stale teardown");
-      assert.equal(await marker(), newerMarker, "newer generation's marker is not cleared by the stale teardown");
+      const survivingMarker = await marker();
+      assert.notEqual(survivingMarker, null, "newer generation's marker is not cleared by the stale teardown");
+      assert.deepEqual(
+        (JSON.parse(survivingMarker as string) as { streams: string[] }).streams,
+        ["items"],
+        "surviving marker is the newer generation's checkpoint marker"
+      );
       const listed = await listRecordIdentityGenerationsByConnector(CONNECTOR_ID);
       assert.equal(listed.find((r) => r.connectorInstanceId === INSTANCE)?.pendingTeardown, true);
     }));
