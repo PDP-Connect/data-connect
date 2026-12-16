@@ -61,6 +61,11 @@
       "name": "client",
       "type": "public",
       "registration": "route"
+    },
+    {
+      "name": "client2",
+      "type": "public",
+      "registration": "route"
     }
   ],
   "ownerReadScope": {
@@ -122,13 +127,13 @@
             "primary_key": "{stream.primaryKey}",
             "cursor_field": "{stream.cursorField?}",
             "consent_time_field": "{stream.consentTimeField?}",
-            "selection": {
-              "fields": true,
-              "resources": true
-            },
+            "selection": "{stream.selection?}",
             "coverage_strategy": "full_inventory",
             "freshness_strategy": "manual_as_of",
-            "incremental": true
+            "incremental": true,
+            "query": "{stream.query?}",
+            "relationships": "{stream.relationships?}",
+            "views": "{stream.views?}"
           }
         }
       }
@@ -172,6 +177,15 @@
       "method": "POST",
       "url": "{as}/grants/{grantId}/revoke",
       "as": "owner"
+    },
+    "blobUpload": {
+      "method": "POST",
+      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",
+      "as": "owner",
+      "headers": {
+        "content-type": "{blob.contentType}"
+      },
+      "body": "{blob.text}"
     }
   },
   "pages": [

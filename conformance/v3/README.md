@@ -50,6 +50,9 @@ cleanup if a launcher's process is killed before it can clean up.
   (`reference-implementation/server/stores/connector-instance-store.ts:944`). The kit therefore declares `multi-instance` false; the
   suite's own check of that answer (a probe that seeds two instances) is the evidence either way. The tokens family needs
   the same seed.
-- A `blobUpload` route that uses `{record.key}` made the suite stop other cases with a template fault, so it is left out.
+- `blobUpload` binds the product's `POST /v1/blobs` (owner bearer; `connector_id`, `stream`, `record_key`,
+  `json_path`, `mime_type` query parameters, raw blob body). The contract calls it once per blob with that blob
+  and its record key in scope, so `{record.key}`, `{blob.path}`, `{blob.contentType}` and `{blob.text}` are
+  all bound values; the earlier template fault came from using `{record.key}` outside that scope.
 - The suite's `declarationDocumentSubmit` route is not declared: DataConnect's `POST /connectors` takes a connector
   manifest, not a whole Core declaration document, so there is nothing to point it at (the first draft's gap G6).
