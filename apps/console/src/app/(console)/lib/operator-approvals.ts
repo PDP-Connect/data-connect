@@ -109,13 +109,107 @@ export async function getConsentReviewRevision(requestUri: string): Promise<stri
   return (await fetchConsentReview(requestUri)).revision;
 }
 
-export async function approveConsentRequest(requestUri: string, confirmed: boolean, expectedRevision: string) {
+export const REQUEST_CHANGED_MESSAGE = "The request changed since you reviewed it. Reload it before deciding.";
+
+/** The staged draft the request page shows, in the fields the review artifact carries. */
+export interface StagedRequestSnapshot {
+  accessMode: string;
+  clientId: string;
+  connectionId: string;
+  fields: string;
+  purposeCode: string;
+  purposeDescription: string;
+  retention: string;
+  retentionOnExpiry: string;
+  sourceId: string;
+  sourceKind: string;
+  streamName: string;
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return isRecord(value) ? value : null;
+}
+
+/**
+ * Whether the fetched review is still the request the staged snapshot shows.
+ * The page displays the stored draft, so a request re-staged under the same
+ * request_uri with a different client, source, purpose, retention, access
+ * mode, stream, pinned account, or extra scope the draft cannot express must
+ * not silently adopt the new revision. Resolved fields may add the stream's
+ * required fields to the ones the draft names, so those are a subset check.
+ */
+export function consentReviewMatchesStagedRequest(
+  approvalReview: Record<string, unknown>,
+  staged: StagedRequestSnapshot
+): boolean {
+  const client = record(approvalReview.client);
+  const source = record(approvalReview.source);
+  const retention = record(approvalReview.retention);
+  const streams = approvalReview.resolved_streams;
+  if (
+    approvalReview.version !== "reference.approval-review.v1" ||
+    approvalReview.ai_training_consented === true ||
+    approvalReview.selection_preset != null ||
+    client?.client_id !== staged.clientId ||
+    source?.id !== staged.sourceId ||
+    source?.kind !== staged.sourceKind ||
+    approvalReview.access_mode !== staged.accessMode ||
+    approvalReview.purpose_code !== staged.purposeCode ||
+    (approvalReview.purpose_description ?? "") !== staged.purposeDescription ||
+    retention?.max_duration !== staged.retention ||
+    retention?.on_expiry !== staged.retentionOnExpiry ||
+    !Array.isArray(streams) ||
+    streams.length !== 1
+  ) {
+    return false;
+  }
+  const stream = record(streams[0]);
+  const fields = stream?.fields;
+  const instanceIds = stream?.instance_ids;
+  const namedFields = staged.fields.split(",").map((field) => field.trim()).filter(Boolean);
+  return (
+    stream?.name === staged.streamName &&
+    Array.isArray(fields) &&
+    namedFields.every((field) => fields.includes(field)) &&
+    (!Array.isArray(stream?.resources) || stream.resources.length === 0) &&
+    stream?.time_constraint == null &&
+    (!staged.connectionId ||
+      (Array.isArray(instanceIds) && instanceIds.length === 1 && instanceIds[0] === staged.connectionId))
+  );
+}
+
+/**
+ * The revision Allow may bind to: the fetched review's, only while that
+ * review still matches the staged snapshot the page shows. A mismatch is
+ * reported as changed rather than adopting the unseen revision.
+ */
+export async function getStagedConsentReviewRevision(
+  requestUri: string,
+  staged: StagedRequestSnapshot
+): Promise<{ changed: boolean; revision: string }> {
+  const review = await fetchConsentReview(requestUri);
+  return consentReviewMatchesStagedRequest(review.approvalReview, staged)
+    ? { changed: false, revision: review.revision }
+    : { changed: true, revision: "" };
+}
+
+export async function approveConsentRequest(
+  requestUri: string,
+  confirmed: boolean,
+  expectedRevision: string,
+  staged?: StagedRequestSnapshot
+) {
   const review = await fetchConsentReview(requestUri);
   // The tick approves exactly the version that was shown. If the request was
-  // re-staged since the page rendered, refuse and let the caller re-render
-  // instead of granting the newer, unseen version.
-  if (!expectedRevision || review.revision !== expectedRevision) {
-    throw new Error("The request changed since you reviewed it. Reload it before deciding.");
+  // re-staged since the page rendered, or no longer matches the staged
+  // snapshot the page showed, refuse and let the caller re-render instead of
+  // granting the newer, unseen version.
+  if (
+    !expectedRevision ||
+    review.revision !== expectedRevision ||
+    (staged && !consentReviewMatchesStagedRequest(review.approvalReview, staged))
+  ) {
+    throw new Error(REQUEST_CHANGED_MESSAGE);
   }
 
   const response = await fetchAs("/consent/approve", {

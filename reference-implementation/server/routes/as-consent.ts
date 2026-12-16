@@ -40,6 +40,7 @@ import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import type { ConsentSourceName, ConsentSourceNameLookup, ConsentUiRenderer, PendingGrant } from "./as-consent-ui-helpers.ts";
 import {
+  consentDisplayAccounts,
   HOSTED_DENIAL_COPY,
   renderPendingConsentNotFoundHtml,
   renderPendingGrantConsentHtml,
@@ -875,16 +876,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
-                accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map((source, position) => {
-                  const reviewIds = pending.review?.version === "reference.approval-review.v1"
-                    ? [...new Set(pending.review.resolved_streams.flatMap(stream => stream.instance_ids))]
-                    : [];
-                  const connectionId = (typeof source === "object" && source !== null ? source.connectionId : null)
-                    ?? reviewIds[position] ?? reviewIds[0] ?? null;
-                  return typeof source === "object" && source !== null
-                    ? { name: source.name, accountLabel: source.accountLabel, connectionId, presentationName: source.presentationName }
-                    : { name: source, connectionId };
-                }),
+                accounts: consentDisplayAccounts(await resolveSourceNames(pending, ownDataOwner(req))),
               }
             : undefined;
           res.json({

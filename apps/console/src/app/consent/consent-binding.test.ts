@@ -106,3 +106,101 @@ test("a label whose account id matches no resolved account is dropped, not reass
     [["cin_primary", ""], ["cin_backup", "Backup"]],
   );
 });
+
+test("legacy accounts carrying no connectionId are not labelled by position across several accounts", () => {
+  const detail = detailWithAccounts([
+    { name: "Spotify", accountLabel: "Backup" },
+    { name: "Spotify", accountLabel: "Primary" },
+  ]);
+  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify" });
+  assert.deepEqual(
+    review?.model.sources.map((source) => [source.connectionId, source.accountLabel]),
+    [["cin_primary", ""], ["cin_backup", ""]],
+    "no label is guessed for either account",
+  );
+});
+
+test("a legacy account carrying no connectionId keeps its label for a single account", () => {
+  const detail = detailWithAccounts([{ name: "Spotify", accountLabel: "Primary" }]);
+  detail.approval_review = {
+    ...ARTIFACT,
+    resolved_streams: [{ fields: ["name"], instance_ids: ["cin_primary"], name: "top_artists" }],
+  };
+  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify" });
+  assert.deepEqual(
+    review?.model.sources.map((source) => [source.connectionId, source.accountLabel]),
+    [["cin_primary", "Primary"]],
+  );
+});
+
+const STAGED = {
+  accessMode: "single_use",
+  clientId: "client-staged",
+  connectionId: "",
+  fields: "name",
+  purposeCode: "https://pdpp.dev/purpose/financial_planning",
+  purposeDescription: "Compare personal data across providers.",
+  retention: "P30D",
+  retentionOnExpiry: "delete",
+  sourceId: "spotify",
+  sourceKind: "connector",
+  streamName: "top_artists",
+};
+
+function stagedReviewArtifact(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    access_mode: "single_use",
+    ai_training_consented: null,
+    client: { client_id: "client-staged" },
+    purpose_code: STAGED.purposeCode,
+    purpose_description: STAGED.purposeDescription,
+    resolved_streams: [{ fields: ["id", "name"], instance_ids: ["cin_primary"], name: "top_artists" }],
+    retention: { max_duration: "P30D", on_expiry: "delete" },
+    selection_preset: null,
+    source: { id: "spotify", kind: "connector" },
+    version: "reference.approval-review.v1",
+    ...overrides,
+  };
+}
+
+test("a review re-staged broader than the staged snapshot does not match it", async () => {
+  const approvals = await loadOperatorApprovals();
+  assert.equal(approvals.consentReviewMatchesStagedRequest(stagedReviewArtifact(), STAGED), true);
+  const broader = stagedReviewArtifact({
+    resolved_streams: [
+      { fields: ["name"], instance_ids: ["cin_primary"], name: "top_artists" },
+      { fields: ["name"], instance_ids: ["cin_primary"], name: "saved_tracks" },
+    ],
+  });
+  assert.equal(approvals.consentReviewMatchesStagedRequest(broader, STAGED), false);
+  assert.equal(
+    approvals.consentReviewMatchesStagedRequest(stagedReviewArtifact({ access_mode: "ongoing" }), STAGED),
+    false,
+  );
+});
+
+test("Allow is refused when the fetched review no longer matches the staged snapshot shown", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const paths: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname;
+    paths.push(path);
+    if (path === "/consent/review") {
+      return Response.json({
+        approval_review: stagedReviewArtifact({ access_mode: "ongoing" }),
+        approval_review_revision: "revision-broader",
+        request_uri: "urn:request:staged",
+      });
+    }
+    return Response.json({ ok: true });
+  });
+  // Even carrying the fetched revision itself, approval refuses: that
+  // revision was never the request the staged snapshot showed.
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged", true, "revision-broader", STAGED),
+    /changed since you reviewed it/,
+  );
+  assert.deepEqual(paths, ["/consent/review"], "no approval was sent, so nothing was granted");
+  const staged = await approvals.getStagedConsentReviewRevision("urn:request:staged", STAGED);
+  assert.deepEqual(staged, { changed: true, revision: "" });
+});
