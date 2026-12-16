@@ -12,12 +12,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { __passesTimeRangeForTest, __validateStartScopeTimeRangeForTest } from "../runtime/index.ts";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { __buildPostgresGrantVisibilityForTest, postgresGrantTimeExpr } from "../server/postgres-records.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { passesTimeConstraint, passesTimeRange } from "../server/record-filters.ts";
 import { ingestRecord, queryRecords as queryRecordsUntyped } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type QueryRecordsFn = (
   storageTarget: unknown,
@@ -46,6 +49,16 @@ const ROWS: Record<string, number | string> = {
   msAfter: untilMs + 60_000,
   sentinelZero: 0,
   textInside: "2026-03-03T12:00:00Z",
+  // A nanosecond-scale epoch: outside the window, and its instant key exceeds SQLite's int64 — the read must
+  // withhold it, not fail the whole query.
+  nanosecondsOutside: 1770000000000000000,
+  numericStringSecondsInside: String((sinceMs + 180_000) / 1000),
+  numericStringMsInside: String(sinceMs + 240_000),
+  numericStringBefore: String(sinceMs / 1000 - 1),
+  negative: -1,
+  fractionalSecondsInside: (sinceMs + 300_000) / 1000 + 0.0009,
+  // Within double rounding of the since bound in seconds: every reader truncates a double, so this is at the bound.
+  fractionalRoundsToSince: sinceMs / 1000 - 1e-10,
 };
 
 const manifest = withFixtureSourceDeclaration(
@@ -77,7 +90,17 @@ const manifest = withFixtureSourceDeclaration(
 test("the in-memory readers take a numeric epoch as seconds or milliseconds", () => {
   const constraint = { field: "at", since: SINCE, until: UNTIL };
   for (const [id, at] of Object.entries(ROWS)) {
-    const inside = ["msInside", "secondsInside", "msAtSince", "secondsAtSince", "textInside"].includes(id);
+    const inside = [
+      "msInside",
+      "secondsInside",
+      "msAtSince",
+      "secondsAtSince",
+      "textInside",
+      "numericStringSecondsInside",
+      "numericStringMsInside",
+      "fractionalSecondsInside",
+      "fractionalRoundsToSince",
+    ].includes(id);
     assert.equal(passesTimeConstraint({ at }, constraint), inside, id);
     assert.equal(passesTimeRange({ at }, { since: SINCE, until: UNTIL }, "at"), inside, id);
   }
@@ -104,8 +127,12 @@ test("SQLite returns the numeric-time records inside the grant range only", asyn
     };
     const response = await queryRecords(CONNECTOR_ID, STREAM, grant, { order: "asc" }, manifest);
     assert.deepEqual(response.data.map((row) => row.id).sort(), [
+      "fractionalRoundsToSince",
+      "fractionalSecondsInside",
       "msAtSince",
       "msInside",
+      "numericStringMsInside",
+      "numericStringSecondsInside",
       "secondsAtSince",
       "secondsInside",
       "textInside",
@@ -161,3 +188,90 @@ test("at a far-future boundary SQLite and the Postgres bound give the same answe
     closeDb();
   }
 });
+
+test("the 1e12 threshold, the sentinel edge and a date-typed constraint read the same way", () => {
+  // At 1e12 the value is milliseconds (2001-09-09T01:46:40Z); one less is seconds, far in the future.
+  const thresholdWindow = { field: "at", since: "2001-09-09T00:00:00Z", until: "2001-09-10T00:00:00Z" };
+  assert.equal(passesTimeConstraint({ at: 1e12 }, thresholdWindow), true, "1e12 is milliseconds");
+  assert.equal(passesTimeConstraint({ at: String(1e12) }, thresholdWindow), true, "numeric string 1e12");
+  assert.equal(passesTimeConstraint({ at: 1e12 - 1 }, thresholdWindow), false, "below 1e12 is seconds");
+  // Within a day of the epoch is the sentinel; one second past it is a moment. A value below 1e12 always
+  // reads as seconds, so 86400000 is 1000 days after the epoch, not the millisecond sentinel edge.
+  const epochWindow = { field: "at", since: "1970-01-02T00:00:00Z", until: "1970-01-03T00:00:00Z" };
+  assert.equal(passesTimeConstraint({ at: 86_400 }, epochWindow), false, "86400s is the sentinel edge");
+  assert.equal(passesTimeConstraint({ at: 86_401 }, epochWindow), true, "86401s is a moment");
+  assert.equal(passesTimeConstraint({ at: 86_400_000 }, epochWindow), false, "86400000 reads as seconds");
+  assert.equal(
+    passesTimeConstraint({ at: 86_400_000 }, { field: "at", since: "1972-09-27T00:00:00Z", until: "1972-09-28T00:00:00Z" }),
+    true,
+    "86400000s is 1000 days after the epoch"
+  );
+  assert.equal(passesTimeConstraint({ at: "86401" }, epochWindow), true, "numeric string past the sentinel");
+  // A `date` constraint takes a full-date only: numbers and numeric strings are never a date.
+  const dateWindow = { field: "at", since: "2026-03-03", until: "2026-03-04", type: "date" } as const;
+  assert.equal(passesTimeConstraint({ at: "2026-03-03" }, dateWindow), true, "full-date inside");
+  assert.equal(passesTimeConstraint({ at: "2026-03-04" }, dateWindow), false, "full-date at until");
+  assert.equal(passesTimeConstraint({ at: sinceMs }, dateWindow), false, "number under date type");
+  assert.equal(passesTimeConstraint({ at: String(sinceMs) }, dateWindow), false, "numeric string under date type");
+  // An unreadable bound fails closed in the in-memory reader.
+  assert.equal(passesTimeRange({ at: sinceMs }, { since: "not-a-date" }, "at"), false, "unparseable since");
+  assert.equal(passesTimeRange({ at: String(sinceMs) }, { until: "not-a-date" }, "at"), false, "unparseable until");
+});
+
+test("the runtime reader reads numeric strings and fails closed on an unparseable bound", () => {
+  const range = { since: SINCE, until: UNTIL };
+  assert.equal(__passesTimeRangeForTest({ at: String(sinceMs / 1000) }, range, "at"), true, "numeric string inside");
+  assert.equal(__passesTimeRangeForTest({ at: String(sinceMs) }, range, "at"), true, "numeric string ms inside");
+  assert.equal(__passesTimeRangeForTest({ at: String(sinceMs / 1000 - 1) }, range, "at"), false, "numeric string before");
+  assert.equal(__passesTimeRangeForTest({ at: sinceMs }, { since: "not-a-date" }, "at"), false, "unparseable since");
+  assert.equal(__passesTimeRangeForTest({ at: String(sinceMs) }, { until: "not-a-date" }, "at"), false, "unparseable until");
+  assert.throws(
+    () => __validateStartScopeTimeRangeForTest({ name: "s", time_range: { since: "not-a-date" } } as never),
+    /parseable/
+  );
+  __validateStartScopeTimeRangeForTest({ name: "s", time_range: range } as never);
+});
+
+// The Postgres numeric branch, executed against a real Postgres (skipped locally when none is configured, as in
+// records-time-constraint-session-zone.test.ts; CI provides one): the same boundary rows, the same answers.
+const postgresTestUrl = configuredPostgresTestUrl;
+if (postgresTestUrl) {
+  test("Postgres executes the numeric branch with the same boundary answers", async () => {
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: postgresTestUrl });
+    try {
+      const keyFor = async (at: unknown, type?: "date" | "date-time"): Promise<string | null> => {
+        const result = await postgresQuery(
+          `SELECT ${postgresGrantTimeExpr("at", type)} AS key FROM (SELECT $1::jsonb AS record_json) AS s`,
+          [JSON.stringify({ at })]
+        );
+        const key = result.rows[0]?.key;
+        return key === null || key === undefined ? null : String(key);
+      };
+      const sinceKey = BigInt(sinceMs) * 1001n;
+      const untilKey = BigInt(untilMs) * 1001n;
+      for (const [id, at] of Object.entries(ROWS)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one row at a time keeps the failing id in the message.
+        const key = await keyFor(at, "date-time");
+        const inside = key !== null && BigInt(key) >= sinceKey && BigInt(key) < untilKey;
+        assert.equal(inside, passesTimeConstraint({ at }, { field: "at", since: SINCE, until: UNTIL }), id);
+      }
+      assert.equal(await keyFor(1e12), String(1000000000000n * 1001n), "1e12 is milliseconds");
+      assert.equal(await keyFor(1e12 - 1), String(999999999999n * 1000n * 1001n), "below 1e12 is seconds");
+      assert.equal(await keyFor(86_400), null, "86400s sentinel");
+      assert.equal(await keyFor(86_401), String(86401000n * 1001n), "86401s moment");
+      assert.equal(await keyFor(86_400_000), String(86400000n * 1000n * 1001n), "86400000 reads as seconds");
+      assert.equal(await keyFor("86401"), String(86401000n * 1001n), "numeric string past sentinel");
+      assert.equal(await keyFor(sinceMs / 1000 - 1e-10), String(sinceKey), "fractional double-rounds to since");
+      assert.equal(await keyFor(`1${"0".repeat(400)}`), null, "magnitude a double cannot hold is withheld");
+      assert.equal(await keyFor("2026-03-03", "date"), String(sinceKey), "full-date under date type");
+      assert.equal(await keyFor(sinceMs, "date"), null, "number under date type");
+      assert.equal(await keyFor(String(sinceMs), "date"), null, "numeric string under date type");
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+} else {
+  test("Postgres numeric branch (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => undefined);
+}

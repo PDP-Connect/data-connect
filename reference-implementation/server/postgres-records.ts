@@ -1491,13 +1491,20 @@ export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"
   const value = postgresTopLevelJsonExpr(field);
   // A numeric epoch reads as in record-filters.ts: seconds below 1e12, milliseconds at or above, cut to the
   // millisecond; within a day of the epoch is the "no date" sentinel, and a number is never a `date` full-date.
-  const numeric = `(record_json->'${literal}')::numeric`;
-  const numericMs = `trunc(CASE WHEN ${numeric} >= 1000000000000 THEN ${numeric} ELSE ${numeric} * 1000 END)`;
+  // A wholly-numeric string is the same epoch as the number would be, as at ingest. The value goes through
+  // double precision before truncating, as the JS/SQLite/runtime readers truncate a double, so a fractional
+  // epoch just below a bound rounds the same way everywhere; a magnitude a double cannot hold is NULL
+  // (withheld, as a non-finite JS number is), never a cast error that fails the whole read.
+  const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\v')`;
+  const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
+  const numeric = `(${numericText})::numeric`;
+  const numericDouble = `(CASE WHEN ${numeric} BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 THEN ${numeric}::double precision END)`;
+  const numericMs = `trunc((CASE WHEN ${numericDouble} >= 1000000000000 THEN ${numericDouble} ELSE ${numericDouble} * 1000 END)::numeric)`;
   const numericKey =
     type === "date"
       ? "NULL"
-      : `(CASE WHEN ${numeric} > 0 AND ${numericMs} > ${24 * 60 * 60 * 1000} THEN ${numericMs} * ${INSTANT_KEY_SCALE} END)`;
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN ${numericKey} END)`;
+      : `(CASE WHEN ${numericDouble} > 0 AND ${numericMs} > ${24 * 60 * 60 * 1000} THEN ${numericMs} * ${INSTANT_KEY_SCALE} END)`;
+  return `(CASE WHEN ${numericText} IS NOT NULL THEN ${numericKey} WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
 }
 
 function childResponseRecord({

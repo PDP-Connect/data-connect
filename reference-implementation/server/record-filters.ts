@@ -282,12 +282,20 @@ export function parseDateValue(value: unknown): number | null {
 // an instant, never a `date` full-date, so it reads as nothing under that type.
 const NUMERIC_EPOCH_MS_THRESHOLD = 1e12;
 const EPOCH_SENTINEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+// A wholly-numeric string is the same epoch as the number would be, as at ingest (semantic-time-coercion.ts).
+const NUMERIC_STRING_PATTERN = /^[+-]?\d+(\.\d+)?$/;
 
 export function numericInstantMs(value: unknown, type?: "date" | "date-time"): number | null {
-  if (type === "date" || typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && NUMERIC_STRING_PATTERN.test(value.trim())
+        ? Number(value.trim())
+        : null;
+  if (type === "date" || numeric === null || !Number.isFinite(numeric) || numeric <= 0) {
     return null;
   }
-  const ms = Math.trunc(value >= NUMERIC_EPOCH_MS_THRESHOLD ? value : value * 1000);
+  const ms = Math.trunc(numeric >= NUMERIC_EPOCH_MS_THRESHOLD ? numeric : numeric * 1000);
   return ms <= EPOCH_SENTINEL_WINDOW_MS ? null : ms;
 }
 
@@ -296,9 +304,9 @@ export function parseRecordInstantParts(
   value: unknown,
   type?: "date" | "date-time"
 ): { ms: number; slot: number } | null {
-  if (typeof value === "number") {
-    const ms = numericInstantMs(value, type);
-    return ms === null ? null : { ms, slot: 0 };
+  const ms = numericInstantMs(value, type);
+  if (ms !== null) {
+    return { ms, slot: 0 };
   }
   return parseInstantParts(value, type);
 }
@@ -593,7 +601,7 @@ export function passesTimeRange(
   if (!val) {
     return false;
   }
-  const t = typeof val === "number" ? numericInstantMs(val) : parseDateValue(typeof val === "string" ? val : String(val));
+  const t = numericInstantMs(val) ?? parseDateValue(typeof val === "string" ? val : String(val));
   if (t === null) {
     return false;
   }
