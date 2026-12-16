@@ -42,6 +42,9 @@ const TRIGGER_DEFINITIONS: Record<string, string> = {
 const NEWEST_DEFINITION =
   "CREATE INDEX idx_pg_spine_events_instance_run_newest ON public.spine_events USING btree (connector_instance_id, occurred_at DESC, event_seq DESC) INCLUDE (run_id, source_kind, source_id) WHERE ((run_id IS NOT NULL) AND (connector_instance_id IS NOT NULL))";
 
+const RECENT_DEFINITION =
+  "CREATE INDEX idx_pg_spine_events_instance_run_recent ON public.spine_events USING btree (connector_instance_id, occurred_at DESC, event_seq DESC) WHERE ((run_id IS NOT NULL) AND (connector_instance_id IS NOT NULL))";
+
 class FakeBootstrapClient {
   statements: string[] = [];
   indexes = new Map<string, boolean>();
@@ -74,7 +77,7 @@ class FakeBootstrapClient {
         .map((name) => ({
           relname: name,
           valid: this.indexes.get(name),
-          definition: this.indexDefinitions.get(name) ?? (name === NEWEST ? NEWEST_DEFINITION : ""),
+          definition: this.indexDefinitions.get(name) ?? (name === NEWEST ? NEWEST_DEFINITION : RECENT_DEFINITION),
           on_spine_events: this.indexOnSpineEvents.get(name) ?? true,
           is_unique: this.indexUnique.get(name) ?? false,
         }));
@@ -313,15 +316,42 @@ test("an index still invalid after one CREATE CONCURRENTLY keeps the predecessor
   assert.ok(!client.indexes.has(RECENT));
 });
 
-test("triggers set to fire always or on replica only are left as the operator set them", async () => {
+test("a trigger set to fire always is left as the operator set it", async () => {
   const client = new FakeBootstrapClient();
   for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
     client.triggers.set(name, definition);
   }
   client.triggerEnabled.set("semantic_proof_after_insert", "A");
-  client.triggerEnabled.set("semantic_proof_after_delete", "R");
   await ensurePostgresSemanticProofTriggers(client.asClient());
   assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
+});
+
+test("a replica-only trigger, which never fires in an ordinary session, is re-created", async () => {
+  const client = new FakeBootstrapClient();
+  for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
+    client.triggers.set(name, definition);
+  }
+  client.triggerEnabled.set("semantic_proof_after_delete", "R");
+  await ensurePostgresSemanticProofTriggers(client.asClient());
+  const ddl = client.statements.filter((s) => /^(CREATE|DROP) TRIGGER/.test(s));
+  assert.equal(ddl.length, 2);
+  assert.match(ddl[1] ?? "", /^CREATE TRIGGER semantic_proof_after_delete /);
+  assert.equal(client.triggerEnabled.get("semantic_proof_after_delete"), "O");
+});
+
+test("a predecessor-named index that is not the one this server built is left in place", async () => {
+  for (const variant of ["definition", "unique"] as const) {
+    const client = new FakeBootstrapClient();
+    client.indexes.set(RECENT, true);
+    if (variant === "definition") {
+      client.indexDefinitions.set(RECENT, `CREATE INDEX ${RECENT} ON public.spine_events USING btree (run_id)`);
+    } else {
+      client.indexUnique.set(RECENT, true);
+    }
+    await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+    assert.equal(client.indexes.get(NEWEST), true, variant);
+    assert.ok(client.indexes.has(RECENT), variant);
+  }
 });
 
 test("a predecessor that something else depends on is left in place with a log, not a failed boot", async () => {

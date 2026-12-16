@@ -91,6 +91,18 @@ if (POSTGRES_URL) {
     const secondIndex = await recorded((client) => ensurePostgresSpineEventsRunNewestIndex(client));
     assert.ok(!secondIndex.some((s) => /^(CREATE|DROP) INDEX/.test(s)));
 
+    // The predecessor exactly as #1800 created it is recognised by its real pg_get_indexdef and dropped.
+    await postgresQuery(
+      `CREATE INDEX idx_pg_spine_events_instance_run_recent
+         ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
+         WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL`
+    );
+    const third = await recorded((client) => ensurePostgresSpineEventsRunNewestIndex(client));
+    assert.deepEqual(
+      third.filter((s) => /^(CREATE|DROP) INDEX/.test(s)),
+      ["DROP INDEX CONCURRENTLY IF EXISTS idx_pg_spine_events_instance_run_recent"]
+    );
+
     await postgresQuery(
       "ALTER TABLE semantic_search_blob DISABLE TRIGGER semantic_proof_after_insert"
     );
@@ -99,6 +111,13 @@ if (POSTGRES_URL) {
       (await triggerStates()).map((row) => row.tgenabled),
       ["O", "O", "O", "O"],
       "disabled trigger is re-enabled by the next bootstrap"
+    );
+    await postgresQuery("ALTER TABLE semantic_search_blob ENABLE REPLICA TRIGGER semantic_proof_after_delete");
+    await recorded((client) => ensurePostgresSemanticProofTriggers(client));
+    assert.deepEqual(
+      (await triggerStates()).map((row) => row.tgenabled),
+      ["O", "O", "O", "O"],
+      "a replica-only trigger is re-created to fire in ordinary sessions"
     );
   });
 }

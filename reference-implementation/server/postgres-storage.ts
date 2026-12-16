@@ -8036,11 +8036,16 @@ export async function ensurePostgresSemanticProofTriggers(client: Pick<PoolClien
   const changed = SEMANTIC_PROOF_TRIGGERS.filter((trigger) => {
     const row = byName.get(trigger.name);
     const normalized = row?.definition.trim().toLowerCase().replace(/\s+/g, " ").replace(/;$/, "");
-    // A disabled trigger (tgenabled 'D': disabled for maintenance, a
-    // restore, or a bulk load) is changed even when its definition matches,
-    // otherwise it stays disabled across every restart. 'O', 'R' and 'A'
-    // all fire, and an operator may have chosen 'R' or 'A' on purpose.
-    return normalized === undefined || row?.tgenabled === "D" || !trigger.definitionPattern.test(normalized);
+    // A trigger that does not fire in an ordinary session is changed even
+    // when its definition matches, or proofs go stale across every restart:
+    // 'D' (disabled for maintenance, a restore, or a bulk load) and 'R'
+    // (fires only under session_replication_role = replica). 'O' and 'A'
+    // (always) both fire, so an operator's 'A' is kept.
+    return (
+      normalized === undefined ||
+      (row?.tgenabled !== "O" && row?.tgenabled !== "A") ||
+      !trigger.definitionPattern.test(normalized)
+    );
   });
   if (changed.length === 0) {
     return;
@@ -8077,6 +8082,9 @@ const SPINE_RUN_RECENT_INDEX = "idx_pg_spine_events_instance_run_recent";
 /** pg_get_indexdef after " USING ", which names neither the schema nor the table. */
 const SPINE_RUN_NEWEST_INDEX_BODY =
   "btree (connector_instance_id, occurred_at desc, event_seq desc) include (run_id, source_kind, source_id) where ((run_id is not null) and (connector_instance_id is not null))";
+/** The same for the index it supersedes, as #1800 created it. */
+const SPINE_RUN_RECENT_INDEX_BODY =
+  "btree (connector_instance_id, occurred_at desc, event_seq desc) where ((run_id is not null) and (connector_instance_id is not null))";
 
 /**
  * Build idx_pg_spine_events_instance_run_newest without blocking writes:
@@ -8127,7 +8135,15 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
         const valid = row.valid === true;
         return [
           row.relname,
-          { valid, onSpineEvents, intended: valid && onSpineEvents && row.is_unique !== true && body === SPINE_RUN_NEWEST_INDEX_BODY },
+          {
+            valid,
+            onSpineEvents,
+            intended:
+              valid &&
+              onSpineEvents &&
+              row.is_unique !== true &&
+              body === (row.relname === SPINE_RUN_RECENT_INDEX ? SPINE_RUN_RECENT_INDEX_BODY : SPINE_RUN_NEWEST_INDEX_BODY),
+          },
         ];
       })
     );
@@ -8164,8 +8180,11 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
     }
     log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
   }
-  if (state.get(SPINE_RUN_RECENT_INDEX)?.onSpineEvents) {
+  const recent = state.get(SPINE_RUN_RECENT_INDEX);
+  if (recent?.intended || (recent?.onSpineEvents && !recent.valid)) {
     await dropIndexOrLog(client, SPINE_RUN_RECENT_INDEX, log);
+  } else if (recent) {
+    log(`[PDPP] Spine migration: ${SPINE_RUN_RECENT_INDEX} is not the index this server built; leaving it in place`);
   }
 }
 
