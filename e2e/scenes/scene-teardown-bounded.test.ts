@@ -6,6 +6,7 @@ import { createServer, request } from "node:http"
 import { once } from "node:events"
 import { test } from "node:test"
 import { startDelayProxy } from "./delay-proxy.ts"
+import { startFakeCdp } from "./fake-cdp.ts"
 import { ownSceneStartupListeners } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
 
@@ -63,3 +64,29 @@ test("a scene flush child that never exits is killed and reaped", { timeout: 350
   assert.equal(child.signalCode, "SIGKILL")
   assert.equal(child.stdout.destroyed, true)
 })
+
+test("a fake browser port that cannot be bound fails startup and closes the proxies opened before it", { timeout: 3000 }, async () => {
+  const taken = createServer()
+  taken.listen(0, "127.0.0.1")
+  await once(taken, "listening")
+  const addr = taken.address()
+  assert.ok(addr && typeof addr === "object")
+  const opened: DelayProxyServer[] = []
+  try {
+    await assert.rejects(
+      ownSceneStartupListeners(new AbortController().signal, async own => {
+        const proxy = own(await startDelayProxy(0, "http://127.0.0.1:9"))
+        opened.push(proxy.server)
+        own(await startFakeCdp(addr.port))
+      }),
+      (error: NodeJS.ErrnoException) => error.code === "EADDRINUSE"
+    )
+    assert.equal(opened.length, 1)
+    assert.equal(opened[0]?.listening, false, "the proxy opened before the failed bind is closed")
+  } finally {
+    for (const server of opened) if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    await new Promise<void>(resolve => taken.close(() => resolve()))
+  }
+})
+
+type DelayProxyServer = Awaited<ReturnType<typeof startDelayProxy>>["server"]
