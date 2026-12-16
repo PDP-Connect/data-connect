@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { APP_ACCESS_REMOVAL_FAILED } from "../app-action-words.ts";
+import { APP_ACCESS_REMOVAL_FAILED, APP_ACCESS_REMOVAL_PARTIAL } from "../app-action-words.ts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getAsInternalUrl, getOwnerToken, referenceFetch } from "../../lib/owner-token.ts";
@@ -23,8 +23,8 @@ function formIds(formData: FormData, name: string): string[] {
   return [...new Set(formData.getAll(name).map((value) => (typeof value === "string" ? value.trim() : "")).filter(Boolean))];
 }
 
-function errorPath(path: string): string {
-  return `${path}${path.includes("?") ? "&" : "?"}remove_error=${encodeURIComponent(APP_ACCESS_REMOVAL_FAILED)}`;
+function errorPath(path: string, message: string = APP_ACCESS_REMOVAL_FAILED): string {
+  return `${path}${path.includes("?") ? "&" : "?"}remove_error=${encodeURIComponent(message)}`;
 }
 
 export async function revokeGrantAccessAction(formData: FormData) {
@@ -39,10 +39,16 @@ export async function revokeGrantAccessAction(formData: FormData) {
     redirect(path);
   }
 
+  // A retry resubmits the whole removal, including parts an earlier try
+  // already removed. A missing package or grant is already done, not a
+  // reason to stop: keep only what still exists, and say "already removed"
+  // only when nothing in the submission still exists.
+  const livePackageIds: string[] = [];
+  let liveGrantIds: string[] = [];
   try {
     const signal = AbortSignal.timeout(5_000);
     for (const packageId of packageIds) {
-      if (!await getGrantPackage(packageId, signal)) return { message: "That access was already removed." };
+      if (await getGrantPackage(packageId, signal)) livePackageIds.push(packageId);
     }
     if (grantIds.length) {
       for (const grantId of grantIds) await getGrantTimeline(grantId, { limit: 1, signal });
@@ -50,37 +56,59 @@ export async function revokeGrantAccessAction(formData: FormData) {
       // owner's grants from storage and can establish whether each still exists.
       const access = await listAppAccess(signal);
       const existing = new Set(access.data.flatMap((app) => app.sources.flatMap((source) => source.grant_ids)));
-      if (grantIds.some((grantId) => !existing.has(grantId))) {
-        return { message: "That access was already removed." };
-      }
+      liveGrantIds = grantIds.filter((grantId) => existing.has(grantId));
     }
   } catch {
     return { message: APP_ACCESS_REMOVAL_FAILED };
   }
+  if (livePackageIds.length === 0 && liveGrantIds.length === 0) {
+    return { message: "That access was already removed." };
+  }
 
-  try {
-    for (const packageId of packageIds) {
-      // One removal at a time, so a failure stops the rest.
+  // Attempt every live removal, even after one fails, so a retry has as
+  // little as possible left to finish. Partial success is reported
+  // distinctly from total failure.
+  let removed = 0;
+  let failed = 0;
+  for (const packageId of livePackageIds) {
+    try {
       await revokeGrantPackage(packageId);
+      removed += 1;
+    } catch {
+      failed += 1;
     }
-    const token = grantIds.length ? await getOwnerToken() : "";
-    for (const grantId of grantIds) {
-      const response = await referenceFetch(
-        `${getAsInternalUrl()}/grants/${encodeURIComponent(grantId)}/revoke`,
-        {
-          body: "{}",
-          cache: "no-store",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          method: "POST",
-        }
-      );
-      if (!response.ok) throw new Error("revoke failed");
+  }
+  if (liveGrantIds.length) {
+    let token = "";
+    try {
+      token = await getOwnerToken();
+    } catch {
+      failed += liveGrantIds.length;
+      liveGrantIds = [];
     }
-  } catch {
-    redirect(errorPath(path));
+    for (const grantId of liveGrantIds) {
+      try {
+        const response = await referenceFetch(
+          `${getAsInternalUrl()}/grants/${encodeURIComponent(grantId)}/revoke`,
+          {
+            body: "{}",
+            cache: "no-store",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            method: "POST",
+          }
+        );
+        if (!response.ok) throw new Error("revoke failed");
+        removed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+  }
+  if (failed > 0) {
+    redirect(errorPath(path, removed > 0 ? APP_ACCESS_REMOVAL_PARTIAL : APP_ACCESS_REMOVAL_FAILED));
   }
 
   revalidatePath("/apps");

@@ -1903,7 +1903,23 @@ export interface PendingGrant {
   returnHost?: string | null | undefined;
 }
 
-export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; connectionId?: string | null; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+
+/**
+ * The account entries the JSON consent review carries. A label keeps only
+ * the connection id its own source carries: a source with none is emitted
+ * with `connectionId: null` so the console drops the label, never a
+ * positional or first-account id that could name another account.
+ */
+export function consentDisplayAccounts(
+  sources: readonly ConsentSourceName[] | undefined
+): Array<{ name: string | null; accountLabel?: string | undefined; connectionId: string | null; presentationName?: string | undefined }> | undefined {
+  return sources?.map((source) =>
+    typeof source === "object" && source !== null
+      ? { name: source.name, accountLabel: source.accountLabel, connectionId: source.connectionId ?? null, presentationName: source.presentationName }
+      : { name: source, connectionId: null }
+  );
+}
 
 /** Names one source for the person reading the page; connection names are read for that person only. */
 export type ConsentSourceNameLookup = (
@@ -1949,8 +1965,9 @@ export async function resolvePendingSourceNames(
         ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}),
         ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}),
       }, ownerSubjectId);
+      const connectionId = connectionIds.length === 1 ? connectionIds[0] as string : null;
       return typeof resolved === "object" && resolved !== null
-        ? { ...resolved, name: resolved.name || fallbackName }
+        ? { ...resolved, connectionId: resolved.connectionId ?? connectionId, name: resolved.name || fallbackName }
         : resolved || fallbackName;
     } catch {
       return display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));

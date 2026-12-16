@@ -510,7 +510,8 @@ export async function approveGrantRequestWorkspace(
   personScope: string,
   workspaceId: string,
   expectedRequestUri: string,
-  confirmed: boolean
+  confirmed: boolean,
+  expectedRevision = ""
 ): Promise<GrantRequestWorkspace> {
   const workspace = requireWorkspace(personScope, workspaceId);
   const requestUri =
@@ -521,7 +522,7 @@ export async function approveGrantRequestWorkspace(
   if (requestUri !== expectedRequestUri) {
     throw new Error("The staged request changed. Reload it before deciding.");
   }
-  await approveConsentRequest(requestUri, confirmed);
+  await approveConsentRequest(requestUri, confirmed, expectedRevision);
   const currentWorkspace = currentWorkspaceAfterAsyncOperation(personScope, workspaceId);
   if (currentWorkspace !== workspace) {
     return currentWorkspace;
