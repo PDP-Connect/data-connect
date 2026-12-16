@@ -586,7 +586,7 @@ test("Collection Profile conformance", async (t) => {
               state: null,
             }),
           // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-          /START\.scope stream 'items' time_range bounds must be non-empty strings/
+          /START\.scope stream 'items' time_range bounds must be non-empty parseable date strings/
         );
       } finally {
         cleanup();
