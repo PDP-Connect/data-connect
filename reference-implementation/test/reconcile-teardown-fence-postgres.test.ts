@@ -230,9 +230,9 @@ if (POSTGRES_URL) {
           { data: { content: "fresh", id: "fresh:0" }, emitted_at: "2026-06-05T09:16:22Z", key: "fresh:0", stream: "items" }
         );
         const during = await reconcileConnectorSearchIndexScopes(CONNECTOR_ID);
-        assert.notEqual(
-          during.find((r) => r.stream === "items")?.outcome, "converged",
-          "reconciler must not consume the dirty revision while teardown is pending"
+        assert.equal(
+          during.find((r) => r.stream === "items")?.outcome, "recontended",
+          "reconciler selects the scope but must not consume its dirty revision while teardown is pending"
         );
       });
       await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
