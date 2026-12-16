@@ -1,9 +1,0 @@
-packages:
-  - "."
-
-nodeLinker: hoisted
-
-allowBuilds:
-  better-sqlite3: true
-  secp256k1: true
-  esbuild: false

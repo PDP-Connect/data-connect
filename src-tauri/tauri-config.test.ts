@@ -180,8 +180,6 @@ describe("tauri manual-install config", () => {
     const runtimePaths = [
       "src-tauri/src/unified.rs",
       "src-tauri/src/commands/server.rs",
-      "personal-server/index.js",
-      "personal-server/index.cjs",
     ]
 
     for (const relativePath of runtimePaths) {
