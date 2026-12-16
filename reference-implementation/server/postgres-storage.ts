@@ -8036,10 +8036,11 @@ export async function ensurePostgresSemanticProofTriggers(client: Pick<PoolClien
   const changed = SEMANTIC_PROOF_TRIGGERS.filter((trigger) => {
     const row = byName.get(trigger.name);
     const normalized = row?.definition.trim().toLowerCase().replace(/\s+/g, " ").replace(/;$/, "");
-    // A disabled trigger (tgenabled <> 'O': disabled for maintenance, a
+    // A disabled trigger (tgenabled 'D': disabled for maintenance, a
     // restore, or a bulk load) is changed even when its definition matches,
-    // otherwise it stays disabled across every restart.
-    return normalized === undefined || row?.tgenabled !== "O" || !trigger.definitionPattern.test(normalized);
+    // otherwise it stays disabled across every restart. 'O', 'R' and 'A'
+    // all fire, and an operator may have chosen 'R' or 'A' on purpose.
+    return normalized === undefined || row?.tgenabled === "D" || !trigger.definitionPattern.test(normalized);
   });
   if (changed.length === 0) {
     return;
@@ -8073,13 +8074,24 @@ export async function ensurePostgresSemanticProofTriggers(client: Pick<PoolClien
 const SPINE_RUN_NEWEST_INDEX = "idx_pg_spine_events_instance_run_newest";
 const SPINE_RUN_RECENT_INDEX = "idx_pg_spine_events_instance_run_recent";
 
+/** pg_get_indexdef after " USING ", which names neither the schema nor the table. */
+const SPINE_RUN_NEWEST_INDEX_BODY =
+  "btree (connector_instance_id, occurred_at desc, event_seq desc) include (run_id, source_kind, source_id) where ((run_id is not null) and (connector_instance_id is not null))";
+
 /**
  * Build idx_pg_spine_events_instance_run_newest without blocking writes:
  * CREATE INDEX CONCURRENTLY as its own statement (never inside a
- * transaction or the multi-statement bootstrap batch), drop an INVALID
- * leftover from an interrupted build first, and drop the superseded
- * idx_pg_spine_events_instance_run_recent only after the new index is
- * valid, so reads keep an index throughout the upgrade.
+ * transaction or the multi-statement bootstrap batch), and drop the
+ * superseded idx_pg_spine_events_instance_run_recent only after the new
+ * index is verified, so reads keep an index throughout the upgrade.
+ *
+ * Only an INVALID leftover on spine_events (an interrupted concurrent
+ * build) is ever dropped and rebuilt. A valid same-named index that is not
+ * the intended one (another table, other columns, UNIQUE, another
+ * predicate) is left alone and reported: dropping it could remove the only
+ * index a deployment has, so that needs a person. One attempt per boot; a
+ * build that ends invalid is retried on the next restart, with the
+ * predecessor kept meanwhile.
  */
 export async function ensurePostgresSpineEventsRunNewestIndex(
   client: Pick<PoolClient, "query">,
@@ -8087,7 +8099,7 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
 ): Promise<void> {
   interface IndexState {
     valid: boolean;
-    definition: string;
+    intended: boolean;
     onSpineEvents: boolean;
   }
   const readState = async (): Promise<Map<string, IndexState>> => {
@@ -8096,8 +8108,10 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
       valid: boolean;
       definition: string;
       on_spine_events: boolean;
+      is_unique?: boolean;
     }>(
-      `SELECT idx.relname, ix.indisvalid AS valid, pg_get_indexdef(idx.oid) AS definition,
+      `SELECT idx.relname, (ix.indisvalid AND ix.indisready AND ix.indislive) AS valid,
+              pg_get_indexdef(idx.oid) AS definition, ix.indisunique AS is_unique,
               (ix.indrelid = 'spine_events'::regclass) AS on_spine_events
          FROM pg_class idx
          JOIN pg_namespace ns ON ns.oid = idx.relnamespace
@@ -8107,58 +8121,48 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
       [[SPINE_RUN_NEWEST_INDEX, SPINE_RUN_RECENT_INDEX]]
     );
     return new Map(
-      result.rows.map((row) => [
-        row.relname,
-        { valid: row.valid === true, definition: row.definition ?? "", onSpineEvents: row.on_spine_events === true },
-      ])
-    );
-  };
-  // Name+validity is not identity: a same-named valid index on another
-  // table, or on spine_events with wrong columns/predicate, must not be
-  // trusted (and must not cause the predecessor to be dropped).
-  const isIntended = (state: IndexState | undefined): boolean => {
-    if (!state?.valid || !state.onSpineEvents) {
-      return false;
-    }
-    const definition = state.definition.toLowerCase().replace(/"/g, "").replace(/\s+/g, " ");
-    return (
-      / on (?:[a-z0-9_$]+\.)?spine_events /.test(definition) &&
-      definition.includes("(connector_instance_id, occurred_at desc, event_seq desc)") &&
-      definition.includes("include (run_id, source_kind, source_id)") &&
-      definition.includes("run_id is not null") &&
-      definition.includes("connector_instance_id is not null")
+      result.rows.map((row) => {
+        const body = (row.definition ?? "").split(" USING ").slice(1).join(" USING ").trim().toLowerCase().replace(/\s+/g, " ");
+        const onSpineEvents = row.on_spine_events === true;
+        const valid = row.valid === true;
+        return [
+          row.relname,
+          { valid, onSpineEvents, intended: valid && onSpineEvents && row.is_unique !== true && body === SPINE_RUN_NEWEST_INDEX_BODY },
+        ];
+      })
     );
   };
   let state = await readState();
-  // Bounded retry: CREATE INDEX CONCURRENTLY IF NOT EXISTS can no-op
-  // against another session's in-progress build and leave an invalid
-  // index; rebuild instead of waiting for a later restart.
-  for (let attempt = 0; attempt < 3 && !isIntended(state.get(SPINE_RUN_NEWEST_INDEX)); attempt += 1) {
-    if (state.has(SPINE_RUN_NEWEST_INDEX)) {
-      log("[PDPP] Spine migration: dropping invalid or incorrect newest-runs index before rebuild");
-      // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
-      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_NEWEST_INDEX}`);
+  let newest = state.get(SPINE_RUN_NEWEST_INDEX);
+  if (newest && !newest.intended) {
+    if (newest.valid || !newest.onSpineEvents) {
+      log(
+        `[PDPP] Spine migration: ${SPINE_RUN_NEWEST_INDEX} exists but is not the expected index on spine_events; ` +
+          "leaving it and the previous index in place. Drop it by hand to let the server rebuild it."
+      );
+      return;
     }
+    log("[PDPP] Spine migration: dropping invalid newest-runs index before rebuild");
+    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_NEWEST_INDEX}`);
+    newest = undefined;
+  }
+  if (!newest) {
     log("[PDPP] Spine migration: building newest-runs index concurrently");
     const startedAt = Date.now();
-    // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
     await client.query(
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${SPINE_RUN_NEWEST_INDEX}
          ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
          INCLUDE (run_id, source_kind, source_id)
          WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL`
     );
-    // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
     state = await readState();
-    if (isIntended(state.get(SPINE_RUN_NEWEST_INDEX))) {
-      log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+    if (!state.get(SPINE_RUN_NEWEST_INDEX)?.intended) {
+      log("[PDPP] Spine migration: newest-runs index is not valid yet; keeping the previous index until the next restart");
+      return;
     }
+    log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
   }
-  if (!isIntended(state.get(SPINE_RUN_NEWEST_INDEX))) {
-    log("[PDPP] Spine migration: newest-runs index is not valid yet; keeping the previous index");
-    return;
-  }
-  if (state.has(SPINE_RUN_RECENT_INDEX)) {
+  if (state.get(SPINE_RUN_RECENT_INDEX)?.onSpineEvents) {
     await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_RECENT_INDEX}`);
   }
 }

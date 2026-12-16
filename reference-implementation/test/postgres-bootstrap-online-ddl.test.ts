@@ -47,6 +47,7 @@ class FakeBootstrapClient {
   indexes = new Map<string, boolean>();
   indexDefinitions = new Map<string, string>();
   indexOnSpineEvents = new Map<string, boolean>();
+  indexUnique = new Map<string, boolean>();
   triggers = new Map<string, string>();
   triggerEnabled = new Map<string, string>();
   failNextIndexCreate = false;
@@ -74,6 +75,7 @@ class FakeBootstrapClient {
           valid: this.indexes.get(name),
           definition: this.indexDefinitions.get(name) ?? (name === NEWEST ? NEWEST_DEFINITION : ""),
           on_spine_events: this.indexOnSpineEvents.get(name) ?? true,
+          is_unique: this.indexUnique.get(name) ?? false,
         }));
       return { rows, rowCount: rows.length };
     }
@@ -228,7 +230,10 @@ test("quoted mixed-case schema qualifiers are recognised as unchanged", async ()
   assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
 });
 
-test("a valid same-named index with the wrong definition is rebuilt before the predecessor drops", async () => {
+const indexDdl = (client: FakeBootstrapClient): string[] =>
+  client.statements.filter((s) => /^(CREATE|DROP) INDEX/.test(s));
+
+test("a valid same-named index with the wrong definition is left alone and the predecessor kept", async () => {
   const client = new FakeBootstrapClient();
   client.indexes.set(NEWEST, true);
   client.indexDefinitions.set(
@@ -236,35 +241,81 @@ test("a valid same-named index with the wrong definition is rebuilt before the p
     "CREATE INDEX idx_pg_spine_events_instance_run_newest ON public.spine_events USING btree (occurred_at)"
   );
   client.indexes.set(RECENT, true);
-  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
-  const ddl = client.statements.filter((s) => /^(CREATE|DROP) INDEX/.test(s));
-  assert.deepEqual(
-    ddl.map((s) => s.match(/^(?:DROP INDEX CONCURRENTLY IF EXISTS \w+|CREATE INDEX CONCURRENTLY IF NOT EXISTS \w+)/)?.[0]),
-    [
-      `DROP INDEX CONCURRENTLY IF EXISTS ${NEWEST}`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${NEWEST}`,
-      `DROP INDEX CONCURRENTLY IF EXISTS ${RECENT}`,
-    ]
-  );
+  const logs: string[] = [];
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient(), (line) => logs.push(line));
+  assert.deepEqual(indexDdl(client), []);
+  assert.ok(client.indexes.has(RECENT));
+  assert.ok(logs.some((line) => line.includes("not the expected index")));
 });
 
-test("a valid same-named index on another table is not trusted", async () => {
+test("a same-named index with an extra predicate, or UNIQUE, is not trusted", async () => {
+  for (const variant of ["predicate", "unique"] as const) {
+    const client = new FakeBootstrapClient();
+    client.indexes.set(NEWEST, true);
+    if (variant === "predicate") {
+      client.indexDefinitions.set(NEWEST, NEWEST_DEFINITION.replace("))", ") AND (event_seq > 0))"));
+    } else {
+      client.indexUnique.set(NEWEST, true);
+    }
+    client.indexes.set(RECENT, true);
+    await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+    assert.deepEqual(indexDdl(client), [], variant);
+    assert.ok(client.indexes.has(RECENT), variant);
+  }
+});
+
+test("the intended index in a quoted, hyphenated schema is recognised", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(NEWEST, true);
+  client.indexDefinitions.set(NEWEST, NEWEST_DEFINITION.replace("public.", '"My-Schema".'));
+  client.indexes.set(RECENT, true);
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+  assert.deepEqual(indexDdl(client), [`DROP INDEX CONCURRENTLY IF EXISTS ${RECENT}`]);
+});
+
+test("a same-named index on another table is not trusted and nothing is dropped", async () => {
   const client = new FakeBootstrapClient();
   client.indexes.set(NEWEST, true);
   client.indexOnSpineEvents.set(NEWEST, false);
   client.indexes.set(RECENT, true);
   await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
-  assert.ok(client.statements.some((s) => s.startsWith(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${NEWEST}`)));
-  assert.ok(!client.indexes.has(RECENT));
+  assert.deepEqual(indexDdl(client), []);
+  assert.ok(client.indexes.has(RECENT));
 });
 
-test("an index still invalid after CREATE CONCURRENTLY is retried, predecessor kept until valid", async () => {
+test("a predecessor name on another table is never dropped", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(RECENT, true);
+  client.indexOnSpineEvents.set(RECENT, false);
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+  assert.equal(client.indexes.get(NEWEST), true);
+  assert.ok(client.indexes.has(RECENT));
+  assert.ok(!indexDdl(client).some((s) => s.includes(RECENT)));
+});
+
+test("an index still invalid after one CREATE CONCURRENTLY keeps the predecessor until the next boot", async () => {
   const client = new FakeBootstrapClient();
   client.indexes.set(RECENT, true);
   client.failNextIndexCreate = true;
   await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
   const creates = client.statements.filter((s) => s.startsWith(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${NEWEST}`));
-  assert.equal(creates.length, 2);
+  assert.equal(creates.length, 1);
+  assert.equal(client.indexes.get(NEWEST), false);
+  assert.ok(client.indexes.has(RECENT));
+  // Next boot: the invalid leftover is dropped and rebuilt, then the predecessor goes.
+  client.statements = [];
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
   assert.equal(client.indexes.get(NEWEST), true);
   assert.ok(!client.indexes.has(RECENT));
+});
+
+test("triggers set to fire always or on replica only are left as the operator set them", async () => {
+  const client = new FakeBootstrapClient();
+  for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
+    client.triggers.set(name, definition);
+  }
+  client.triggerEnabled.set("semantic_proof_after_insert", "A");
+  client.triggerEnabled.set("semantic_proof_after_delete", "R");
+  await ensurePostgresSemanticProofTriggers(client.asClient());
+  assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
 });
