@@ -177,12 +177,14 @@ mkdir -p -- "$PDPP_STATE_DIR/data"
 STATE="$PDPP_STATE_DIR"
 OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
 AS="http://127.0.0.1:$AS_PORT"
+RS="http://127.0.0.1:$RS_PORT"
 JAR="$STATE/owner.cookies"
 
 cd -- "$RI"
 env -i PATH="$PATH" HOME="$STATE" \
   PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
   AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
+  AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
   PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
   PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
   node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
@@ -196,7 +198,7 @@ deadline=$((SECONDS + 120))
 while [ "$SECONDS" -lt "$deadline" ]; do
   kill -0 "$pid" 2>/dev/null || { tail -40 "$STATE/server.log" >&2; die "the server exited during start"; }
   if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
-     curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource"; then
+     curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
     ready=true
     break
   fi
@@ -207,6 +209,16 @@ done
 csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
 json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 curl_() { curl --disable --noproxy '*' -fsS "$@"; }
+
+# These metadata identities must use the literal suite listener origins, not merely resolve to the same host.
+as_issuer="$(curl_ --max-time 2 "$AS/.well-known/oauth-authorization-server" | json_of issuer)" || die "authorization server metadata did not carry an issuer"
+[ "$as_issuer" = "$AS" ] || die "the authorization server advertised an issuer other than its suite listener"
+rs_metadata="$(curl_ --max-time 2 "$RS/.well-known/oauth-protected-resource")" || die "resource server metadata could not be read"
+printf '%s' "$rs_metadata" | python3 -I -c '
+import json, sys
+metadata = json.load(sys.stdin)
+raise SystemExit(0 if metadata.get("resource") == sys.argv[1] and sys.argv[2] in metadata.get("authorization_servers", []) else 1)
+' "$RS" "$AS" || die "the resource server advertised identities other than its suite listeners"
 
 # The owner's bearer, through the deployed owner-agent entry: sign in with the password, register a public client,
 # ask for a device code, approve it as the signed-in owner, redeem it.

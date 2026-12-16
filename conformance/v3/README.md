@@ -39,9 +39,7 @@ cleanup if a launcher's process is killed before it can clean up.
 - The capability answers cite repository lines that resolve but were chosen quickly; the product team should
   confirm each answer and its source before anyone relies on the claim.
 - No second owner, owner narrowing or language choice is offered (`notOffered`).
-- A plain boot advertises `http://localhost:<port>` as the resource and query base
-  (`reference-implementation/server/index.ts:10566`) while the kit's address is `127.0.0.1`. The suite accepts the other
-  loopback name for local runs only; a deployed run needs the product to advertise its own address.
+- The launcher configures both public origins to match the suite’s loopback listeners and checks both discovery documents before signing in.
 - `declarationSubmit` needs the product's own name for each suite source: `sourceAliases` maps the two fixture sources
   to `pdpp-conformance-fixture` and `pdpp-conformance-selection`; without them the suite sent a URL as `connector_id` and
   DataConnect answered 400.
