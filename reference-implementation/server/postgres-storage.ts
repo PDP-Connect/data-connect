@@ -7991,7 +7991,7 @@ const SEMANTIC_PROOF_TRIGGERS = [
     createSql: `CREATE TRIGGER semantic_proof_after_insert AFTER INSERT ON semantic_search_blob
       REFERENCING NEW TABLE AS semantic_new_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
     definitionPattern:
-      /^create trigger semantic_proof_after_insert after insert on (?:[a-z_][a-z0-9_]*\.)?semantic_search_blob referencing new table as semantic_new_rows for each statement execute function (?:[a-z_][a-z0-9_]*\.)?pdpp_invalidate_semantic_proof\(\)$/,
+      /^create trigger semantic_proof_after_insert after insert on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing new table as semantic_new_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
   },
   {
     name: "semantic_proof_after_update",
@@ -7999,21 +7999,21 @@ const SEMANTIC_PROOF_TRIGGERS = [
       REFERENCING OLD TABLE AS semantic_old_rows NEW TABLE AS semantic_new_rows
       FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
     definitionPattern:
-      /^create trigger semantic_proof_after_update after update on (?:[a-z_][a-z0-9_]*\.)?semantic_search_blob referencing old table as semantic_old_rows new table as semantic_new_rows for each statement execute function (?:[a-z_][a-z0-9_]*\.)?pdpp_invalidate_semantic_proof\(\)$/,
+      /^create trigger semantic_proof_after_update after update on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing old table as semantic_old_rows new table as semantic_new_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
   },
   {
     name: "semantic_proof_after_delete",
     createSql: `CREATE TRIGGER semantic_proof_after_delete AFTER DELETE ON semantic_search_blob
       REFERENCING OLD TABLE AS semantic_old_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
     definitionPattern:
-      /^create trigger semantic_proof_after_delete after delete on (?:[a-z_][a-z0-9_]*\.)?semantic_search_blob referencing old table as semantic_old_rows for each statement execute function (?:[a-z_][a-z0-9_]*\.)?pdpp_invalidate_semantic_proof\(\)$/,
+      /^create trigger semantic_proof_after_delete after delete on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing old table as semantic_old_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
   },
   {
     name: "semantic_proof_after_truncate",
     createSql: `CREATE TRIGGER semantic_proof_after_truncate AFTER TRUNCATE ON semantic_search_blob
       FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
     definitionPattern:
-      /^create trigger semantic_proof_after_truncate after truncate on (?:[a-z_][a-z0-9_]*\.)?semantic_search_blob for each statement execute function (?:[a-z_][a-z0-9_]*\.)?pdpp_invalidate_semantic_proof\(\)$/,
+      /^create trigger semantic_proof_after_truncate after truncate on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
   },
 ] as const;
 
@@ -8024,27 +8024,49 @@ const SEMANTIC_PROOF_TRIGGERS = [
  * restart; an unchanged second bootstrap now issues no DROP/CREATE TRIGGER.
  */
 export async function ensurePostgresSemanticProofTriggers(client: Pick<PoolClient, "query">): Promise<void> {
-  const existing = await client.query<{ tgname: string; definition: string }>(
-    `SELECT tgname, pg_get_triggerdef(oid) AS definition
+  const existing = await client.query<{ tgname: string; definition: string; tgenabled: string }>(
+    `SELECT tgname, pg_get_triggerdef(oid) AS definition, tgenabled
        FROM pg_trigger
       WHERE tgrelid = 'semantic_search_blob'::regclass
         AND NOT tgisinternal
         AND tgname = ANY($1)`,
     [SEMANTIC_PROOF_TRIGGERS.map((trigger) => trigger.name)]
   );
-  const definitions = new Map(existing.rows.map((row) => [row.tgname, row.definition]));
-  for (const trigger of SEMANTIC_PROOF_TRIGGERS) {
-    const definition = definitions.get(trigger.name);
-    const normalized = definition?.trim().toLowerCase().replace(/\s+/g, " ").replace(/;$/, "");
-    if (normalized !== undefined && trigger.definitionPattern.test(normalized)) {
-      continue;
-    }
-    if (definition !== undefined) {
+  const byName = new Map(existing.rows.map((row) => [row.tgname, row]));
+  const changed = SEMANTIC_PROOF_TRIGGERS.filter((trigger) => {
+    const row = byName.get(trigger.name);
+    const normalized = row?.definition.trim().toLowerCase().replace(/\s+/g, " ").replace(/;$/, "");
+    // A disabled trigger (tgenabled <> 'O': disabled for maintenance, a
+    // restore, or a bulk load) is changed even when its definition matches,
+    // otherwise it stays disabled across every restart.
+    return normalized === undefined || row?.tgenabled !== "O" || !trigger.definitionPattern.test(normalized);
+  });
+  if (changed.length === 0) {
+    return;
+  }
+  // Drop+create in one explicit transaction so no write can slip between a
+  // DROP and its CREATE (or past a crash in that gap) without firing the
+  // invalidation; clearing verified proof in the same transaction covers
+  // writes that landed while a trigger was missing, changed, or disabled.
+  await client.query("BEGIN");
+  try {
+    for (const trigger of changed) {
+      if (byName.has(trigger.name)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
+        await client.query(`DROP TRIGGER IF EXISTS ${trigger.name} ON semantic_search_blob`);
+      }
       // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
-      await client.query(`DROP TRIGGER IF EXISTS ${trigger.name} ON semantic_search_blob`);
+      await client.query(trigger.createSql);
     }
-    // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
-    await client.query(trigger.createSql);
+    await client.query(
+      `UPDATE semantic_search_meta
+          SET verified_through_version = NULL, verified_dirty_revision = NULL
+        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL`
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
   }
 }
 
@@ -8063,9 +8085,20 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
   client: Pick<PoolClient, "query">,
   log: StorageLog = NOOP_STORAGE_LOG
 ): Promise<void> {
-  const readState = async (): Promise<Map<string, boolean>> => {
-    const result = await client.query<{ relname: string; valid: boolean }>(
-      `SELECT idx.relname, ix.indisvalid AS valid
+  interface IndexState {
+    valid: boolean;
+    definition: string;
+    onSpineEvents: boolean;
+  }
+  const readState = async (): Promise<Map<string, IndexState>> => {
+    const result = await client.query<{
+      relname: string;
+      valid: boolean;
+      definition: string;
+      on_spine_events: boolean;
+    }>(
+      `SELECT idx.relname, ix.indisvalid AS valid, pg_get_indexdef(idx.oid) AS definition,
+              (ix.indrelid = 'spine_events'::regclass) AS on_spine_events
          FROM pg_class idx
          JOIN pg_namespace ns ON ns.oid = idx.relnamespace
          JOIN pg_index ix ON ix.indexrelid = idx.oid
@@ -8073,28 +8106,57 @@ export async function ensurePostgresSpineEventsRunNewestIndex(
           AND idx.relname = ANY($1)`,
       [[SPINE_RUN_NEWEST_INDEX, SPINE_RUN_RECENT_INDEX]]
     );
-    return new Map(result.rows.map((row) => [row.relname, row.valid === true]));
+    return new Map(
+      result.rows.map((row) => [
+        row.relname,
+        { valid: row.valid === true, definition: row.definition ?? "", onSpineEvents: row.on_spine_events === true },
+      ])
+    );
+  };
+  // Name+validity is not identity: a same-named valid index on another
+  // table, or on spine_events with wrong columns/predicate, must not be
+  // trusted (and must not cause the predecessor to be dropped).
+  const isIntended = (state: IndexState | undefined): boolean => {
+    if (!state?.valid || !state.onSpineEvents) {
+      return false;
+    }
+    const definition = state.definition.toLowerCase().replace(/"/g, "").replace(/\s+/g, " ");
+    return (
+      / on (?:[a-z0-9_$]+\.)?spine_events /.test(definition) &&
+      definition.includes("(connector_instance_id, occurred_at desc, event_seq desc)") &&
+      definition.includes("include (run_id, source_kind, source_id)") &&
+      definition.includes("run_id is not null") &&
+      definition.includes("connector_instance_id is not null")
+    );
   };
   let state = await readState();
-  if (state.get(SPINE_RUN_NEWEST_INDEX) !== true) {
+  // Bounded retry: CREATE INDEX CONCURRENTLY IF NOT EXISTS can no-op
+  // against another session's in-progress build and leave an invalid
+  // index; rebuild instead of waiting for a later restart.
+  for (let attempt = 0; attempt < 3 && !isIntended(state.get(SPINE_RUN_NEWEST_INDEX)); attempt += 1) {
     if (state.has(SPINE_RUN_NEWEST_INDEX)) {
-      log("[PDPP] Spine migration: dropping invalid newest-runs index before rebuild");
+      log("[PDPP] Spine migration: dropping invalid or incorrect newest-runs index before rebuild");
+      // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
       await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_NEWEST_INDEX}`);
     }
     log("[PDPP] Spine migration: building newest-runs index concurrently");
     const startedAt = Date.now();
+    // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
     await client.query(
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${SPINE_RUN_NEWEST_INDEX}
          ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
          INCLUDE (run_id, source_kind, source_id)
          WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL`
     );
+    // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
     state = await readState();
-    if (state.get(SPINE_RUN_NEWEST_INDEX) !== true) {
-      log("[PDPP] Spine migration: newest-runs index is not valid yet; keeping the previous index");
-      return;
+    if (isIntended(state.get(SPINE_RUN_NEWEST_INDEX))) {
+      log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
     }
-    log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  }
+  if (!isIntended(state.get(SPINE_RUN_NEWEST_INDEX))) {
+    log("[PDPP] Spine migration: newest-runs index is not valid yet; keeping the previous index");
+    return;
   }
   if (state.has(SPINE_RUN_RECENT_INDEX)) {
     await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${SPINE_RUN_RECENT_INDEX}`);

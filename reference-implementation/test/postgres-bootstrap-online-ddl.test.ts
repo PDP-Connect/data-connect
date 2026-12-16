@@ -39,10 +39,17 @@ const TRIGGER_DEFINITIONS: Record<string, string> = {
 };
 
 /** A recording client whose catalog answers track the DDL it is issued. */
+const NEWEST_DEFINITION =
+  "CREATE INDEX idx_pg_spine_events_instance_run_newest ON public.spine_events USING btree (connector_instance_id, occurred_at DESC, event_seq DESC) INCLUDE (run_id, source_kind, source_id) WHERE ((run_id IS NOT NULL) AND (connector_instance_id IS NOT NULL))";
+
 class FakeBootstrapClient {
   statements: string[] = [];
   indexes = new Map<string, boolean>();
+  indexDefinitions = new Map<string, string>();
+  indexOnSpineEvents = new Map<string, boolean>();
   triggers = new Map<string, string>();
+  triggerEnabled = new Map<string, string>();
+  failNextIndexCreate = false;
 
   async query(sql: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> {
     const statement = sql.trim().replace(/\s+/g, " ");
@@ -51,31 +58,47 @@ class FakeBootstrapClient {
       const names = (params?.[0] as string[]) ?? [];
       const rows = names
         .filter((name) => this.triggers.has(name))
-        .map((name) => ({ tgname: name, definition: this.triggers.get(name) }));
+        .map((name) => ({
+          tgname: name,
+          definition: this.triggers.get(name),
+          tgenabled: this.triggerEnabled.get(name) ?? "O",
+        }));
       return { rows, rowCount: rows.length };
     }
     if (statement.includes("indisvalid")) {
       const names = (params?.[0] as string[]) ?? [];
       const rows = names
         .filter((name) => this.indexes.has(name))
-        .map((name) => ({ relname: name, valid: this.indexes.get(name) }));
+        .map((name) => ({
+          relname: name,
+          valid: this.indexes.get(name),
+          definition: this.indexDefinitions.get(name) ?? (name === NEWEST ? NEWEST_DEFINITION : ""),
+          on_spine_events: this.indexOnSpineEvents.get(name) ?? true,
+        }));
       return { rows, rowCount: rows.length };
     }
     const createIndex = statement.match(/^CREATE INDEX CONCURRENTLY IF NOT EXISTS (\w+)/);
     if (createIndex?.[1]) {
-      this.indexes.set(createIndex[1], true);
+      this.indexes.set(createIndex[1], !this.failNextIndexCreate);
+      this.failNextIndexCreate = false;
+      this.indexDefinitions.delete(createIndex[1]);
+      this.indexOnSpineEvents.delete(createIndex[1]);
     }
     const dropIndex = statement.match(/^DROP INDEX CONCURRENTLY IF EXISTS (\w+)/);
     if (dropIndex?.[1]) {
       this.indexes.delete(dropIndex[1]);
+      this.indexDefinitions.delete(dropIndex[1]);
+      this.indexOnSpineEvents.delete(dropIndex[1]);
     }
     const createTrigger = statement.match(/^CREATE TRIGGER (\w+)/);
     if (createTrigger?.[1] && TRIGGER_DEFINITIONS[createTrigger[1]]) {
       this.triggers.set(createTrigger[1], TRIGGER_DEFINITIONS[createTrigger[1]] as string);
+      this.triggerEnabled.set(createTrigger[1], "O");
     }
     const dropTrigger = statement.match(/^DROP TRIGGER IF EXISTS (\w+)/);
     if (dropTrigger?.[1]) {
       this.triggers.delete(dropTrigger[1]);
+      this.triggerEnabled.delete(dropTrigger[1]);
     }
     return { rows: [], rowCount: 0 };
   }
@@ -172,4 +195,76 @@ test("the bootstrap DDL batch no longer drops/re-creates the triggers or builds 
   assert.ok(!source.includes(`DROP INDEX IF EXISTS ${RECENT}`));
   assert.ok(!source.includes(`CREATE INDEX IF NOT EXISTS ${NEWEST}`));
   assert.ok(source.includes(`CREATE INDEX CONCURRENTLY IF NOT EXISTS \${SPINE_RUN_NEWEST_INDEX}`));
+});
+
+test("a disabled trigger is treated as changed and re-created enabled, in one transaction", async () => {
+  const client = new FakeBootstrapClient();
+  for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
+    client.triggers.set(name, definition);
+  }
+  client.triggerEnabled.set("semantic_proof_after_update", "D");
+  await ensurePostgresSemanticProofTriggers(client.asClient());
+  const ddl = client.statements.filter((s) => /^(CREATE|DROP) TRIGGER/.test(s));
+  assert.equal(ddl.length, 2);
+  assert.match(ddl[0] ?? "", /^DROP TRIGGER IF EXISTS semantic_proof_after_update /);
+  assert.match(ddl[1] ?? "", /^CREATE TRIGGER semantic_proof_after_update /);
+  assert.equal(client.triggerEnabled.get("semantic_proof_after_update"), "O");
+  const beginAt = client.statements.indexOf("BEGIN");
+  const commitAt = client.statements.indexOf("COMMIT");
+  assert.ok(beginAt >= 0 && beginAt < client.statements.indexOf(ddl[0] as string));
+  assert.ok(commitAt > client.statements.indexOf(ddl[1] as string));
+  assert.ok(
+    client.statements.some((s) => s.startsWith("UPDATE semantic_search_meta SET verified_through_version = NULL")),
+    "verified proof is cleared when a trigger is repaired"
+  );
+});
+
+test("quoted mixed-case schema qualifiers are recognised as unchanged", async () => {
+  const client = new FakeBootstrapClient();
+  for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
+    client.triggers.set(name, definition.replaceAll("public.", '"My-Schema".'));
+  }
+  await ensurePostgresSemanticProofTriggers(client.asClient());
+  assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
+});
+
+test("a valid same-named index with the wrong definition is rebuilt before the predecessor drops", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(NEWEST, true);
+  client.indexDefinitions.set(
+    NEWEST,
+    "CREATE INDEX idx_pg_spine_events_instance_run_newest ON public.spine_events USING btree (occurred_at)"
+  );
+  client.indexes.set(RECENT, true);
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+  const ddl = client.statements.filter((s) => /^(CREATE|DROP) INDEX/.test(s));
+  assert.deepEqual(
+    ddl.map((s) => s.match(/^(?:DROP INDEX CONCURRENTLY IF EXISTS \w+|CREATE INDEX CONCURRENTLY IF NOT EXISTS \w+)/)?.[0]),
+    [
+      `DROP INDEX CONCURRENTLY IF EXISTS ${NEWEST}`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${NEWEST}`,
+      `DROP INDEX CONCURRENTLY IF EXISTS ${RECENT}`,
+    ]
+  );
+});
+
+test("a valid same-named index on another table is not trusted", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(NEWEST, true);
+  client.indexOnSpineEvents.set(NEWEST, false);
+  client.indexes.set(RECENT, true);
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+  assert.ok(client.statements.some((s) => s.startsWith(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${NEWEST}`)));
+  assert.ok(!client.indexes.has(RECENT));
+});
+
+test("an index still invalid after CREATE CONCURRENTLY is retried, predecessor kept until valid", async () => {
+  const client = new FakeBootstrapClient();
+  client.indexes.set(RECENT, true);
+  client.failNextIndexCreate = true;
+  await ensurePostgresSpineEventsRunNewestIndex(client.asClient());
+  const creates = client.statements.filter((s) => s.startsWith(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${NEWEST}`));
+  assert.equal(creates.length, 2);
+  assert.equal(client.indexes.get(NEWEST), true);
+  assert.ok(!client.indexes.has(RECENT));
 });

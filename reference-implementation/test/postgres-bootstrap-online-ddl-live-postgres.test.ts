@@ -1,0 +1,104 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Live-Postgres counterpart to postgres-bootstrap-online-ddl.test.ts: the
+ * fake client cannot prove that real pg_get_triggerdef renderings are
+ * recognised as unchanged, that a disabled trigger is re-enabled, or that
+ * the newest-runs index is valid on spine_events after a bootstrap.
+ * Skips locally without a database; CI provides one through
+ * configuredPostgresTestUrl, like the other *-postgres.test.ts files.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  closePostgresStorage,
+  ensurePostgresSemanticProofTriggers,
+  ensurePostgresSpineEventsRunNewestIndex,
+  getPostgresPool,
+  initPostgresStorage,
+  postgresQuery,
+} from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const POSTGRES_URL = configuredPostgresTestUrl;
+const TRIGGER_NAMES = [
+  "semantic_proof_after_delete",
+  "semantic_proof_after_insert",
+  "semantic_proof_after_truncate",
+  "semantic_proof_after_update",
+];
+
+async function triggerStates(): Promise<Array<{ tgname: string; tgenabled: string }>> {
+  const result = await postgresQuery<{ tgname: string; tgenabled: string }>(
+    `SELECT tgname, tgenabled FROM pg_trigger
+      WHERE tgrelid = 'semantic_search_blob'::regclass AND NOT tgisinternal AND tgname = ANY($1)
+      ORDER BY tgname`,
+    [TRIGGER_NAMES]
+  );
+  return result.rows;
+}
+
+/** Run a bootstrap helper on a real client while recording its statements. */
+async function recorded(
+  run: (client: Parameters<typeof ensurePostgresSemanticProofTriggers>[0]) => Promise<void>
+): Promise<string[]> {
+  const client = await getPostgresPool().connect();
+  const statements: string[] = [];
+  try {
+    const recording = {
+      query: (sql: string, params?: unknown[]) => {
+        statements.push(sql.trim().replace(/\s+/g, " "));
+        return client.query(sql, params as never);
+      },
+    };
+    await run(recording as Parameters<typeof ensurePostgresSemanticProofTriggers>[0]);
+  } finally {
+    client.release();
+  }
+  return statements;
+}
+
+if (POSTGRES_URL) {
+  test("bootstrap leaves four enabled triggers and a valid newest-runs index; second run issues no trigger DDL; a disabled trigger is re-enabled", async (t) => {
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    t.after(async () => {
+      await closePostgresStorage();
+    });
+
+    assert.deepEqual(
+      (await triggerStates()).map((row) => [row.tgname, row.tgenabled]),
+      TRIGGER_NAMES.map((name) => [name, "O"])
+    );
+    const index = await postgresQuery<{ valid: boolean; on_spine_events: boolean }>(
+      `SELECT ix.indisvalid AS valid, (ix.indrelid = 'spine_events'::regclass) AS on_spine_events
+         FROM pg_class idx
+         JOIN pg_namespace ns ON ns.oid = idx.relnamespace
+         JOIN pg_index ix ON ix.indexrelid = idx.oid
+        WHERE ns.nspname = current_schema()
+          AND idx.relname = 'idx_pg_spine_events_instance_run_newest'`
+    );
+    assert.deepEqual(index.rows, [{ valid: true, on_spine_events: true }]);
+
+    // Real pg_get_triggerdef renderings must be recognised as unchanged.
+    const second = await recorded((client) => ensurePostgresSemanticProofTriggers(client));
+    assert.ok(
+      !second.some((s) => /^(CREATE|DROP) TRIGGER/.test(s)),
+      `second bootstrap issued trigger DDL: ${second.join(" | ")}`
+    );
+    const secondIndex = await recorded((client) => ensurePostgresSpineEventsRunNewestIndex(client));
+    assert.ok(!secondIndex.some((s) => /^(CREATE|DROP) INDEX/.test(s)));
+
+    await postgresQuery(
+      "ALTER TABLE semantic_search_blob DISABLE TRIGGER semantic_proof_after_insert"
+    );
+    await recorded((client) => ensurePostgresSemanticProofTriggers(client));
+    assert.deepEqual(
+      (await triggerStates()).map((row) => row.tgenabled),
+      ["O", "O", "O", "O"],
+      "disabled trigger is re-enabled by the next bootstrap"
+    );
+  });
+}
