@@ -6863,24 +6863,24 @@ export function __setPendingTeardownPauseHookForTest(hook: (() => Promise<void>)
 }
 
 async function postgresProjectionStreams(
-  query: <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }>,
+  query: (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
   connectorInstanceId: string
 ): Promise<string[]> {
-  const rows = await query<{ stream: string }>(
+  const rows = await query(
     `SELECT stream FROM lexical_search_index WHERE connector_instance_id = $1
       UNION SELECT stream FROM lexical_search_meta WHERE connector_instance_id = $1
       UNION SELECT stream FROM semantic_search_meta WHERE connector_instance_id = $1
       UNION SELECT stream FROM semantic_search_backfill_progress WHERE connector_instance_id = $1`,
     [connectorInstanceId]
   );
-  const streams = new Set(rows.rows.map((row) => row.stream));
-  const blobs = await query<{ scope_key: string }>(
+  const streams = new Set(rows.rows.map((row) => String(row.stream)));
+  const blobs = await query(
     "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1",
     [connectorInstanceId]
   );
   for (const { scope_key } of blobs.rows) {
     try {
-      const parsed: unknown = JSON.parse(scope_key);
+      const parsed: unknown = JSON.parse(String(scope_key));
       if (Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0].length > 0) streams.add(parsed[0]);
     } catch {
       // A malformed scope_key names no stream; the meta/backfill unions above
