@@ -4179,19 +4179,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         RETURN NULL;
       END;
       $$ LANGUAGE plpgsql;
-      DROP TRIGGER IF EXISTS semantic_proof_after_insert ON semantic_search_blob;
-      CREATE TRIGGER semantic_proof_after_insert AFTER INSERT ON semantic_search_blob
-        REFERENCING NEW TABLE AS semantic_new_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
-      DROP TRIGGER IF EXISTS semantic_proof_after_update ON semantic_search_blob;
-      CREATE TRIGGER semantic_proof_after_update AFTER UPDATE ON semantic_search_blob
-        REFERENCING OLD TABLE AS semantic_old_rows NEW TABLE AS semantic_new_rows
-        FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
-      DROP TRIGGER IF EXISTS semantic_proof_after_delete ON semantic_search_blob;
-      CREATE TRIGGER semantic_proof_after_delete AFTER DELETE ON semantic_search_blob
-        REFERENCING OLD TABLE AS semantic_old_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
-      DROP TRIGGER IF EXISTS semantic_proof_after_truncate ON semantic_search_blob;
-      CREATE TRIGGER semantic_proof_after_truncate AFTER TRUNCATE ON semantic_search_blob
-        FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
+      -- The four semantic_proof_after_* triggers on semantic_search_blob are
+      -- installed by ensurePostgresSemanticProofTriggers after this batch:
+      -- dropping and re-creating them here took a SHARE ROW EXCLUSIVE lock
+      -- four times on every restart, stalling writes for no change.
 
       -- One durable optional-maintenance job for the global and hot-source
       -- HNSW catalog indexes. The row is scheduling/diagnostic state only;
@@ -4702,11 +4693,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- on connections with 360k-580k events. The included columns let the
       -- scan answer from the index alone: with only the key columns, a
       -- 25,600-row scan still lost to a bitmap read of the whole history.
-      DROP INDEX IF EXISTS idx_pg_spine_events_instance_run_recent;
-      CREATE INDEX IF NOT EXISTS idx_pg_spine_events_instance_run_newest
-        ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
-        INCLUDE (run_id, source_kind, source_id)
-        WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL;
+      -- idx_pg_spine_events_instance_run_newest is built by
+      -- ensurePostgresSpineEventsRunNewestIndex after this batch with
+      -- CREATE INDEX CONCURRENTLY (outside any transaction): a plain build
+      -- here blocks writes to spine_events for the whole build on tables
+      -- with hundreds of thousands of rows per connection, and the old
+      -- idx_pg_spine_events_instance_run_recent is dropped only once the
+      -- new index is valid.
       -- Backfill connector_instance_id for pre-existing TERMINAL rows whose
       -- identity already lives in data_json (Sol fourth-verdict P1.1): the
       -- scoped fold filters exclusively on the new column, so a legacy
@@ -4803,6 +4796,14 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_attempts_queue
         ON client_event_attempts(queue_id, attempt_id);
     `);
+
+    // Online DDL that must not run inside the multi-statement batch above
+    // (an implicit transaction): the semantic-proof triggers are created
+    // only when missing or changed, and the newest-runs spine index is
+    // built CONCURRENTLY so restarting a large instance does not stall
+    // sync writes while the schema is brought up to date.
+    await ensurePostgresSemanticProofTriggers(scope, client);
+    await ensurePostgresSpineEventsRunNewestIndex(client, log);
 
     // Deployment-scoped provider app config (e.g. a shared OAuth client
     // id/secret), keyed generically by (identity_group, logical_key) --
@@ -7976,6 +7977,230 @@ async function ensurePostgresLexicalScopedGinIndex(
        USING GIN (connector_instance_id, stream, document)`
   );
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+}
+
+/**
+ * The semantic-proof invalidation triggers on semantic_search_blob. Each
+ * definition pattern matches what pg_get_triggerdef renders for the wanted
+ * trigger (allowing a schema qualifier on the table/function), so an
+ * unchanged trigger is recognised exactly and left alone.
+ */
+const SEMANTIC_PROOF_TRIGGERS = [
+  {
+    name: "semantic_proof_after_insert",
+    createSql: `CREATE TRIGGER semantic_proof_after_insert AFTER INSERT ON semantic_search_blob
+      REFERENCING NEW TABLE AS semantic_new_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_insert after insert on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing new table as semantic_new_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+  {
+    name: "semantic_proof_after_update",
+    createSql: `CREATE TRIGGER semantic_proof_after_update AFTER UPDATE ON semantic_search_blob
+      REFERENCING OLD TABLE AS semantic_old_rows NEW TABLE AS semantic_new_rows
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_update after update on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing old table as semantic_old_rows new table as semantic_new_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+  {
+    name: "semantic_proof_after_delete",
+    createSql: `CREATE TRIGGER semantic_proof_after_delete AFTER DELETE ON semantic_search_blob
+      REFERENCING OLD TABLE AS semantic_old_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_delete after delete on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing old table as semantic_old_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+  {
+    name: "semantic_proof_after_truncate",
+    createSql: `CREATE TRIGGER semantic_proof_after_truncate AFTER TRUNCATE ON semantic_search_blob
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_truncate after truncate on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+] as const;
+
+/**
+ * Create each semantic-proof trigger only when it is missing or its
+ * definition differs. Dropping and re-creating all four on every bootstrap
+ * took a SHARE ROW EXCLUSIVE lock on semantic_search_blob four times per
+ * restart; an unchanged second bootstrap now issues no DROP/CREATE TRIGGER.
+ */
+export async function ensurePostgresSemanticProofTriggers(
+  scope: SystemScope,
+  client: Pick<PoolClient, "query">
+): Promise<void> {
+  requireSystemScope(scope);
+  const existing = await client.query<{ tgname: string; definition: string; tgenabled: string }>(
+    `SELECT tgname, pg_get_triggerdef(oid) AS definition, tgenabled
+       FROM pg_trigger
+      WHERE tgrelid = 'semantic_search_blob'::regclass
+        AND NOT tgisinternal
+        AND tgname = ANY($1)`,
+    [SEMANTIC_PROOF_TRIGGERS.map((trigger) => trigger.name)]
+  );
+  const byName = new Map(existing.rows.map((row) => [row.tgname, row]));
+  const changed = SEMANTIC_PROOF_TRIGGERS.filter((trigger) => {
+    const row = byName.get(trigger.name);
+    const normalized = row?.definition.trim().toLowerCase().replace(/\s+/g, " ").replace(/;$/, "");
+    // A trigger that does not fire in an ordinary session is changed even
+    // when its definition matches, or proofs go stale across every restart:
+    // 'D' (disabled for maintenance, a restore, or a bulk load) and 'R'
+    // (fires only under session_replication_role = replica). 'O' and 'A'
+    // (always) both fire, so an operator's 'A' is kept.
+    return (
+      normalized === undefined ||
+      (row?.tgenabled !== "O" && row?.tgenabled !== "A") ||
+      !trigger.definitionPattern.test(normalized)
+    );
+  });
+  if (changed.length === 0) {
+    return;
+  }
+  // Drop+create in one explicit transaction so no write can slip between a
+  // DROP and its CREATE (or past a crash in that gap) without firing the
+  // invalidation; clearing verified proof in the same transaction covers
+  // writes that landed while a trigger was missing, changed, or disabled.
+  await client.query("BEGIN");
+  try {
+    for (const trigger of changed) {
+      if (byName.has(trigger.name)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
+        await client.query(`DROP TRIGGER IF EXISTS ${trigger.name} ON semantic_search_blob`);
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
+      await client.query(trigger.createSql);
+    }
+    await client.query(
+      `UPDATE semantic_search_meta
+          SET verified_through_version = NULL, verified_dirty_revision = NULL
+        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL`
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  }
+}
+
+const SPINE_RUN_NEWEST_INDEX = "idx_pg_spine_events_instance_run_newest";
+const SPINE_RUN_RECENT_INDEX = "idx_pg_spine_events_instance_run_recent";
+
+/** pg_get_indexdef after " USING ", which names neither the schema nor the table. */
+const SPINE_RUN_NEWEST_INDEX_BODY =
+  "btree (connector_instance_id, occurred_at desc, event_seq desc) include (run_id, source_kind, source_id) where ((run_id is not null) and (connector_instance_id is not null))";
+/** The same for the index it supersedes, as #1800 created it. */
+const SPINE_RUN_RECENT_INDEX_BODY =
+  "btree (connector_instance_id, occurred_at desc, event_seq desc) where ((run_id is not null) and (connector_instance_id is not null))";
+
+/**
+ * Build idx_pg_spine_events_instance_run_newest without blocking writes:
+ * CREATE INDEX CONCURRENTLY as its own statement (never inside a
+ * transaction or the multi-statement bootstrap batch), and drop the
+ * superseded idx_pg_spine_events_instance_run_recent only after the new
+ * index is verified, so reads keep an index throughout the upgrade.
+ *
+ * Only an INVALID leftover on spine_events (an interrupted concurrent
+ * build) is ever dropped and rebuilt. A valid same-named index that is not
+ * the intended one (another table, other columns, UNIQUE, another
+ * predicate) is left alone and reported: dropping it could remove the only
+ * index a deployment has, so that needs a person. One attempt per boot; a
+ * build that ends invalid is retried on the next restart, with the
+ * predecessor kept meanwhile.
+ */
+export async function ensurePostgresSpineEventsRunNewestIndex(
+  client: Pick<PoolClient, "query">,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  interface IndexState {
+    valid: boolean;
+    /** On spine_events, not unique, and the exact definition this server builds under that name. */
+    knownShape: boolean;
+    intended: boolean;
+  }
+  const readState = async (): Promise<Map<string, IndexState>> => {
+    const result = await client.query<{
+      relname: string;
+      valid: boolean;
+      definition: string;
+      on_spine_events: boolean;
+      is_unique?: boolean;
+    }>(
+      `SELECT idx.relname, (ix.indisvalid AND ix.indisready AND ix.indislive) AS valid,
+              pg_get_indexdef(idx.oid) AS definition, ix.indisunique AS is_unique,
+              (ix.indrelid = 'spine_events'::regclass) AS on_spine_events
+         FROM pg_class idx
+         JOIN pg_namespace ns ON ns.oid = idx.relnamespace
+         JOIN pg_index ix ON ix.indexrelid = idx.oid
+        WHERE ns.nspname = current_schema()
+          AND idx.relname = ANY($1)`,
+      [[SPINE_RUN_NEWEST_INDEX, SPINE_RUN_RECENT_INDEX]]
+    );
+    return new Map(
+      result.rows.map((row) => {
+        const body = (row.definition ?? "").split(" USING ").slice(1).join(" USING ").trim().toLowerCase().replace(/\s+/g, " ");
+        const valid = row.valid === true;
+        const knownShape =
+          row.on_spine_events === true &&
+          row.is_unique !== true &&
+          body === (row.relname === SPINE_RUN_RECENT_INDEX ? SPINE_RUN_RECENT_INDEX_BODY : SPINE_RUN_NEWEST_INDEX_BODY);
+        return [
+          row.relname,
+          { valid, knownShape, intended: valid && knownShape },
+        ];
+      })
+    );
+  };
+  let state = await readState();
+  let newest = state.get(SPINE_RUN_NEWEST_INDEX);
+  if (newest && !newest.intended) {
+    if (!newest.knownShape) {
+      log(
+        `[PDPP] Spine migration: ${SPINE_RUN_NEWEST_INDEX} exists but is not the expected index on spine_events; ` +
+          "leaving it and the previous index in place. Drop it by hand to let the server rebuild it."
+      );
+      return;
+    }
+    log("[PDPP] Spine migration: dropping invalid newest-runs index before rebuild");
+    if (!(await dropIndexOrLog(client, SPINE_RUN_NEWEST_INDEX, log))) {
+      return;
+    }
+    newest = undefined;
+  }
+  if (!newest) {
+    log("[PDPP] Spine migration: building newest-runs index concurrently");
+    const startedAt = Date.now();
+    await client.query(
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${SPINE_RUN_NEWEST_INDEX}
+         ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
+         INCLUDE (run_id, source_kind, source_id)
+         WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL`
+    );
+    state = await readState();
+    if (!state.get(SPINE_RUN_NEWEST_INDEX)?.intended) {
+      log("[PDPP] Spine migration: newest-runs index is not valid yet; keeping the previous index until the next restart");
+      return;
+    }
+    log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  }
+  const recent = state.get(SPINE_RUN_RECENT_INDEX);
+  if (recent?.knownShape) {
+    await dropIndexOrLog(client, SPINE_RUN_RECENT_INDEX, log);
+  } else if (recent) {
+    log(`[PDPP] Spine migration: ${SPINE_RUN_RECENT_INDEX} is not the index this server built; leaving it in place`);
+  }
+}
+
+/**
+ * Drop an index this migration owns. If something else depends on it (a
+ * constraint an operator added, say), leave it and log instead of failing
+ * every boot: the server works with or without it.
+ */
+async function dropIndexOrLog(client: Pick<PoolClient, "query">, name: string, log: StorageLog): Promise<boolean> {
+  try {
+    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+    return true;
+  } catch (error) {
+    log(`[PDPP] Spine migration: could not drop ${name}, leaving it in place: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
 }
 
 /** Build without blocking writes to an existing, potentially large spine. */
