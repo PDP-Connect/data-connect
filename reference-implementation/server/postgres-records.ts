@@ -1489,7 +1489,15 @@ export function postgresGrantInstantExpr(field: string): string {
 export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
+  // A numeric epoch reads as in record-filters.ts: seconds below 1e12, milliseconds at or above, cut to the
+  // millisecond; within a day of the epoch is the "no date" sentinel, and a number is never a `date` full-date.
+  const numeric = `(record_json->'${literal}')::numeric`;
+  const numericMs = `trunc(CASE WHEN ${numeric} >= 1000000000000 THEN ${numeric} ELSE ${numeric} * 1000 END)`;
+  const numericKey =
+    type === "date"
+      ? "NULL"
+      : `(CASE WHEN ${numeric} > 0 AND ${numericMs} > ${24 * 60 * 60 * 1000} THEN ${numericMs} * ${INSTANT_KEY_SCALE} END)`;
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN ${numericKey} END)`;
 }
 
 function childResponseRecord({

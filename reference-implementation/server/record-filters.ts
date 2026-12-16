@@ -274,6 +274,53 @@ export function parseDateValue(value: unknown): number | null {
   return key === null || key % INSTANT_KEY_SCALE !== 0 ? null : key / INSTANT_KEY_SCALE;
 }
 
+// A record's time field may hold a number instead of ISO text: epoch seconds
+// below 1e12, epoch milliseconds at or above it — the same reading ingest
+// gives a numeric semantic time (semantic-time-coercion.ts), so a grant range
+// sees the instant the rest of the system sees. A value within a day of the
+// epoch is the providers' "no date" sentinel, not a moment, and a number is
+// an instant, never a `date` full-date, so it reads as nothing under that type.
+const NUMERIC_EPOCH_MS_THRESHOLD = 1e12;
+const EPOCH_SENTINEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function numericInstantMs(value: unknown, type?: "date" | "date-time"): number | null {
+  if (type === "date" || typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  const ms = Math.trunc(value >= NUMERIC_EPOCH_MS_THRESHOLD ? value : value * 1000);
+  return ms <= EPOCH_SENTINEL_WINDOW_MS ? null : ms;
+}
+
+/** A stored record value (ISO text or a numeric epoch) as exact instant-key parts; bounds stay text-only. */
+export function parseRecordInstantParts(
+  value: unknown,
+  type?: "date" | "date-time"
+): { ms: number; slot: number } | null {
+  if (typeof value === "number") {
+    const ms = numericInstantMs(value, type);
+    return ms === null ? null : { ms, slot: 0 };
+  }
+  return parseInstantParts(value, type);
+}
+
+/** The instant key as a BigInt, exact where a JS number key is not (above 2^53, from year 2255). */
+export function instantKeyBigInt(parts: { ms: number; slot: number }): bigint {
+  return BigInt(parts.ms) * BigInt(INSTANT_KEY_SCALE) + BigInt(parts.slot);
+}
+
+export function parseRecordInstantKeyBigInt(value: unknown, type?: "date" | "date-time"): bigint | null {
+  const parts = parseRecordInstantParts(value, type);
+  return parts === null ? null : instantKeyBigInt(parts);
+}
+
+export function parseBoundInstantKeyBigInt(
+  bound: string,
+  rounding: "down" | "up" = "down"
+): bigint | null {
+  const parts = parseInstantParts(bound, undefined, rounding);
+  return parts === null ? null : instantKeyBigInt(parts);
+}
+
 // RFC 3339 `date-time` and `full-date`: the two forms a grant's bound may take (Core, "Time range bounds").
 const RFC3339_DATE_TIME = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
 const FULL_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -546,7 +593,7 @@ export function passesTimeRange(
   if (!val) {
     return false;
   }
-  const t = parseDateValue(typeof val === "string" || typeof val === "number" ? val : String(val));
+  const t = typeof val === "number" ? numericInstantMs(val) : parseDateValue(typeof val === "string" ? val : String(val));
   if (t === null) {
     return false;
   }
@@ -567,12 +614,12 @@ export function passesTimeConstraint(data: JsonObject | null, value: unknown): b
   if (!constraint) {
     return true;
   }
-  const recordTime = parseInstantKey(data?.[constraint.field], constraint.type);
+  const recordTime = parseRecordInstantKeyBigInt(data?.[constraint.field], constraint.type);
   if (recordTime === null) {
     return false;
   }
-  const since = constraint.since === undefined ? null : parseInstantKey(constraint.since, undefined, "up");
-  const until = constraint.until === undefined ? null : parseInstantKey(constraint.until);
+  const since = constraint.since === undefined ? null : parseBoundInstantKeyBigInt(constraint.since, "up");
+  const until = constraint.until === undefined ? null : parseBoundInstantKeyBigInt(constraint.until);
   // A bound the reader cannot read is never "no bound": the record is withheld. (`requireTimeConstraint` above already
   // refuses such a grant; this keeps the comparison closed on its own.)
   if ((constraint.since !== undefined && since === null) || (constraint.until !== undefined && until === null)) {

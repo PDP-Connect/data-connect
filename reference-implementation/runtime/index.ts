@@ -1808,7 +1808,15 @@ function passesTimeRange(
   if (!value) {
     return false;
   }
-  const timestamp = new Date(value as string).getTime();
+  // A numeric epoch reads as ingest reads it: seconds below 1e12, milliseconds at or above; a value within a day
+  // of the epoch is the "no date" sentinel.
+  const timestamp =
+    typeof value === "number"
+      ? Math.trunc(value >= 1e12 ? value : value * 1000)
+      : new Date(value as string).getTime();
+  if (typeof value === "number" && !(value > 0 && timestamp > 24 * 60 * 60 * 1000)) {
+    return false;
+  }
   if (Number.isNaN(timestamp)) {
     return false;
   }

@@ -154,7 +154,7 @@ import {
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
   parseDateValue as parseInstantValue,
-  parseInstantKey,
+  parseBoundInstantKeyBigInt,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -3968,8 +3968,8 @@ function sqliteTopLevelJsonExpr(field: string): string {
 }
 
 /** A grant bound as its instant key; a `since` rounds up to the next millisecond, an `until` is cut. */
-function requireBoundKey(bound: string, rounding: "down" | "up"): number {
-  const key = parseInstantKey(bound, undefined, rounding);
+function requireBoundKey(bound: string, rounding: "down" | "up"): bigint {
+  const key = parseBoundInstantKeyBigInt(bound, rounding);
   if (key === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
@@ -3991,7 +3991,7 @@ function appendSqliteGrantTimeConstraint(
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
   // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
   const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
-  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
+  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
     whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundKey(constraint.since, "up")))}`);
