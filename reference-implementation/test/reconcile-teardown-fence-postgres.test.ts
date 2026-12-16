@@ -18,6 +18,7 @@ import {
   listRecordIdentityGenerationsByConnector,
   reconcileInstanceRecordIdentity,
 } from "../server/records.ts";
+import { reconcileConnectorSearchIndexScopes } from "../server/search-index-reconcile.ts";
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -39,7 +40,7 @@ if (POSTGRES_URL) {
     for (const table of [
       "lexical_search_index", "lexical_search_meta", "semantic_search_blob",
       "semantic_search_meta", "semantic_search_backfill_progress", "records",
-      "record_changes", "blob_bindings", "version_counter",
+      "record_changes", "blob_bindings", "version_counter", "search_index_dirty",
       "connector_instances", "connectors",
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: ordered fixture cleanup.
@@ -58,6 +59,7 @@ if (POSTGRES_URL) {
           display_name: "Teardown fence fixture", protocol_version: "0.1.0",
           runtime_requirements: { bindings: { filesystem: { required: true } } },
           streams: [{ name: "items", primary_key: ["id"],
+            query: { search: { lexical_fields: ["content"] } },
             schema: { properties: { content: { type: "string" }, id: { type: "string" } },
               required: ["id"], type: "object" },
             selection: { fields: true, resources: true }, semantics: "append_only" }],
@@ -208,5 +210,48 @@ if (POSTGRES_URL) {
         [INSTANCE]
       )).rows[0];
       assert.equal(Number(dirty?.n ?? 0), 1, "deferred publish leaves the scope dirty so rebuild publishes it after the marker clears");
+    }));
+
+  test("[postgres] reconciler in the teardown gap cannot strand a surviving record out of search",
+    withFixture(async () => {
+      await ingestRecord(
+        { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+        { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
+      );
+      // Maintenance interleaving: after the checkpoint (marker pending,
+      // write gate released) a same-generation save lands and the periodic
+      // dirty-scope reconciler runs before teardown finishes. It must not
+      // consume the dirty revision, and teardown must not delete the
+      // rebuilt rows without re-dirtying the scope.
+      __setPendingTeardownPauseHookForTest(async () => {
+        __setPendingTeardownPauseHookForTest(null);
+        await ingestRecord(
+          { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+          { data: { content: "fresh", id: "fresh:0" }, emitted_at: "2026-06-05T09:16:22Z", key: "fresh:0", stream: "items" }
+        );
+        const during = await reconcileConnectorSearchIndexScopes(CONNECTOR_ID);
+        assert.notEqual(
+          during.find((r) => r.stream === "items")?.outcome, "converged",
+          "reconciler must not consume the dirty revision while teardown is pending"
+        );
+      });
+      await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      assert.equal(await marker(), null, "teardown completes and clears the marker");
+      const kept = (await postgresQuery<{ n: string }>(
+        "SELECT COUNT(*) AS n FROM records WHERE connector_instance_id=$1 AND record_key='fresh:0'",
+        [INSTANCE]
+      )).rows[0];
+      assert.equal(Number(kept?.n ?? 0), 1, "durable same-generation record survives teardown");
+      const dirty = (await postgresQuery<{ n: string }>(
+        "SELECT COUNT(*) AS n FROM search_index_dirty WHERE connector_instance_id=$1 AND stream='items' AND dirty=1",
+        [INSTANCE]
+      )).rows[0];
+      assert.equal(Number(dirty?.n ?? 0), 1, "scope is dirty after teardown so search converges");
+      await reconcileConnectorSearchIndexScopes(CONNECTOR_ID);
+      const indexed = (await postgresQuery<{ n: string }>(
+        "SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_instance_id=$1 AND stream='items' AND record_key='fresh:0'",
+        [INSTANCE]
+      )).rows[0];
+      assert.equal(Number(indexed?.n ?? 0), 1, "one reconcile pass after teardown makes search return the surviving record");
     }));
 }

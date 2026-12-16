@@ -285,6 +285,17 @@ async function runScopeBackfills(
             await assertConnectorManifestStreamSubsetWithClient(client, connectorId, pinnedManifest);
           }
           assertCompletionCurrent();
+          // Never consume the dirty revision while a record-identity
+          // teardown marker is pending: teardown deletes search rows
+          // after this rebuild, and consuming the revision would strand
+          // surviving durable records out of search. Returning false
+          // reports recontended (dirty retained); marker retirement
+          // rearms the scope atomically as the second line of defence.
+          const pending = await client.query<{ record_identity_pending_teardown: string | null }>(
+            "SELECT record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
+            [connectorInstanceId]
+          );
+          if (pending.rows[0]?.record_identity_pending_teardown != null) return false;
           const applied = await clearSearchIndexDirty(key, scope.revision, new Date().toISOString(), client);
           assertCompletionCurrent();
           return applied;
@@ -298,6 +309,13 @@ async function runScopeBackfills(
           assertConnectorManifestStreamSubsetSync(connectorId, pinnedManifest);
         }
         assertCompletionCurrent();
+        // Same pending-teardown guard as Postgres (see above): do not
+        // consume the dirty revision while the marker exists.
+        const pending = getOne<{ record_identity_pending_teardown: string | null }>(
+          referenceQueries.connectorInstancesGetById,
+          [connectorInstanceId]
+        );
+        if (pending?.record_identity_pending_teardown != null) return false;
         return clearSearchIndexDirtySync(key, scope.revision, new Date().toISOString());
       });
   return { connectorId, connectorInstanceId, outcome: cleared ? "converged" : "recontended", stream };

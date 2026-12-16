@@ -185,7 +185,11 @@ import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } f
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
-import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
+import {
+  markSearchIndexDirtyPostgres,
+  markSearchIndexDirtySqlite,
+  recordSearchIndexDirtyEvidence,
+} from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
 
@@ -7121,6 +7125,19 @@ async function reconcileRecordIdentityUnderScope(
             "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = $1 AND record_identity_pending_teardown = $2",
             [connectorInstanceId, expectedMarker]
           );
+          // Rearm search-dirty atomically with marker retirement: a
+          // reconciler may have rebuilt (and consumed the dirty revision
+          // for) rows this teardown then deleted, so surviving durable
+          // records must be re-dirtied in this same transaction. The
+          // revision bump also invalidates any in-flight reconciler clear.
+          for (const stream of result.streams) {
+            // biome-ignore lint/performance/noAwaitInLoops: same transaction, stable stream order.
+            await markSearchIndexDirtyPostgres(
+              client,
+              { connectorInstanceId, connectorId: storageConnectorId, stream },
+              new Date().toISOString()
+            );
+          }
           return false;
         }, { lockConnectorInstanceId: connectorInstanceId });
       }
@@ -7161,9 +7178,21 @@ async function reconcileRecordIdentityUnderScope(
     if (!sqliteStale) {
       sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () => {
         if (!sqliteFenceCurrent()) return true;
-        getDb().prepare(
-          "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = ? AND record_identity_pending_teardown = ?"
-        ).run(connectorInstanceId, expectedMarker);
+        // Marker retirement and search-dirty rearm in ONE write
+        // transaction under the same gate (mirrors Postgres): rows a
+        // reconciler rebuilt during the pending teardown were deleted
+        // above, so surviving records must be re-dirtied atomically.
+        writeTransaction(() => {
+          getDb().prepare(
+            "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = ? AND record_identity_pending_teardown = ?"
+          ).run(connectorInstanceId, expectedMarker);
+          for (const stream of result.streams) {
+            markSearchIndexDirtySqlite(
+              { connectorInstanceId, connectorId: storageConnectorId, stream },
+              new Date().toISOString()
+            );
+          }
+        });
         return false;
       }, undefined, { purpose: "other" });
     }
