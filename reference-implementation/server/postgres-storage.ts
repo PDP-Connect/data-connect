@@ -4802,7 +4802,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     // only when missing or changed, and the newest-runs spine index is
     // built CONCURRENTLY so restarting a large instance does not stall
     // sync writes while the schema is brought up to date.
-    await ensurePostgresSemanticProofTriggers(client);
+    await ensurePostgresSemanticProofTriggers(scope, client);
     await ensurePostgresSpineEventsRunNewestIndex(client, log);
 
     // Deployment-scoped provider app config (e.g. a shared OAuth client
@@ -8023,7 +8023,11 @@ const SEMANTIC_PROOF_TRIGGERS = [
  * took a SHARE ROW EXCLUSIVE lock on semantic_search_blob four times per
  * restart; an unchanged second bootstrap now issues no DROP/CREATE TRIGGER.
  */
-export async function ensurePostgresSemanticProofTriggers(client: Pick<PoolClient, "query">): Promise<void> {
+export async function ensurePostgresSemanticProofTriggers(
+  scope: SystemScope,
+  client: Pick<PoolClient, "query">
+): Promise<void> {
+  requireSystemScope(scope);
   const existing = await client.query<{ tgname: string; definition: string; tgenabled: string }>(
     `SELECT tgname, pg_get_triggerdef(oid) AS definition, tgenabled
        FROM pg_trigger

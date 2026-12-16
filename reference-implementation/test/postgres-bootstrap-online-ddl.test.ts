@@ -23,6 +23,9 @@ import {
   ensurePostgresSemanticProofTriggers,
   ensurePostgresSpineEventsRunNewestIndex,
 } from "../server/postgres-storage.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("bootstrap online DDL test");
 
 const NEWEST = "idx_pg_spine_events_instance_run_newest";
 const RECENT = "idx_pg_spine_events_instance_run_recent";
@@ -169,13 +172,13 @@ test("an already-valid newest index with no predecessor issues no index DDL", as
 
 test("semantic-proof triggers are created once; a second bootstrap issues no DROP/CREATE TRIGGER", async () => {
   const client = new FakeBootstrapClient();
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   const firstDdl = client.statements.filter((s) => /^(CREATE|DROP) TRIGGER/.test(s));
   assert.equal(firstDdl.length, 4);
   assert.ok(firstDdl.every((s) => s.startsWith("CREATE TRIGGER semantic_proof_after_")));
 
   client.statements = [];
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   assert.ok(
     !client.statements.some((s) => /^(CREATE|DROP) TRIGGER/.test(s)),
     `second bootstrap issued trigger DDL: ${client.statements.join(" | ")}`
@@ -191,7 +194,7 @@ test("only a trigger whose definition differs is dropped and re-created", async 
     "semantic_proof_after_delete",
     "CREATE TRIGGER semantic_proof_after_delete AFTER DELETE ON public.semantic_search_blob FOR EACH ROW EXECUTE FUNCTION public.pdpp_invalidate_semantic_proof()"
   );
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   const ddl = client.statements.filter((s) => /^(CREATE|DROP) TRIGGER/.test(s));
   assert.equal(ddl.length, 2);
   assert.match(ddl[0] ?? "", /^DROP TRIGGER IF EXISTS semantic_proof_after_delete ON semantic_search_blob$/);
@@ -212,7 +215,7 @@ test("a disabled trigger is treated as changed and re-created enabled, in one tr
     client.triggers.set(name, definition);
   }
   client.triggerEnabled.set("semantic_proof_after_update", "D");
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   const ddl = client.statements.filter((s) => /^(CREATE|DROP) TRIGGER/.test(s));
   assert.equal(ddl.length, 2);
   assert.match(ddl[0] ?? "", /^DROP TRIGGER IF EXISTS semantic_proof_after_update /);
@@ -233,7 +236,7 @@ test("quoted mixed-case schema qualifiers are recognised as unchanged", async ()
   for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
     client.triggers.set(name, definition.replaceAll("public.", '"My-Schema".'));
   }
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
 });
 
@@ -322,7 +325,7 @@ test("a trigger set to fire always is left as the operator set it", async () => 
     client.triggers.set(name, definition);
   }
   client.triggerEnabled.set("semantic_proof_after_insert", "A");
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   assert.ok(!client.statements.some((s) => /^(CREATE|DROP) TRIGGER|^(BEGIN|COMMIT)$/.test(s)));
 });
 
@@ -332,7 +335,7 @@ test("a replica-only trigger, which never fires in an ordinary session, is re-cr
     client.triggers.set(name, definition);
   }
   client.triggerEnabled.set("semantic_proof_after_delete", "R");
-  await ensurePostgresSemanticProofTriggers(client.asClient());
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
   const ddl = client.statements.filter((s) => /^(CREATE|DROP) TRIGGER/.test(s));
   assert.equal(ddl.length, 2);
   assert.match(ddl[1] ?? "", /^CREATE TRIGGER semantic_proof_after_delete /);

@@ -21,6 +21,9 @@ import {
   initPostgresStorage,
   postgresQuery,
 } from "../server/postgres-storage.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("bootstrap online DDL test");
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
@@ -43,7 +46,7 @@ async function triggerStates(): Promise<Array<{ tgname: string; tgenabled: strin
 
 /** Run a bootstrap helper on a real client while recording its statements. */
 async function recorded(
-  run: (client: Parameters<typeof ensurePostgresSemanticProofTriggers>[0]) => Promise<void>
+  run: (client: Parameters<typeof ensurePostgresSemanticProofTriggers>[1]) => Promise<void>
 ): Promise<string[]> {
   const client = await getPostgresPool().connect();
   const statements: string[] = [];
@@ -54,7 +57,7 @@ async function recorded(
         return client.query(sql, params as never);
       },
     };
-    await run(recording as Parameters<typeof ensurePostgresSemanticProofTriggers>[0]);
+    await run(recording as Parameters<typeof ensurePostgresSemanticProofTriggers>[1]);
   } finally {
     client.release();
   }
@@ -83,7 +86,7 @@ if (POSTGRES_URL) {
     assert.deepEqual(index.rows, [{ valid: true, on_spine_events: true }]);
 
     // Real pg_get_triggerdef renderings must be recognised as unchanged.
-    const second = await recorded((client) => ensurePostgresSemanticProofTriggers(client));
+    const second = await recorded((client) => ensurePostgresSemanticProofTriggers(TEST_SCOPE, client));
     assert.ok(
       !second.some((s) => /^(CREATE|DROP) TRIGGER/.test(s)),
       `second bootstrap issued trigger DDL: ${second.join(" | ")}`
@@ -106,14 +109,14 @@ if (POSTGRES_URL) {
     await postgresQuery(
       "ALTER TABLE semantic_search_blob DISABLE TRIGGER semantic_proof_after_insert"
     );
-    await recorded((client) => ensurePostgresSemanticProofTriggers(client));
+    await recorded((client) => ensurePostgresSemanticProofTriggers(TEST_SCOPE, client));
     assert.deepEqual(
       (await triggerStates()).map((row) => row.tgenabled),
       ["O", "O", "O", "O"],
       "disabled trigger is re-enabled by the next bootstrap"
     );
     await postgresQuery("ALTER TABLE semantic_search_blob ENABLE REPLICA TRIGGER semantic_proof_after_delete");
-    await recorded((client) => ensurePostgresSemanticProofTriggers(client));
+    await recorded((client) => ensurePostgresSemanticProofTriggers(TEST_SCOPE, client));
     assert.deepEqual(
       (await triggerStates()).map((row) => row.tgenabled),
       ["O", "O", "O", "O"],
