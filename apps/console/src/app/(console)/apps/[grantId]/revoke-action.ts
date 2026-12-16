@@ -108,6 +108,9 @@ export async function revokeGrantAccessAction(formData: FormData) {
     }
   }
   if (failed > 0) {
+    // Whatever was removed must not still be listed on the return page.
+    revalidatePath("/apps");
+    revalidatePath("/connect-an-app");
     redirect(errorPath(path, removed > 0 ? APP_ACCESS_REMOVAL_PARTIAL : APP_ACCESS_REMOVAL_FAILED));
   }
 

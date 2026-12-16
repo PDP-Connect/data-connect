@@ -294,8 +294,8 @@ export function ApprovalReview({
   nameSource?: AppSourceNamer;
   now: number;
   /**
-   * Owner-device requests only: false when the request the page was asked for and the one it found do not
-   * agree (a different id or kind). The owner can then only say no.
+   * False when the request the page was asked for and the one it found do not agree (a different id or
+   * kind). The owner can then only say no, on every rendering path.
    */
   canAllow?: boolean;
   /** The language and zone the request page is written in. */
@@ -321,6 +321,22 @@ export function ApprovalReview({
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
     const reviewed = reviewedConsent({ client, connectorIcons, detail, identityUnreadable, nameSource });
     if (reviewed) {
+      if (!canAllow) {
+        return (
+          <>
+            {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+            <p role="alert">
+              <StateMark tone="attention">We can’t confirm which request this is, so it can’t be allowed here. You can say no.</StateMark> <TryAgain />
+            </p>
+            <form action={denyAction}>
+              <input name="approval_id" type="hidden" value={detail.approval_id} />
+              <input name="kind" type="hidden" value={detail.kind} />
+              <input name="deny_confirmation" type="hidden" value="yes" />
+              <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+            </form>
+          </>
+        );
+      }
       return (
         <>
           {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
