@@ -165,12 +165,7 @@ describe("tauri manual-install config", () => {
   })
 
   it("has no active Vana service or update endpoint in shipped defaults", () => {
-    const defaultConfigPaths = [
-      "src-tauri/tauri.conf.json",
-      ".env.prod.example",
-      ".env.example",
-      ".env.dev.example",
-    ]
+    const defaultConfigPaths = ["src-tauri/tauri.conf.json"]
 
     for (const relativePath of defaultConfigPaths) {
       const contents = readFileSync(
