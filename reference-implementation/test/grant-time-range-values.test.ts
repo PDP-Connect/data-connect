@@ -269,6 +269,9 @@ if (postgresTestUrl) {
       assert.equal(await keyFor(`1${"0".repeat(400)}`), null, "magnitude a double cannot hold is withheld");
       assert.equal(await keyFor(`1${"0".repeat(200000)}`), null, "a string past numeric's range is withheld, not an error");
       assert.equal(await keyFor(`0.${"0".repeat(400)}1`), null, "a value that would underflow a double is withheld");
+      assert.equal(await keyFor(`${sinceMs / 1000 + 60}v`), null, "a letter v at the edge is not whitespace");
+      assert.equal(await keyFor("v2026-03-03T12:00:00Zv"), null, "an ISO time wrapped in v is withheld");
+      assert.equal(await keyFor(`\u000b${sinceMs / 1000 + 60}\u000b`), String(BigInt(sinceMs + 60_000) * 1001n), "a vertical tab is trimmed");
       assert.equal(await keyFor("2026-03-03", "date"), String(sinceKey), "full-date under date type");
       assert.equal(await keyFor(sinceMs, "date"), null, "number under date type");
       assert.equal(await keyFor(String(sinceMs), "date"), null, "numeric string under date type");

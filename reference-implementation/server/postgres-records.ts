@@ -1429,7 +1429,7 @@ function postgresJsonKeyLiteral(field: string): string {
 export function postgresInstantExpr(textExpr: string): string {
   // Trimmed, and cut to three fraction digits before any cast: Postgres would otherwise round "...59.9999999" up
   // to the next second, where the in-process reader keeps the milliseconds.
-  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
   const time = "[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?";
   const zone = "(Z|z|[+-](0[0-9]|1[0-5])(:?[0-5][0-9])?)";
   const shape = `^[0-9]{4}-[0-9]{2}-[0-9]{2}(${time}${zone}?)?$`;
@@ -1451,7 +1451,7 @@ export function postgresInstantExpr(textExpr: string): string {
  * carry a time of day. Anything else is NULL, so the row is withheld.
  */
 export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-time"): string {
-  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
   const typeGate =
     type === "date"
       ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
@@ -1495,7 +1495,7 @@ export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"
   // double precision before truncating, as the JS/SQLite/runtime readers truncate a double, so a fractional
   // epoch just below a bound rounds the same way everywhere; a magnitude a double cannot hold is NULL
   // (withheld, as a non-finite JS number is), never a cast error that fails the whole read.
-  const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\v')`;
+  const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\x0B')`;
   const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND length(${trimmed}) <= 1000 AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
   const numeric = `(${numericText})::numeric`;
   // Anything at or below 86400 (seconds) is the sentinel or earlier and withheld anyway; skipping it before the
