@@ -1,0 +1,152 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Postgres pending-teardown fence: a stale teardown redo must not delete a
+ * newer generation's search projections or clear its marker, and
+ * projection-only streams are cleared before the marker is.
+ * Env-gated on PDPP_TEST_POSTGRES_URL, like the other PG reconcile tests.
+ */
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { registerConnector as registerConnectorUntyped } from "../server/auth.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import {
+  __setPendingTeardownPauseHookForTest,
+  ingestRecord as ingestRecordUntyped,
+  listRecordIdentityGenerationsByConnector,
+  reconcileInstanceRecordIdentity,
+} from "../server/records.ts";
+import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
+import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const POSTGRES_URL = configuredPostgresTestUrl;
+const registerConnector = registerConnectorUntyped as (manifest: never) => Promise<unknown>;
+const ingestRecord = ingestRecordUntyped as (
+  target: { connector_id: string; connector_instance_id: string },
+  record: { stream: string; key: string; data: Record<string, unknown>; emitted_at: string }
+) => Promise<unknown>;
+
+if (POSTGRES_URL) {
+  const databaseUrl: string = POSTGRES_URL;
+  const CONNECTOR_ID = "teardown-fence-pg";
+  const MANIFEST_URI = "https://registry.pdpp.dev/connectors/teardown-fence-pg";
+  const INSTANCE = "cin_teardown_fence";
+
+  async function cleanup(): Promise<void> {
+    for (const table of [
+      "lexical_search_index", "lexical_search_meta", "semantic_search_blob",
+      "semantic_search_meta", "semantic_search_backfill_progress", "records",
+      "record_changes", "blob_bindings", "version_counter",
+      "connector_instances", "connectors",
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: ordered fixture cleanup.
+      await postgresQuery(`DELETE FROM ${table} WHERE connector_id = $1`, [CONNECTOR_ID]);
+    }
+  }
+
+  function withFixture(fn: () => Promise<void>): () => Promise<void> {
+    return async () => {
+      initDb(":memory:");
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      try {
+        await cleanup();
+        const manifest = {
+          connector_id: CONNECTOR_ID, connector_key: CONNECTOR_ID, manifest_uri: MANIFEST_URI,
+          display_name: "Teardown fence fixture", protocol_version: "0.1.0",
+          runtime_requirements: { bindings: { filesystem: { required: true } } },
+          streams: [{ name: "items", primary_key: ["id"],
+            schema: { properties: { content: { type: "string" }, id: { type: "string" } },
+              required: ["id"], type: "object" },
+            selection: { fields: true, resources: true }, semantics: "append_only" }],
+          version: "0.1.0",
+        };
+        await registerConnector({
+          ...manifest,
+          source_declaration: snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(manifest as never, {
+            connectorImplementationId: MANIFEST_URI, publisherId: FIXTURE_PUBLISHER, sourceId: MANIFEST_URI,
+          }),
+        } as never);
+        await createPostgresConnectorInstanceStore().upsert({
+          connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE,
+          createdAt: "2026-06-01T00:00:00Z", displayName: INSTANCE,
+          ownerSubjectId: "owner-teardown-fence", sourceBinding: { account_hint: "fence@example.com" },
+          sourceBindingKey: "fence@example.com", sourceKind: "account", status: "active",
+          updatedAt: "2026-06-01T00:00:00Z",
+        });
+        await fn();
+      } finally {
+        __setPendingTeardownPauseHookForTest(null);
+        await cleanup();
+        await closePostgresStorage();
+        closeDb();
+      }
+    };
+  }
+
+  async function seedProjection(stream: string, key: string): Promise<void> {
+    await postgresQuery(
+      "INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value) VALUES ($1,$2,$3,$4,'content','newer') ON CONFLICT DO NOTHING",
+      [CONNECTOR_ID, INSTANCE, stream, key]
+    );
+    await postgresQuery(
+      "INSERT INTO semantic_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at) VALUES ($1,$2,$3,'fp','model',3,'cosine','2026-06-01T00:00:00Z') ON CONFLICT DO NOTHING",
+      [CONNECTOR_ID, INSTANCE, stream]
+    );
+  }
+
+  async function projectionCount(stream: string): Promise<number> {
+    const row = (await postgresQuery<{ n: string }>(
+      "SELECT (SELECT COUNT(*) FROM lexical_search_index WHERE connector_instance_id=$1 AND stream=$2) + (SELECT COUNT(*) FROM semantic_search_meta WHERE connector_instance_id=$1 AND stream=$2) AS n",
+      [INSTANCE, stream]
+    )).rows[0];
+    return Number(row?.n ?? 0);
+  }
+
+  async function marker(): Promise<string | null> {
+    const row = (await postgresQuery<{ m: string | null }>(
+      "SELECT record_identity_pending_teardown AS m FROM connector_instances WHERE connector_instance_id=$1",
+      [INSTANCE]
+    )).rows[0];
+    return row?.m ?? null;
+  }
+
+  test("[postgres] stale teardown interleaved with a newer generation leaves its search rows and marker intact",
+    withFixture(async () => {
+      await ingestRecord(
+        { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+        { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
+      );
+      const newerMarker = JSON.stringify({ streams: ["items"], deletedCount: 5 });
+      // Pause process A after its checkpoint commit; process B then advances
+      // to generation 2, writes its marker and newer projection rows.
+      __setPendingTeardownPauseHookForTest(async () => {
+        __setPendingTeardownPauseHookForTest(null);
+        await postgresQuery(
+          "UPDATE connector_instances SET record_identity_generation=2, record_identity_pending_teardown=$1 WHERE connector_instance_id=$2",
+          [newerMarker, INSTANCE]
+        );
+        await seedProjection("items", "new:0");
+      });
+      await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      assert.equal(await projectionCount("items"), 2, "newer generation's lexical+semantic rows survive the stale teardown");
+      assert.equal(await marker(), newerMarker, "newer generation's marker is not cleared by the stale teardown");
+      const listed = await listRecordIdentityGenerationsByConnector(CONNECTOR_ID);
+      assert.equal(listed.find((r) => r.connectorInstanceId === INSTANCE)?.pendingTeardown, true);
+    }));
+
+  test("[postgres] completed redo clears projection-only streams before clearing the marker",
+    withFixture(async () => {
+      await postgresQuery(
+        "UPDATE connector_instances SET record_identity_generation=1, record_identity_pending_teardown=$1 WHERE connector_instance_id=$2",
+        [JSON.stringify({ streams: ["items"], deletedCount: 3 }), INSTANCE]
+      );
+      await seedProjection("ghost", "ghost:0");
+      const redo = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      assert.equal(redo.deletedCount, 3, "completed redo reports the durable deletedCount");
+      assert.equal(await projectionCount("ghost"), 0, "projection-only stream is enumerated and cleared");
+      assert.equal(await marker(), null, "marker cleared only after teardown completes");
+    }));
+}

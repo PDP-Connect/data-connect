@@ -325,6 +325,21 @@ if (POSTGRES_URL) {
       const byId = new Map(afterSet.map((row) => [row.connectorInstanceId, row.generation]));
       assert.equal(byId.get("cin_gen_pg_list_a"), 3);
       assert.equal(byId.get("cin_gen_pg_list_b"), 0);
+
+      await postgresQuery(
+        "UPDATE connector_instances SET record_identity_pending_teardown = $1 WHERE connector_instance_id = $2",
+        [JSON.stringify({ streams: ["items"], deletedCount: 0 }), "cin_gen_pg_list_a"]
+      );
+      const withMarker = await listRecordIdentityGenerationsByConnector(CONNECTOR_ID);
+      assert.equal(
+        withMarker.find((row) => row.connectorInstanceId === "cin_gen_pg_list_a")?.pendingTeardown,
+        true,
+        "an instance carrying a pending-teardown marker lists pendingTeardown: true"
+      );
+      assert.equal(
+        withMarker.find((row) => row.connectorInstanceId === "cin_gen_pg_list_b")?.pendingTeardown,
+        false
+      );
     })
   );
 

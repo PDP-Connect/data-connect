@@ -947,20 +947,25 @@ export async function postgresSemanticIndexDelete({
   );
 }
 
-export async function postgresSemanticIndexDeleteByConnectorStream({
-  connectorId,
-  connectorInstanceId = defaultConnectorInstanceId(connectorId),
-  stream,
-}: ConnectorStreamScope) {
-  await postgresQuery(
+export async function postgresSemanticIndexDeleteByConnectorStream(scope: ConnectorStreamScope) {
+  await withPostgresTransaction((client) => postgresSemanticIndexDeleteByConnectorStreamWithClient(client, scope), {
+    lockConnectorInstanceId: scope.connectorInstanceId ?? defaultConnectorInstanceId(scope.connectorId),
+  });
+}
+
+export async function postgresSemanticIndexDeleteByConnectorStreamWithClient(
+  client: PostgresTransactionClient,
+  { connectorId, connectorInstanceId = defaultConnectorInstanceId(connectorId), stream }: ConnectorStreamScope
+): Promise<void> {
+  await client.query(
     'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
     [connectorInstanceId, ...semanticScopeByteBounds(stream)]
   );
-  await postgresQuery("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
+  await client.query("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
   ]);
-  await postgresQuery(
+  await client.query(
     "DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2",
     [connectorInstanceId, stream]
   );

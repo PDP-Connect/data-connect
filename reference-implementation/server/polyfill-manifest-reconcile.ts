@@ -561,7 +561,10 @@ async function reconcileRecordIdentityGeneration(
       if (!step.instanceFound) {
         throw new Error("The selected instance no longer belongs to this connector");
       }
-      invalidatedRecords += step.advanced ? step.deletedCount : 0;
+      // A completed pending-teardown redo also counts: its deletedCount is
+      // the durable count from the interrupted advance (a stale redo that
+      // skipped under the fence reports 0, so this cannot double-count it).
+      invalidatedRecords += step.deletedCount;
       if (step.deletedCount > 0) {
         log(`[manifest-reconcile] invalidated ${connectorId}: ${step.deletedCount} record(s) across streams [${step.streams.join(", ")}] before applying new manifest`);
       }
