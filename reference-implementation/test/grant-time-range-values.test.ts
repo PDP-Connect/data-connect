@@ -59,6 +59,9 @@ const ROWS: Record<string, number | string> = {
   fractionalSecondsInside: (sinceMs + 300_000) / 1000 + 0.0009,
   // Within double rounding of the since bound in seconds: every reader truncates a double, so this is at the bound.
   fractionalRoundsToSince: sinceMs / 1000 - 1e-10,
+  // A millisecond just below the bound: truncates below it in every reader, though 15-digit decimal rounding
+  // of the double would land on it.
+  justBelowSinceSeconds: (sinceMs - 0.001) / 1000,
 };
 
 const manifest = withFixtureSourceDeclaration(
@@ -264,6 +267,8 @@ if (postgresTestUrl) {
       assert.equal(await keyFor("86401"), String(86401000n * 1001n), "numeric string past sentinel");
       assert.equal(await keyFor(sinceMs / 1000 - 1e-10), String(sinceKey), "fractional double-rounds to since");
       assert.equal(await keyFor(`1${"0".repeat(400)}`), null, "magnitude a double cannot hold is withheld");
+      assert.equal(await keyFor(`1${"0".repeat(200000)}`), null, "a string past numeric's range is withheld, not an error");
+      assert.equal(await keyFor(`0.${"0".repeat(400)}1`), null, "a value that would underflow a double is withheld");
       assert.equal(await keyFor("2026-03-03", "date"), String(sinceKey), "full-date under date type");
       assert.equal(await keyFor(sinceMs, "date"), null, "number under date type");
       assert.equal(await keyFor(String(sinceMs), "date"), null, "numeric string under date type");

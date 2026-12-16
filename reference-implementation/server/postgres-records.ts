@@ -1496,10 +1496,14 @@ export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"
   // epoch just below a bound rounds the same way everywhere; a magnitude a double cannot hold is NULL
   // (withheld, as a non-finite JS number is), never a cast error that fails the whole read.
   const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\v')`;
-  const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
+  const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND length(${trimmed}) <= 1000 AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
   const numeric = `(${numericText})::numeric`;
-  const numericDouble = `(CASE WHEN ${numeric} BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 THEN ${numeric}::double precision END)`;
-  const numericMs = `trunc((CASE WHEN ${numericDouble} >= 1000000000000 THEN ${numericDouble} ELSE ${numericDouble} * 1000 END)::numeric)`;
+  // Anything at or below 86400 (seconds) is the sentinel or earlier and withheld anyway; skipping it before the
+  // double cast also rules out float8 underflow on tiny values.
+  const numericDouble = `(CASE WHEN ${numeric} > 86400 AND ${numeric} <= 1.7976931348623157e308 THEN ${numeric}::double precision END)`;
+  // Truncate in double precision first: float8 -> numeric keeps only 15 significant digits, which would round
+  // 1772496000000 - 0.001 up to the bound, where JS Math.trunc stays below it.
+  const numericMs = `(trunc(CASE WHEN ${numericDouble} >= 1000000000000 THEN ${numericDouble} ELSE ${numericDouble} * 1000 END))::numeric`;
   const numericKey =
     type === "date"
       ? "NULL"
