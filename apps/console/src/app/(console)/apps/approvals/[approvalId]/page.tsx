@@ -138,6 +138,7 @@ export default async function ApprovalReviewPage({
         error={query.approval_error}
         technical={query.technical === "1"}
         canAllow={requestsAgree}
+        requestedApprovalId={approvalId}
         nameSource={appSourceNamer(connectorManifests)}
         person={person}
         now={now}
