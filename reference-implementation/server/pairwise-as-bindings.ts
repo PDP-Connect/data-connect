@@ -57,6 +57,12 @@ export interface PairwiseBindingSources {
    * instances, so no caller passes a raw subject id around.
    */
   listInstanceOwners(): Promise<readonly PairwiseBackfillOwner[]>;
+  /**
+   * Install-wide repair run at the start of each backfill pass: point retained declaration versions at the source
+   * their instance's current authority names (see alignPairwiseAuthorityVersionsWithCurrent). Absent in tests that
+   * have no storage.
+   */
+  alignAuthorityVersions?(): Promise<number>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -369,12 +375,18 @@ export function createPairwiseBindingProducer(
       if (signal?.aborted) {
         return { failures, undeclared };
       }
+      try {
+        await sources.alignAuthorityVersions?.();
+      } catch (error) {
+        failures += 1;
+        reportBackfillError({}, error);
+      }
       let owners: readonly PairwiseBackfillOwner[];
       try {
         owners = await sources.listInstanceOwners();
       } catch (error) {
         reportBackfillError({}, error);
-        return { failures: 1, undeclared };
+        return { failures: failures + 1, undeclared };
       }
       let ownerOrdinal = 0;
       for (const owner of owners) {

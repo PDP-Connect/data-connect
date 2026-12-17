@@ -177,6 +177,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/owner-session.test.ts",
   "test/owner-token-malformed-expiry.test.ts",
   "test/pairwise-as-context.test.ts",
+  "test/pairwise-renamed-source-authority.test.ts",
   "test/physical-footprint-helper.test.ts",
   "test/polyfill-manifest-reconcile-bounded-work-postgres.test.ts",
   "test/postgres-bulk-lane-isolation.test.ts",
