@@ -12,9 +12,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { PoolClient } from "pg";
 
 import {
   closePostgresStorage,
+  enforcePostgresBloatControlAutovacuumPolicy,
+  ensurePostgresConnectorSummarySourceRevisionPrimitive,
   ensurePostgresSemanticProofTriggers,
   ensurePostgresSpineEventsRunNewestIndex,
   getPostgresPool,
@@ -22,6 +25,8 @@ import {
   postgresQuery,
 } from "../server/postgres-storage.ts";
 import { systemScope } from "../server/person-scope.ts";
+import { installPostgresRecordLiveCounts } from "../server/record-live-counts.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const TEST_SCOPE = systemScope("bootstrap online DDL test");
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -46,7 +51,7 @@ async function triggerStates(): Promise<Array<{ tgname: string; tgenabled: strin
 
 /** Run a bootstrap helper on a real client while recording its statements. */
 async function recorded(
-  run: (client: Parameters<typeof ensurePostgresSemanticProofTriggers>[1]) => Promise<void>
+  run: (client: PoolClient) => Promise<void>
 ): Promise<string[]> {
   const client = await getPostgresPool().connect();
   const statements: string[] = [];
@@ -57,7 +62,8 @@ async function recorded(
         return client.query(sql, params as never);
       },
     };
-    await run(recording as Parameters<typeof ensurePostgresSemanticProofTriggers>[1]);
+    // The boot helpers only issue queries; record each one on the real client.
+    await run(recording as unknown as PoolClient);
   } finally {
     client.release();
   }
@@ -122,5 +128,42 @@ if (POSTGRES_URL) {
       ["O", "O", "O", "O"],
       "a replica-only trigger is re-created to fire in ordinary sessions"
     );
+  });
+  test("a real current catalog skips the three steady-state DDL sites and each stale object is repaired", async () => {
+    await withTemporaryPostgresDatabase({
+      connectionString: POSTGRES_URL,
+      databaseName: "boot_steady_catalog",
+      closeConnections: closePostgresStorage,
+    }, async (databaseUrl) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const sourceRevision = (client: Parameters<typeof ensurePostgresConnectorSummarySourceRevisionPrimitive>[1]) =>
+        ensurePostgresConnectorSummarySourceRevisionPrimitive(TEST_SCOPE, client);
+      const liveCounts = (client: Parameters<typeof installPostgresRecordLiveCounts>[1]) =>
+        installPostgresRecordLiveCounts(TEST_SCOPE, client);
+      const withoutDDL = (statements: string[]) => {
+        assert.ok(!statements.some((sql) => /\b(?:LOCK TABLE|ALTER TABLE|CREATE OR REPLACE FUNCTION|CREATE TRIGGER|DROP TRIGGER)\b/.test(sql)),
+          `expected no catalog repair, got ${statements.join(" | ")}`);
+      };
+      withoutDDL(await recorded(sourceRevision));
+      withoutDDL(await recorded(liveCounts));
+      withoutDDL(await recorded(enforcePostgresBloatControlAutovacuumPolicy));
+
+      await postgresQuery(`DROP TRIGGER pdpp_source_revision_connectors_update ON connectors;
+        CREATE TRIGGER pdpp_source_revision_connectors_update AFTER UPDATE OF connector_id ON connectors
+        FOR EACH ROW EXECUTE FUNCTION pdpp_touch_connector_summary_manifest()`);
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      withoutDDL(await recorded(sourceRevision));
+
+      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
+        RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`);
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      withoutDDL(await recorded(liveCounts));
+
+      await postgresQuery("ALTER TABLE records SET (autovacuum_analyze_threshold = 123)");
+      const repairs = (await recorded(enforcePostgresBloatControlAutovacuumPolicy)).filter((sql) => sql.startsWith("ALTER TABLE"));
+      assert.equal(repairs.length, 1);
+      assert.ok(repairs[0]?.startsWith("ALTER TABLE records SET"));
+      withoutDDL(await recorded(enforcePostgresBloatControlAutovacuumPolicy));
+    });
   });
 }

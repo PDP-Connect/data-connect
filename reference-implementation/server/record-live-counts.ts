@@ -273,12 +273,12 @@ async function inTransaction<T>(client: RecordLiveCountsPostgres, begin: string,
 }
 
 async function installPostgresRecordLiveCountsInTransaction(
-  _scope: SystemScope,
+  scope: SystemScope,
   client: RecordLiveCountsPostgres
 ): Promise<void> {
   // Steady state: if tables/sequence/triggers/functions are already current,
   // issue no LOCK and no DDL on records (or the count tables) at boot.
-  if (await postgresRecordLiveCountsCurrent(client)) return;
+  if (await postgresRecordLiveCountsCurrent(scope, client)) return;
   await client.query("SET LOCAL lock_timeout = '5s'");
   await client.query("SET LOCAL statement_timeout = '30min'");
   // Hold off record writes while the triggers are replaced, so none is missed.
@@ -376,7 +376,7 @@ async function installPostgresRecordLiveCountsInTransaction(
  * load-bearing statements (whitespace-normalized prosrc). Any doubt -> false,
  * and the caller falls through to the locked install + fingerprint reset.
  */
-async function postgresRecordLiveCountsCurrent(client: RecordLiveCountsPostgres): Promise<boolean> {
+async function postgresRecordLiveCountsCurrent(_scope: SystemScope, client: RecordLiveCountsPostgres): Promise<boolean> {
   const result = await client.query<{ current: boolean }>(`
     SELECT (
       to_regclass('record_live_counts') IS NOT NULL
@@ -389,18 +389,41 @@ async function postgresRecordLiveCountsCurrent(client: RecordLiveCountsPostgres)
       AND EXISTS (SELECT 1 FROM information_schema.columns
                    WHERE table_schema = current_schema() AND table_name = 'record_live_count_seeds'
                      AND column_name = 'seeded_at' AND is_nullable = 'YES')
-      AND (SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
-            WHERE t.tgrelid = 'records'::regclass AND NOT t.tgisinternal AND t.tgenabled = 'O'
-              AND ((t.tgname = $1 AND p.proname = 'pdpp_record_live_count_row')
-                OR (t.tgname = $2 AND p.proname = 'pdpp_record_live_count_truncate'))) = 2
-      AND (SELECT count(*) FROM pg_proc p
-            WHERE p.pronamespace = to_regnamespace(current_schema())
-              AND ((p.proname = 'pdpp_record_live_count_apply'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%INSERT INTO record_live_counts%ON CONFLICT (connector_instance_id, stream) DO UPDATE%')
-                OR (p.proname = 'pdpp_record_live_count_row'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1)%pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1)%')
-                OR (p.proname = 'pdpp_record_live_count_truncate'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%DELETE FROM record_live_count_seeds%DELETE FROM record_live_count_offsets%DELETE FROM record_live_counts%'))) = 3
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ($1::text, 'pdpp_record_live_count_row', 29, ARRAY['connector_instance_id','deleted','stream']::text[]),
+          ($2::text, 'pdpp_record_live_count_truncate', 32, ARRAY[]::text[])
+        ) AS expected(name, function_name, trigger_type, column_names)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_trigger t
+          JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_proc p ON p.oid = t.tgfoid
+          WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = 'records'
+            AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
+            AND t.tgtype = expected.trigger_type AND t.tgqual IS NULL AND t.tgnargs = 0
+            AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
+            AND p.pronamespace = c.relnamespace AND p.proname = expected.function_name AND p.pronargs = 0
+            AND ARRAY(
+              SELECT a.attname::text FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attnum = ANY(t.tgattr::smallint[])
+              ORDER BY a.attname::text COLLATE "C"
+            ) = expected.column_names
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', '%INSERT INTO record_live_counts%ON CONFLICT (connector_instance_id, stream) DO UPDATE%'),
+          ('pdpp_record_live_count_row', '', 'trigger', '%pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1)%pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1)%'),
+          ('pdpp_record_live_count_truncate', '', 'trigger', '%DELETE FROM record_live_count_seeds%DELETE FROM record_live_count_offsets%DELETE FROM record_live_counts%')
+        ) AS expected(name, args, return_type, body_fragment)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_proc p
+          WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
+            AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
+            AND p.prorettype = to_regtype(expected.return_type)
+            AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE expected.body_fragment
+        )
+      )
     ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER]);
   return result.rows[0]?.current === true;
 }

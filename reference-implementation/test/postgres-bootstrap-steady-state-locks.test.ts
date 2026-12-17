@@ -10,8 +10,7 @@
  * no ALTER TABLE, and when a change IS needed the lock is taken only
  * after SET LOCAL lock_timeout bounds the wait.
  *
- * These tests drive the exact boot helpers with a recording fake client
- * (the statement list), so they run without a live Postgres.
+ * This recording fake only checks statement ordering; it does not evaluate catalog SQL.
  */
 
 import assert from "node:assert/strict";
@@ -41,6 +40,7 @@ const CURRENT_TOAST_RELOPTIONS = CURRENT_RELOPTIONS.slice(0, 5);
 class FakeBootClient {
   statements: string[] = [];
   catalogCurrent = true;
+  lockErrorCode: string | undefined;
 
   async query(
     sql: string,
@@ -48,6 +48,11 @@ class FakeBootClient {
   ): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> {
     const statement = sql.trim().replace(/\s+/g, " ");
     this.statements.push(statement);
+    if (statement.startsWith("LOCK TABLE") && this.lockErrorCode) {
+      const code = this.lockErrorCode;
+      this.lockErrorCode = undefined;
+      throw Object.assign(new Error("fixture migration failure"), { code });
+    }
     if (statement.includes("AS current")) {
       return { rows: [{ current: this.catalogCurrent }], rowCount: 1 };
     }
@@ -63,8 +68,8 @@ class FakeBootClient {
     return { rows: [], rowCount: 0 };
   }
 
-  asStorageClient(): Parameters<typeof ensurePostgresConnectorSummarySourceRevisionPrimitive>[0] {
-    return this as unknown as Parameters<typeof ensurePostgresConnectorSummarySourceRevisionPrimitive>[0];
+  asStorageClient(): Parameters<typeof ensurePostgresConnectorSummarySourceRevisionPrimitive>[1] {
+    return this as unknown as Parameters<typeof ensurePostgresConnectorSummarySourceRevisionPrimitive>[1];
   }
 
   asLiveCountsClient(): Parameters<typeof installPostgresRecordLiveCounts>[1] {
@@ -93,9 +98,9 @@ function assertLockTimeoutBefore(client: FakeBootClient, needle: string): void {
   );
 }
 
-test("second boot over an already-current catalog issues no LOCK TABLE or ALTER TABLE at any boot site", async () => {
+test("boot helpers with a fake positive catalog issues no LOCK TABLE or ALTER TABLE at any boot site", async () => {
   const client = new FakeBootClient();
-  await ensurePostgresConnectorSummarySourceRevisionPrimitive(client.asStorageClient());
+  await ensurePostgresConnectorSummarySourceRevisionPrimitive(TEST_SCOPE, client.asStorageClient());
   await installPostgresRecordLiveCounts(TEST_SCOPE, client.asLiveCountsClient());
   await enforcePostgresBloatControlAutovacuumPolicy(client.asStorageClient());
   assertNoLockOrAlter(client);
@@ -108,8 +113,26 @@ test("second boot over an already-current catalog issues no LOCK TABLE or ALTER 
 test("a needed source-revision change sets lock_timeout before its LOCK TABLE", async () => {
   const client = new FakeBootClient();
   client.catalogCurrent = false;
-  await ensurePostgresConnectorSummarySourceRevisionPrimitive(client.asStorageClient());
+  await ensurePostgresConnectorSummarySourceRevisionPrimitive(TEST_SCOPE, client.asStorageClient());
   assertLockTimeoutBefore(client, "LOCK TABLE");
+});
+
+test("source-revision boot retries lock contention but not statement cancellation", async () => {
+  const contended = new FakeBootClient();
+  contended.catalogCurrent = false;
+  contended.lockErrorCode = "55P03";
+  await ensurePostgresConnectorSummarySourceRevisionPrimitive(TEST_SCOPE, contended.asStorageClient());
+  assert.equal(contended.statements.filter((sql) => sql.startsWith("SET LOCAL lock_timeout")).length, 2);
+  assert.equal(contended.statements.filter((sql) => sql.startsWith("ROLLBACK")).length, 1);
+
+  const cancelled = new FakeBootClient();
+  cancelled.catalogCurrent = false;
+  cancelled.lockErrorCode = "57014";
+  await assert.rejects(
+    ensurePostgresConnectorSummarySourceRevisionPrimitive(TEST_SCOPE, cancelled.asStorageClient()),
+    { code: "57014" }
+  );
+  assert.equal(cancelled.statements.filter((sql) => sql.startsWith("LOCK TABLE")).length, 1);
 });
 
 test("a needed record-live-counts change sets lock_timeout before LOCK TABLE records", async () => {

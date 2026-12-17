@@ -592,7 +592,10 @@ function postgresReloptionsCurrent(actual: string[] | null, expected: Record<str
   });
 }
 
-export async function enforcePostgresBloatControlAutovacuumPolicy(client: PoolClient): Promise<void> {
+export async function enforcePostgresBloatControlAutovacuumPolicy(
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
   // Check before altering: ALTER TABLE ... SET takes ACCESS EXCLUSIVE even
   // when every option already matches, so a steady-state boot must not issue
   // it. One catalog read covers each table and its TOAST relation.
@@ -619,19 +622,18 @@ export async function enforcePostgresBloatControlAutovacuumPolicy(client: PoolCl
   if (stale.length === 0) {
     return;
   }
-  // A change is needed: bound the lock wait (retrying on timeout) while
-  // keeping statement_timeout large enough for a legitimate long change.
-  await retryPostgresRunHistoryMigrationTimeout(
-    "bloat-control autovacuum policy",
-    { lockTimeoutMs: 5000, statementTimeoutMs: 30 * 60 * 1000 },
-    NOOP_STORAGE_LOG,
-    () =>
-      withPostgresMigrationTimeouts(client, { lockTimeoutMs: 5000, statementTimeoutMs: 30 * 60 * 1000 }, async () => {
-        await sequentially(stale, async (table) => {
-          await client.query(`ALTER TABLE ${table} SET (${POSTGRES_BLOAT_CONTROL_RELATION_OPTIONS})`);
-        });
+  // Commit each table before waiting on the next table's lock.
+  const timeouts = { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 };
+  await sequentially(stale, (table) =>
+    retryPostgresRunHistoryMigrationTimeout(
+      "bloat-control autovacuum policy",
+      timeouts,
+      log,
+      () => withPostgresMigrationTimeouts(client, timeouts, async () => {
+        await client.query(`ALTER TABLE ${table} SET (${POSTGRES_BLOAT_CONTROL_RELATION_OPTIONS})`);
       }),
-    { data: "the bloat-control autovacuum policy", tables: stale.join(", ") }
+      { data: "the bloat-control autovacuum policy", tables: table, lockOnly: true }
+    )
   );
 }
 
@@ -4927,12 +4929,24 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await migratePostgresConnectorSyncStateInstanceColumns(scope, client);
     await migratePostgresConnectorDetailGapInstanceColumns(scope, client);
     await migratePostgresSchedulerInstanceColumns(scope, client);
-    await migratePostgresRunHistoryRename(scope, client);
-    await migratePostgresRunHistoryCompletedAtNullable(client);
+    await retryPostgresRunHistoryMigrationTimeout(
+      "legacy scheduler run history rename",
+      { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
+      log,
+      () => migratePostgresRunHistoryRename(scope, client, log),
+      { data: "legacy scheduler run history", tables: "run_history, scheduler_run_history", lockOnly: true }
+    );
+    await migratePostgresRunHistoryCompletedAtNullable(client, log);
     await migratePostgresRunHistorySchedulerManagedDefault(client, { log });
     await migratePostgresConnectorMaintenanceCursorNameCheck(client);
     await ensurePostgresRecordsPlacementColumns(client, { log });
-    await migratePostgresRecordsBlobSearchInstanceColumns(scope, client);
+    await retryPostgresRunHistoryMigrationTimeout(
+      "record and blob search instance columns",
+      { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
+      log,
+      () => migratePostgresRecordsBlobSearchInstanceColumns(scope, client, log),
+      { data: "record and blob search instance columns", tables: "records, blobs, version_counter", lockOnly: true }
+    );
     // Legacy blob tables gain connector_instance_id in the migration above.
     await client.query(`CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id
       ON blobs(connector_instance_id, blob_id)`);
@@ -4981,9 +4995,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
-    await ensurePostgresConnectorSummarySourceRevisionPrimitive(client);
-    await installPostgresRecordLiveCounts(scope, client);
-    await enforcePostgresBloatControlAutovacuumPolicy(client);
+    await ensurePostgresConnectorSummarySourceRevisionPrimitive(scope, client, log);
+    await retryPostgresRunHistoryMigrationTimeout(
+      "record live counts",
+      { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
+      log,
+      () => installPostgresRecordLiveCounts(scope, client),
+      { data: "record live counts", tables: "records", lockOnly: true }
+    );
+    await enforcePostgresBloatControlAutovacuumPolicy(client, log);
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {
     try {
@@ -5077,9 +5097,14 @@ export async function bootstrapPostgresSchema({
  * receipt; evidence invalidation remains best effort and cannot reject the
  * canonical write that caused it.
  */
-export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(client: PoolClient): Promise<void> {
+export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(
+  scope: SystemScope,
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  requireSystemScope(scope);
   // Steady state: already-current catalog -> no BEGIN/LOCK/DDL at boot.
-  if (await postgresConnectorSummarySourceRevisionCurrent(client)) {
+  if (await postgresConnectorSummarySourceRevisionCurrent(scope, client)) {
     return;
   }
   // A change is needed: bound lock acquisition (retrying lock_timeout) so a
@@ -5089,20 +5114,18 @@ export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(clie
   await retryPostgresRunHistoryMigrationTimeout(
     "connector summary source-revision primitive",
     timeouts,
-    NOOP_STORAGE_LOG,
+    log,
     () => installPostgresConnectorSummarySourceRevisionPrimitive(client),
-    { data: "the connector summary source-revision primitive", tables: "records, connector_instances" }
+    { data: "the connector summary source-revision primitive", tables: "records, connector_instances", lockOnly: true }
   );
 }
 
 /**
- * Catalog-only steady-state check for the source-revision primitive: true
- * only when both columns, all three functions (load-bearing prosrc
- * fragments, whitespace-normalized), and every expected enabled trigger
- * already exist in current shape, and no legacy source trigger remains.
+ * Catalog-only steady-state check by exact function and trigger identity, definition and schema.
+ * Trigger flags are PostgreSQL pg_trigger bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
  * Any doubt -> false, and the caller falls through to the locked install.
  */
-async function postgresConnectorSummarySourceRevisionCurrent(client: PoolClient): Promise<boolean> {
+async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope, client: PoolClient): Promise<boolean> {
   const result = await client.query<{ current: boolean }>(`
     SELECT (
       EXISTS (SELECT 1 FROM information_schema.columns
@@ -5112,42 +5135,56 @@ async function postgresConnectorSummarySourceRevisionCurrent(client: PoolClient)
       AND EXISTS (SELECT 1 FROM information_schema.columns
                WHERE table_schema = current_schema() AND table_name = 'connector_summary_evidence'
                  AND column_name = 'source_revision' AND data_type = 'bigint' AND is_nullable = 'YES')
-      AND (SELECT count(*) FROM pg_proc p
-            WHERE p.pronamespace = to_regnamespace(current_schema())
-              AND ((p.proname = 'pdpp_advance_connector_summary_source_revision'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%UPDATE connector_instances SET source_revision = CASE%')
-                OR (p.proname = 'pdpp_touch_connector_summary_source_row'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%pdpp_advance_connector_summary_source_revision(new_id)%DELETE FROM connector_summary_evidence_repair_chunk%')
-                OR (p.proname = 'pdpp_touch_connector_summary_instance'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%pdpp_advance_connector_summary_source_revision(NEW.connector_instance_id)%')
-                OR (p.proname = 'pdpp_touch_connector_summary_manifest'
-                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%SELECT connector_instance_id FROM connector_instances WHERE connector_id = NEW.connector_id%'))) = 4
-      AND (SELECT count(*) FROM pg_trigger t
-             JOIN pg_class c ON c.oid = t.tgrelid
-             JOIN pg_proc p ON p.oid = t.tgfoid
-            WHERE NOT t.tgisinternal AND t.tgenabled = 'O'
-              AND c.relnamespace = to_regnamespace(current_schema())
-              AND ((t.tgname = 'pdpp_source_revision_connector_instances_update' AND c.relname = 'connector_instances'
-                      AND p.proname = 'pdpp_touch_connector_summary_instance'
-                      AND pg_get_triggerdef(t.oid) LIKE '%AFTER UPDATE OF%record_identity_generation%')
-                OR (t.tgname LIKE 'pdpp_source_revision_connectors_%' AND c.relname = 'connectors'
-                      AND p.proname = 'pdpp_touch_connector_summary_manifest')
-                OR (t.tgname = 'pdpp_source_revision_' || c.relname
-                      AND c.relname IN ('records','version_counter','connector_schedules','controller_active_runs',
-                                        'retained_size_connection','retained_size_stream','manifest_write_violations')
-                      AND p.proname = 'pdpp_touch_connector_summary_source_row'
-                      AND pg_get_triggerdef(t.oid) LIKE '%AFTER%'
-                      AND pg_get_triggerdef(t.oid) LIKE '%INSERT%'
-                      AND pg_get_triggerdef(t.oid) LIKE '%DELETE%'
-                      AND pg_get_triggerdef(t.oid) LIKE '%UPDATE%')
-                OR (t.tgname = 'pdpp_source_revision_spine_events' AND c.relname = 'spine_events'
-                      AND p.proname = 'pdpp_touch_connector_summary_source_row'
-                      AND pg_get_triggerdef(t.oid) LIKE '%BEFORE%'
-                      AND pg_get_triggerdef(t.oid) LIKE '%INSERT%'
-                      AND pg_get_triggerdef(t.oid) LIKE '%DELETE%'
-                      AND pg_get_triggerdef(t.oid) NOT LIKE '%UPDATE%'))) = 12
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', '%UPDATE connector_instances SET source_revision = CASE%'),
+          ('pdpp_touch_connector_summary_source_row', '', 'trigger', '%pdpp_advance_connector_summary_source_revision(new_id)%DELETE FROM connector_summary_evidence_repair_chunk%'),
+          ('pdpp_touch_connector_summary_instance', '', 'trigger', '%pdpp_advance_connector_summary_source_revision(NEW.connector_instance_id)%'),
+          ('pdpp_touch_connector_summary_manifest', '', 'trigger', '%SELECT connector_instance_id FROM connector_instances WHERE connector_id = NEW.connector_id%')
+        ) AS expected(name, args, return_type, body_fragment)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_proc p
+          WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
+            AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
+            AND p.prorettype = to_regtype(expected.return_type)
+            AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE expected.body_fragment
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('connector_instances', 'pdpp_source_revision_connector_instances_update', 'pdpp_touch_connector_summary_instance', 17,
+            ARRAY['connector_id','created_at','display_name','manifest_generation','owner_subject_id','record_identity_generation',
+                  'record_reset_generation','revoked_at','source_binding_json','source_binding_key','source_kind','status','updated_at']::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_update', 'pdpp_touch_connector_summary_manifest', 17, ARRAY['connector_id','manifest']::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_insert', 'pdpp_touch_connector_summary_manifest', 5, ARRAY[]::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_delete', 'pdpp_touch_connector_summary_manifest', 9, ARRAY[]::text[]),
+          ('records', 'pdpp_source_revision_records', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('version_counter', 'pdpp_source_revision_version_counter', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('connector_schedules', 'pdpp_source_revision_connector_schedules', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('controller_active_runs', 'pdpp_source_revision_controller_active_runs', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('retained_size_connection', 'pdpp_source_revision_retained_size_connection', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('retained_size_stream', 'pdpp_source_revision_retained_size_stream', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('spine_events', 'pdpp_source_revision_spine_events', 'pdpp_touch_connector_summary_source_row', 15, ARRAY[]::text[])
+        ) AS expected(relation, name, function_name, trigger_type, column_names)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_trigger t
+          JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_proc p ON p.oid = t.tgfoid
+          WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = expected.relation
+            AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
+            AND t.tgtype = expected.trigger_type AND t.tgqual IS NULL AND t.tgnargs = 0
+            AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
+            AND p.pronamespace = c.relnamespace AND p.proname = expected.function_name AND p.pronargs = 0
+            AND ARRAY(
+              SELECT a.attname::text FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attnum = ANY(t.tgattr::smallint[])
+              ORDER BY a.attname::text COLLATE "C"
+            ) = expected.column_names
+        )
+      )
       AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                       WHERE NOT t.tgisinternal
+                       WHERE NOT t.tgisinternal AND c.relnamespace = to_regnamespace(current_schema())
                          AND c.relname IN ('record_changes','blobs','blob_bindings','run_history',
                                            'retained_size_record_family','retained_size_top_rows')
                          AND t.tgname = 'pdpp_source_revision_' || c.relname)
@@ -7308,7 +7345,7 @@ async function reconcilePostgresLegacySchedulerRunHistory(scope: SystemScope, cl
   }
 }
 
-async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolClient): Promise<void> {
+async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolClient, log: StorageLog): Promise<void> {
   requireSystemScope(scope);
   const legacyExists = await hasPostgresTable(client, "scheduler_run_history");
   if (!legacyExists) {
@@ -7403,7 +7440,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
   await retryPostgresRunHistoryMigrationTimeout(
     "run_history run_id instance unique index",
     timeouts,
-    NOOP_STORAGE_LOG,
+    log,
     () =>
       withPostgresMigrationTimeouts(client, timeouts, async () => {
         await client.query("DROP INDEX IF EXISTS uniq_pg_run_history_run_id");
@@ -7411,7 +7448,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
           "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pg_run_history_run_id_instance ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL"
         );
       }),
-    { data: "the run_history run_id instance unique index", tables: "run_history" }
+    { data: "the run_history run_id instance unique index", tables: "run_history", lockOnly: true }
   );
 }
 
@@ -7431,7 +7468,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
 // second run finds completed_at already nullable and no-ops); a no-op on
 // fresh installs (run_history is created nullable from the start, so the
 // `information_schema` check below is false immediately).
-async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient): Promise<void> {
+async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient, log: StorageLog): Promise<void> {
   const runHistoryExists = await hasPostgresTable(client, "run_history");
   if (!runHistoryExists) {
     return;
@@ -7453,12 +7490,12 @@ async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient):
   await retryPostgresRunHistoryMigrationTimeout(
     "run_history completed_at nullable",
     timeouts,
-    NOOP_STORAGE_LOG,
+    log,
     () =>
       withPostgresMigrationTimeouts(client, timeouts, async () => {
         await client.query("ALTER TABLE run_history ALTER COLUMN completed_at DROP NOT NULL");
       }),
-    { data: "the run_history completed_at repair", tables: "run_history" }
+    { data: "the run_history completed_at repair", tables: "run_history", lockOnly: true }
   );
 }
 
@@ -7539,14 +7576,14 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
   timeouts: PostgresMigrationTimeouts,
   log: StorageLog,
   operation: () => Promise<T>,
-  blocked: { readonly data: string; readonly tables: string } = { data: "run_history ownership data", tables: "run_history or spine_events" }
+  blocked: { readonly data: string; readonly tables: string; readonly lockOnly?: boolean } = { data: "run_history ownership data", tables: "run_history or spine_events" }
 ): Promise<T> {
   for (let attempt = 1; attempt <= PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS; attempt += 1) {
     try {
       return await operation();
     } catch (err) {
       const timeoutKind = postgresMigrationTimeoutKind(err);
-      if (!timeoutKind) {
+      if (!timeoutKind || (blocked.lockOnly && timeoutKind !== "lock_timeout")) {
         throw err;
       }
       if (attempt === PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS) {
@@ -7766,7 +7803,7 @@ async function migratePostgresConnectorMaintenanceCursorNameCheck(client: PoolCl
   );
 }
 
-async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScope, client: PoolClient, log: StorageLog): Promise<void> {
   requireSystemScope(scope);
   const checks: boolean[] = [];
   await sequentially(
@@ -7793,14 +7830,14 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScop
     await retryPostgresRunHistoryMigrationTimeout(
       "semantic_search_backfill_progress fields_fingerprint column",
       timeouts,
-      NOOP_STORAGE_LOG,
+      log,
       () =>
         withPostgresMigrationTimeouts(client, timeouts, async () => {
           await client.query(
             "ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS fields_fingerprint TEXT"
           );
         }),
-      { data: "the semantic search backfill fields_fingerprint column", tables: "semantic_search_backfill_progress" }
+      { data: "the semantic search backfill fields_fingerprint column", tables: "semantic_search_backfill_progress", lockOnly: true }
     );
   }
   if (checks.every(Boolean)) {
