@@ -3219,14 +3219,3 @@ export async function listPersonalStoredFigures(scope: PersonScope) {
   ]);
   return { cold: cold.length > 0, connections, pending, streams };
 }
-
-// ---------------------------------------------------------------------------
-// Exports for limits / constants (test surface)
-// ---------------------------------------------------------------------------
-
-export const RETAINED_SIZE_LIMITS = Object.freeze({
-  DEFAULT_TOP_LIMIT,
-  MAX_TOP_LIMIT,
-  VALID_TOP_MEASURES: [...VALID_TOP_MEASURES],
-  VALID_TOP_SCOPES: [...VALID_TOP_SCOPES],
-});

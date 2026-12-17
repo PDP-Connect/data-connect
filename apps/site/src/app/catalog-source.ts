@@ -5,8 +5,6 @@
 // tests read them the same way. The public site is built from the published catalog (public/catalog.json). The password-gated preview is built
 // with SITE_PINNED_CATALOG=1 from pinned/catalog.json, the catalog as a pending change in the connectors repository will make it (scripts/pin-catalog.ts).
 
-export const PINNED_SETTING = "SITE_PINNED_CATALOG";
-
 /** A pinned build only when the setting is exactly "1": unset, empty, "0", "true" and anything else is an ordinary build. */
 export const isPinnedBuild = (setting: string | undefined): boolean => setting === "1";
 

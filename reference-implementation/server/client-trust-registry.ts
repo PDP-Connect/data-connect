@@ -50,16 +50,6 @@
  * Anything failing those conditions renders the monogram.
  */
 
-/** A logo the server has approved and cached locally. Never a client URL. */
-export interface ClientTrustLogo {
-  /** Accessible text for the image. */
-  readonly alt: string;
-  /** Cache key the server re-serves the stored bytes under. */
-  readonly cacheKey: string;
-  /** The upstream URL the bytes were fetched from, retained for audit only. */
-  readonly sourceUri: string;
-}
-
 /** An optional operator trust decision about one exact `client_id`. */
 export interface ClientTrustEntry {
   readonly client_id: string;
