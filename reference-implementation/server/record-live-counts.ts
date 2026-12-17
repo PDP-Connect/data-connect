@@ -252,6 +252,45 @@ const POSTGRES_FUNCTIONS = [
   "pdpp_record_live_count_truncate",
 ] as const;
 
+// Exact function bodies this release installs; the steady-state check
+// compares pg_proc.prosrc to these verbatim, so any older or partly
+// upgraded body is replaced rather than reported current.
+/** The exact bodies, behind a SystemScope: these trigger functions count every person's records. */
+function postgresFunctionBodies(_scope: SystemScope) {
+  return {
+    apply: `
+      INSERT INTO record_live_counts AS c (connector_instance_id, stream, live_count)
+      VALUES (instance_id, stream_name, delta)
+      ON CONFLICT (connector_instance_id, stream) DO UPDATE SET live_count = c.live_count + EXCLUDED.live_count;
+    `,
+    row: `
+    BEGIN
+      IF TG_OP = 'UPDATE'
+         AND OLD.deleted IS NOT DISTINCT FROM NEW.deleted
+         AND OLD.connector_instance_id IS NOT DISTINCT FROM NEW.connector_instance_id
+         AND OLD.stream IS NOT DISTINCT FROM NEW.stream THEN
+        RETURN NULL;
+      END IF;
+      IF TG_OP <> 'INSERT' AND NOT OLD.deleted THEN
+        PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
+      END IF;
+      IF TG_OP <> 'DELETE' AND NOT NEW.deleted THEN
+        PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
+      END IF;
+      RETURN NULL;
+    END;
+    `,
+    truncate: `
+    BEGIN
+      DELETE FROM record_live_count_seeds;
+      DELETE FROM record_live_count_offsets;
+      DELETE FROM record_live_counts;
+      RETURN NULL;
+    END;
+    `,
+  };
+}
+
 /** Creates the count tables, functions and triggers in one transaction. */
 export async function installPostgresRecordLiveCounts(
   scope: SystemScope,
@@ -276,6 +315,7 @@ async function installPostgresRecordLiveCountsInTransaction(
   scope: SystemScope,
   client: RecordLiveCountsPostgres
 ): Promise<void> {
+  const bodies = postgresFunctionBodies(scope);
   // Steady state: if tables/sequence/triggers/functions are already current,
   // issue no LOCK and no DDL on records (or the count tables) at boot.
   if (await postgresRecordLiveCountsCurrent(scope, client)) return;
@@ -312,44 +352,17 @@ async function installPostgresRecordLiveCountsInTransaction(
     CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
     RETURNS VOID
     LANGUAGE sql
-    AS $function$
-      INSERT INTO record_live_counts AS c (connector_instance_id, stream, live_count)
-      VALUES (instance_id, stream_name, delta)
-      ON CONFLICT (connector_instance_id, stream) DO UPDATE SET live_count = c.live_count + EXCLUDED.live_count;
-    $function$;
+    AS $function$${bodies.apply}$function$;
 
     CREATE OR REPLACE FUNCTION pdpp_record_live_count_row()
     RETURNS TRIGGER
     LANGUAGE plpgsql
-    AS $function$
-    BEGIN
-      IF TG_OP = 'UPDATE'
-         AND OLD.deleted IS NOT DISTINCT FROM NEW.deleted
-         AND OLD.connector_instance_id IS NOT DISTINCT FROM NEW.connector_instance_id
-         AND OLD.stream IS NOT DISTINCT FROM NEW.stream THEN
-        RETURN NULL;
-      END IF;
-      IF TG_OP <> 'INSERT' AND NOT OLD.deleted THEN
-        PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
-      END IF;
-      IF TG_OP <> 'DELETE' AND NOT NEW.deleted THEN
-        PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
-      END IF;
-      RETURN NULL;
-    END;
-    $function$;
+    AS $function$${bodies.row}$function$;
 
     CREATE OR REPLACE FUNCTION pdpp_record_live_count_truncate()
     RETURNS TRIGGER
     LANGUAGE plpgsql
-    AS $function$
-    BEGIN
-      DELETE FROM record_live_count_seeds;
-      DELETE FROM record_live_count_offsets;
-      DELETE FROM record_live_counts;
-      RETURN NULL;
-    END;
-    $function$;
+    AS $function$${bodies.truncate}$function$;
 
     DROP TRIGGER IF EXISTS ${POSTGRES_TRIGGER} ON records;
     CREATE TRIGGER ${POSTGRES_TRIGGER}
@@ -372,11 +385,12 @@ async function installPostgresRecordLiveCountsInTransaction(
 /**
  * Catalog-only steady-state check: true only when every object install would
  * create already exists in its current shape, both triggers are enabled and
- * bound to the expected functions, and function bodies still contain the
- * load-bearing statements (whitespace-normalized prosrc). Any doubt -> false,
+ * bound to the expected functions, and every function body is exactly the
+ * body this release installs. Any doubt -> false,
  * and the caller falls through to the locked install + fingerprint reset.
  */
-async function postgresRecordLiveCountsCurrent(_scope: SystemScope, client: RecordLiveCountsPostgres): Promise<boolean> {
+async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: RecordLiveCountsPostgres): Promise<boolean> {
+  const bodies = postgresFunctionBodies(scope);
   const result = await client.query<{ current: boolean }>(`
     SELECT (
       to_regclass('record_live_counts') IS NOT NULL
@@ -412,19 +426,19 @@ async function postgresRecordLiveCountsCurrent(_scope: SystemScope, client: Reco
       )
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
-          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', '%INSERT INTO record_live_counts%ON CONFLICT (connector_instance_id, stream) DO UPDATE%'),
-          ('pdpp_record_live_count_row', '', 'trigger', '%pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1)%pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1)%'),
-          ('pdpp_record_live_count_truncate', '', 'trigger', '%DELETE FROM record_live_count_seeds%DELETE FROM record_live_count_offsets%DELETE FROM record_live_counts%')
-        ) AS expected(name, args, return_type, body_fragment)
+          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', $3::text),
+          ('pdpp_record_live_count_row', '', 'trigger', $4::text),
+          ('pdpp_record_live_count_truncate', '', 'trigger', $5::text)
+        ) AS expected(name, args, return_type, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
           WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
             AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
             AND p.prorettype = to_regtype(expected.return_type)
-            AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE expected.body_fragment
+            AND p.prosrc = expected.body
         )
       )
-    ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER]);
+    ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER, bodies.apply, bodies.row, bodies.truncate]);
   return result.rows[0]?.current === true;
 }
 

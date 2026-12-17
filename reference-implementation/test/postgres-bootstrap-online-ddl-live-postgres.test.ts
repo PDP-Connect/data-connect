@@ -159,6 +159,44 @@ if (POSTGRES_URL) {
       assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
       withoutDDL(await recorded(liveCounts));
 
+      // Bodies that keep every old steady-state fragment but drop a guard are
+      // not current: the next boot must reinstall them exactly, and the boot
+      // after that must issue no DDL.
+      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_row()
+        RETURNS TRIGGER LANGUAGE plpgsql AS $function$
+        BEGIN
+          PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
+          PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
+          RETURN NULL;
+        END;
+        $function$`);
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      const rowBody = await postgresQuery<{ prosrc: string }>(
+        "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_record_live_count_row' AND pronamespace = to_regnamespace(current_schema())"
+      );
+      assert.ok(rowBody.rows[0]?.prosrc.includes("TG_OP = 'UPDATE'"), "row guard reinstalled");
+      assert.ok(rowBody.rows[0]?.prosrc.includes("NOT OLD.deleted"), "deleted guard reinstalled");
+      withoutDDL(await recorded(liveCounts));
+
+      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+        RETURNS VOID LANGUAGE plpgsql AS $function$
+        BEGIN
+          UPDATE connector_instances SET source_revision = CASE
+            WHEN source_revision IS NULL THEN 0
+            ELSE source_revision + 1
+          END;
+        END;
+        $function$`);
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      const advanceBody = await postgresQuery<{ prosrc: string }>(
+        "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_advance_connector_summary_source_revision' AND pronamespace = to_regnamespace(current_schema())"
+      );
+      assert.ok(
+        advanceBody.rows[0]?.prosrc.includes("WHERE connector_instance_id = target_id"),
+        "source-revision WHERE reinstalled"
+      );
+      withoutDDL(await recorded(sourceRevision));
+
       await postgresQuery("ALTER TABLE records SET (autovacuum_analyze_threshold = 123)");
       const repairs = (await recorded(enforcePostgresBloatControlAutovacuumPolicy)).filter((sql) => sql.startsWith("ALTER TABLE"));
       assert.equal(repairs.length, 1);

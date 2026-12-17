@@ -5120,135 +5120,10 @@ export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(
   );
 }
 
-/**
- * Catalog-only steady-state check by exact function and trigger identity, definition and schema.
- * Trigger flags are PostgreSQL pg_trigger bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
- * Any doubt -> false, and the caller falls through to the locked install.
- */
-async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope, client: PoolClient): Promise<boolean> {
-  const result = await client.query<{ current: boolean }>(`
-    SELECT (
-      EXISTS (SELECT 1 FROM information_schema.columns
-               WHERE table_schema = current_schema() AND table_name = 'connector_instances'
-                 AND column_name = 'source_revision' AND data_type = 'bigint'
-                 AND is_nullable = 'NO' AND column_default IN ('0', '0::bigint', '(0)::bigint'))
-      AND EXISTS (SELECT 1 FROM information_schema.columns
-               WHERE table_schema = current_schema() AND table_name = 'connector_summary_evidence'
-                 AND column_name = 'source_revision' AND data_type = 'bigint' AND is_nullable = 'YES')
-      AND NOT EXISTS (
-        SELECT 1 FROM (VALUES
-          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', '%UPDATE connector_instances SET source_revision = CASE%'),
-          ('pdpp_touch_connector_summary_source_row', '', 'trigger', '%pdpp_advance_connector_summary_source_revision(new_id)%DELETE FROM connector_summary_evidence_repair_chunk%'),
-          ('pdpp_touch_connector_summary_instance', '', 'trigger', '%pdpp_advance_connector_summary_source_revision(NEW.connector_instance_id)%'),
-          ('pdpp_touch_connector_summary_manifest', '', 'trigger', '%SELECT connector_instance_id FROM connector_instances WHERE connector_id = NEW.connector_id%')
-        ) AS expected(name, args, return_type, body_fragment)
-        WHERE NOT EXISTS (
-          SELECT 1 FROM pg_proc p
-          WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
-            AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
-            AND p.prorettype = to_regtype(expected.return_type)
-            AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE expected.body_fragment
-        )
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM (VALUES
-          ('connector_instances', 'pdpp_source_revision_connector_instances_update', 'pdpp_touch_connector_summary_instance', 17,
-            ARRAY['connector_id','created_at','display_name','manifest_generation','owner_subject_id','record_identity_generation',
-                  'record_reset_generation','revoked_at','source_binding_json','source_binding_key','source_kind','status','updated_at']::text[]),
-          ('connectors', 'pdpp_source_revision_connectors_update', 'pdpp_touch_connector_summary_manifest', 17, ARRAY['connector_id','manifest']::text[]),
-          ('connectors', 'pdpp_source_revision_connectors_insert', 'pdpp_touch_connector_summary_manifest', 5, ARRAY[]::text[]),
-          ('connectors', 'pdpp_source_revision_connectors_delete', 'pdpp_touch_connector_summary_manifest', 9, ARRAY[]::text[]),
-          ('records', 'pdpp_source_revision_records', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('version_counter', 'pdpp_source_revision_version_counter', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('connector_schedules', 'pdpp_source_revision_connector_schedules', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('controller_active_runs', 'pdpp_source_revision_controller_active_runs', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('retained_size_connection', 'pdpp_source_revision_retained_size_connection', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('retained_size_stream', 'pdpp_source_revision_retained_size_stream', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
-          ('spine_events', 'pdpp_source_revision_spine_events', 'pdpp_touch_connector_summary_source_row', 15, ARRAY[]::text[])
-        ) AS expected(relation, name, function_name, trigger_type, column_names)
-        WHERE NOT EXISTS (
-          SELECT 1 FROM pg_trigger t
-          JOIN pg_class c ON c.oid = t.tgrelid
-          JOIN pg_proc p ON p.oid = t.tgfoid
-          WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = expected.relation
-            AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
-            AND t.tgtype = expected.trigger_type AND t.tgqual IS NULL AND t.tgnargs = 0
-            AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
-            AND p.pronamespace = c.relnamespace AND p.proname = expected.function_name AND p.pronargs = 0
-            AND ARRAY(
-              SELECT a.attname::text FROM pg_attribute a
-              WHERE a.attrelid = c.oid AND a.attnum = ANY(t.tgattr::smallint[])
-              ORDER BY a.attname::text COLLATE "C"
-            ) = expected.column_names
-        )
-      )
-      AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                       WHERE NOT t.tgisinternal AND c.relnamespace = to_regnamespace(current_schema())
-                         AND c.relname IN ('record_changes','blobs','blob_bindings','run_history',
-                                           'retained_size_record_family','retained_size_top_rows')
-                         AND t.tgname = 'pdpp_source_revision_' || c.relname)
-    ) AS current`);
-  return result.rows[0]?.current === true;
-}
-
-async function installPostgresConnectorSummarySourceRevisionPrimitive(client: PoolClient): Promise<void> {
-  const sourceTables = [
-    "records",
-    "version_counter",
-    "connector_schedules",
-    "controller_active_runs",
-    // Spine rows are append/delete lifecycle facts. The terminal manifest
-    // stamp is an internal INSERT-time correction, so UPDATE is excluded to
-    // keep it from double-touching the receipt (SQLite has the same boundary).
-    "spine_events",
-    "retained_size_connection",
-    "retained_size_stream",
-    "manifest_write_violations",
-  ] as const;
-  const legacySourceTables = [
-    "record_changes",
-    "blobs",
-    "blob_bindings",
-    "run_history",
-    "retained_size_record_family",
-    "retained_size_top_rows",
-  ] as const;
-  await client.query("BEGIN");
-  try {
-    await client.query("SET LOCAL lock_timeout = '5s'");
-    await client.query("SET LOCAL statement_timeout = '30min'");
-    await client.query(`
-      LOCK TABLE
-        connector_instances,
-        connector_summary_evidence,
-        connectors,
-        records,
-        version_counter,
-        connector_schedules,
-        controller_active_runs,
-        spine_events,
-        retained_size_connection,
-        retained_size_stream,
-        manifest_write_violations
-      IN ACCESS EXCLUSIVE MODE;
-
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS source_revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS source_revision BIGINT;
-      UPDATE connector_instances SET source_revision = 0 WHERE source_revision IS NULL;
-    `);
-    const markerPath = process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH;
-    if (markerPath) {
-      writeFileSync(markerPath, `${process.pid}\n`, "utf8");
-    }
-
-    await client.query(`
-      CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
-      RETURNS VOID
-      LANGUAGE plpgsql
-      AS $function$
+// Exact function bodies this release installs; the steady-state check
+// compares pg_proc.prosrc to these verbatim, so any older or partly
+// upgraded body is replaced rather than reported current.
+const SOURCE_REVISION_ADVANCE_BODY = `
       BEGIN
         IF target_id IS NULL OR target_id = '' THEN
           RETURN;
@@ -5261,12 +5136,8 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
            END
          WHERE connector_instance_id = target_id;
       END;
-      $function$;
-
-      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_source_row()
-      RETURNS TRIGGER
-      LANGUAGE plpgsql
-      AS $function$
+      `;
+const SOURCE_REVISION_SOURCE_ROW_BODY = `
       DECLARE
         new_id TEXT;
         old_id TEXT;
@@ -5330,22 +5201,14 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
         END IF;
         RETURN NEW;
       END;
-      $function$;
-
-      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_instance()
-      RETURNS TRIGGER
-      LANGUAGE plpgsql
-      AS $function$
+      `;
+const SOURCE_REVISION_INSTANCE_BODY = `
       BEGIN
         PERFORM pdpp_advance_connector_summary_source_revision(NEW.connector_instance_id);
         RETURN NEW;
       END;
-      $function$;
-
-      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_manifest()
-      RETURNS TRIGGER
-      LANGUAGE plpgsql
-      AS $function$
+      `;
+const SOURCE_REVISION_MANIFEST_BODY = `
       DECLARE
         instance_id TEXT;
       BEGIN
@@ -5374,7 +5237,152 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
         END IF;
         RETURN NEW;
       END;
-      $function$;
+      `;
+
+/**
+ * Catalog-only steady-state check by exact function and trigger identity, definition and schema.
+ * Trigger flags are PostgreSQL pg_trigger bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
+ * Any doubt -> false, and the caller falls through to the locked install.
+ */
+async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope, client: PoolClient): Promise<boolean> {
+  const result = await client.query<{ current: boolean }>(`
+    SELECT (
+      EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'connector_instances'
+                 AND column_name = 'source_revision' AND data_type = 'bigint'
+                 AND is_nullable = 'NO' AND column_default IN ('0', '0::bigint', '(0)::bigint'))
+      AND EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'connector_summary_evidence'
+                 AND column_name = 'source_revision' AND data_type = 'bigint' AND is_nullable = 'YES')
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', $1::text),
+          ('pdpp_touch_connector_summary_source_row', '', 'trigger', $2::text),
+          ('pdpp_touch_connector_summary_instance', '', 'trigger', $3::text),
+          ('pdpp_touch_connector_summary_manifest', '', 'trigger', $4::text)
+        ) AS expected(name, args, return_type, body)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_proc p
+          WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
+            AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
+            AND p.prorettype = to_regtype(expected.return_type)
+            AND p.prosrc = expected.body
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('connector_instances', 'pdpp_source_revision_connector_instances_update', 'pdpp_touch_connector_summary_instance', 17,
+            ARRAY['connector_id','created_at','display_name','manifest_generation','owner_subject_id','record_identity_generation',
+                  'record_reset_generation','revoked_at','source_binding_json','source_binding_key','source_kind','status','updated_at']::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_update', 'pdpp_touch_connector_summary_manifest', 17, ARRAY['connector_id','manifest']::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_insert', 'pdpp_touch_connector_summary_manifest', 5, ARRAY[]::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_delete', 'pdpp_touch_connector_summary_manifest', 9, ARRAY[]::text[]),
+          ('records', 'pdpp_source_revision_records', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('version_counter', 'pdpp_source_revision_version_counter', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('connector_schedules', 'pdpp_source_revision_connector_schedules', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('controller_active_runs', 'pdpp_source_revision_controller_active_runs', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('retained_size_connection', 'pdpp_source_revision_retained_size_connection', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('retained_size_stream', 'pdpp_source_revision_retained_size_stream', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('spine_events', 'pdpp_source_revision_spine_events', 'pdpp_touch_connector_summary_source_row', 15, ARRAY[]::text[])
+        ) AS expected(relation, name, function_name, trigger_type, column_names)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_trigger t
+          JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_proc p ON p.oid = t.tgfoid
+          WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = expected.relation
+            AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
+            AND t.tgtype = expected.trigger_type AND t.tgqual IS NULL AND t.tgnargs = 0
+            AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
+            AND p.pronamespace = c.relnamespace AND p.proname = expected.function_name AND p.pronargs = 0
+            AND ARRAY(
+              SELECT a.attname::text FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attnum = ANY(t.tgattr::smallint[])
+              ORDER BY a.attname::text COLLATE "C"
+            ) = expected.column_names
+        )
+      )
+      AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                       WHERE NOT t.tgisinternal AND c.relnamespace = to_regnamespace(current_schema())
+                         AND c.relname IN ('record_changes','blobs','blob_bindings','run_history',
+                                           'retained_size_record_family','retained_size_top_rows')
+                         AND t.tgname = 'pdpp_source_revision_' || c.relname)
+    ) AS current`, [SOURCE_REVISION_ADVANCE_BODY, SOURCE_REVISION_SOURCE_ROW_BODY, SOURCE_REVISION_INSTANCE_BODY, SOURCE_REVISION_MANIFEST_BODY]);
+  return result.rows[0]?.current === true;
+}
+
+async function installPostgresConnectorSummarySourceRevisionPrimitive(client: PoolClient): Promise<void> {
+  const sourceTables = [
+    "records",
+    "version_counter",
+    "connector_schedules",
+    "controller_active_runs",
+    // Spine rows are append/delete lifecycle facts. The terminal manifest
+    // stamp is an internal INSERT-time correction, so UPDATE is excluded to
+    // keep it from double-touching the receipt (SQLite has the same boundary).
+    "spine_events",
+    "retained_size_connection",
+    "retained_size_stream",
+    "manifest_write_violations",
+  ] as const;
+  const legacySourceTables = [
+    "record_changes",
+    "blobs",
+    "blob_bindings",
+    "run_history",
+    "retained_size_record_family",
+    "retained_size_top_rows",
+  ] as const;
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30min'");
+    await client.query(`
+      LOCK TABLE
+        connector_instances,
+        connector_summary_evidence,
+        connectors,
+        records,
+        version_counter,
+        connector_schedules,
+        controller_active_runs,
+        spine_events,
+        retained_size_connection,
+        retained_size_stream,
+        manifest_write_violations
+      IN ACCESS EXCLUSIVE MODE;
+
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS source_revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_summary_evidence
+        ADD COLUMN IF NOT EXISTS source_revision BIGINT;
+      UPDATE connector_instances SET source_revision = 0 WHERE source_revision IS NULL;
+    `);
+    const markerPath = process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH;
+    if (markerPath) {
+      writeFileSync(markerPath, `${process.pid}\n`, "utf8");
+    }
+
+    await client.query(`
+      CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+      RETURNS VOID
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_ADVANCE_BODY}$function$;
+
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_source_row()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_SOURCE_ROW_BODY}$function$;
+
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_instance()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_INSTANCE_BODY}$function$;
+
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_manifest()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_MANIFEST_BODY}$function$;
     `);
 
     // Trigger names intentionally enumerate the source boundary. The instance
