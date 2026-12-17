@@ -276,6 +276,11 @@ async function installPostgresRecordLiveCountsInTransaction(
   _scope: SystemScope,
   client: RecordLiveCountsPostgres
 ): Promise<void> {
+  // Steady state: if tables/sequence/triggers/functions are already current,
+  // issue no LOCK and no DDL on records (or the count tables) at boot.
+  if (await postgresRecordLiveCountsCurrent(client)) return;
+  await client.query("SET LOCAL lock_timeout = '5s'");
+  await client.query("SET LOCAL statement_timeout = '30min'");
   // Hold off record writes while the triggers are replaced, so none is missed.
   await client.query("LOCK TABLE records IN SHARE ROW EXCLUSIVE MODE");
   await client.query(`
@@ -362,6 +367,42 @@ async function installPostgresRecordLiveCountsInTransaction(
       "DELETE FROM record_live_count_seeds; DELETE FROM record_live_count_offsets; DELETE FROM record_live_counts;"
     );
   }
+}
+
+/**
+ * Catalog-only steady-state check: true only when every object install would
+ * create already exists in its current shape, both triggers are enabled and
+ * bound to the expected functions, and function bodies still contain the
+ * load-bearing statements (whitespace-normalized prosrc). Any doubt -> false,
+ * and the caller falls through to the locked install + fingerprint reset.
+ */
+async function postgresRecordLiveCountsCurrent(client: RecordLiveCountsPostgres): Promise<boolean> {
+  const result = await client.query<{ current: boolean }>(`
+    SELECT (
+      to_regclass('record_live_counts') IS NOT NULL
+      AND to_regclass('record_live_count_seeds') IS NOT NULL
+      AND to_regclass('record_live_count_offsets') IS NOT NULL
+      AND to_regclass('record_live_count_seed_generation') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'record_live_count_seeds'
+                     AND column_name = 'generation' AND data_type = 'bigint' AND is_nullable = 'NO')
+      AND EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'record_live_count_seeds'
+                     AND column_name = 'seeded_at' AND is_nullable = 'YES')
+      AND (SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+            WHERE t.tgrelid = 'records'::regclass AND NOT t.tgisinternal AND t.tgenabled = 'O'
+              AND ((t.tgname = $1 AND p.proname = 'pdpp_record_live_count_row')
+                OR (t.tgname = $2 AND p.proname = 'pdpp_record_live_count_truncate'))) = 2
+      AND (SELECT count(*) FROM pg_proc p
+            WHERE p.pronamespace = to_regnamespace(current_schema())
+              AND ((p.proname = 'pdpp_record_live_count_apply'
+                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%INSERT INTO record_live_counts%ON CONFLICT (connector_instance_id, stream) DO UPDATE%')
+                OR (p.proname = 'pdpp_record_live_count_row'
+                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1)%pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1)%')
+                OR (p.proname = 'pdpp_record_live_count_truncate'
+                      AND regexp_replace(p.prosrc, '\\s+', ' ', 'g') LIKE '%DELETE FROM record_live_count_seeds%DELETE FROM record_live_count_offsets%DELETE FROM record_live_counts%'))) = 3
+    ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER]);
+  return result.rows[0]?.current === true;
 }
 
 /** Definition and enabled state of every trigger and function the counts rely on. */
