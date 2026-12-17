@@ -478,12 +478,30 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 ): Promise<number> {
 	requireSystemScope(scope);
 	if (isPostgresStorageBackend()) {
+		await postgresQuery(
+			`UPDATE pairwise_as_instance_authority a
+			    SET accepted_legacy_source_aliases_json = (
+			          SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
+			            FROM jsonb_array_elements_text(
+			              a.accepted_legacy_source_aliases_json
+			              || COALESCE((SELECT jsonb_agg(v.canonical_source_id)
+			                             FROM pairwise_as_instance_authority_versions v
+			                            WHERE v.subject_id = a.subject_id
+			                              AND v.internal_instance_id = a.internal_instance_id
+			                              AND v.canonical_source_id <> a.canonical_source_id), '[]'::jsonb)) AS alias
+			           WHERE alias <> a.canonical_source_id)
+			  WHERE EXISTS (SELECT 1 FROM pairwise_as_instance_authority_versions v
+			                 WHERE v.subject_id = a.subject_id
+			                   AND v.internal_instance_id = a.internal_instance_id
+			                   AND v.canonical_source_id <> a.canonical_source_id)`,
+		);
 		const result = await postgresQuery(
 			`UPDATE pairwise_as_instance_authority_versions v
 			    SET canonical_source_id = a.canonical_source_id,
 			        accepted_legacy_source_aliases_json = (
 			          SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
-			            FROM jsonb_array_elements_text(v.accepted_legacy_source_aliases_json || to_jsonb(v.canonical_source_id)) AS alias)
+			            FROM jsonb_array_elements_text(v.accepted_legacy_source_aliases_json || to_jsonb(v.canonical_source_id)) AS alias
+			           WHERE alias <> a.canonical_source_id)
 			   FROM pairwise_as_instance_authority a
 			  WHERE a.subject_id = v.subject_id
 			    AND a.internal_instance_id = v.internal_instance_id
@@ -493,11 +511,29 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 	}
 	const current = `SELECT a.canonical_source_id FROM pairwise_as_instance_authority a
 	  WHERE a.subject_id = v.subject_id AND a.internal_instance_id = v.internal_instance_id`;
+	execDynamicSqlAcknowledged(
+		`UPDATE pairwise_as_instance_authority AS a
+		    SET accepted_legacy_source_aliases_json = (
+		          SELECT json_group_array(value) FROM (
+		            SELECT DISTINCT value FROM (
+		              SELECT value FROM json_each(a.accepted_legacy_source_aliases_json)
+		              UNION ALL
+		              SELECT v.canonical_source_id AS value FROM pairwise_as_instance_authority_versions v
+		               WHERE v.subject_id = a.subject_id AND v.internal_instance_id = a.internal_instance_id
+		                 AND v.canonical_source_id <> a.canonical_source_id)
+		             WHERE value <> a.canonical_source_id
+		             ORDER BY value))
+		  WHERE EXISTS (SELECT 1 FROM pairwise_as_instance_authority_versions v
+		                 WHERE v.subject_id = a.subject_id AND v.internal_instance_id = a.internal_instance_id
+		                   AND v.canonical_source_id <> a.canonical_source_id)`,
+		[],
+	);
 	const result = execDynamicSqlAcknowledged(
 		`UPDATE pairwise_as_instance_authority_versions AS v
 		    SET accepted_legacy_source_aliases_json = (
 		          SELECT json_group_array(value) FROM (
 		            SELECT DISTINCT value FROM json_each(json_insert(v.accepted_legacy_source_aliases_json, '$[#]', v.canonical_source_id))
+		             WHERE value <> (${current})
 		             ORDER BY value)),
 		        canonical_source_id = (${current})
 		  WHERE (${current}) <> v.canonical_source_id`,
