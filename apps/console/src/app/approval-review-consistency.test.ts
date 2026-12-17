@@ -49,6 +49,7 @@ test("a single-source review whose identity did not match offers no Allow, only 
       React.createElement(ApprovalReview, {
         approveAction: noAction,
         canAllow,
+        requestedApprovalId: DETAIL.approval_id,
         denyAction: noAction,
         detail: DETAIL,
         now: Date.parse("2026-08-11T12:00:00Z"),
@@ -187,6 +188,7 @@ async function renderMismatch(detail: ConsentApprovalReview | Record<string, unk
       now: Date.parse("2026-08-11T12:00:00Z"),
       person: { language: "en-US", zone: 0 },
       requestedApprovalId: "apr_opened",
+      listedRequest: { approval_id: "apr_opened", kind: detail.kind === "owner_device" ? "owner_device" : "consent" },
     })
   );
 }
