@@ -25,8 +25,6 @@
  *   `process` / `process.env`.
  */
 
-export type DcrUpdateErrorCode = "not_found" | "forbidden" | "invalid_client_metadata" | "invalid_request" | string;
-
 export interface DcrUpdateInput {
   /** Acting subject id (owner session sub or default placeholder). */
   readonly actingSubjectId: string;

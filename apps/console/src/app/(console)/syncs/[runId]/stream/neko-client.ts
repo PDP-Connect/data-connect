@@ -2583,10 +2583,6 @@ export function setNekoRemoteCopyFallback(fallback: (() => void) | null): void {
   remoteCopyFallback = fallback;
 }
 
-export function isNekoRemoteInputFocused(): boolean {
-  return remoteInputFocused;
-}
-
 export interface NekoSetViewportLayoutOptions {
   /**
    * Live measured rect of the actual stream container (e.g. the Stage-2 Dialog
@@ -2698,23 +2694,6 @@ function focusOverlayTextarea(source: string): boolean {
 export function focusNekoKeyboard(): void {
   remoteInputFocused = true;
   focusOverlayTextarea("focus");
-}
-
-export function focusNekoKeyboardFromLocalGesture(): NekoKeyboardFocusAttempt {
-  if (remoteInputFocused) {
-    return {
-      active: focusOverlayTextarea("local-gesture"),
-      focused: true,
-      optimistic: false,
-      reason: "remote-input-focused",
-    };
-  }
-  return {
-    active: document.activeElement === getOverlayTextarea(),
-    focused: false,
-    optimistic: false,
-    reason: "remote-input-not-focused",
-  };
 }
 
 export function blurNekoKeyboard(): void {
