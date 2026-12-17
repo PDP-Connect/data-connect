@@ -7,8 +7,6 @@ import { getDb, runWithSqliteBusyRetry } from "../db.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
-export type ConsentChallengeStatus = "accepted" | "expired" | "pending" | "rejected";
-
 /** A marker reserves the native flow. A completed preview also carries its server-resolved decision. */
 export interface NativeConsentReview {
   readonly nonce: string;

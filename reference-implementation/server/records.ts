@@ -9079,63 +9079,6 @@ export async function listStreamsAcrossBindings(
 }
 
 /**
- * Fan-in stream-detail summaries across multiple bindings.
- *
- * Returns a single stream view aggregating record counts and last_updated
- * across bindings, plus `available_connections` so callers can disambiguate
- * if they want to follow up with a `connection_id` filter.
- */
-export async function getStreamDetailAcrossBindings(
-  bindings: readonly ReadBinding[],
-  streamName: string,
-  grant: ReadGrant,
-  manifest: ReadManifest | null,
-  opts: FanInOptions = {}
-) {
-  assertManifestReadAuthority(manifest, streamName, { actor: "internal" });
-  ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
-
-  let recordCount = 0;
-  let lastUpdated: string | null = null;
-  const available: Array<{ connection_id: string; display_name?: string }> = [];
-  const perBindingResults = await mapWithConcurrency(
-    bindings,
-    fanInReadConcurrency(opts),
-    async (binding) => {
-      const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      const summaries = await listStreams(
-        target,
-        { streams: grant.streams.filter((s) => s.name === streamName) },
-        manifest
-      );
-      const wire = projectReadBindingForWire(binding);
-      return { summaries, wire };
-    },
-    fanInMapOptions(opts)
-  );
-
-  for (const { summaries, wire } of perBindingResults) {
-    const summary = summaries.find((s) => s.name === streamName);
-    if (summary) {
-      recordCount += Number(summary.record_count || 0);
-      if (!lastUpdated || (summary.last_updated && summary.last_updated > lastUpdated)) {
-        lastUpdated = summary.last_updated || lastUpdated;
-      }
-    }
-    if (wire) {
-      available.push(wire);
-    }
-  }
-  return {
-    available_connections: available,
-    last_updated: lastUpdated,
-    name: streamName,
-    object: "stream",
-    record_count: recordCount,
-  };
-}
-
-/**
  * Resolve the request's bindings for a public-read route.
  *
  * Returns `{ bindings, requestConnectionId, warnings }`. `bindings` carries

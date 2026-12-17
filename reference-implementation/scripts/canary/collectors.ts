@@ -80,10 +80,6 @@ export function inspectContainer(container: string): unknown | null {
   }
 }
 
-export function containerExists(container: string): boolean {
-  return inspectContainer(container) !== null;
-}
-
 /**
  * `.Config.Env` of an image (not a container). Used as the right-hand side of
  * env derivation; see `env-derivation.ts` for why it must be the NEW image.
