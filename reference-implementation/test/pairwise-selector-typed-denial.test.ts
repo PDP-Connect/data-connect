@@ -76,7 +76,9 @@ test("a malformed selector still returns its syntax error, and parameter syntax 
 	assert.match(schema.text, /Unsupported query parameter: bogus/);
 	const search = await fx.client(`/v1/search?instance_id=${CLIENT_B}`);
 	assert.equal(search.status, 400, search.text);
+	// The records list keeps its existing order: a selector outside the grant is refused before the other
+	// parameters are read, and that refusal is the typed denial, not an unsupported-parameter error.
 	const records = await fx.client(`/v1/streams/top_artists/records?bogus=1&instance_id=${CLIENT_B}`);
-	assert.equal(records.status, 400, records.text);
-	assert.match(records.text, /Unsupported query parameter: bogus/);
+	assert.equal(records.status, 403, records.text);
+	assert.doesNotMatch(records.text, /Unsupported query parameter/);
 });
