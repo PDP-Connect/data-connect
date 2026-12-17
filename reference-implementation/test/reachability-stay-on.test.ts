@@ -98,9 +98,12 @@ async function boot(
     },
   });
   t.after(async () => {
-    await service.release(3000).catch(() => undefined);
-    await world.dispose(port);
-    unsubscribe?.();
+    try {
+      await service.release(3000).catch(() => undefined);
+      await world.dispose(port);
+    } finally {
+      unsubscribe?.();
+    }
   });
   /** Every status the owner could have read, in order, without repeats. */
   const seen: StayOnStatus["state"][] = [];
