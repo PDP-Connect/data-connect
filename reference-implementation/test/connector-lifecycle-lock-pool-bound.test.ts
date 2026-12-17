@@ -78,7 +78,8 @@ test("Postgres lifecycle admission keeps query headroom and nested locks share a
       const extraRelease = barrier();
       let extra: Promise<unknown> | undefined;
       let aborted: Promise<unknown> | undefined;
-      let hasPrimaryError = false;
+      // A cleanup failure is rethrown after the block, so it never replaces a failure from the steps.
+      let cleanupFailure: unknown;
       let settled: PromiseSettledResult<unknown>[] = [];
       try {
         await within(Promise.race([
@@ -140,9 +141,6 @@ test("Postgres lifecycle admission keeps query headroom and nested locks share a
         ]), "extra root did not enter after a held root released", 1_500);
         assert.equal(extraEntered, true);
         assert.equal(maxInside, cap);
-      } catch (error) {
-        hasPrimaryError = true;
-        throw error;
       } finally {
         controller.abort();
         for (const release of releases) release.open();
@@ -152,10 +150,10 @@ test("Postgres lifecycle admission keeps query headroom and nested locks share a
             Promise.allSettled([...operations, ...(extra ? [extra] : []), ...(aborted ? [aborted] : [])]),
             "cleanup did not settle", 1_000);
         } catch (cleanupError) {
-          // Bounded cleanup must not mask the first failure.
-          if (!hasPrimaryError) throw cleanupError;
+          cleanupFailure = cleanupError;
         }
       }
+      if (cleanupFailure !== undefined) throw cleanupFailure;
       assert.ok(extra);
       for (const result of settled.slice(0, operations.length + 1)) {
         assert.equal(result.status, "fulfilled",
@@ -179,7 +177,7 @@ test("Postgres lifecycle admission keeps query headroom and nested locks share a
             barrierReady.open();
             await gate.wait;
           })));
-        let hasRefillError = false;
+        let refillCleanupFailure: unknown;
         let refillSettled: PromiseSettledResult<unknown>[] = [];
         try {
           await within(Promise.race([
@@ -188,18 +186,16 @@ test("Postgres lifecycle admission keeps query headroom and nested locks share a
           ]), `${label}: roots did not refill the slot cap`, 750);
           assert.equal(inside, cap, label);
           assert.equal(maxInside, cap, label);
-        } catch (error) {
-          hasRefillError = true;
-          throw error;
         } finally {
           gate.open();
           try {
             refillSettled = await within(
               Promise.allSettled(roots), `${label}: cleanup did not settle`, 500);
           } catch (cleanupError) {
-            if (!hasRefillError) throw cleanupError;
+            refillCleanupFailure = cleanupError;
           }
         }
+        if (refillCleanupFailure !== undefined) throw refillCleanupFailure;
         for (const result of refillSettled) {
           assert.equal(result.status, "fulfilled",
             result.status === "rejected" ? String(result.reason) : undefined);
