@@ -109,7 +109,7 @@ import {
   type AcceptedSourceDeclarationRevisionStore,
   acceptedRevisionEvidenceReference,
 } from "./source-declaration-trust/revision-store.ts";
-import { type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireStorageScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { type AccessKeyQuery, lockGrantKeys, lockPackageKeys, lockPersonAccessShared } from "./access-keys.ts";
 import { getAcceptedProviderNativeDeclarationRevision } from "./source-declaration-trust/service.ts";
 import {
@@ -6994,8 +6994,20 @@ export async function moveSourceIdentityPostgres(client: PostgresTransactionClie
     [move.from, move.to]
   );
   await client.query("UPDATE pairwise_identity_handles SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
-  // The current authority follows the live source; version rows retain the accepted historical declarations.
-  await client.query("UPDATE pairwise_as_instance_authority SET canonical_source_id = $2 WHERE canonical_source_id = $1", [move.from, move.to]);
+  // Authority follows the live source, for the current row and every retained declaration version: grants move
+  // above, and a version row left on the old id would fail every moved grant's source check. A version row keeps the
+  // id it was accepted under as a legacy alias.
+  await client.query(
+    `UPDATE pairwise_as_instance_authority
+        SET canonical_source_id = $2,
+            accepted_legacy_source_aliases_json = (
+              SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
+                FROM jsonb_array_elements_text(accepted_legacy_source_aliases_json || to_jsonb(canonical_source_id)) AS alias
+               WHERE alias <> $2)
+      WHERE canonical_source_id = $1`,
+    [move.from, move.to]
+  );
+  await moveAuthorityVersionsPostgres(systemScope("source id move across every person's authority"), client, move);
   await client.query(
     `DELETE FROM source_webhook_events old USING source_webhook_events current
       WHERE old.source_id = $1 AND current.source_id = $2 AND old.event_id = current.event_id
@@ -7037,8 +7049,18 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
       WHERE json_extract(source_json, '$.id') = ? AND json_extract(source_json, '$.kind') = 'connector'`
   ).run(move.to, move.from);
   db.prepare("UPDATE pairwise_identity_handles SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
-  // The current authority follows the live source; version rows retain the accepted historical declarations.
-  db.prepare("UPDATE pairwise_as_instance_authority SET canonical_source_id = ? WHERE canonical_source_id = ?").run(move.to, move.from);
+  // Authority follows the live source for the current row and every retained declaration version (see the Postgres move).
+  db.prepare(
+    `UPDATE pairwise_as_instance_authority
+        SET accepted_legacy_source_aliases_json = (
+              SELECT json_group_array(value) FROM (
+                SELECT DISTINCT value FROM json_each(json_insert(accepted_legacy_source_aliases_json, '$[#]', canonical_source_id))
+                 WHERE value <> ?
+                 ORDER BY value)),
+            canonical_source_id = ?
+      WHERE canonical_source_id = ?`
+  ).run(move.to, move.to, move.from);
+  moveAuthorityVersionsSqlite(systemScope("source id move across every person's authority"), move);
   db.prepare(
     `DELETE FROM source_webhook_events AS old
       WHERE old.source_id = ? AND EXISTS (
@@ -7048,6 +7070,38 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
   ).run(move.from, move.to);
   db.prepare("UPDATE source_webhook_events SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
   db.prepare("UPDATE source_webhook_run_receipts SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+}
+
+// Move every retained declaration version on the old source id to the new one, keeping the id it was accepted under
+// as a sorted, distinct legacy alias. The SET expressions read the row's old values. Install-wide, like the move.
+async function moveAuthorityVersionsPostgres(scope: SystemScope, client: PostgresTransactionClient, move: SourceIdentityMove) {
+  requireSystemScope(scope);
+  await client.query(
+    `UPDATE pairwise_as_instance_authority_versions
+        SET canonical_source_id = $2,
+            accepted_legacy_source_aliases_json = (
+              SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
+                FROM jsonb_array_elements_text(accepted_legacy_source_aliases_json || to_jsonb(canonical_source_id)) AS alias
+               WHERE alias <> $2)
+      WHERE canonical_source_id = $1`,
+    [move.from, move.to]
+  );
+}
+
+function moveAuthorityVersionsSqlite(scope: SystemScope, move: SourceIdentityMove) {
+  requireSystemScope(scope);
+  getDb()
+    .prepare(
+      `UPDATE pairwise_as_instance_authority_versions
+          SET accepted_legacy_source_aliases_json = (
+                SELECT json_group_array(value) FROM (
+                  SELECT DISTINCT value FROM json_each(json_insert(accepted_legacy_source_aliases_json, '$[#]', canonical_source_id))
+                   WHERE value <> ?
+                   ORDER BY value)),
+              canonical_source_id = ?
+        WHERE canonical_source_id = ?`
+    )
+    .run(move.to, move.to, move.from);
 }
 
 const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pairwise_identity_handles b
