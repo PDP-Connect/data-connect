@@ -27,8 +27,6 @@ export const REVIEW_AND_TURN_ON = "Review and turn on";
 export const NEW_ADDRESS_LEAD = "Apps that use the old address can’t reach this server. Give them the new one:";
 /** Before the address that stopped working: shown, never with a Copy control, never listed as an address. */
 export const OLD_ADDRESS_LEAD = "Old address, no longer works:";
-/** For a way the app does not bring back by itself. */
-export const DOES_NOT_COME_BACK = "This way does not turn on again by itself after DataConnect restarts.";
 
 /** Why it is off, in one sentence. Unknown causes get the plain fallback, never a code. */
 const OFF_REASONS: Record<string, string> = {

@@ -196,18 +196,3 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
     "duplicate check for inbound webhooks: source id, event id and body hash only; the run receipt carries the owner",
   storage_migration_ledger: "schema migration log",
 };
-
-/** Tables whose rows belong to a person and that a person filter applies to directly. */
-export function personalTableOwnerPath(
-  table: string
-): { readonly column: string; readonly via: "owner" | "connection" } | null {
-  const ownerColumn = BY_OWNER_COLUMN[table];
-  if (ownerColumn) {
-    return { column: ownerColumn, via: "owner" };
-  }
-  const connectionColumn = BY_CONNECTION[table];
-  if (connectionColumn) {
-    return { column: connectionColumn, via: "connection" };
-  }
-  return null;
-}

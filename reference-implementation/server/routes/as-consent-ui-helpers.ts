@@ -325,25 +325,6 @@ function renderClientNameNotice(client: Pick<ConsentClientDisplay, "nameNotice">
 // not be written as the client's commitment until the client has accepted it.
 export const HOSTED_MCP_PICKER_RETENTION: { max_duration: string; on_expiry: "anonymize" | "delete" } | null = null;
 
-// Grant expiry (Grant fields: `expires_at`) for every hosted-MCP package
-// grant, independent of the chosen access mode: auth.ts's package-minting
-// path (`buildPackageAndRedirect` -> child-grant loop) only applies a
-// non-null `expires_at` to `single_use` grants from a review-artifact expiry
-// this picker flow never sets, so in practice both access modes always issue
-// with no expiry. Stated once here, tied to the access-mode control, so this
-// copy can never drift into contradicting whichever mode the owner picks.
-// Grant expiry (`expires_at`) is its own protocol fact, orthogonal to
-// `access_mode` — spec-core.md:889 lists grant validity, data temporal scope,
-// and access pattern as three concepts that MUST NOT be conflated.
-//
-// The prior copy ("No expiry — access lasts until you revoke it, whichever
-// access mode you choose above") restated the access mode and contradicted
-// the control directly above it: under `One-time access`, "access lasts until
-// you revoke it" is false, because a single_use grant is consumed at first
-// token issuance (spec-core.md:920). This states the expiry fact alone and
-// never mentions the mode.
-export const HOSTED_MCP_PICKER_GRANT_EXPIRY_COPY = "This authorization has no scheduled end date.";
-
 // Input normalization helpers.
 
 type OAuthError = Error & { code?: string };

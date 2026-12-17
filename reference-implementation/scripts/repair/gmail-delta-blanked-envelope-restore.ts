@@ -210,11 +210,6 @@ export function mergeRestoredRecord(args: {
   return merged;
 }
 
-export interface RestoreCandidate {
-  currentVersion: number;
-  recordKey: string;
-}
-
 export interface RestoreResult {
   applied: boolean;
   backupTable: string | null;
