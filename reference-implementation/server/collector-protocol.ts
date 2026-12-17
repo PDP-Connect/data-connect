@@ -34,8 +34,6 @@ export const COLLECTOR_PROTOCOL_HEADER = "x-pdpp-collector-protocol";
 // persists.
 export const SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS: readonly string[] = [COLLECTOR_PROTOCOL_VERSION];
 
-export type CollectorProtocolVersion = string;
-
 export interface CollectorProtocolMismatch {
   readonly accepted_versions: readonly string[];
   readonly received_version: string | null;

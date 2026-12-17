@@ -73,11 +73,3 @@ export function requirePositional(positionals: string[], index: number, name: st
   }
   return value;
 }
-
-export function requireFlag(flags: CliFlags, name: string, message: string | null = null): string {
-  const value = flags[name];
-  if (!value || value === true) {
-    throw new PdppUsageError(message || `Missing required flag: --${name}`);
-  }
-  return value;
-}

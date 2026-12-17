@@ -331,10 +331,6 @@ function projectResolvedStream(stream: CoreStreamSelection, requireInstances: bo
   };
 }
 
-export function projectPendingCoreStream(stream: CoreStreamSelection): CoreStreamSelection {
-  return projectResolvedStream(stream, false);
-}
-
 export function projectResolvedCoreGrantStream(stream: CoreStreamSelection): CoreStreamSelection {
   return projectResolvedStream(stream, true);
 }
