@@ -16,17 +16,18 @@ function barrier() {
   return { wait, open };
 }
 
+const ADMISSION_DEADLINE_MS = 5_000;
+
 /** Fail fast instead of hanging to the test timeout when admission is broken. */
 async function within<T>(work: Promise<T>, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(message)), 5_000); }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  // A deadline, not a wait: a passing step settles first, and the unref'd signal never delays the test.
+  const deadline = AbortSignal.timeout(ADMISSION_DEADLINE_MS);
+  return await Promise.race([
+    work,
+    new Promise<never>((_resolve, reject) => {
+      deadline.addEventListener("abort", () => reject(new Error(message)), { once: true });
+    }),
+  ]);
 }
 
 test("Postgres lifecycle admission keeps query headroom and nested locks share a transaction",
