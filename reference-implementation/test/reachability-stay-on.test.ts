@@ -14,6 +14,7 @@ import test from "node:test";
 import type { Fact, OriginAcknowledgmentRequest, RouteSnapshot } from "@tnunamak/gozar";
 import { RemoteAccessRoute } from "../server/reachability/remote-access-route.ts";
 import type { StayOnStatus } from "../server/reachability/stay-on.ts";
+import { waitForFixtureSnapshot } from "./helpers/wait-for-fixture-snapshot.ts";
 import { FIXTURE_WAY, stayOnWorld } from "./fixtures/stay-on-world.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
@@ -21,7 +22,8 @@ import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 // The library refuses every state path inside the repo's test sandbox (see the helper); there these
 // tests say why they cannot run. Run them directly: node --import tsx --test test/reachability-stay-on.test.ts
 const untrusted = untrustedStatePathReason(tmpdir());
-const realLibrary = { skip: untrusted ? `the library refuses every state path here: ${untrusted}` : false };
+// An outer watchdog catches broken fixtures; assertions advance only on snapshots.
+const realLibrary = { skip: untrusted ? `the library refuses every state path here: ${untrusted}` : false, timeout: 90_000 };
 
 const OWNER = "dataconnect-owner";
 const WAY = `${FIXTURE_WAY}:session`;
@@ -62,15 +64,43 @@ async function boot(
     },
   });
   const port = Number(target.split(":")[1]);
-  route = new RemoteAccessRoute(world.library, {
+  const listeners = new Set<() => void>();
+  let unsubscribe: (() => void) | undefined;
+  const library = {
+    ...world.library,
+    // `forward` is callable and carries `start`/`plan`/`settle`; keep it callable while wrapping `start`.
+    forward: Object.assign(
+      (request: Parameters<typeof world.library.forward>[0]) => world.library.forward(request),
+      world.library.forward,
+      {
+        start: (input: Parameters<typeof world.library.forward.start>[0]) => {
+          const managed = world.library.forward.start(input);
+          unsubscribe?.();
+          unsubscribe = managed.on("snapshot", () => {
+            for (const notify of listeners) notify();
+          });
+          return managed;
+        },
+      }
+    ),
+  };
+  route = new RemoteAccessRoute(library, {
     gate: { currentTarget: options.currentTarget ?? (async () => target), prepare: options.prepare ?? (async () => undefined) },
     owner: OWNER,
     wayFile: join(dirs.stateDir, "remote-access-way.json"),
   });
   const service = route;
+  snapshotWaits.set(service, {
+    signal: t.signal,
+    subscribe: (notify) => {
+      listeners.add(notify);
+      return () => void listeners.delete(notify);
+    },
+  });
   t.after(async () => {
     await service.release(3000).catch(() => undefined);
     await world.dispose(port);
+    unsubscribe?.();
   });
   /** Every status the owner could have read, in order, without repeats. */
   const seen: StayOnStatus["state"][] = [];
@@ -85,16 +115,15 @@ async function boot(
   return { service, world, acks, seen, given };
 }
 
-/** Wait until the route's status object passes `check`. */
-async function until(service: RemoteAccessRoute, check: (snapshot: RouteSnapshot) => boolean, ms = 20_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const snapshot = service.snapshot();
-    if (snapshot && check(snapshot)) return snapshot;
-    if (Date.now() > end) throw new Error(`timed out at ${JSON.stringify(snapshot)}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+const snapshotWaits = new WeakMap<RemoteAccessRoute, { signal: AbortSignal; subscribe: (notify: () => void) => () => void }>();
+
+/** Wait for the managed route to emit a matching status, or for the test to be cancelled. */
+function until(service: RemoteAccessRoute, check: (snapshot: RouteSnapshot) => boolean) {
+  const wait = snapshotWaits.get(service);
+  assert.ok(wait, "the route fixture has no snapshot stream");
+  return waitForFixtureSnapshot(() => service.snapshot(), wait.subscribe, check, wait.signal);
 }
+
 
 /** The owner approves the step shown now. */
 async function approve(service: RemoteAccessRoute) {
