@@ -9,10 +9,56 @@ import type { PoolClient } from "pg";
 import { CONNECTOR_ID_RENAMES, currentConnectorInstallId } from "./connector-id-rename-migration.ts";
 import { tryAcquireDirectoryLock } from "./connector-install/directory-lock.ts";
 import { getDb } from "./db.ts";
-import { isPostgresStorageBackend, withPostgresTransaction } from "./postgres-storage.ts";
+import { isPostgresStorageBackend, POSTGRES_INTERACTIVE_POOL_MAX, withPostgresTransaction } from "./postgres-storage.ts";
 
 const heldLifecycleLocks = new AsyncLocalStorage<ReadonlySet<string>>();
 const processLocalLocks = new Map<string, Promise<void>>();
+
+// A lifecycle lock pins an interactive connection while its operation may need another.
+// Reserve strictly fewer than half for locks, leaving the rest to actual database work.
+const postgresLifecycleSlots = Math.floor((POSTGRES_INTERACTIVE_POOL_MAX - 1) / 2);
+let postgresLifecycleInUse = 0;
+const postgresLifecycleQueue: Array<() => void> = [];
+const postgresLifecycle = new AsyncLocalStorage<{
+  client: PoolClient;
+  active: boolean;
+  locks: Map<string, Promise<void>>;
+}>();
+
+function acquirePostgresLifecycleSlot(signal: AbortSignal | undefined): Promise<() => void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      signal?.removeEventListener("abort", abort);
+      const index = postgresLifecycleQueue.indexOf(grant);
+      if (index >= 0) postgresLifecycleQueue.splice(index, 1);
+      reject(signal?.reason);
+    };
+    const grant = () => {
+      signal?.removeEventListener("abort", abort);
+      postgresLifecycleInUse++;
+      resolve(() => {
+        postgresLifecycleInUse--;
+        postgresLifecycleQueue.shift()?.();
+      });
+    };
+    if (postgresLifecycleInUse < postgresLifecycleSlots) grant();
+    else {
+      postgresLifecycleQueue.push(grant);
+      signal?.addEventListener("abort", abort, { once: true });
+    }
+  });
+}
+
+async function withPostgresLifecycleSlot<T>(operation: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  const release = await acquirePostgresLifecycleSlot(signal);
+  try {
+    signal?.throwIfAborted();
+    return await operation();
+  } finally {
+    release();
+  }
+}
 
 function validateConnectorId(connectorId: string): void {
   if (!connectorId.trim()) throw new Error("Connector id is required.");
@@ -202,15 +248,15 @@ async function acquireSqliteAsync(connectorId: string, signal: AbortSignal | und
 async function withProcessLocalLifecycleLock<T>(
   connectorId: string,
   operation: () => Promise<T>,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined, locks = processLocalLocks
 ): Promise<T> {
-  const previous = processLocalLocks.get(connectorId) ?? Promise.resolve();
+  const previous = locks.get(connectorId) ?? Promise.resolve();
   let release!: () => void;
   const next = new Promise<void>((resolve) => (release = resolve));
-  processLocalLocks.set(connectorId, next);
+  locks.set(connectorId, next);
   const settle = () => {
     release();
-    if (processLocalLocks.get(connectorId) === next) processLocalLocks.delete(connectorId);
+    if (locks.get(connectorId) === next) locks.delete(connectorId);
   };
   try {
     await settledOrAborted(previous, signal);
@@ -274,24 +320,39 @@ export async function withConnectorLifecycleLock<T>(
 ): Promise<T> {
   const { signal } = options;
   const connectorId = currentConnectorInstallId(id);
-  if (heldLifecycleLocks.getStore()?.has(connectorId)) return operation();
+  const postgres = isPostgresStorageBackend();
+  const context = postgres ? postgresLifecycle.getStore() : undefined;
+  const inherited = !context || context.active ? heldLifecycleLocks.getStore() : undefined;
+  if (inherited?.has(connectorId)) return operation();
   validateConnectorId(connectorId);
-  const nested = new Set(heldLifecycleLocks.getStore() ?? []);
+  const nested = new Set(inherited ?? []);
   nested.add(connectorId);
-  if (isPostgresStorageBackend()) {
+  if (postgres) {
     const lockId = createHash("sha256").update(`connector-lifecycle:${connectorId}`).digest().readBigInt64BE(0);
-    // Same-process callers queue in memory first. Queued on the advisory lock,
-    // each waiter would pin a pooled connection, and enough waiters exhaust the
-    // pool the holder itself needs to finish: a deadlock Postgres cannot see.
-    return await withProcessLocalLifecycleLock(
-      connectorId,
-      () =>
-        withPostgresTransaction(async (client) => {
-          await acquirePostgresAdvisoryXactLock(client, lockId, signal);
-          return await heldLifecycleLocks.run(nested, operation);
-        }),
-      signal
-    );
+    if (context?.active) {
+      // A distinct nested connector uses the same transaction and slot. Its advisory lock stays held to
+      // the outer commit/rollback. Serialize sibling operations on the same key even though PostgreSQL
+      // considers repeated locks within this transaction reentrant.
+      return await withProcessLocalLifecycleLock(connectorId, async () => {
+        if (!context.active) throw new Error("Nested connector lifecycle operation outlived its transaction.");
+        signal?.throwIfAborted();
+        await acquirePostgresAdvisoryXactLock(context.client, lockId, signal);
+        if (!context.active) throw new Error("Nested connector lifecycle operation outlived its transaction.");
+        return await heldLifecycleLocks.run(nested, operation);
+      }, signal, context.locks);
+    }
+    return await withProcessLocalLifecycleLock(connectorId, () =>
+      withPostgresLifecycleSlot(() => withPostgresTransaction(async client => {
+        signal?.throwIfAborted();
+        await acquirePostgresAdvisoryXactLock(client, lockId, signal);
+        const root = { client, active: true, locks: new Map<string, Promise<void>>() };
+        try {
+          return await postgresLifecycle.run(root, () => heldLifecycleLocks.run(nested, operation));
+        } finally {
+          root.active = false;
+        }
+      }), signal),
+    signal);
   }
   if (!getDb()) return await withProcessLocalLifecycleLock(connectorId, operation, signal);
   const release = await acquireSqliteAsync(connectorId, signal);
@@ -318,6 +379,9 @@ export function withConnectorLifecycleLockAfterRelease<T>(
   const connectorId = currentConnectorInstallId(id);
   const inherited = new Set(heldLifecycleLocks.getStore() ?? []);
   inherited.delete(connectorId);
+  if (postgresLifecycle.getStore()) {
+    return postgresLifecycle.exit(() => heldLifecycleLocks.exit(() => withConnectorLifecycleLock(dataDir, id, operation, options)));
+  }
   return heldLifecycleLocks.run(inherited, () => withConnectorLifecycleLock(dataDir, id, operation, options));
 }
 
