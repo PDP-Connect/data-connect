@@ -32,7 +32,7 @@
 
 import type { Pool, PoolClient } from "pg";
 
-import type { SystemScope } from "./person-scope.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 
 /** The SQLite calls this module needs (better-sqlite3 compatible). */
 export interface RecordLiveCountsSqlite {
@@ -256,7 +256,8 @@ const POSTGRES_FUNCTIONS = [
 // compares pg_proc.prosrc to these verbatim, so any older or partly
 // upgraded body is replaced rather than reported current.
 /** The exact bodies, behind a SystemScope: these trigger functions count every person's records. */
-function postgresFunctionBodies(_scope: SystemScope) {
+function postgresFunctionBodies(scope: SystemScope) {
+  requireSystemScope(scope);
   return {
     apply: `
       INSERT INTO record_live_counts AS c (connector_instance_id, stream, live_count)
