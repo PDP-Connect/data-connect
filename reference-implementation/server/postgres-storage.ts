@@ -145,7 +145,7 @@ let activeDatabaseUrl: string | null = null;
  * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
  * in the process, so the process holds at most 8 + 3 + 1 + 4.
  */
-const POSTGRES_INTERACTIVE_POOL_MAX = 8;
+export const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
 
 /**
