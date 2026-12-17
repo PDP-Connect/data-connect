@@ -426,7 +426,6 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
 ];
 
 const ELIGIBLE_SET = new Set(POSTGRES_TEMPLATE_ELIGIBLE_FILES);
-const COLD_REQUIRED_SET = new Set(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES);
 
 /** Normalize an absolute or relative filesystem path to its `test/...`-rooted repository-relative form. */
 function toTestRelativePath(rawPath: string): string {
@@ -455,8 +454,4 @@ export function isPostgresTemplateEligibleFilePath(filePath: string): boolean {
  */
 export function currentTestFileIsPostgresTemplateEligible(argv1: string | undefined = process.argv[1]): boolean {
   return argv1 !== undefined && isPostgresTemplateEligibleFilePath(argv1);
-}
-
-export function isPostgresTemplateColdRequired(relativePath: string): boolean {
-  return COLD_REQUIRED_SET.has(relativePath);
 }
