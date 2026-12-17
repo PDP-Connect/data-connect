@@ -16,6 +16,7 @@
  */
 
 import {
+  escapeHtml,
   readHostedThemeChoiceFromCookieHeader,
   renderHostedDocument,
   renderKeyValueList,
@@ -143,6 +144,7 @@ function renderRootLanding({
   const wellKnownPath = isAs ? "/.well-known/oauth-authorization-server" : "/.well-known/oauth-protected-resource";
   const wellKnownLabel = isAs ? "oauth-authorization-server" : "oauth-protected-resource";
 
+  const escapedConsoleUrl = consoleOrigin ? escapeHtml(`${consoleOrigin}/`) : "";
   const intro = renderPageIntro({
     eyebrow: `PDPP reference · ${roleLabel}`,
     lede: consoleOrigin
@@ -154,27 +156,23 @@ function renderRootLanding({
 
   const facts = renderSurface({
     ariaLabel: "Reference facts",
-    // The item objects use `key` (not the `KeyValueListItem.label` the hosted-ui
-    // contract declares). This is the exact shape the JS module has always
-    // passed; a types-only migration preserves the emitted HTML byte-for-byte,
-    // so the array is passed through as-is rather than reshaped.
     children: renderKeyValueList([
-      { key: "Role", value: roleLabel },
-      { key: "Provider", value: providerName },
-      { key: "Reference revision", value: referenceRevision },
+      { label: "Role", value: roleLabel },
+      { label: "Provider", value: providerName },
+      { label: "Reference revision", value: referenceRevision },
       {
-        key: "Discovery JSON",
-        value: `<code><a href="${wellKnownPath}">${wellKnownLabel}</a></code>`,
+        label: "Discovery JSON",
+        html: `<code><a href="${wellKnownPath}">${wellKnownLabel}</a></code>`,
       },
       ...(consoleOrigin
         ? [
             {
-              key: "Operator console",
-              value: `<code><a href="${consoleOrigin}/">${consoleOrigin}/</a></code>`,
+              label: "Operator console",
+              html: `<code><a href="${escapedConsoleUrl}">${escapedConsoleUrl}</a></code>`,
             },
           ]
         : []),
-    ] as unknown as Parameters<typeof renderKeyValueList>[0]),
+    ]),
     surface: "protocol",
   });
 
@@ -189,8 +187,7 @@ function renderRootLanding({
         consoleOrigin
           ? `<p class="pdpp-body">
         Browsers should use the operator console for run, schedule, grant, and connector surfaces.
-        The console origin shown above is taken from <code>PDPP_REFERENCE_ORIGIN</code>; override it
-        per deployment if your console lives elsewhere.
+        Use the address shown above to open the console.
       </p>`
           : ""
       }
