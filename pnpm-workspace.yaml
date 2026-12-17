@@ -30,8 +30,6 @@ allowBuilds:
   protobufjs: false
 
 permissions:
-  "@reduxjs/toolkit":
-    skills: false
   ultracite:
     skills: false
 minimumReleaseAgeExclude:
