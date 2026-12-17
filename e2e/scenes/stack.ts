@@ -157,7 +157,7 @@ export async function ownSceneStartupListeners<T>(
   } catch (error) {
     signal.removeEventListener("abort", onAbort)
     const failures = (await closeAll()).filter(result => result.status === "rejected")
-    if (failures.length) throw new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`)
+    if (failures.length) throw new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`, { cause: error })
     throw error
   }
 }
