@@ -276,6 +276,7 @@ export function ApprovalReview({
   now,
   canAllow = true,
   requestedApprovalId,
+  listedRequest,
   person,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
@@ -294,35 +295,32 @@ export function ApprovalReview({
   connectorManifests?: readonly ConnectorManifest[];
   nameSource?: AppSourceNamer;
   now: number;
-  /**
-   * False when the request the page was asked for and the one it found do not agree (a different id or
-   * kind). The owner can then only say no, on every rendering path.
-   */
+  /** False when the exact request could not be confirmed for allowing it. */
   canAllow?: boolean;
-  /**
-   * The id the page was opened for. When `canAllow` is false, saying no answers this request, never the one the
-   * lookup returned instead.
-   */
+  /** The id of the opened request and kind evidence from the separately loaded approvals list. */
   requestedApprovalId?: string;
+  listedRequest?: Pick<ApprovalReviewData, "approval_id" | "kind"> | null;
   /** The language and zone the request page is written in. */
   person: PersonDateSettings;
 }) {
-  const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
+  const denyApprovalId = requestedApprovalId ?? (canAllow ? detail.approval_id : undefined);
+  const reviewHref = `/apps/approvals/${encodeURIComponent(denyApprovalId ?? detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
-  const denyApprovalId = canAllow ? detail.approval_id : requestedApprovalId ?? detail.approval_id;
+  const denyKind = listedRequest?.approval_id === denyApprovalId ? listedRequest?.kind
+    : detail.approval_id === denyApprovalId ? detail.kind : undefined;
   const mismatchNotice = (
     <p role="alert">
-      <StateMark tone="attention">We can’t confirm which request this is, so it can’t be allowed here. You can say no.</StateMark> <TryAgain />
+      <StateMark tone="attention">We can’t confirm which request this is, so it can’t be allowed here.{denyKind ? " You can say no." : " Try again or go back to requests."}</StateMark> <TryAgain />
     </p>
   );
-  const denyForm = (
+  const denyForm = denyApprovalId && denyKind ? (
     <form action={denyAction}>
       <input name="approval_id" type="hidden" value={denyApprovalId} />
-      <input name="kind" type="hidden" value={detail.kind} />
+      <input name="kind" type="hidden" value={denyKind} />
       <input name="deny_confirmation" type="hidden" value="yes" />
       <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
     </form>
-  );
+  ) : <Link className={buttonClass({ size: "large" })} href="/apps">Back</Link>;
   if (detail.kind === "consent") {
     if (technical) {
       return (
