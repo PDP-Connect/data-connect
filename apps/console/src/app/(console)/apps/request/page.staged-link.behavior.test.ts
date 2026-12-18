@@ -31,10 +31,16 @@ mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
   namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getOwnerLoginPath: () => "/login", readDashboardOwnerSession: async () => true },
 });
 const noop = async () => undefined;
+// Distinct action identities: the decision test below walks the element
+// tree and ties each summary to the exact formAction function it submits
+// to. A shared noop would make Allow and Don't allow indistinguishable,
+// and a swapped formAction in page.tsx would go unnoticed.
+const approveAction = async () => undefined;
+const denyAction = async () => undefined;
 mock.module(new URL("./actions.ts", import.meta.url).href, {
   namedExports: {
-    approveGrantRequestAction: noop,
-    denyGrantRequestAction: noop,
+    approveGrantRequestAction: approveAction,
+    denyGrantRequestAction: denyAction,
     registerGrantRequestClientAction: noop,
     saveGrantRequestDraftAction: noop,
     stageGrantRequestAction: noop,
@@ -137,6 +143,48 @@ test("an http or https address that is not exactly the consent page for the stag
 });
 
 
+// Map each <details> summary to the formAction function inside it, by
+// walking the element tree and invoking plain function components.
+// Components that need a renderer (hooks) are leaves: their props still
+// carry the formAction they were handed.
+function decisionFormActions(tree: unknown): Map<string, unknown> {
+  const bySummary = new Map<string, unknown>();
+  const textOf = (node: unknown): string => {
+    if (typeof node === "string") return node;
+    if (Array.isArray(node)) return node.map(textOf).join("");
+    if (node && typeof node === "object" && "props" in node) {
+      return textOf((node as { props: { children?: unknown } }).props.children);
+    }
+    return "";
+  };
+  const walk = (node: unknown, summary: string | null): void => {
+    if (Array.isArray(node)) { for (const child of node) walk(child, summary); return; }
+    if (!node || typeof node !== "object" || !("props" in node)) return;
+    const element = node as { type: unknown; props: Record<string, unknown> };
+    if (element.type === "details") {
+      const children = element.props.children;
+      const summaryChild = (Array.isArray(children) ? children : [children])
+        .find((child) => child && typeof child === "object" && (child as { type?: unknown }).type === "summary");
+      walk(children, summaryChild ? textOf(summaryChild).trim() : summary);
+      return;
+    }
+    if (typeof element.type === "function") {
+      try {
+        walk((element.type as (props: Record<string, unknown>) => unknown)(element.props), summary);
+        return;
+      } catch {
+        // Needs a renderer (hooks/context): fall through and record its props.
+      }
+    }
+    if (summary && typeof element.props.formAction === "function") {
+      bySummary.set(summary, element.props.formAction);
+    }
+    walk(element.props.children, summary);
+  };
+  walk(tree, null);
+  return bySummary;
+}
+
 function assertDisclosure(disclosure: Element) {
   const control = disclosure.firstElementChild;
   assert.equal(control?.localName, "summary");
@@ -154,7 +202,10 @@ function assertDisclosure(disclosure: Element) {
 }
 
 test("staged request disclosures use native keyboard-operable controls without scripts", async () => {
-  const html = await render(buildPendingConsentAuthorizationUrl(REQUEST, { baseUrl: "https://vault.example.com" }));
+  authorizationUrl = buildPendingConsentAuthorizationUrl(REQUEST, { baseUrl: "https://vault.example.com" });
+  const { default: Page } = await import("./page.tsx");
+  const tree = await Page({ searchParams: Promise.resolve({ workspace: "w1" }) });
+  const html = renderToStaticMarkup(tree);
   const dom = new JSDOM(html);
   try {
     const disclosures = [...dom.window.document.querySelectorAll("details")];
@@ -167,12 +218,14 @@ test("staged request disclosures use native keyboard-operable controls without s
     const deny = bySummary("Don’t allow");
     assert.ok(allow, "Allow decision form");
     assert.ok(deny, "Don’t allow decision form");
-    for (const [decision, postPath] of [[allow, "POST /consent/approve"], [deny, "POST /consent/deny"]] as const) {
+    const formActions = decisionFormActions(tree);
+    for (const [decision, postPath, summary, action] of [[allow, "POST /consent/approve", "Allow", approveAction], [deny, "POST /consent/deny", "Don’t allow", denyAction]] as const) {
       assert.equal(decision.querySelector('input[name="workspace_id"]')?.getAttribute("value"), "w1");
       assert.equal(decision.querySelector('input[name="decision_confirmation"]')?.getAttribute("value"), "yes");
       assert.equal(decision.querySelector('input[name="expected_request_uri"]')?.getAttribute("value"), REQUEST);
       assert.equal(decision.querySelector('input[name="decision"]'), null);
       assert.ok(decision.querySelector("button")?.textContent?.includes(postPath), postPath);
+      assert.equal(formActions.get(summary), action, `${summary} form submits to its own action`);
     }
     const confirm = allow.querySelector('input[name="confirm_reviewed_decision"]');
     assert.equal(confirm?.getAttribute("type"), "checkbox");

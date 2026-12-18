@@ -1133,6 +1133,15 @@ test("submitting a superseded review revision is refused exactly, current revisi
     assert.equal((grant.child_grants as unknown[]).length, 1);
     const rows = getDb().prepare("SELECT grant_json FROM grants").all<{ grant_json: string }>();
     assert.equal(rows.length, grantsBefore + 1, "exactly one grant, for request A");
+    // Positively pin the persisted grant to tuple A's revised selection:
+    // granting the superseded index-0 selection would still be one row and
+    // still "not B", so only this assertion catches it.
+    const revised = rows
+      .map((row) => JSON.parse(row.grant_json) as Record<string, unknown>)
+      .filter((persisted) => persisted.purpose_description === "TUPLE A PURPOSE REVISED");
+    assert.equal(revised.length, 1, "exactly one persisted grant for the revised selection");
+    assert.equal((revised[0]!.client as Record<string, unknown>).client_id, TUPLE_A.clientId);
+    assert.equal((revised[0]!.source as Record<string, unknown>).id, TUPLE_A.sourceId);
     for (const row of rows) {
       const persisted = JSON.parse(row.grant_json) as Record<string, unknown>;
       assert.notEqual((persisted.client as Record<string, unknown>).client_id, TUPLE_B.clientId, "no grant for the other request");
