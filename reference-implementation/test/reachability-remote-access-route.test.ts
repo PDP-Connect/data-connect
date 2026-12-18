@@ -1398,8 +1398,7 @@ test("a hanging stop of an epoch-mismatched handle is bounded, so a queued Turn 
   };
   try {
     t.mock.timers.tick(250);
-    await flush();
-    assert.equal(stops, 1, "the epoch-mismatched handle is being disposed");
+    await until(() => stops === 1, "the epoch-mismatched handle is being disposed");
     t.mock.timers.tick(1_000);
     await flush();
     const off = await stopping!;
@@ -1427,8 +1426,7 @@ test("Turn off with no current route bounds a hanging retained disposal and stil
   };
   await assert.rejects(world.route.stop(), /cleanup still unconfirmed/);
   const stopping = world.route.stop();
-  await flush();
-  assert.equal(stops, 2, "Turn off retries the retained disposal");
+  await until(() => stops === 2, "Turn off retries the retained disposal");
   t.mock.timers.tick(1_000);
   await flush();
   const off = await stopping;
