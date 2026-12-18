@@ -585,7 +585,7 @@ pub fn get_reference_server_status() -> Result<ReferenceServerStatus, String> {
     })
 }
 
-/// Best-effort cleanup on app exit — mirrors cleanup_personal_server.
+/// Best-effort cleanup on app exit.
 pub fn cleanup_reference_server() {
     if let Ok(mut s) = REF_SERVER_STOPPING.lock() {
         *s = true;

@@ -93,8 +93,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, identityUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, identityUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, identityUnreadable = false, technical = false, canAllow = true, requestedApprovalId?: string): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, identityUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow, requestedApprovalId, now: Date.parse("2026-08-11T12:00:00Z") }));
 }
 
 function visibleMarkup(html: string): string {
@@ -313,11 +313,19 @@ test("allowing an owner-device request asks for the code the device shows, and s
 });
 
 test("an owner-device request the page cannot tie to the one asked for cannot be allowed", () => {
-  for (const html of [render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"), false, false, false), render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"), false, false, false)]) {
+  // The page always passes the id it was opened for; here that is the request it found.
+  const opened = OWNER_DEVICE_REQUEST.approval_id;
+  for (const html of [render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"), false, false, false, opened), render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"), false, false, false, opened)]) {
     assert.ok(!(/>Allow</.test(html) || /confirm=1/.test(html) || /name="typed_code"/.test(html)), "no way to allow");
     assert.match(text(html), /can’t confirm which request this is/);
     assert.match(text(html), new RegExp(approvalLabels.deny.replace("'", "['’]")));
+    assert.match(html, new RegExp(`name="approval_id"[^>]*value="${opened}"`));
   }
+  // Opened for a different request than the one found, with nothing to tell its kind: no way to answer it here.
+  const other = render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"), false, false, false, "apr_other");
+  assert.ok(!(/>Allow</.test(other) || /confirm=1/.test(other)), "no way to allow");
+  assert.doesNotMatch(text(other), new RegExp(approvalLabels.deny.replace("'", "['’]")));
+  assert.doesNotMatch(other, /name="approval_id"/);
 });
 
 test("visible approval copy avoids system words in review and confirmation states", () => {

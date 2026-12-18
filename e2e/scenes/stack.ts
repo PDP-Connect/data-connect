@@ -118,6 +118,50 @@ export function consoleBuildId(codeRoot: string): string | null {
 
 type StackOptions = { advertisedOrigin?: string; root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; catalogueWithdrawn?: readonly string[]; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
+type SceneListener = { server: import("node:http").Server }
+const listenerCloses = new WeakMap<SceneListener["server"], Promise<void>>()
+
+function closeSceneListener(server: SceneListener["server"]): Promise<void> {
+  const existing = listenerCloses.get(server)
+  if (existing) return existing
+  if (!server.listening) return Promise.resolve()
+  const closing = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("scene listener close timed out")), 2000)
+    server.close(error => {
+      clearTimeout(timer)
+      if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error)
+      else resolve()
+    })
+    server.closeAllConnections()
+  })
+  listenerCloses.set(server, closing)
+  return closing
+}
+
+/** Own each listener synchronously, before any later readiness step can fail. */
+export async function ownSceneStartupListeners<T>(
+  signal: AbortSignal,
+  start: (own: <L extends SceneListener>(listener: L) => L) => Promise<T>
+): Promise<T> {
+  const servers = new Set<SceneListener["server"]>()
+  const closeAll = () => Promise.allSettled([...servers].map(closeSceneListener))
+  const onAbort = () => { void closeAll() }
+  signal.addEventListener("abort", onAbort, { once: true })
+  try {
+    signal.throwIfAborted()
+    return await start(listener => {
+      servers.add(listener.server)
+      signal.throwIfAborted()
+      return listener
+    })
+  } catch (error) {
+    signal.removeEventListener("abort", onAbort)
+    const failures = (await closeAll()).filter(result => result.status === "rejected")
+    if (failures.length) throw new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`, { cause: error })
+    throw error
+  }
+}
+
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
   if (!consoleBuildId(codeRoot))
@@ -211,56 +255,58 @@ async function startStackOn(
     server = startServer({ ...base, ...bootEnvironment(next, worldDir) })
     await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, server, signal)
   }
-  // The console reaches the server through delay proxies so `--loading` can hold its reads.
-  const proxies = [
-    await startDelayProxy(asProxyPort, shared.PDPP_AS_URL),
-    await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL),
-  ]
-  // The fake remote browser. The scene connector registers its address for an interaction
-  // (it reads the address from this file: a connector's environment is filtered).
-  const fakeCdp = await startFakeCdp(cdpPort as number, worldDir)
-  await mkdir(join(dataDir, "scene-queue"), { recursive: true })
-  await writeFile(join(dataDir, "scene-queue", "cdp-ws"), fakeCdp.wsUrl)
-  proxies.push(fakeCdp as unknown as DelayProxy)
-  // A deployed image has no connector manifests next to the console: the console reads them
-  // from the monorepo's package directories relative to its working directory. Run it from a
-  // directory that links the build but has no `node_modules` or `packages` above it.
-  let consoleCwd = join(codeRoot, "apps/console")
-  if (deployedImage) {
-    consoleCwd = join(root, "image/apps/console")
-    await mkdir(consoleCwd, { recursive: true })
-    for (const entry of await readdir(join(codeRoot, "apps/console")))
-      await symlink(join(codeRoot, "apps/console", entry), join(consoleCwd, entry))
-  }
-  const web = launch(
-    ["--import", clock, join(codeRoot, "apps/console/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
-    {
-      cwd: consoleCwd,
-      extraEnv: {
-        ...shared,
-        ...(process.env.SCENES_CONSOLE_TIMEZONE ? { TZ: process.env.SCENES_CONSOLE_TIMEZONE } : {}),
-        NEXT_TELEMETRY_DISABLED: "1",
-        PDPP_ENABLE_CHAT: "1",
-        PDPP_AS_URL: `http://127.0.0.1:${asProxyPort}`,
-        PDPP_RS_URL: `http://127.0.0.1:${rsProxyPort}`,
-      },
+  return ownSceneStartupListeners(signal, async own => {
+    // The console reaches the server through delay proxies so `--loading` can hold its reads.
+    const proxies = [
+      own(await startDelayProxy(asProxyPort, shared.PDPP_AS_URL)),
+      own(await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL)),
+    ]
+    // The fake remote browser. The scene connector registers its address for an interaction
+    // (it reads the address from this file: a connector's environment is filtered).
+    const fakeCdp = own(await startFakeCdp(cdpPort as number, worldDir))
+    await mkdir(join(dataDir, "scene-queue"), { recursive: true })
+    await writeFile(join(dataDir, "scene-queue", "cdp-ws"), fakeCdp.wsUrl)
+    proxies.push(fakeCdp as unknown as DelayProxy)
+    // A deployed image has no connector manifests next to the console: the console reads them
+    // from the monorepo's package directories relative to its working directory. Run it from a
+    // directory that links the build but has no `node_modules` or `packages` above it.
+    let consoleCwd = join(codeRoot, "apps/console")
+    if (deployedImage) {
+      consoleCwd = join(root, "image/apps/console")
+      await mkdir(consoleCwd, { recursive: true })
+      for (const entry of await readdir(join(codeRoot, "apps/console")))
+        await symlink(join(codeRoot, "apps/console", entry), join(consoleCwd, entry))
     }
-  )
-  await waitReady(`${baseUrl}/owner/login`, web, signal)
-  return {
-    asUrl: shared.PDPP_AS_URL,
-    baseUrl,
-    clockFile,
-    codeRoot,
-    dataDir,
-    dbPath: shared.PDPP_DB_PATH,
-    diagnostic: () => `server:\n${server.diagnostic()}\nconsole:\n${web.diagnostic()}`,
-    password,
-    ...(localRevealProof ? { localRevealProof } : {}),
-    ports,
-    proxies,
-    restart,
-    rsUrl: shared.PDPP_RS_URL,
-    worldDir,
-  }
+    const web = launch(
+      ["--import", clock, join(codeRoot, "apps/console/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
+      {
+        cwd: consoleCwd,
+        extraEnv: {
+          ...shared,
+          ...(process.env.SCENES_CONSOLE_TIMEZONE ? { TZ: process.env.SCENES_CONSOLE_TIMEZONE } : {}),
+          NEXT_TELEMETRY_DISABLED: "1",
+          PDPP_ENABLE_CHAT: "1",
+          PDPP_AS_URL: `http://127.0.0.1:${asProxyPort}`,
+          PDPP_RS_URL: `http://127.0.0.1:${rsProxyPort}`,
+        },
+      }
+    )
+    await waitReady(`${baseUrl}/owner/login`, web, signal)
+    return {
+      asUrl: shared.PDPP_AS_URL,
+      baseUrl,
+      clockFile,
+      codeRoot,
+      dataDir,
+      dbPath: shared.PDPP_DB_PATH,
+      diagnostic: () => `server:\n${server.diagnostic()}\nconsole:\n${web.diagnostic()}`,
+      password,
+      ...(localRevealProof ? { localRevealProof } : {}),
+      ports,
+      proxies,
+      restart,
+      rsUrl: shared.PDPP_RS_URL,
+      worldDir,
+    }
+  })
 }

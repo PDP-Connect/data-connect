@@ -1,3 +1,4 @@
+import { syntaxRefusal } from "./syntax-before-grant.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
@@ -260,9 +261,9 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
-  getStreamFreshnessEvidenceByStream,
-  listSubjectVisibleStreamSummaries,
+  listOwnerStreamInstanceIds,
 } from "./connector-schema-builder.ts";
+import { readRsFreshness } from "./rs-freshness.ts";
 import {
   encodeHostedMcpSelection,
   encodeHostedMcpStreamSelection,
@@ -691,6 +692,7 @@ import {
 import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
 import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
+  alignPairwiseAuthorityVersionsWithCurrent,
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
   resolvePairwiseDeploymentIssuer,
@@ -2558,6 +2560,19 @@ async function requireTokenWithIntrospection(
       // explicit instance handles). The token stays valid, so no
       // invalid_token challenge.
       const denial = grantDenialForContextError(error.code, req.params.stream, requestedConnection);
+      // Syntax comes first (Core "Query model"): a malformed request is 400 whether or not the stream is granted.
+      const malformed = denial ? syntaxRefusal((res as { locals?: Record<string, unknown> }).locals, info) : null;
+      if (malformed) {
+        if (info.trace_id) {
+          setReferenceTraceId(res, info.trace_id);
+        }
+        await emitAuthGateQueryRejection(req, res, info, {
+          code: malformed.code,
+          message: malformed.message,
+          sourceDescriptor: buildClientSourceDescriptor(info),
+        });
+        return pdppError(res, 400, malformed.code, malformed.message, malformed.param);
+      }
       if (denial) {
         if (info.trace_id) {
           setReferenceTraceId(res, info.trace_id);
@@ -4753,18 +4768,20 @@ async function persistContentAddressedBlobWithinFence({
   };
 }
 
+/**
+ * The `freshness` array of one stream's metadata (Core, "Freshness metadata"): one entry for each instance the
+ * token's scope covers for the stream. A client token's entries are its grant's instances (stored ids here; the
+ * client projection turns them into the app's handles) and carry no failure time; an owner token's entries are the
+ * instances of the stream in the owner's scope. Null when the scope names no instance.
+ */
 async function getVisibleStreamFreshness({
   tokenInfo,
-  source,
   storageBinding,
   stream,
-  manifest,
 }: {
   tokenInfo: TokenInfo | null | undefined;
-  source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   stream: string;
-  manifest: Record<string, unknown>;
 }) {
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
@@ -4776,26 +4793,19 @@ async function getVisibleStreamFreshness({
       code: "grant_stream_not_allowed",
     }) as unknown as ApiError;
   }
-  const summaries = await listSubjectVisibleStreamSummaries({
-    grant: grant
-      ? {
-          ...grant,
-          streams: grantStreams.filter((entry) => entry.name === stream),
-        }
-      : null,
-    manifest,
-    person: personScopeFromBearer(tokenInfo),
-    source,
-    storageBinding,
-  });
-  const summary = summaries.find((entry) => entry.name === stream);
-  const freshnessFor = await getStreamFreshnessEvidenceByStream({
-    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
-    manifest,
-    person: personScopeFromBearer(tokenInfo),
-    storageBinding,
-  });
-  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
+  const person = personScopeFromBearer(tokenInfo);
+  const connectorId = (storageBinding as { connector_id?: string | null } | null | undefined)?.connector_id ?? null;
+  if (grant) {
+    const granted = grantStreams.find((entry) => entry.name === stream)?.instance_ids;
+    const instanceIds = Array.isArray(granted) ? (granted as string[]) : [];
+    return instanceIds.length === 0
+      ? null
+      : readRsFreshness({ audience: "client", connectorId, instanceIds, person });
+  }
+  const instanceIds = await listOwnerStreamInstanceIds({ person, storageBinding, streamName: stream });
+  return instanceIds.length === 0
+    ? null
+    : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
@@ -10232,6 +10242,8 @@ async function startServerOwned(
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    alignAuthorityVersions: () =>
+      alignPairwiseAuthorityVersionsWithCurrent(systemScope("pairwise authority repair after a source id move")),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
     listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";

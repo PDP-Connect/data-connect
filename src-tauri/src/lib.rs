@@ -56,11 +56,11 @@ pub use commands::test_support;
 use commands::{
     add_developer_connector_source, check_browser_available, check_connected_platforms,
     check_connector_updates, cleanup_browser_surface_host, cleanup_installed_pdpp_connector_runs,
-    cleanup_personal_server, cleanup_reference_server,
-    clear_browser_session, clear_personal_server_data, close_reference_server_view,
+    cleanup_reference_server,
+    clear_browser_session, close_reference_server_view,
     debug_connector_paths, delete_exported_run, download_browser, download_chromium_rust,
     download_connector, get_app_config, get_log_path,
-    get_personal_server_data_path, get_personal_server_status, get_platforms,
+    get_platforms,
     get_reference_server_status, get_run_files, get_user_data_path,
     handle_download, hide_reference_server_view, is_installed_pdpp_browser_setup_complete,
     list_browser_sessions, list_developer_connector_sources, load_latest_source_export_full,
@@ -72,8 +72,8 @@ use commands::{
     reload_developer_connector_source, remove_developer_connector_source,
     reset_installed_pdpp_browser_profile, resize_reference_server_view,
     select_developer_connector_source, set_app_config,
-    start_installed_pdpp_connector_run, start_personal_server, start_reference_server,
-    stop_installed_pdpp_connector_run, stop_personal_server,
+    start_installed_pdpp_connector_run, start_reference_server,
+    stop_installed_pdpp_connector_run,
     stop_reference_server, submit_installed_pdpp_interaction_response, test_nodejs,
     write_export_data, BrowserSurfaceHost,
 };
@@ -128,8 +128,7 @@ pub fn run() {
         log::debug!("A rustls CryptoProvider was already installed");
     }
 
-    // Load .env file into process environment so VITE_* vars are available
-    // to std::env::var() calls (e.g. VITE_ACCOUNT_URL, VITE_CHAIN_ID).
+    // Load .env file into the process environment for std::env::var() calls.
     let _ = dotenvy::dotenv();
 
     // Before any thread starts: a restart after attaching may pass a
@@ -279,7 +278,6 @@ pub fn run() {
                 #[cfg(desktop)]
                 unified::assert_stack_released_at_exit(app);
                 cleanup_browser_surface_host(app);
-                cleanup_personal_server();
                 cleanup_reference_server();
                 cleanup_installed_pdpp_connector_runs();
                 // Last: an attach or detach asked for a new process, and
@@ -345,11 +343,6 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         get_app_config,
         set_app_config,
         get_log_path,
-        start_personal_server,
-        stop_personal_server,
-        clear_personal_server_data,
-        get_personal_server_data_path,
-        get_personal_server_status,
         list_browser_sessions,
         clear_browser_session,
         mark_export_synced,

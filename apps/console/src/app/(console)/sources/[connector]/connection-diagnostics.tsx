@@ -156,7 +156,7 @@ export function ConnectionDiagnostics({
         />
       ) : null}
       <details
-        className="group border-border/70 border-y"
+        className={`group border-border/70 border-b ${renderedVerdict && !showRecoverySummary ? "" : "border-t"}`}
         data-testid="diagnostics-details"
         open={hasDeviceLocalRemediation || undefined}
       >
@@ -255,14 +255,6 @@ export function ConnectionDeviceRecoverySteps({ connectionHealth, localDevicePro
     sourceInstanceId={recoverySourceInstanceId(sourceInstances, connectionId)}
     verdictRemediation={primaryOwnerActionRemediation(renderedVerdict)}
   />;
-}
-
-export function hasDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">): boolean {
-  const remediation = primaryOwnerActionRemediation(renderedVerdict);
-  if (!remediation) return Boolean(summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress));
-  return remediation.commands.some((command) => substituteCommandTemplate(command.command_template, {
-    connectionId, connectorId, providerUrl: providerOrigin, sourceInstanceId: recoverySourceInstanceId(sourceInstances, connectionId),
-  }) !== null);
 }
 
 function recoveryTimeLabel(value: string | null, person: PersonDateSettings): string | null {

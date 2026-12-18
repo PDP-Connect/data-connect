@@ -724,7 +724,9 @@ test("client metadata uses the approving subject's granted instance and never ow
       const streamResponse = await fetchJson(`${rsUrl}/v1/streams/${STREAM}`, { headers });
       assert.equal(streamResponse.status, 200, JSON.stringify(streamResponse.body));
       const streamBody = asRecord(streamResponse.body);
-      assert.equal((streamBody.freshness as { captured_at?: string }).captured_at, hostedTimestamp);
+      // One entry for the hosted subject's own instance (by handle); no timestamp of the other subject's records.
+      assert.equal(Array.isArray(streamBody.freshness), true, JSON.stringify(streamBody.freshness));
+      assertHandlesOnly((streamBody.freshness as { instance_id: string }[]).map((entry) => entry.instance_id), 1, JSON.stringify(streamBody));
 
       const serialized = JSON.stringify([schemaBody, connectorsBody, streamBody]);
       assert.equal(

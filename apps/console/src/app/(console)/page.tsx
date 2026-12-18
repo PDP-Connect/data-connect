@@ -238,19 +238,19 @@ type HomeRecordsRead =
   | { kind: "choices-unavailable" }
   | { kind: "ready"; entries: Awaited<ReturnType<typeof presentTimelineRecords>>; failed: boolean; hasMore: boolean; hiddenKinds: readonly HiddenTodayKind[] };
 
-async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInputs["sourcePage"]["sources"]): Promise<HomeRecordsRead> {
+async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInputs["sourcePage"]["sources"], formatSourceDate: (date: string) => string): Promise<HomeRecordsRead> {
   const [choices, settled] = await Promise.all([readTodayKindChoices(), timeline]);
   const today = todayHomeInputs(choices);
   if (today.todayChoicesUnavailable) return { kind: "choices-unavailable" };
   if (settled.kind === "error") throw settled.error;
   const page = settled.read.value;
   const recent = page === null ? { value: [], issue: settled.read.issue }
-    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
+    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource, formatSourceDate), []);
   return { kind: "ready", entries: recent.value, failed: recent.issue !== null, hasMore: page?.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
 }
 
-function HomeRecentRecords({ read, sources, language, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; language: string; now: number; timezoneOffset: number | null; timeZone?: string }) {
-  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} language={language} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+function HomeRecentRecords({ read, sources, language, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: ReturnType<typeof historySourcesOf>; language: string; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
@@ -310,7 +310,7 @@ function RecordsPending({ rows }: { rows: number }) {
 
 async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZone }: {
   records: Promise<HomeRecordsRead>;
-  sources: HomeInputs["sourcePage"]["sources"];
+  sources: ReturnType<typeof historySourcesOf>;
   now: number;
   timezoneOffset: number | null;
   timeZone?: string;
@@ -404,12 +404,13 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   }
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
-  const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
+  const formatSourceDate = (date: string) => personDate(date, zone, language, inputs.now.getTime());
+  const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources, formatSourceDate) : null;
   void recordsRead?.catch(() => {});
   const recordsSlot = recordsRead === null ? undefined : (
     <div className="rr-g-group rr-home-records">
       <Suspense fallback={<RecordsPending rows={data.recordPlaceholderRows} />}>
-        <HomeRecordsRegion records={recordsRead} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+        <HomeRecordsRegion records={recordsRead} sources={historySourcesOf(inputs.sourcePage.sources, formatSourceDate)} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
       </Suspense>
     </div>
   );

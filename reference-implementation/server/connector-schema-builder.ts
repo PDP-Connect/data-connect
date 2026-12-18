@@ -25,6 +25,7 @@ import {
 import { deriveReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
 import type { PersonScope } from "./person-scope.ts";
+import { declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
@@ -32,6 +33,8 @@ import {
   buildStreamDisplay,
   buildStreamDiscoveryCapabilities,
 } from "./schema-capabilities.ts";
+
+type DeclaredManifest = Parameters<typeof declaredGrantedStreams>[0];
 
 export interface StorageBinding {
   connector_id?: string | null;
@@ -133,7 +136,11 @@ export async function getStreamFreshnessEvidenceByStream({
     });
     return () => shared;
   }
-  const grantStreams = Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : [];
+  const grantStreams = declaredGrantedStreams(
+    manifest as DeclaredManifest,
+    grant as { streams?: Record<string, unknown>[] },
+    null
+  );
   const byStream = new Map<string, ConnectorFreshnessEvidence>();
   await Promise.all(
     grantStreams.map(async (streamGrant) => {
@@ -150,6 +157,27 @@ export async function getStreamFreshnessEvidenceByStream({
     })
   );
   return (streamName) => byStream.get(streamName) ?? null;
+}
+
+/** The stored ids of the connections an owner reads one stream from (the owner's scope, no request selector). */
+export async function listOwnerStreamInstanceIds({
+  storageBinding,
+  person,
+  streamName,
+}: {
+  storageBinding: StorageBinding;
+  person: PersonScope;
+  streamName: string;
+}): Promise<string[]> {
+  const bindings = await resolveStreamBindings({
+    grant: { streams: [{ name: streamName }] },
+    ownerRead: true,
+    person,
+    requestParams: {},
+    storageBinding,
+    streamName,
+  });
+  return bindings.map((binding) => binding.connectorInstanceId);
 }
 
 export function buildConnectorAwareFreshness(
@@ -353,12 +381,14 @@ export async function listSubjectVisibleStreamSummaries({
       typeof stream.name === "string" && stream.name ? [{ name: stream.name }] : []
     ),
   };
-  const grantStreams = Array.isArray(effectiveGrant.streams)
-    ? (effectiveGrant.streams as Record<string, unknown>[])
-    : [];
   const typedGrant = {
     ...effectiveGrant,
-    streams: grantStreams.filter((streamGrant) => typeof streamGrant.name === "string" && streamGrant.name),
+    // A granted stream the current manifest no longer declares drops out of schema instead of failing the whole
+    // connection; a grant with none left is refused, and record reads on a dropped stream still refuse. The owner
+    // view is built from the manifest's own streams, so it has nothing to drop.
+    streams: grant
+      ? declaredGrantedStreams(manifest as DeclaredManifest, grant as { streams?: Record<string, unknown>[] }, null)
+      : effectiveGrant.streams,
   } as unknown as Parameters<typeof listStreamsByResolvedBindings>[0];
   const rows = await listStreamsByResolvedBindings(
     typedGrant,

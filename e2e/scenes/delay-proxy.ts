@@ -7,7 +7,8 @@
  * the loading screen. Streams (server-sent events) pass through unbuffered.
  */
 
-import { createServer, request, type Server } from "node:http"
+import { createServer, request, type ClientRequest, type Server } from "node:http"
+import type { Socket } from "node:net"
 
 export interface DelayProxy {
   readonly server: Server
@@ -77,6 +78,35 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       }
     },
   }
+  const inbound = new Set<Socket>()
+  const outgoing = new Set<ClientRequest>()
+  const delayed = new Set<ReturnType<typeof setTimeout>>()
+  let closing = false
+  let closed: Promise<Error | undefined> | undefined
+  proxy.server.on("connection", socket => {
+    if (closing) { socket.destroy(); return }
+    inbound.add(socket)
+    socket.once("close", () => inbound.delete(socket))
+  })
+  const close = proxy.server.close.bind(proxy.server)
+  proxy.server.close = ((callback?: (error?: Error) => void) => {
+    if (!closed) {
+      closing = true
+      closed = new Promise<Error | undefined>(resolve => {
+        const deadline = setTimeout(() => resolve(new Error("scene proxy close timed out")), 1500)
+        close(error => {
+          clearTimeout(deadline)
+          resolve((error as NodeJS.ErrnoException | undefined)?.code === "ERR_SERVER_NOT_RUNNING" ? undefined : error)
+        })
+        for (const timer of delayed) clearTimeout(timer)
+        delayed.clear()
+        for (const upstreamRequest of outgoing) upstreamRequest.destroy()
+        for (const socket of inbound) socket.destroy()
+      })
+    }
+    if (callback) void closed.then(callback)
+    return proxy.server
+  }) as Server["close"]
   proxy.server.on("request", (req, res) => {
     const unavailableRead = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
     if (proxy.unavailable || unavailableRead) {
@@ -104,7 +134,10 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
           answer.pipe(res)
         }
       )
+      outgoing.add(out)
+      out.once("close", () => outgoing.delete(out))
       out.on("error", () => {
+        if (res.destroyed) return
         if (!res.headersSent) res.writeHead(502)
         res.end()
       })
@@ -122,9 +155,14 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
         else if (result === "reject") res.writeHead(503).end()
         else res.destroy()
       })
-    } else if (proxy.delayMs > 0 && (!proxy.delayRead || (req.method === "GET" && proxy.delayRead.test(req.url ?? "")))) setTimeout(forward, proxy.delayMs)
-    else forward()
+    } else if (proxy.delayMs > 0 && (!proxy.delayRead || (req.method === "GET" && proxy.delayRead.test(req.url ?? "")))) {
+      const timer = setTimeout(() => { delayed.delete(timer); if (!closing && !res.destroyed) forward() }, proxy.delayMs)
+      delayed.add(timer)
+    } else forward()
   })
-  await new Promise<void>(done => proxy.server.listen(port, "127.0.0.1", done))
+  await new Promise<void>((resolve, reject) => {
+    proxy.server.once("error", reject)
+    proxy.server.listen(port, "127.0.0.1", () => { proxy.server.off("error", reject); resolve() })
+  })
   return proxy
 }

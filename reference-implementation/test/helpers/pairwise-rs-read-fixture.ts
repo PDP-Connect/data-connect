@@ -75,6 +75,10 @@ export async function makeFixture(
 		installedDeclaration?: "active" | "retained" | "missing";
 		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
 		withBlobStream?: boolean;
+		/** Adds a declared stream, `folders`, that no grant lists. */
+		withUngrantedStream?: boolean;
+		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
+		lexicalCrossStreamDisabled?: boolean;
 	} = {},
 ): Promise<Fixture> {
 	const connectorId = options.connectorKey ?? CONNECTOR_ID;
@@ -138,6 +142,15 @@ export async function makeFixture(
 			semantics: "mutable_state",
 		},
 	);
+	if (options.withUngrantedStream) {
+		declaration.streams.push({
+			name: "folders",
+			primary_key: ["id"],
+			schema: { properties: { id: { type: "string" }, title: { type: "string" } }, required: ["id"], type: "object" },
+			selection: { fields: true, resources: true },
+			semantics: "mutable_state",
+		});
+	}
 	if (options.withBlobStream) {
 		declaration.streams.push({
 			name: "attachments",
@@ -251,6 +264,7 @@ export async function makeFixture(
 		resolveIntrospectionIssuer: () => ISSUER,
 		rsIntrospectionEndpoint: `http://127.0.0.1:${introspectionPort}/introspect`,
 		rsPort: 0,
+		...(options.lexicalCrossStreamDisabled ? { lexicalRetrievalCapability: { cross_stream: false, default_limit: 25, endpoint: "/v1/search", max_limit: 100, snippets: true, supported: true } } : {}),
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;

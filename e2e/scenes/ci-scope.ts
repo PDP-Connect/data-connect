@@ -71,6 +71,7 @@ export const ciScope: CiScope = {
     /^approval-order-picker-large$/, /^large-account$/, /^home-/, /^before-invite-/, /^approval-picker-archived-entry$/,
     /^invite-(?:pages|home|recovery)$/, /^desktop-password-(?:unset|chosen)$/,
     /^desktop-settings-(?:this-computer|recovery-code)$/, /^recover-password$/, /^signin-several$/, /^approval-chatgpt-(?:one-source|no-sources)$/,
+    /^sources-mixed-six$/, // Website Data sources picture; Home and Explore already match.
     new RegExp(`^(?:${sweptScenes.join("|")})$`),
   ],
   skip: {},

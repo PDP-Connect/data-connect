@@ -88,8 +88,9 @@ import {
   approvalSourceMatchWords,
   approvalSourceSearchFrom,
   approvalSourceWords,
+  approvalHiddenTickedSummary,
   approvalTypeCountWords,
-  approvalTypePreview,
+  approvalTypePreviewParts,
   approvalAccountRowName,
   compareApprovalSources,
   groupApprovalSources,
@@ -139,7 +140,7 @@ export interface ConsentUiRenderer {
       | { method: string; action: string; hidden: Array<{ name: string; value: string }> }
     )>
   ) => string;
-  renderHostedDocument: (opts: { title: string; providerName: string; body: string; consoleStyle?: boolean; approval?: boolean }) => string;
+  renderHostedDocument: (opts: { title: string; providerName: string; body: string; consoleStyle?: boolean; approval?: boolean | "decision" }) => string;
   renderKeyValueList: (items: Array<{ label: string; value?: unknown; html?: string }>) => string;
   renderPageIntro: (opts: { eyebrow?: string; title: string; lede?: string }) => string;
   renderResultState: (opts: { tone: string; title: string; body: string }) => string;
@@ -323,25 +324,6 @@ function renderClientNameNotice(client: Pick<ConsentClientDisplay, "nameNotice">
 // term, it must be described as a requirement THIS SERVER imposes and must
 // not be written as the client's commitment until the client has accepted it.
 export const HOSTED_MCP_PICKER_RETENTION: { max_duration: string; on_expiry: "anonymize" | "delete" } | null = null;
-
-// Grant expiry (Grant fields: `expires_at`) for every hosted-MCP package
-// grant, independent of the chosen access mode: auth.ts's package-minting
-// path (`buildPackageAndRedirect` -> child-grant loop) only applies a
-// non-null `expires_at` to `single_use` grants from a review-artifact expiry
-// this picker flow never sets, so in practice both access modes always issue
-// with no expiry. Stated once here, tied to the access-mode control, so this
-// copy can never drift into contradicting whichever mode the owner picks.
-// Grant expiry (`expires_at`) is its own protocol fact, orthogonal to
-// `access_mode` — spec-core.md:889 lists grant validity, data temporal scope,
-// and access pattern as three concepts that MUST NOT be conflated.
-//
-// The prior copy ("No expiry — access lasts until you revoke it, whichever
-// access mode you choose above") restated the access mode and contradicted
-// the control directly above it: under `One-time access`, "access lasts until
-// you revoke it" is false, because a single_use grant is consumed at first
-// token issuance (spec-core.md:920). This states the expiry fact alone and
-// never mentions the mode.
-export const HOSTED_MCP_PICKER_GRANT_EXPIRY_COPY = "This authorization has no scheduled end date.";
 
 // Input normalization helpers.
 
@@ -1405,17 +1387,17 @@ export function humanizeStreamLabel(name: string): string {
 // the owner can tell a one-stream grant is possible without opening the row.
 // Labels are humanized (never raw manifest keys); we cap the list to keep the
 // summary scannable and spell out the tail rather than printing "+N more".
-function buildStreamPreview(streams: Array<{ name: string; display?: { label?: string | null } | null }> | null | undefined): string {
+function buildStreamPreview(streams: Array<{ name: string; display?: { label?: string | null } | null }> | null | undefined): string[] {
   if (!Array.isArray(streams) || streams.length === 0) {
-    return "";
+    return [];
   }
   const labels = streams
     .filter(stream => typeof stream.name === "string" && stream.name)
     .map(stream => approvalTypeLabel(stream.name, stream.display?.label));
   if (labels.length === 0) {
-    return "";
+    return [];
   }
-  return approvalTypePreview(labels, "en-US");
+  return approvalTypePreviewParts(labels, "en-US");
 }
 
 export async function listHostedMcpPickerRows(
@@ -1555,7 +1537,7 @@ export function renderSingleConsentIdentity(
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
 
 function renderApprovalDuration(text: string, ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
 }
 
 function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
@@ -1577,12 +1559,6 @@ interface ConsentSummarySource {
   index?: number;
   evidence?: string;
   icon?: ConnectorIconLike | null;
-}
-
-/** The "N data sources" caption under a service with more than one account; one account needs no count. */
-function renderApprovalSourceCount(count: number, ui: Pick<ConsentUiRenderer, "escapeHtml">): string {
-  if (count < 2) return "";
-  return `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(count))}</p>`;
 }
 
 function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, name: string): string {
@@ -1613,7 +1589,7 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
       recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
       dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
     ].join("");
-    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true">✓</span><div><div data-approval-reviewed-type-name data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
+    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
   }).join("");
 }
 
@@ -1622,9 +1598,9 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const mark = renderConsentSourceMark(icon, service || name);
     const types = renderConsentTypeRows(streams, display, ui, live);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
-    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi data-approval-reviewed-source-name>${ui.escapeHtml(name)}</bdi>${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
+    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source" data-approval-reviewed-source${evidence ?? ""}><span data-approval-reviewed-mark>${mark}</span><div><bdi data-approval-reviewed-source-name>${ui.escapeHtml(name)}</bdi>${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-approval-read data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}<div data-approval-reviewed-sources>${groups}</div>${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1678,6 +1654,11 @@ function escapeSummary(text: string): string {
   return text.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
 }
 
+function renderDecisionTerms(sections: Parameters<typeof approvalSections<string>>[0]): string {
+  const [identity, ...groups] = approvalSections(sections);
+  return `<div data-approval-terms>${identity}<div data-approval-groups>${groups.join("")}</div></div>`;
+}
+
 /** The section after the duration: what the app may keep, its promises, and what happens to data it has read. */
 function renderAfterYouAllow(copies: string, heldData = ""): string {
   return `<section class="hosted-ui-consent-after hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.after}</h2><div class="hosted-ui-approval-copies" data-approval-outcomes>${copies}</div>${heldData}</section>`;
@@ -1705,8 +1686,7 @@ function renderApprovalTick(formId: string): string {
   // Grey tracks the tick without scripts via :has on the bar (the common ancestor of tick and Allow);
   // the :disabled rule covers the script-set state, including a batch Allow outside the form element
   // (form= at renderBatchConsentHtml), which form-scoped disabled styling misses. No static disabled.
-  return `<style>[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) button[form="${formId}"][data-variant="primary"],[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) #${formId} button[data-variant="primary"],[data-approval-bar] button[data-variant="primary"]:disabled{opacity:0.55}</style>` +
-  `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
+  return `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
 <script>
 (() => {
   // The buttons come after this line in the page, so wire up once it has been read.
@@ -1904,7 +1884,23 @@ export interface PendingGrant {
   returnHost?: string | null | undefined;
 }
 
-export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; connectionId?: string | null; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+
+/**
+ * The account entries the JSON consent review carries. A label keeps only
+ * the connection id its own source carries: a source with none is emitted
+ * with `connectionId: null` so the console drops the label, never a
+ * positional or first-account id that could name another account.
+ */
+export function consentDisplayAccounts(
+  sources: readonly ConsentSourceName[] | undefined
+): Array<{ name: string | null; accountLabel?: string | undefined; connectionId: string | null; presentationName?: string | undefined }> | undefined {
+  return sources?.map((source) =>
+    typeof source === "object" && source !== null
+      ? { name: source.name, accountLabel: source.accountLabel, connectionId: source.connectionId ?? null, presentationName: source.presentationName }
+      : { name: source, connectionId: null }
+  );
+}
 
 /** Names one source for the person reading the page; connection names are read for that person only. */
 export type ConsentSourceNameLookup = (
@@ -1950,8 +1946,9 @@ export async function resolvePendingSourceNames(
         ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}),
         ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}),
       }, ownerSubjectId);
+      const connectionId = connectionIds.length === 1 ? connectionIds[0] as string : null;
       return typeof resolved === "object" && resolved !== null
-        ? { ...resolved, name: resolved.name || fallbackName }
+        ? { ...resolved, connectionId: resolved.connectionId ?? connectionId, name: resolved.name || fallbackName }
         : resolved || fallbackName;
     } catch {
       return display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
@@ -2490,14 +2487,17 @@ function buildBatchSourceCards(
   return cards
     .map((card, position) => {
       const sourceLabel = card.source?.id || `source ${card.index + 1}`;
-      const rowLabel = batchAccountNames(cards, sourceNames)[position];
+      const rowLabel = batchAccountNames(cards, sourceNames)[position] ?? sourceLabel;
+      const resolved = sourceNames?.[position];
+      const sourceIcon = (typeof resolved === "object" ? resolved?.icon : undefined) ?? resolveSourceIcon(sourceLabel);
+      const sourceMark = renderConsentSourceMark(sourceIcon, card.consentDisplay?.sourceName || rowLabel);
       const streams = Array.isArray(card.resolvedStreams) ? card.resolvedStreams : [];
       const sourceCheckbox = selectionFormId
-        ? `<label class="hosted-ui-consent-source"><input type="checkbox" name="approved_source_indexes" value="${ui.escapeHtml(
+        ? `<label class="hosted-ui-consent-source" data-approval-request-source>${sourceMark}<input type="checkbox" name="approved_source_indexes" value="${ui.escapeHtml(
             String(card.index)
           )}" checked form="${ui.escapeHtml(selectionFormId)}" data-hosted-consent-source-checkbox data-source-name="${ui.escapeHtml(
             rowLabel
-          )}" data-record-count="${streams.length}" /><span><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
+          )}" data-record-count="${streams.length}" /><span data-approval-reviewed-source-name><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
         : "";
       const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId) : "";
       // The one list a person can change: the types are named visibly under the
@@ -2642,7 +2642,6 @@ function buildBatchConsentSummaryScript(): string {
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
   const sourceWords = ${sourceWords};
-  const sourceCaption = document.querySelector("[data-approval-source-count]");
   // The summary line in the Allow bar counts the same data sources; what follows the count ("· until you remove it")
   // is the page's own and stays as drawn.
   const summaryLine = document.querySelector("[data-approval-summary]");
@@ -2700,11 +2699,7 @@ function buildBatchConsentSummaryScript(): string {
       }
     }
     empty.hidden = count > 0;
-    // The caption counts the data sources still shown, the same ones the groups above keep.
-    if (sourceCaption) {
-      sourceCaption.hidden = shownSources <= 1;
-      sourceCaption.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other);
-    }
+    // The count stands once, in the foot summary line below; no caption above the rows repeats it.
     if (summaryBdi) {
       summaryLine.hidden = shownSources === 0;
       summaryBdi.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other) + summaryRest;
@@ -2746,7 +2741,7 @@ function renderBatchDuration(
     const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
     return `<p${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · ${ui.escapeHtml(duration)}</p>`;
   }).join("");
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${facts}</div></section>`;
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${facts}</div></section>`;
 }
 
 function renderBatchCopies(
@@ -2790,7 +2785,7 @@ function buildFinalBatchReviewForm(
   ${csrfInput}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
   <input type="hidden" name="approval_review_revision" value="${ui.escapeHtml(reviewRevision)}" />
 <div class="hosted-ui-source-toggles"><span class="pdpp-title">Reviewed data sources</span><details class="hosted-ui-details"><summary>Details</summary><ul>${sourceList}</ul></details></div>
-<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+<button type="submit" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>
 </form>`;
 }
 
@@ -2857,7 +2852,7 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    ...approvalSections({
+    renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderBatchDuration(cards, review.expires_at, sources, ui),
       after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
@@ -2887,6 +2882,7 @@ function renderReviewedBatchConsentHtml(
   return ui.renderHostedDocument({
     body,
     consoleStyle: true,
+    approval: "decision",
     providerName,
     title,
   });
@@ -2950,21 +2946,20 @@ function renderBatchConsentHtml(
     : "";
   const sourceCards = buildBatchSourceCards(cards, ui, sourceFormId ?? undefined, sourceNames);
   const allowButton = sourceFormId
-    ? `<button type="submit" form="${ui.escapeHtml(sourceFormId)}" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>`
+    ? `<button type="submit" form="${ui.escapeHtml(sourceFormId)}" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>`
     : "";
   const actions = hasReviewedDecision
     ? [buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision as string, csrfToken, csrfFieldName, ui, sourceNames), denyForm]
     : [allowButton, denyForm];
 
   const sources = batchSummarySources(cards, sourceNames, hasReviewedDecision);
-  const title = (hasReviewedDecision ? approvalReviewHeadline : approvalHeadline)(headlineName(clientDisplay), sources.map(source => source.service || source.name));
+  const title = approvalReviewHeadline(headlineName(clientDisplay), sources.map(source => source.service || source.name));
   const duration = renderBatchDuration(cards, null, sources, ui, Boolean(sourceFormId));
   const copies = renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui, Boolean(sourceFormId));
   const sourceSelection = sourceFormId
-    ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
+    ? `<section class="hosted-ui-batch-sources hosted-ui-surface" data-approval-read aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
-        <p class="pdpp-caption">${approvalPickerNote}</p>
-        ${renderApprovalSourceCount(cards.length, ui)}
+        <p class="pdpp-caption" data-approval-picker-note>${approvalPickerNote}</p>
         ${perSourceForm}${sourceCards}
         <p data-hosted-consent-summary hidden>Nothing selected yet.</p>
       </section>`
@@ -2999,7 +2994,7 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    ...approvalSections({
+    renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration,
       after: renderAfterYouAllow(copies, renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
@@ -3020,6 +3015,7 @@ function renderBatchConsentHtml(
   return ui.renderHostedDocument({
     body,
     consoleStyle: true,
+    approval: "decision",
     providerName,
     title,
   });
@@ -3057,12 +3053,12 @@ function buildSingleConsentFoot({
   const allowAction = pending.reviewRevision
     ? `<form id="${REVIEWED_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed decision">
 ${hiddenInputs([...csrfHidden, ...reviewHidden, { name: "request_uri", value: requestUri }], ui)}
-<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+<button type="submit" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>
 </form>`
     : `<form id="${REQUEST_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/review" aria-label="Finalize consent review">
 ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
 
-<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+<button type="submit" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>
 </form>`;
   const denyAction = ui.renderActionRow([
     {
@@ -3103,7 +3099,7 @@ export function renderHostedMcpDecisionReview(
   // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
   const allow = `<form id="${REVIEWED_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
 ${hiddenInputs(hidden, ui)}
-<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+<button type="submit" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>
 </form>`;
   const deny = ui.renderActionRow([
     { action: "/oauth/authorize/mcp-package/cancel", hidden, label: approvalLabels.deny, method: "POST", variant: "ghost" },
@@ -3111,7 +3107,7 @@ ${hiddenInputs(hidden, ui)}
   return ui.renderHostedDocument({
     body: [
       renderConsentIntro(client, title, ui),
-      ...approvalSections({
+      renderDecisionTerms({
         identity: renderSingleConsentIdentity(client, ui, "", knownRedirectHost([returnTo])),
         duration: renderApprovalDuration(duration, ui),
         after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(client), ui, [buildHostedMcpRetentionSentence(consentSentenceName(client))], keep), renderFinalHeldDataDisclosure(consentSentenceName(client), ui)),
@@ -3131,6 +3127,7 @@ ${hiddenInputs(hidden, ui)}
       }),
     ].join("\n"),
     consoleStyle: true,
+    approval: "decision",
     providerName,
     title,
   });
@@ -3200,7 +3197,7 @@ function renderReviewedSingleConsentHtml(
   const duration = approvalDuration(review.access_mode, review.expires_at);
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    ...approvalSections({
+    renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
@@ -3257,6 +3254,7 @@ function renderReviewedSingleConsentHtml(
   return ui.renderHostedDocument({
     body,
     consoleStyle: true,
+    approval: "decision",
     providerName,
     title,
   });
@@ -3364,7 +3362,7 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    ...approvalSections({
+    renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
@@ -3395,6 +3393,7 @@ export function renderPendingGrantConsentHtml(
   return ui.renderHostedDocument({
     body,
     consoleStyle: true,
+    approval: "decision",
     providerName,
     title,
   });
@@ -3506,7 +3505,7 @@ function renderStreamScopeControls(
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
     JSON.stringify(scope.requiredFields)
   )}">
-      <summary class="hosted-ui-scope-summary"><bdi>${ui.escapeHtml(summary)}</bdi></summary>
+      <summary class="hosted-ui-scope-summary"><svg class="hosted-ui-disclosure-chevron" data-approval-chevron width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><bdi>${ui.escapeHtml(summary)}</bdi></summary>
       ${fieldControls}
       ${dateControls}
     </details>`;
@@ -3605,8 +3604,9 @@ export function buildHostedMcpHeldDataDisclosure(clientName: string, retentionSe
 function renderFinalHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
   // Retention promises are shown per source; do not claim the app stated no limit.
   const disclosure = buildHostedMcpHeldDataDisclosure(clientName, "");
-  return disclosure.summary.slice(1).map(text => `<p class="pdpp-body"><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("") +
-    `<details class="hosted-ui-details"><summary>${approvalHeldDataLabel}</summary><ul>${disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("")}</ul></details>`;
+  const summary = disclosure.summary.slice(1).map(text => `<p><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("");
+  const details = disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("");
+  return `<div data-approval-held>${summary}<details><summary data-approval-held-toggle><svg class="hosted-ui-disclosure-chevron" data-approval-chevron width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>${approvalHeldDataLabel}</summary><ul class="hosted-ui-held-data-list">${details}</ul></details></div>`;
 }
 
 function renderHostedMcpHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
@@ -3799,8 +3799,8 @@ export async function renderHostedMcpSourceSelection(
           const sourceDisabled = !Array.isArray(row.streams) || row.streams.length === 0;
           const sourceDisabledAttrs = sourceDisabled ? ' disabled aria-disabled="true"' : "";
           const streamPreview = buildStreamPreview(row.streams);
-          const previewBlock = streamPreview
-            ? `<span class="hosted-ui-option-preview" data-approval-type-preview><bdi>${ui.escapeHtml(streamPreview)}</bdi></span>`
+          const previewBlock = streamPreview.length
+            ? `<span class="hosted-ui-option-preview" data-approval-type-preview><bdi>${streamPreview.map(part => `<span data-approval-preview-part>${ui.escapeHtml(part)}</span>`).join(" ")}</bdi></span>`
             : "";
           // `source.kind` (source-kinds:731-743) is real protocol, but its
           // audience is the CLIENT, which reads it as a trust expectation
@@ -3827,7 +3827,7 @@ export async function renderHostedMcpSourceSelection(
           // control could be neither labelled nor sized.
           const disclosureLabel = `Show what ${row.connectorTypeLabel} can share`;
           // Index the words shown on the row, including the saved date and count of an archived entry.
-          const filterText = [row.connectorTypeLabel, row.connectionName, row.archiveNote, streamPreview]
+          const filterText = [row.connectorTypeLabel, row.connectionName, row.archiveNote, ...streamPreview]
             .filter(Boolean)
             .join(" ")
             .toLowerCase()
@@ -3953,6 +3953,7 @@ export async function renderHostedMcpSourceSelection(
       ? `
         <div class="hosted-ui-picker-filter">
           <input id="hosted-mcp-filter" type="search" class="hosted-ui-picker-filter-input" data-approval-search aria-label="${approvalSourceWords.find}" placeholder="${approvalSourceWords.find}" autocomplete="off" data-hosted-mcp-filter />
+          <button type="button" class="hosted-ui-picker-filter-clear" data-hosted-mcp-filter-clear aria-label="Clear search" hidden>×</button>
           <div class="pdpp-caption" data-hosted-mcp-filter-count role="status" aria-live="polite" hidden></div>
           <p class="hosted-ui-picker-filter-empty" data-hosted-mcp-filter-empty hidden></p>
         </div>
@@ -3965,6 +3966,12 @@ export async function renderHostedMcpSourceSelection(
           <span aria-hidden="true">·</span>
           <button type="button" class="hosted-ui-picker-link" data-hosted-mcp-clear-sources>Clear</button>
         </div>`
+    : "";
+
+  // As on the app's page: ticked sources the search hides are named above
+  // the list, with "Show all" clearing the search, not in the foot line.
+  const hiddenTickedLine = rows.length
+    ? `<div class="hosted-ui-picker-hidden-ticked" data-approval-hidden-ticked hidden><span data-hosted-mcp-hidden-ticked-text></span><button type="button" class="hosted-ui-picker-link" data-hosted-mcp-show-all>Show all</button></div>`
     : "";
 
   // One question, one list. Each choice names the (access mode, expiry) pair it
@@ -4021,6 +4028,16 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-option-source > .hosted-ui-option-summary {
   list-style: none;
   padding: 0;
+}
+.hosted-ui-scope-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+.hosted-ui-scope-summary::-webkit-details-marker {
+  display: none;
 }
 .hosted-ui-option-summary > .hosted-ui-option-mark {
   flex: none;
@@ -4104,15 +4121,6 @@ export async function renderHostedMcpSourceSelection(
 }
 [data-hosted-held-data-toggle][aria-expanded="true"] > .hosted-ui-picker-chevron {
   transform: rotate(45deg);
-}
-/* Technical details, drawn the one way the console draws it: a folded
-   details/summary link, never a boxed button or a heading. */
-[data-approval-foot="technical"] > summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--primary);
-  cursor: pointer;
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
@@ -4216,12 +4224,43 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 }
 .hosted-ui-picker-filter {
   margin: 0 0 0.75rem;
+  position: relative;
+}
+.hosted-ui-picker-filter-clear {
+  position: absolute;
+  top: 0;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.hosted-ui-picker-filter-clear[hidden] {
+  display: none;
+}
+.hosted-ui-picker-hidden-ticked {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--scale-8, 0.5rem);
+}
+.hosted-ui-picker-hidden-ticked[hidden] {
+  display: none;
+}
+.hosted-ui-picker-hidden-ticked > button {
+  min-height: 44px;
 }
 .hosted-ui-picker-filter-input {
   width: 100%;
   font: inherit;
   font-size: 0.875rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 3rem 0.5rem 0.75rem;
   min-height: 44px;
   border: 1px solid var(--input);
   border-radius: var(--radius-control);
@@ -4414,11 +4453,12 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Clear stays unscoped, deliberately: clearing a row the filter is hiding
-  // can only ever narrow the grant, and an owner who clicks "Clear"
-  // means all of it, not "all of it except what I searched away".
-  form.querySelector("[data-hosted-mcp-clear-sources]")?.addEventListener("click", () => {
-    for (const source of sources) {
+  // Clear mirrors Select and the console: it clears the rows on show, so a
+  // search ("Clear shown") keeps the ticked rows it hides, and with no search
+  // every row is shown. Its reach follows the same hidden state as the rows.
+  const clearSources = form.querySelector("[data-hosted-mcp-clear-sources]");
+  clearSources?.addEventListener("click", () => {
+    for (const source of visibleSources()) {
       for (const streamBox of streamsFor(source)) {
         streamBox.checked = false;
       }
@@ -4427,9 +4467,18 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Filtering keeps the decision intact. The summary next to Allow tells the
+  // Filtering keeps the decision intact. The line above the list tells the
   // owner how many checked sources the current search hides.
   const filterInput = form.querySelector("[data-hosted-mcp-filter]");
+  const filterClear = form.querySelector("[data-hosted-mcp-filter-clear]");
+  const clearSearch = () => {
+    if (!filterInput) return;
+    filterInput.value = "";
+    filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    filterInput.focus();
+  };
+  filterClear?.addEventListener("click", clearSearch);
+  form.querySelector("[data-hosted-mcp-show-all]")?.addEventListener("click", clearSearch);
   const filterEmpty = form.querySelector("[data-hosted-mcp-filter-empty]");
   const filterCount = form.querySelector("[data-hosted-mcp-filter-count]");
   const noMatchWords = ${JSON.stringify(approvalSourceWords.noMatch)};
@@ -4458,7 +4507,9 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       filterCount.hidden = !needle;
       filterCount.textContent = needle ? approvalSourceMatches(shown, sources.length) : "";
     }
+    if (filterClear) filterClear.hidden = !filterInput.value;
     if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
+    if (clearSources) clearSources.textContent = needle ? "Clear shown" : "Clear";
     refreshDurationPreview();
   });
   // ── The approval artifact: live summary + decision digest ──────────────
@@ -4520,6 +4571,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const summaryCounts = ${JSON.stringify(Array.from({ length: rows.length + 1 }, (_, count) => approvalSourceCount(count)))};
   const summaryCopy = ${JSON.stringify({ separator: approvalSummaryWords.separator, pending: approvalDurationWords.pending, unknown: approvalDurationWords.unknown })};
   const summaryLineFor = ${approvalSummaryLine.toString()};
+  const hiddenTickedSummaryFor = ${approvalHiddenTickedSummary.toString()};
   const hostedMcpPickerSummaryShown = ${hostedMcpPickerSummaryShown.toString()};
   const countOfWords = ${countOfWords.toString()};
   const typeCountWords = ${JSON.stringify(approvalTypeCountWords)};
@@ -4575,9 +4627,15 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       const durationSummary = currentSelection.showSummary
         ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
-      const hiddenSummary = hiddenTickedCount > 0 ? hiddenTickedCount + " more ticked, not shown." : "";
-      summary.textContent = [durationSummary, hiddenSummary].filter(Boolean).join(summaryCopy.separator);
+      const hiddenSummary = hiddenTickedSummaryFor(hiddenTickedCount, currentSelection.count - hiddenTickedCount);
+      summary.textContent = durationSummary;
       summary.hidden = !summary.textContent;
+      const hiddenLine = form.querySelector("[data-approval-hidden-ticked]");
+      const hiddenText = form.querySelector("[data-hosted-mcp-hidden-ticked-text]");
+      if (hiddenLine && hiddenText) {
+        hiddenText.textContent = hiddenSummary;
+        hiddenLine.hidden = !hiddenSummary;
+      }
     }
     if (reasonLine) {
       reasonLine.textContent = currentSelection.reason;
@@ -4890,7 +4948,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     .join("\n");
   const requestDetails = detailContent ? renderConsentDetails(detailContent) : "";
   const sourceSelection = rows.length
-    ? `${sourceFilter}${bulkControls}<div class="hosted-ui-option-group">${options}</div>`
+    ? `${sourceFilter}${bulkControls}${hiddenTickedLine}<div class="hosted-ui-option-group">${options}</div>`
     : options;
   const introduction = clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui);
   const identity = renderSingleConsentIdentity(

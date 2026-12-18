@@ -160,7 +160,8 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
         stream: "items",
       }
     );
-    const runAt = new Date().toISOString();
+    // Older than the current hour: an app is shown a success only once its hour has ended.
+    const runAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
     await emitSpineEvent({
       actor_id: connectorKey,
       actor_type: "runtime",
@@ -294,10 +295,10 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       headers: { Authorization: `Bearer ${approved.body.token}` },
     });
     assert.equal(streamMetadata.status, 200, JSON.stringify(streamMetadata.body));
-    assert.equal(
-      streamMetadata.body.freshness.last_attempted_at,
-      runAt,
-      "stream freshness must use the storage connector run"
+    assert.deepEqual(
+      streamMetadata.body.freshness.map((entry: { last_success_at: string | null }) => entry.last_success_at),
+      [new Date(Math.floor(Date.parse(runAt) / 3_600_000) * 3_600_000).toISOString()],
+      "stream freshness must use the storage connector run, cut to the hour"
     );
 
     const records = await fetchJson(`${rsUrl}/v1/streams/items/records`, {

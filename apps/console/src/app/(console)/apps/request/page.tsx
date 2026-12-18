@@ -20,6 +20,7 @@ import {
   getGrantRequestWorkspace,
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
+import { getConsentReviewRevision } from "../../lib/operator-approvals.ts";
 import { getOwnerLoginPath } from "../../lib/owner-token.ts";
 import { stagedConsentHref } from "./authorization-link.ts";
 import {
@@ -311,11 +312,16 @@ function WorkspaceStateSection({ workspace }: { workspace: Workspace | null }) {
   );
 }
 
-function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: string; workspace: Workspace }) {
+function DriveConsentSection({ approvalRefusal, approvalReviewRevision, ownerLoginUrl, workspace }: { approvalRefusal: string | null; approvalReviewRevision: string; ownerLoginUrl: string; workspace: Workspace }) {
   const expectedRequestUri = String(workspace.stagedRequest?.request_uri ?? "");
   return (
     <Section description="Choose how to answer the staged request." title="3. Decide the request">
       <div className="grid gap-3">
+        {approvalRefusal ? (
+          <Callout tone="danger">
+            <p className="font-medium text-destructive">{approvalRefusal}</p>
+          </Callout>
+        ) : (
         <details className="rounded-md border border-border p-3">
           <summary className="pdpp-label min-h-11 cursor-pointer text-foreground">Allow</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">This lets the app read the requested data.</p>
@@ -323,6 +329,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
+            <input name="approval_review_revision" type="hidden" value={approvalReviewRevision} />
             <label>
               <input name="confirm_reviewed_decision" required type="checkbox" value="1" /> {approvalConfirmation}
             </label>
@@ -331,6 +338,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             </PendingButton>
           </form>
         </details>
+        )}
         <details className="rounded-md border border-border p-3">
           <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">{approvalLabels.deny}</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">The app will not get access to the requested data.</p>
@@ -392,6 +400,23 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
   const examples = workspace ? await buildGrantRequestExamples(workspace) : null;
   const connectionPinOptions = await loadConnectionPinOptions(draft);
   const error = workspace?.lastError ?? null;
+  const stagedRequestUri = typeof workspace?.stagedRequest?.request_uri === "string" ? workspace.stagedRequest.request_uri : "";
+  // Bind Allow to the review revision fetched here; approval refuses if the
+  // request was re-staged after that. This developer tool shows the draft its
+  // own user staged, so it does not re-compare the review with the draft.
+  // With no readable review, or no request address, Allow is hidden.
+  let approvalReviewRevision = "";
+  let approvalRefusal: string | null = null;
+  if (workspace?.stagedRequest) {
+    try {
+      if (!stagedRequestUri) {
+        throw new Error("no request address");
+      }
+      approvalReviewRevision = await getConsentReviewRevision(stagedRequestUri);
+    } catch {
+      approvalRefusal = "The request could not be read, so it cannot be approved here. Reload it before deciding.";
+    }
+  }
   const ownerLoginUrl = getOwnerLoginPath();
 
   return (
@@ -409,7 +434,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
 
         <DraftSection connectionOptions={connectionPinOptions.options} draft={draft} workspace={workspace} />
         <WorkspaceStateSection workspace={workspace} />
-        {workspace?.stagedRequest ? <DriveConsentSection ownerLoginUrl={ownerLoginUrl} workspace={workspace} /> : null}
+        {workspace?.stagedRequest ? <DriveConsentSection approvalRefusal={approvalRefusal} approvalReviewRevision={approvalReviewRevision} ownerLoginUrl={ownerLoginUrl} workspace={workspace} /> : null}
         {examples ? <EquivalentsSection examples={examples} /> : null}
       </DeveloperModeGate>
     </RecordroomShellWithPalette>

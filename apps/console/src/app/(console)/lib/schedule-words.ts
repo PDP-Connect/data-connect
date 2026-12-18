@@ -5,6 +5,7 @@ import { formatRelative } from "@pdpp/display";
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { PersonDateSettings } from "../history/person-date-context.tsx";
+import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
 import type { RefConnectorSummary, RefSchedule } from "./ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "./schedule-evidence.ts";
 import { knownStreamRecordCount } from "./stream-evidence-state.ts";
@@ -63,6 +64,13 @@ export function isScheduled(schedule: ScheduleFacts | null | undefined): boolean
 /** The one "last synced" fact: what Last synced, the status sentences and the overdue Schedule line all read. */
 export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
   return source.last_device_sync_at ?? source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
+}
+
+/** The same last-sync label and clock formatting for Home and Data sources. */
+export function sourceLastSyncAge(at: string | null | undefined, now: number, person: PersonDateSettings) {
+  if (!at || !Number.isFinite(Date.parse(at))) return null;
+  const age = formatRelative(at, now, person);
+  return { at, age, label: LAST_SYNCED_LABEL, text: `${LAST_SYNCED_LABEL} ${age}` };
 }
 
 /** A completed run or a stored record of a kind the active profile declares. */

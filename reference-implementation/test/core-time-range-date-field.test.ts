@@ -118,3 +118,31 @@ test("a time_range whose since is not before until is refused", () => {
 		assert.throws(() => resolve(decl, stream.name, rangeOf(since, until)), CoreSourceAuthorizationError, `${format} ${since}..${until}`);
 	}
 });
+
+test("a bound that is not a real full-date, or not a zoned date-time, is refused when the grant is made", () => {
+	const dateField = declarationWithTimeFieldFormat("date");
+	for (const bad of ["2026-02-29", "2026-13-01", "2026-3-1"]) {
+		assert.throws(
+			() => resolve(dateField.decl, dateField.stream.name, rangeOf(bad, "2027-01-01")),
+			CoreSourceAuthorizationError,
+			`${bad} is not a full-date`,
+		);
+	}
+	const instantField = declarationWithTimeFieldFormat("date-time");
+	for (const bad of [
+		"2026-03-03T10:00:00", // no zone: it would be read in the server's zone
+		"2026-02-29T00:00:00Z",
+		"March 3, 2026",
+		"2026-03-03T10:00Z",
+		"2026-03-03 10:00:00Z",
+	]) {
+		assert.throws(
+			() => resolve(instantField.decl, instantField.stream.name, rangeOf(bad, "2027-01-01T00:00:00Z")),
+			CoreSourceAuthorizationError,
+			`${bad} is not a zoned date-time`,
+		);
+	}
+	assert.doesNotThrow(() =>
+		resolve(instantField.decl, instantField.stream.name, rangeOf("2026-03-03T10:00:00.5+05:30", "2027-01-01T00:00:00Z")),
+	);
+});

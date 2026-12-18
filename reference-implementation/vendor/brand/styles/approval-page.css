@@ -12,7 +12,7 @@
   max-width: calc(var(--approval-column) + 2 * var(--approval-page-gutter));
   margin-inline: auto;
   padding: 28px var(--approval-page-gutter) 0;
-  gap: 20px;
+  gap: var(--approval-frame-gap, 20px);
 }
 
 @media (max-width: 899px) {
@@ -131,19 +131,20 @@
   width: 100%;
 }
 
-[data-approval-page] button[data-approval-action="allow"][data-approval-action]:disabled {
+[data-approval-page] button[data-approval-action="allow"][data-approval-action]:disabled,
+[data-approval-page="decision"] [data-approval-bar]:has(input[name="confirm_reviewed_decision"]:not(:checked)) button[data-approval-action="allow"] {
   border-color: var(--disabled-control-border, var(--control-border));
   background: var(--disabled-control-fill, var(--muted));
   color: var(--disabled-control-text, var(--muted-foreground));
   opacity: 1;
 }
 
-[data-approval-page] :is([data-approval-foot="technical"] > summary, .rr-g-page__foot > a, .rr-g-page__foot > details > summary) {
-  color: var(--primary);
+[data-approval-page] :is([data-approval-foot="technical"] > :is(summary, a), .rr-g-page__foot > a, .rr-g-page__foot > details > summary) {
+  color: var(--muted-foreground);
   text-decoration: underline;
 }
 
-html:has([data-approval-page]:not([data-review]) :is([data-sticky], [data-approval-bar="pinned"])) {
+html:has([data-approval-page]:not([data-review], [data-approval-page="decision"]) :is([data-sticky], [data-approval-bar="pinned"])) {
   overflow-y: hidden;
 }
 
@@ -236,7 +237,7 @@ html:has([data-approval-page]:not([data-review]) :is([data-sticky], [data-approv
   text-align: center;
 }
 
-[data-approval-page][data-approval-page] :is([data-approval-foot="technical"] > summary, .rr-g-page__foot > a, .rr-g-page__foot > details > summary) {
+[data-approval-page][data-approval-page] :is([data-approval-foot="technical"] > :is(summary, a), .rr-g-page__foot > a, .rr-g-page__foot > details > summary) {
   display: inline-flex;
   align-items: center;
   width: fit-content;
@@ -246,7 +247,7 @@ html:has([data-approval-page]:not([data-review]) :is([data-sticky], [data-approv
   line-height: var(--approval-meta-leading);
 }
 
-[data-approval-page][data-approval-page] button[data-approval-action] {
+[data-approval-page][data-approval-page] :is(button[data-approval-action], [data-approval-bar] button[data-variant="ghost"]) {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -606,4 +607,215 @@ html:has([data-approval-page]:not([data-review])) {
   display: block;
   min-width: 0;
   font-size: var(--approval-row-size);
+}
+
+/* Hosted fixed requests, batch choices and reviews use the approval frame.
+   Their decision bar follows a document scroller instead of a console shell. */
+[data-approval-page="decision"][data-approval-page="decision"] {
+  --approval-frame-gap: 8px;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
+[data-approval-page="decision"] > [data-approval-brand][data-approval-brand] {
+  margin-bottom: 12px;
+}
+
+[data-approval-page="decision"] .hosted-ui-consent-head {
+  align-self: stretch;
+  width: 100%;
+}
+
+[data-approval-page="decision"] .hosted-ui-intro {
+  text-align: start;
+}
+
+[data-approval-page="decision"] :is(.hosted-ui-consent-identity, [data-approval-duration], [data-approval-read]) {
+  display: grid;
+  gap: 4px;
+}
+
+[data-approval-page="decision"] [data-approval-identity] [data-authorship="client"] > p.pdpp-caption,
+[data-approval-page="decision"] [data-approval-duration] p {
+  margin: 0;
+}
+
+[data-approval-page="decision"] [data-approval-identity] [data-authorship="client"] {
+  display: grid;
+}
+
+[data-approval-page="decision"] [data-approval-identity] [data-authorship="client"] > p.pdpp-caption {
+  min-width: auto;
+  min-height: auto;
+  font-size: var(--approval-meta-size);
+  line-height: var(--approval-meta-leading);
+}
+
+[data-approval-page="decision"] [data-approval-duration] > [data-authorship="protocol"] {
+  display: grid;
+}
+
+[data-approval-page="decision"] [data-hosted-approval-duration] {
+  border: 0 solid var(--border);
+}
+
+[data-approval-page="decision"] [data-approval-note] {
+  max-width: var(--prose-width, 40rem);
+  margin: 0 0 4px;
+  border: 0 solid var(--border);
+}
+
+[data-approval-page="decision"] [data-approval-note] + [data-approval-reviewed-sources] {
+  /* The app sets this gap on the intro note, while hosted uses grid gaps. */
+  margin-top: -4px;
+}
+
+[data-approval-page="decision"] [data-approval-read] {
+  padding: 0;
+  border: 0;
+}
+
+[data-approval-page="decision"] [data-approval-held] details {
+  margin: 0;
+}
+
+[data-approval-page] [data-approval-chevron] {
+  width: 8px;
+  height: 8px;
+  border-right: 1.5px solid var(--muted-foreground);
+  border-bottom: 1.5px solid var(--muted-foreground);
+  transform: rotate(-45deg);
+}
+
+[data-approval-page] details[open] > summary > [data-approval-chevron] {
+  transform: rotate(45deg);
+}
+
+[data-approval-page="decision"] [data-approval-held-toggle] {
+  list-style: none;
+}
+
+[data-approval-page="decision"] [data-approval-held-toggle]::-webkit-details-marker {
+  display: none;
+}
+
+[data-approval-page="decision"] :is([data-approval-reviewed-source], [data-approval-request-source]) {
+  align-items: start;
+  gap: 10px;
+  border-bottom: 0;
+  font-weight: var(--approval-row-weight);
+}
+
+[data-approval-page="decision"] [data-approval-reviewed-source] {
+  gap: 18px;
+  padding-block-start: 4px;
+}
+
+[data-approval-page="decision"] :is([data-approval-reviewed-source-name], [data-approval-reviewed-type-name], [data-approval-reviewed-tick], [data-approval-held] > p) {
+  border: 0 solid var(--border);
+}
+
+[data-approval-page="decision"] [data-approval-reviewed-mark] {
+  display: block;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+[data-approval-page="decision"] [data-approval-reviewed-mark] > .hosted-ui-consent-source-mark {
+  min-width: 0;
+  min-height: 0;
+  border: 0 solid var(--border);
+  font-weight: 400;
+}
+
+[data-approval-page="decision"] .hosted-ui-consent-source[data-approval-type] {
+  min-height: 0;
+  gap: 10px;
+  padding-block: 4px 8px;
+}
+
+[data-approval-page="decision"] :is([data-approval-source-count], [data-approval-type-content] > .pdpp-caption) {
+  margin: 0;
+}
+
+[data-approval-page="decision"] [data-approval-type-content] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+[data-approval-page="decision"] [data-approval-reviewed-type-name] {
+  min-width: 0;
+  min-height: auto;
+  margin: 0;
+}
+
+[data-approval-page="decision"] [data-approval-reviewed-tick] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+[data-approval-page="decision"] > [data-approval-foot="technical"] {
+  padding-top: 17px;
+}
+
+@media (max-width: 899px) {
+  /* The console's thin scrollbar reserves this space inside its task scroller. */
+  [data-approval-page="decision"] > :is(.hosted-ui-consent-head, [data-approval-terms]) {
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+  }
+}
+
+[data-approval-page="decision"] input[type="checkbox"] {
+  accent-color: var(--primary);
+}
+
+[data-approval-page="decision"] [data-approval-bar] > .hosted-ui-actions > form > button {
+  box-sizing: border-box;
+  border: 1px solid var(--control-border);
+  background: transparent;
+}
+
+[data-approval-page][data-approval-page] :is([data-approval-type-count], [data-approval-type-preview]) {
+  border: 0 solid var(--border);
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+[data-approval-type-preview] [data-approval-preview-part] {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+[data-approval-page] [data-approval-stream-head]:has([data-approval-stream-more]:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  column-gap: 8px;
+  row-gap: 0;
+}
+
+[data-approval-page][data-approval-page] [data-approval-stream-head]:has([data-approval-stream-more]:not([hidden])) [data-approval-stream-name] {
+  display: grid;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+}
+
+[data-approval-page][data-approval-page] [data-approval-stream-head] [data-approval-stream-more]:not([hidden]) {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+  align-items: center;
+  margin-block: -12px;
 }
