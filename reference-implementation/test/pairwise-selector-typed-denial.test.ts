@@ -85,3 +85,35 @@ test("a malformed selector still returns its syntax error, and parameter syntax 
 	assert.equal(records.status, 403, records.text);
 	assert.doesNotMatch(records.text, /Unsupported query parameter/);
 });
+
+test("a selector on a stream outside the grant gets the stream's own answer, not one about the selector", async (t) => {
+	const fx = await makeFixture(t, { withUngrantedStream: true });
+	const routes = [
+		(query: string) => `/v1/streams/folders/records?${query}`,
+		(query: string) => `/v1/streams/folders?${query}`,
+		(query: string) => `/v1/streams/folders/aggregate?metric=count&${query}`,
+	];
+	for (const path of routes) {
+		const plain = await fx.client(path("").replace(/[?&]$/, ""));
+		for (const selector of [`instance_id=${CLIENT_A}`, `connection_id=${INTERNAL_A}`]) {
+			const reply = await fx.client(path(selector));
+			assert.doesNotMatch(reply.text, /Unsupported query parameter/, `${path(selector)}: ${reply.text}`);
+			assert.equal(reply.status, plain.status, `${path(selector)}: ${reply.text} vs ${plain.text}`);
+			assert.equal(
+				(reply.body.error as Record<string, unknown> | undefined)?.code,
+				(plain.body.error as Record<string, unknown> | undefined)?.code,
+				path(selector),
+			);
+		}
+	}
+});
+
+test("a refused selector still carries the reference trace id", async (t) => {
+	const fx = await fixtureWithUnusableBinding(t);
+	for (const route of ROUTES) {
+		const reply = await fx.client(route.path(`instance_id=${CLIENT_B}`));
+		assertTypedDenial(route.label, reply);
+		if (route.label === "records-list") continue; // refused before the route's trace setup, as before this change
+		assert.match(reply.headers.toLowerCase(), /pdpp-reference-trace-id","trc_/, `${route.label}: ${reply.headers}`);
+	}
+});

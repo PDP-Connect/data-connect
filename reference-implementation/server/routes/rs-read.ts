@@ -838,6 +838,13 @@ function sentQueryWithoutSelector(incoming: RouteRequest, res: RouteResponse): R
   return query;
 }
 
+/** The request without the selector it sent, or the request unchanged when it sent none. */
+function withoutSentSelector(incoming: RouteRequest, res: RouteResponse): RouteRequest {
+  const unselected = sentQueryWithoutSelector(incoming, res);
+  if (!unselected) return incoming;
+  return Object.create(incoming, { query: { value: unselected, enumerable: true } }) as RouteRequest;
+}
+
 /** A search envelope: hits and links projected, then scanned. */
 function projectSearchEnvelope(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
   return projectClientPlainEnvelope(body, scope, (hit) => projectClientSearchHit(hit, scope));
@@ -878,6 +885,7 @@ function clientProjected(
       scope = null;
       const unselected = sentQueryWithoutSelector(incoming, res);
       if (unselected) {
+        ctx.setReferenceTraceId(res, ctx.buildQueryActorContext(incoming.tokenInfo).traceId);
         try {
           opts.validateSyntax(unselected);
         } catch (syntaxError) {
@@ -2078,9 +2086,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
           } catch (invalid) {
             scopeInvalid = invalid;
             unselectedQuery = sentQueryWithoutSelector(incoming, res);
-            if (unselectedQuery) {
-              req = Object.create(incoming, { query: { value: unselectedQuery, enumerable: true } }) as RouteRequest;
-            }
+            req = withoutSentSelector(incoming, res);
           }
         }
         const { tokenInfo } = req;
@@ -2563,9 +2569,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         } catch (invalid) {
           clientReadInvalid = invalid;
           unselectedQuery = sentQueryWithoutSelector(incoming, res);
-          if (unselectedQuery) {
-            req = Object.create(incoming, { query: { value: unselectedQuery, enumerable: true } }) as RouteRequest;
-          }
+          req = withoutSentSelector(incoming, res);
         }
         if (clientRead) {
           req = withClientSelector(incoming, res, clientRead.readMap);
