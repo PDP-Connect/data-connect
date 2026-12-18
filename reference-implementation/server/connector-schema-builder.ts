@@ -25,6 +25,7 @@ import {
 import { deriveReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
 import type { PersonScope } from "./person-scope.ts";
+import { declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
@@ -32,6 +33,8 @@ import {
   buildStreamDisplay,
   buildStreamDiscoveryCapabilities,
 } from "./schema-capabilities.ts";
+
+type DeclaredManifest = Parameters<typeof declaredGrantedStreams>[0];
 
 export interface StorageBinding {
   connector_id?: string | null;
@@ -133,7 +136,11 @@ export async function getStreamFreshnessEvidenceByStream({
     });
     return () => shared;
   }
-  const grantStreams = Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : [];
+  const grantStreams = declaredGrantedStreams(
+    manifest as DeclaredManifest,
+    grant as { streams?: Record<string, unknown>[] },
+    null
+  );
   const byStream = new Map<string, ConnectorFreshnessEvidence>();
   await Promise.all(
     grantStreams.map(async (streamGrant) => {
@@ -171,6 +178,76 @@ export async function listOwnerStreamInstanceIds({
     streamName,
   });
   return bindings.map((binding) => binding.connectorInstanceId);
+}
+
+/**
+ * The live granted sources of one stream, in the shape `schemaSourceOptions`
+ * derives from a built schema item, without building that item: no stream
+ * summaries, record counts, freshness evidence or other streams are read.
+ * A stream the grant names but the manifest no longer declares (or vice
+ * versa) contributes no source, exactly as in the built item; a grant whose
+ * streams are all undeclared refuses the same way the summary build does.
+ * When no granted connection is live the built item falls back to the one
+ * connector-level source, mirrored here.
+ */
+export async function listLiveGrantedSchemaSources({
+  grant,
+  manifest,
+  person,
+  source,
+  storageBinding,
+  streamName,
+}: {
+  grant: Record<string, unknown> | null;
+  manifest: Record<string, unknown>;
+  person: PersonScope;
+  source: { kind?: string; id?: string } | null | undefined;
+  storageBinding: StorageBinding;
+  streamName: string;
+}): Promise<Array<{ connection_id?: string; connector_key?: string; display_name?: string; stream: string }>> {
+  if (grant) {
+    declaredGrantedStreams(manifest as DeclaredManifest, grant as { streams?: Record<string, unknown>[] }, null);
+  }
+  const manifestStreams = Array.isArray(manifest.streams) ? (manifest.streams as Record<string, unknown>[]) : [];
+  const grantStreams = Array.isArray(grant?.streams) ? (grant.streams as Record<string, unknown>[]) : [];
+  const declared = manifestStreams.some((stream) => stream.name === streamName);
+  // Last matching grant stream wins, as in buildConnectorSchemaItem's grantStreamByName map.
+  const grantedStream = grantStreams.filter((stream) => stream.name === streamName).at(-1);
+  if (!declared || (grant && !grantedStream)) {
+    return [];
+  }
+  const connectorId = storageBinding.connector_id ?? null;
+  if (connectorId) {
+    const authorizedInstanceIds = grant
+      ? Array.isArray(grantedStream?.instance_ids)
+        ? (grantedStream.instance_ids as string[])
+        : []
+      : null;
+    const grantedConnections = await listGrantedConnectionsForStream({
+      authorizedInstanceIds,
+      connectorId,
+      ownerSubjectId: person.personId,
+    });
+    if (grantedConnections.length > 0) {
+      const seen = new Set<string>();
+      return grantedConnections.flatMap((connection) => {
+        if (seen.has(connection.connection_id)) {
+          return [];
+        }
+        seen.add(connection.connection_id);
+        return [
+          {
+            connection_id: connection.connection_id,
+            connector_key: connectorId,
+            display_name: connection.display_name ?? streamName,
+            stream: streamName,
+          },
+        ];
+      });
+    }
+  }
+  const connectorKey = connectorId ?? (typeof source?.id === "string" && source.id ? source.id : null);
+  return connectorKey ? [{ connector_key: connectorKey, display_name: streamName, stream: streamName }] : [];
 }
 
 export function buildConnectorAwareFreshness(
@@ -374,12 +451,14 @@ export async function listSubjectVisibleStreamSummaries({
       typeof stream.name === "string" && stream.name ? [{ name: stream.name }] : []
     ),
   };
-  const grantStreams = Array.isArray(effectiveGrant.streams)
-    ? (effectiveGrant.streams as Record<string, unknown>[])
-    : [];
   const typedGrant = {
     ...effectiveGrant,
-    streams: grantStreams.filter((streamGrant) => typeof streamGrant.name === "string" && streamGrant.name),
+    // A granted stream the current manifest no longer declares drops out of schema instead of failing the whole
+    // connection; a grant with none left is refused, and record reads on a dropped stream still refuse. The owner
+    // view is built from the manifest's own streams, so it has nothing to drop.
+    streams: grant
+      ? declaredGrantedStreams(manifest as DeclaredManifest, grant as { streams?: Record<string, unknown>[] }, null)
+      : effectiveGrant.streams,
   } as unknown as Parameters<typeof listStreamsByResolvedBindings>[0];
   const rows = await listStreamsByResolvedBindings(
     typedGrant,

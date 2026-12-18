@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
+import { appAccessRemovalNotice } from "../../apps/app-action-words.ts";
 import { readPersonLanguage } from "../../history/server-day.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -11,6 +11,7 @@ import { Section } from "@pdpp/operator-ui/components/primitives";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -345,7 +346,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message={REPORTED_FAILURE_WORDS} /> : null}
-        {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
+        {appAccessRemovalNotice(params.remove_error) ? <InlineNotice kind="error" message={appAccessRemovalNotice(params.remove_error) ?? ""} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}
       </div>
@@ -390,7 +391,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       )) : null}
 
       <details className="group border-y border-border py-3">
-        <summary className="rr-g-text-body min-h-11 cursor-pointer text-foreground">
+        <summary className="rr-g-text-body flex min-h-11 cursor-pointer list-none items-center gap-2 text-foreground [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden="true" className="rr-g-row__chevron group-open:rotate-90" />
           Other apps
         </summary>
         {targets ? (

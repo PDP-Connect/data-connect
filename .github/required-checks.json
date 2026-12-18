@@ -15,7 +15,6 @@
 		"local-collector windows passed",
 		"managed-connector OCI end-to-end (local registry; NOT GHCR, NOT Sigstore) passed",
 		"package-verify passed",
-		"personal-server-tests passed",
 		"reference-implementation passed",
 		"reference-implementation postgres passed",
 		"rust-unit-tests passed",

@@ -274,8 +274,12 @@ async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
       assert.match(JSON.stringify(withCurrency.content), /charged: 39 \(EUR, major units\)/);
       const fetch = await call("fetch", { fields: ["price_cents"], id: `${connectionId}/purchases:headphones` });
       assert.match(JSON.stringify(fetch.content), /price_cents: 3900 \(EUR, minor units\)/);
+      // A sparse client read also carries the grant's frozen required fields (the key among them).
       assert.deepEqual(JSON.parse(stringField(fetch.structuredContent as Record<string, unknown>, "text")), {
+        bought_on: "2026-11-02T00:00:00Z",
+        id: "headphones",
         price_cents: 3900,
+        title: "Headphones",
       });
 
       await registerShop("practice-shop-a", "USD", "2.0.0");

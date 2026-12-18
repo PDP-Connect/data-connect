@@ -1,3 +1,4 @@
+import { syntaxRefusal } from "./syntax-before-grant.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
@@ -691,6 +692,7 @@ import {
 import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
 import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
+  alignPairwiseAuthorityVersionsWithCurrent,
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
   resolvePairwiseDeploymentIssuer,
@@ -2558,6 +2560,19 @@ async function requireTokenWithIntrospection(
       // explicit instance handles). The token stays valid, so no
       // invalid_token challenge.
       const denial = grantDenialForContextError(error.code, req.params.stream, requestedConnection);
+      // Syntax comes first (Core "Query model"): a malformed request is 400 whether or not the stream is granted.
+      const malformed = denial ? syntaxRefusal((res as { locals?: Record<string, unknown> }).locals, info) : null;
+      if (malformed) {
+        if (info.trace_id) {
+          setReferenceTraceId(res, info.trace_id);
+        }
+        await emitAuthGateQueryRejection(req, res, info, {
+          code: malformed.code,
+          message: malformed.message,
+          sourceDescriptor: buildClientSourceDescriptor(info),
+        });
+        return pdppError(res, 400, malformed.code, malformed.message, malformed.param);
+      }
       if (denial) {
         if (info.trace_id) {
           setReferenceTraceId(res, info.trace_id);
@@ -10227,6 +10242,8 @@ async function startServerOwned(
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    alignAuthorityVersions: () =>
+      alignPairwiseAuthorityVersionsWithCurrent(systemScope("pairwise authority repair after a source id move")),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
     listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";

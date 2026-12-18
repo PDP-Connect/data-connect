@@ -258,6 +258,18 @@ test("a remove that fails part-way reports that it may have removed part of the 
   assert.equal(await exists(join(logs, "locked", "inner.log")), true);
 });
 
+// Like the recursive remove it replaced, the reset removes an empty folder it cannot list, and does not stop there.
+test("a reset removes an empty folder it cannot list, and goes on to the rest", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const r = await resetScratch(t);
+  const logs = join(r.home, "Library", "Logs", "dev.dataconnect");
+  await mkdir(join(logs, "unlisted"));
+  await chmod(join(logs, "unlisted"), 0o311); // can be entered and changed, not listed
+  t.after(async () => { await chmod(join(logs, "unlisted"), 0o755).catch(() => undefined); });
+  await run("bash", [script, "--yes"], { env: r.env() });
+  assert.equal(await exists(logs), false, "the logs folder, unlistable entry included, is gone");
+  assert.equal(await exists(join(r.home, "Library", "Caches", "dev.dataconnect")), false, "and the reset went on to the caches");
+});
+
 // The guard compares folders by identity (device and inode), never by their spelling: on a case-insensitive
 // volume `Data` and `data` are one folder. These tests do not depend on the volume: `identify` is the one
 // seam, and here it says two spellings are one folder, the way such a volume does.

@@ -9,18 +9,18 @@
 
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
-import { type Browser, chromium, type Page } from "playwright"
+import type { Browser, Page } from "playwright"
 import { deliver, describeChange, formatSee, pressElement, resolveDelivered, see } from "./hands/see.ts"
-import { findChromium } from "./shoot.ts"
+import { closeSceneBrowser, launchSceneBrowser } from "./shoot.ts"
 
 let browser: Browser
 let page: Page
 
 before(async () => {
-  browser = await chromium.launch({ executablePath: findChromium() })
+  browser = await launchSceneBrowser()
   page = await browser.newPage({ viewport: { height: 600, width: 390 } })
 })
-after(() => browser.close())
+after(() => closeSceneBrowser(browser))
 
 const PAGE = `<!doctype html><html><body style="margin:0">
 <main style="height:600px;overflow:auto">

@@ -922,6 +922,28 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-option-source[open] .hosted-ui-disclosure-chevron {
   transform: rotate(90deg);
 }
+/* The scope and held-data folds draw the same chevron as a source row,
+   turning the same way when the fold is open; the native triangle goes. */
+[data-approval-chevron] {
+  display: block;
+  flex: none;
+  color: var(--muted-foreground);
+}
+details[open] > summary [data-approval-chevron] {
+  transform: rotate(90deg);
+}
+.hosted-ui-scope-summary,
+summary[data-approval-held-toggle] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+.hosted-ui-scope-summary::-webkit-details-marker,
+summary[data-approval-held-toggle]::-webkit-details-marker {
+  display: none;
+}
 .hosted-ui-disclosure-label { white-space: nowrap; }
 
 /* ─── Small screens ─────────────────────────────────────────────────────
@@ -1127,6 +1149,30 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   min-height: 44px;
   display: flex;
   align-items: center;
+}
+/* Technical details, drawn the one way the console draws it on every
+   server approval page (picker, batch and single request alike): the
+   quiet grey underlined link, never a blue link or a native triangle. */
+[data-approval-foot="technical"] > summary,
+.hosted-ui-console-page [data-approval-foot="technical"] > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted-foreground);
+  text-decoration: underline;
+  list-style: none;
+  cursor: pointer;
+}
+[data-approval-foot="technical"] > summary::-webkit-details-marker {
+  display: none;
+}
+p[data-approval-foot="technical"] > a,
+.hosted-ui-console-page p[data-approval-foot="technical"] > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted-foreground);
+  text-decoration: underline;
 }
 .hosted-ui-console-page .hosted-ui-details dd {
   overflow-wrap: anywhere;

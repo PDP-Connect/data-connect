@@ -7,10 +7,8 @@
  *
  * This script:
  * 1. Builds the playwright-runner into a standalone binary
- * 2. Builds the personal-server into a standalone binary
- * 3. Builds the platform Tauri bundle
- * 4. Finalizes personal-server runtime dependencies in that bundle
- * 5. Creates the platform distributable
+ * 2. Builds the platform Tauri bundle
+ * 3. Creates the platform distributable
  *
  * Tauri's resource glob flattens subdirectories, so we can't include
  * node_modules/ via tauri.conf.json. Instead we build the .app first,
@@ -37,7 +35,6 @@ import { packageMacosNodeHelper } from "./package-macos-node-helper.mjs"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, "..")
 const PLAYWRIGHT_RUNNER = join(ROOT, "playwright-runner")
-const PERSONAL_SERVER = join(ROOT, "personal-server")
 const PLAT = platform()
 const TAURI_PROFILE = process.env.TAURI_PROFILE || "release"
 const DRY_RUN = process.env.DATACONNECT_BUILD_PROD_DRY_RUN === "1"
@@ -57,28 +54,6 @@ function getVersion() {
     readFileSync(join(ROOT, "src-tauri", "tauri.conf.json"), "utf8")
   )
   return conf.version
-}
-
-/** Copy personal-server native addons (node_modules/) into .app Resources */
-function copyNativeModulesIntoApp(appPath) {
-  const srcNodeModules = join(PERSONAL_SERVER, "dist", "node_modules")
-
-  if (!existsSync(srcNodeModules)) {
-    log("WARNING: personal-server dist/node_modules not found, skipping copy")
-    return
-  }
-
-  const destNodeModules = join(
-    appPath,
-    "Contents",
-    "Resources",
-    "personal-server",
-    "dist",
-    "node_modules"
-  )
-  log(`  Copying native addons to ${destNodeModules}`)
-  mkdirSync(dirname(destNodeModules), { recursive: true })
-  cpSync(srcNodeModules, destNodeModules, { recursive: true })
 }
 
 /** Restore both non-flattened reference-stack roots after Tauri packaging. */
@@ -158,24 +133,11 @@ async function build() {
     throw new Error("playwright-runner build failed - dist directory not found")
   }
 
-  // 3. Install personal-server dependencies
-  log("Installing personal-server dependencies...")
-  exec("pnpm install --frozen-lockfile", { cwd: PERSONAL_SERVER })
-
-  // 4. Install PDPP runtime dependencies that Tauri packages as resources
+  // 3. Install PDPP runtime dependencies that Tauri packages as resources
   log("Installing PDPP runtime dependencies...")
   exec("node scripts/ensure-pdpp-runtime.js")
 
-  // 5. Build personal-server binary
-  log("Building personal-server binary...")
-  exec("pnpm run build", { cwd: PERSONAL_SERVER })
-
-  const personalServerDist = join(PERSONAL_SERVER, "dist")
-  if (!existsSync(personalServerDist)) {
-    throw new Error("personal-server build failed - dist directory not found")
-  }
-
-  // 6. Build frontend
+  // 4. Build frontend
   log("Building frontend...")
   exec("pnpm run build")
 
@@ -198,7 +160,7 @@ async function build() {
   if (PLAT === "linux") {
     log("Building Tauri AppImage...")
     exec("pnpm exec tauri build --bundles appimage")
-    log("Finalizing AppImage personal-server resources...")
+    log("Finalizing AppImage resources...")
     exec("node scripts/finalize-linux-appimage.js")
     log("Build complete! Check src-tauri/target/release/bundle for the output.")
     return
@@ -211,13 +173,11 @@ async function build() {
   log("Building Tauri .app bundle...")
   exec("pnpm exec tauri build --bundles app")
 
-  // 8. Inject personal-server native addons into the .app bundle.
+  // 8. Restore reference-stack resources into the .app bundle.
   const appPath = findAppBundle()
   if (!appPath) {
     throw new Error(".app bundle not found after build")
   }
-  log(`Injecting native addons into ${appPath}...`)
-  copyNativeModulesIntoApp(appPath)
   if (PLAT === "darwin") {
     log(`Restoring reference-stack resources into ${appPath}...`)
     copyReferenceStacksIntoApp(appPath)

@@ -20,10 +20,6 @@
  */
 
 export const SNAPSHOT_DATE = "2026-07-18";
-export const IPV4_REGISTRY_SOURCE_URL =
-  "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv";
-export const IPV6_REGISTRY_SOURCE_URL =
-  "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv";
 
 /**
  * Each row: [cidr, globallyReachable, name]. `globallyReachable` is the
