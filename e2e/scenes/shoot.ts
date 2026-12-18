@@ -943,10 +943,14 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      for (const { context: made, forwarding } of viewerContexts.values()) {
-        forwarding.closing = true
-        await made.close()
-      }
+      // Close every viewer context even if one hits its deadline: a leaked
+      // context or a discarded scene result helps nobody. The first close
+      // error is recorded as a scene failure after all closes were tried.
+      const viewers = [...viewerContexts.values()]
+      for (const { forwarding } of viewers) forwarding.closing = true
+      const viewerCloseError = await closeSceneContexts(viewers.map(viewer => viewer.context))
+      if (viewerCloseError)
+        failures.push({ code: "scene", hint: "Check viewer context teardown", message: `A viewer context did not close cleanly: ${String(viewerCloseError)}`, scene: scene.id })
     })
     const viewerForwardingFailed = [...viewerContexts.values()].some(viewer => viewer.forwarding.failed)
     if (forwardingFailure || viewerForwardingFailed) {
@@ -978,7 +982,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
   const options: ShootOptions = { ...shootOptions, log: line => shootOptions.log(maskCapabilities(line)) }
   const shotsDir = join(options.out, "shots")
   await mkdir(shotsDir, { recursive: true })
-  const browser = await chromium.launch({ executablePath: options.chromium })
+  const browser = await launchSceneBrowser(30_000, { executablePath: options.chromium })
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
@@ -998,6 +1002,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
             const stack = await startStack({ advertisedOrigin: current.advertisedOrigin, catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
+            let sceneError: unknown
             try {
               try {
               await signIn(owner, stack)
@@ -1042,13 +1047,28 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
               await seeded.closePeople()
               } catch (error) {
                 if (error instanceof Error && process.env.SCENE_DEBUG) error.message += `\n${stack.diagnostic()}`
-                throw error
+                sceneError = error
               }
             } finally {
-              await owner.close()
-              for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
-              releasePorts(stack.ports)
+              try {
+                await closeSceneContext(owner)
+              } catch (closeError) {
+                // Never let a close timeout mask the scene's own error: keep
+                // the original as the failure and record the close beside it.
+                failures.push({
+                  code: "scene",
+                  hint: "Check owner context teardown",
+                  message: sceneError
+                    ? `Owner context close also failed (${String(closeError)}); original scene error: ${String(sceneError)}`
+                    : `Owner context did not close cleanly: ${String(closeError)}`,
+                  scene: current.id,
+                })
+              } finally {
+                for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
+                releasePorts(stack.ports)
+              }
             }
+            if (sceneError) throw sceneError
             return 0
           },
           // Five minutes per size and theme, doubled when opening what pages hide: a large world needs it.
@@ -1068,23 +1088,41 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, options.jobs) }, worker))
-  await browser.close()
-  const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
-  records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
-  // Messages and console lines can quote an address; the manifest carries masks, never keys.
-  for (const failure of failures) failure.message = maskCapabilities(failure.message)
-  for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
   const manifest = join(options.out, "manifest.json")
-  await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
-  const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
-  for (const scene of options.scenes) {
-    const key = scene.journey ?? scene.id
-    journeys[key] ??= []
-    journeys[key].push({ scene: scene.id, shots: records.filter(r => r.scene === scene.id).map(r => r.picture), step: scene.step ?? null })
+  const writeOutputs = async () => {
+    const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
+    records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
+    // Messages and console lines can quote an address; the manifest carries masks, never keys.
+    for (const failure of failures) failure.message = maskCapabilities(failure.message)
+    for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
+    await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
+    const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
+    for (const scene of options.scenes) {
+      const key = scene.journey ?? scene.id
+      journeys[key] ??= []
+      journeys[key].push({ scene: scene.id, shots: records.filter(r => r.scene === scene.id).map(r => r.picture), step: scene.step ?? null })
+    }
+    for (const list of Object.values(journeys)) list.sort((a, b) => (a.step ?? 0) - (b.step ?? 0))
+    await writeFile(join(options.out, "journeys.json"), `${JSON.stringify(journeys, null, 2)}\n`)
+    await writeGallery(options.out, records, journeys, failures)
   }
-  for (const list of Object.values(journeys)) list.sort((a, b) => (a.step ?? 0) - (b.step ?? 0))
-  await writeFile(join(options.out, "journeys.json"), `${JSON.stringify(journeys, null, 2)}\n`)
-  await writeGallery(options.out, records, journeys, failures)
+  // Write the run's results before closing the browser, so a hung or failed
+  // close cannot lose a manifest for shots that all succeeded.
+  let outputError: unknown
+  try {
+    await writeOutputs()
+  } catch (error) {
+    outputError = error
+  }
+  try {
+    await closeSceneBrowser(browser)
+  } catch (closeError) {
+    failures.push({ code: "scene", hint: "Check browser teardown", message: `Scene browser did not close cleanly: ${String(closeError)}`, scene: options.scenes[0]?.id ?? "scene" })
+    // Refresh the outputs so the recorded failure is in them; the copies
+    // written before the close already stand if this rewrite fails.
+    if (!outputError) await writeOutputs().catch(() => {})
+  }
+  if (outputError) throw outputError
   return { failures, manifest, records }
 }
 
@@ -1098,4 +1136,83 @@ export function findChromium(): string | undefined {
     if (existsSync(path)) return path
   }
   return undefined
+}
+
+/** Fail fast instead of hanging a suite hook when browser launch or release never settles. */
+export async function withSceneDeadline<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface SceneBrowserLike {
+  close(): Promise<void>
+  process?: () => { kill(signal?: string): boolean } | null
+}
+
+export async function launchSceneBrowser(
+  timeoutMs = 30_000,
+  deps: {
+    launch?: (options: { executablePath: string | undefined; timeout: number }) => Promise<Browser>
+    executablePath?: string | undefined
+    closeTimeoutMs?: number
+    /** Outer-deadline grace past timeoutMs; injectable so tests are load-independent. */
+    graceMs?: number
+    /** Bound on awaiting late-launch cleanup; injectable so tests are load-independent. */
+    cleanupTimeoutMs?: number
+  } = {}
+): Promise<Browser> {
+  const launch = deps.launch ?? (options => chromium.launch(options))
+  const launched = launch({ executablePath: deps.executablePath ?? findChromium(), timeout: timeoutMs })
+  // The outer deadline is strictly longer than Playwright's own launch
+  // timeout, so Playwright's kill of a hung launch wins the race instead of
+  // this helper abandoning a launch that is still settling.
+  const graceMs = deps.graceMs ?? Math.min(5_000, Math.max(250, timeoutMs))
+  try {
+    return await withSceneDeadline(launched, timeoutMs + graceMs, "scene browser launch")
+  } catch (error) {
+    // A launch that resolves after the deadline must not leak its browser:
+    // await a bounded cleanup (close, killing the process if close does not
+    // settle) before rethrowing. The bound also caps the wait when the
+    // launch itself never settles.
+    const cleanup = launched.then(browser => closeSceneBrowser(browser, deps.closeTimeoutMs)).catch(() => {})
+    await withSceneDeadline(cleanup, deps.cleanupTimeoutMs ?? (deps.closeTimeoutMs ?? 5_000) + graceMs, "scene browser late-launch cleanup").catch(() => {})
+    throw error
+  }
+}
+
+export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, timeoutMs = 5_000): Promise<void> {
+  if (!browser) return
+  try {
+    await withSceneDeadline(browser.close(), timeoutMs, "scene browser close")
+  } catch (error) {
+    // Only a hung close earns a kill: a close that rejected at once (for
+    // example already-closed) must not SIGKILL a possibly healthy process.
+    if ((error as { code?: string }).code === "SCENE_DEADLINE") {
+      try { browser.process?.()?.kill("SIGKILL") } catch { /* already gone */ }
+    }
+    throw error
+  }
+}
+
+export async function closeSceneContext(context: { close(): Promise<void> }, timeoutMs = 5_000): Promise<void> {
+  await withSceneDeadline(context.close(), timeoutMs, "scene browser context close")
+}
+
+/** Close every context, returning the first error instead of throwing it. */
+export async function closeSceneContexts(
+  contexts: readonly { close(): Promise<void> }[],
+  timeoutMs = 5_000
+): Promise<unknown> {
+  const results = await Promise.allSettled(contexts.map(context => closeSceneContext(context, timeoutMs)))
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+  return failed?.reason
 }
