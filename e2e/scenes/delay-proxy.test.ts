@@ -148,3 +148,30 @@ test("only a summary GET waits, then releases or fails within its own hold", { t
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
 })
+
+test("https targets are rejected instead of spoken to in plaintext", async () => {
+  await assert.rejects(startDelayProxy(0, "https://127.0.0.1:9"), /https is not supported/)
+  await assert.rejects(startDelayProxy(0, "https://example.invalid"), /https is not supported/)
+})
+
+test("forwarded HTTP requests carry the upstream Host, not the proxy's", async () => {
+  const hosts: (string | undefined)[] = []
+  const upstream = createServer((request, response) => {
+    hosts.push(request.headers.host)
+    response.end("available")
+  })
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve))
+  try {
+    const proxy = await startDelayProxy(0, url(upstream))
+    try {
+      assert.equal(await (await fetch(`${url(proxy.server)}/fixture`)).text(), "available")
+      const address = upstream.address()
+      assert.ok(address && typeof address !== "string")
+      assert.deepEqual(hosts, [`127.0.0.1:${address.port}`])
+    } finally {
+      await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    }
+  } finally {
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
