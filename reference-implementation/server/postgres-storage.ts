@@ -2516,6 +2516,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
   requireSystemScope(scope);
   const client = await getPostgresPool().connect();
   let bootstrapLockHeld = false;
+  let baseSchemaTransactionOpen = false;
   try {
     const databaseSizeBytes = await readPostgresDatabaseSize(client);
     const lockBudget = {
@@ -2546,6 +2547,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     }
     lexicalPgSearchAvailability = (await detectPgSearchExtension(client)) ? "available" : "unavailable";
 
+    // The base schema below runs as one transaction, as it did when it was a
+    // single multi-statement query: the catalog-checked column additions sit
+    // between its statements, and a failure anywhere (such as the pairwise
+    // primary-key swap) must leave no part of it applied.
+    await client.query("BEGIN");
+    baseSchemaTransactionOpen = true;
     await client.query(`
       CREATE TABLE IF NOT EXISTS connectors (
         connector_id TEXT PRIMARY KEY,
@@ -5310,9 +5317,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_attempts_queue
         ON client_event_attempts(queue_id, attempt_id);
     `);
+    await client.query("COMMIT");
+    baseSchemaTransactionOpen = false;
 
-    // Online DDL that must not run inside the multi-statement batch above
-    // (an implicit transaction): the semantic-proof triggers are created
+    // Online DDL that must not run inside the base-schema transaction
+    // above: the semantic-proof triggers are created
     // only when missing or changed, and the newest-runs spine index is
     // built CONCURRENTLY so restarting a large instance does not stall
     // sync writes while the schema is brought up to date.
@@ -5447,6 +5456,9 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {
     try {
+      if (baseSchemaTransactionOpen) {
+        await client.query("ROLLBACK").catch(() => undefined);
+      }
       if (bootstrapLockHeld) {
         await client.query("SELECT pg_advisory_unlock($1, $2)", POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK);
       }
