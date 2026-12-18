@@ -279,6 +279,58 @@ test(
           assert.deepEqual((await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "2"))?.acceptedLegacySourceAliases, [OLD, EXTRA]);
           assert.deepEqual((await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases, [PRE, OLD, EXTRA]);
           assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 0);
+          // Re-recording either version with its own aliases succeeds after the repair, even though the
+          // current row carries the union of both versions' ids.
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [PRE, OLD],
+            canonicalSourceId: NEW,
+            declarationVersion: "1",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
+          });
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [OLD, EXTRA],
+            canonicalSourceId: NEW,
+            declarationVersion: "2",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
+          });
+          // Legacy current row: declaration v1 with no v1 version row, plus a disjoint stale v2 row. The
+          // repair materializes v1 from its pre-union aliases, so read("1") never gains v2's ids.
+          await postgresQuery(
+            "DELETE FROM pairwise_as_instance_authority_versions WHERE internal_instance_id='cin_gmail' AND declaration_version='1'"
+          );
+          await postgresQuery(
+            "UPDATE pairwise_as_instance_authority SET accepted_legacy_source_aliases_json=$1::jsonb WHERE internal_instance_id='cin_gmail'",
+            [JSON.stringify([PRE])]
+          );
+          await postgresQuery(
+            "UPDATE pairwise_as_instance_authority_versions SET canonical_source_id=$1, accepted_legacy_source_aliases_json=$2::jsonb WHERE internal_instance_id='cin_gmail' AND declaration_version='2'",
+            [OLD, JSON.stringify([EXTRA])]
+          );
+          assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 3, "materialized v1 plus current and v2 rows changed");
+          assert.deepEqual(
+            (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1"))?.acceptedLegacySourceAliases,
+            [PRE],
+            "version 1 keeps only its own alias, not version 2's"
+          );
+          assert.deepEqual(
+            (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "2"))?.acceptedLegacySourceAliases,
+            [OLD, EXTRA]
+          );
+          assert.deepEqual(
+            (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+            [PRE, OLD, EXTRA],
+            "the current row is still the instance-wide union"
+          );
+          assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 0, "second legacy run changes nothing");
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [PRE],
+            canonicalSourceId: NEW,
+            declarationVersion: "1",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
+          });
         } finally {
           await closePostgresStorage();
           closeDb();
@@ -479,6 +531,22 @@ test("SQLite: two versions keep disjoint aliases; only the current row unions th
       .run(JSON.stringify([NEW, PRE, PRE]));
     assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 1, "current-only change is counted");
     assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 0);
+    // Re-recording either version with its own aliases succeeds after the repair, even though the
+    // current row carries the union of both versions' ids.
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [PRE, OLD],
+      canonicalSourceId: NEW,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [OLD, EXTRA],
+      canonicalSourceId: NEW,
+      declarationVersion: "2",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
   } finally {
     closeDb();
   }
@@ -523,6 +591,64 @@ test("malformed current aliases preserve the original conflict", async () => {
     assert.ok(errors.length >= 1);
     assert.match(errors[0] ?? "", /malformed/i, "the gating-read failure is reported");
     assert.match(errors[0] ?? "", /conflicts with accepted declaration/, "the original conflict is preserved");
+  } finally {
+    closeDb();
+  }
+});
+
+test("SQLite: a legacy current row without a version row never gains another version's aliases", async () => {
+  initDb(":memory:");
+  try {
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [PRE],
+      canonicalSourceId: OLD,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+    // A pre-versions-table instance: the current row names declaration v1 with alias PRE and has no v1
+    // version row, while a disjoint v2 version row is stale on the old id with alias EXTRA.
+    getDb().prepare("DELETE FROM pairwise_as_instance_authority_versions WHERE declaration_version = '1'").run();
+    getDb()
+      .prepare("UPDATE pairwise_as_instance_authority SET canonical_source_id = ?, accepted_legacy_source_aliases_json = ?")
+      .run(NEW, JSON.stringify([PRE]));
+    getDb()
+      .prepare(
+        "INSERT INTO pairwise_as_instance_authority_versions(subject_id, internal_instance_id, canonical_source_id, declaration_version, accepted_legacy_source_aliases_json) VALUES('owner-a','cin_gmail',?,'2',?)"
+      )
+      .run(OLD, JSON.stringify([EXTRA]));
+    assert.equal(
+      await alignPairwiseAuthorityVersionsWithCurrent(SCOPE),
+      3,
+      "materialized v1 plus current and v2 rows changed"
+    );
+    assert.deepEqual(
+      (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1"))?.acceptedLegacySourceAliases,
+      [PRE],
+      "version 1 keeps only its own alias, not version 2's"
+    );
+    assert.deepEqual(
+      (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "2"))?.acceptedLegacySourceAliases,
+      [OLD, EXTRA]
+    );
+    assert.deepEqual(
+      (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+      [PRE, OLD, EXTRA],
+      "the current row is still the instance-wide union"
+    );
+    assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 0, "second run changes nothing");
+    // Re-recording v1 with its own aliases succeeds instead of conflicting with the unioned current row.
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [PRE],
+      canonicalSourceId: NEW,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+    assert.deepEqual(
+      (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1"))?.acceptedLegacySourceAliases,
+      [PRE]
+    );
   } finally {
     closeDb();
   }

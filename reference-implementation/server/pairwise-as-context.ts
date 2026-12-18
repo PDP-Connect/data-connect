@@ -334,6 +334,32 @@ export async function bootstrapPairwiseAsIdentityContext(input: {
 	};
 }
 
+/**
+ * Parses the aliases a declaration version's own row accepts. The caller reads that row directly and never falls
+ * back to the current row: after a repair the current row unions every version's ids, so
+ * comparing a version's aliases against it would reject re-recording that version with its own aliases, and a
+ * legacy current row with no version row would block recording the version row that heals it.
+ */
+function parseVersionAuthorityAliases(stored: string[] | string): string[] {
+	let aliases: unknown;
+	try {
+		aliases = typeof stored === "string" ? JSON.parse(stored) : stored;
+	} catch {
+		throw new PairwiseIdentityContextError(
+			"Retained source alias authority is malformed",
+		);
+	}
+	if (
+		!Array.isArray(aliases) ||
+		aliases.some((alias) => typeof alias !== "string" || !alias)
+	) {
+		throw new PairwiseIdentityContextError(
+			"Retained source alias authority is malformed",
+		);
+	}
+	return aliases;
+}
+
 export async function recordPairwiseAsInstanceAuthority(input: {
 	acceptedLegacySourceAliases?: readonly string[];
 	canonicalSourceId: string;
@@ -405,11 +431,34 @@ export async function recordPairwiseAsInstanceAuthority(input: {
 			"Retained instance source authority conflicts with accepted declaration",
 		);
 	}
+	// Compare against the declaration version's own row only, never the current-row fallback (see parseVersionAuthorityAliases).
+	type AliasesRow = { accepted_legacy_source_aliases_json: string[] | string };
+	const row = isPostgresStorageBackend()
+		? (
+				await postgresQuery<AliasesRow>(
+					`SELECT accepted_legacy_source_aliases_json::text AS accepted_legacy_source_aliases_json
+					   FROM pairwise_as_instance_authority_versions
+					  WHERE subject_id=$1 AND internal_instance_id=$2 AND declaration_version=$3`,
+					[input.subjectId, input.internalInstanceId, input.declarationVersion],
+				)
+			).rows[0]
+		: getDb()
+				.prepare(
+					`SELECT accepted_legacy_source_aliases_json
+					   FROM pairwise_as_instance_authority_versions
+					  WHERE subject_id=? AND internal_instance_id=? AND declaration_version=?`,
+				)
+				.get<AliasesRow>(
+					input.subjectId,
+					input.internalInstanceId,
+					input.declarationVersion,
+				);
+	const retainedVersionAliases = row
+		? parseVersionAuthorityAliases(row.accepted_legacy_source_aliases_json)
+		: null;
 	if (
-		retainedAfterInsert.declarationVersion === input.declarationVersion &&
-		JSON.stringify(
-			[...retainedAfterInsert.acceptedLegacySourceAliases].sort(),
-		) !== aliasesJson
+		retainedVersionAliases &&
+		JSON.stringify([...retainedVersionAliases].sort()) !== aliasesJson
 	) {
 		throw new PairwiseIdentityContextError(
 			"Retained instance source authority conflicts with accepted declaration",
@@ -472,16 +521,29 @@ export async function recordPairwiseAsInstanceAuthority(input: {
  * be one a move left behind before moves covered version rows. Such a row fails every grant for that instance on its
  * source check, so the app reading through the grant gets no instance bindings. A version row never gains an alias
  * only another version accepted: each version row is normalized from its own aliases plus its own stale canonical
- * id when that differs from the current canonical, distinct, sorted and never naming the current id. The current
+ * id when that differs from the current canonical, distinct, sorted and never naming the current id. A current row
+ * whose declaration version has no version row (recorded before version rows existed) first gets one materialized
+ * from its pre-union aliases, so a read for that version never falls back to the unioned current row and gains
+ * another version's ids. The current
  * row is the instance-wide repair target and may gain every version row's canonical ids and aliases, normalized
- * even where the canonical ids already agree. Install-wide and idempotent; returns how many current plus version
- * rows it changed, so 0 means no write.
+ * even where the canonical ids already agree. Install-wide and idempotent; returns how many rows it materialized or changed,
+ * so 0 means no write.
  */
 export async function alignPairwiseAuthorityVersionsWithCurrent(
 	scope: SystemScope,
 ): Promise<number> {
 	requireSystemScope(scope);
 	if (isPostgresStorageBackend()) {
+		const materializedResult = await postgresQuery(
+			`INSERT INTO pairwise_as_instance_authority_versions(
+			   subject_id, internal_instance_id, canonical_source_id, declaration_version,
+			   accepted_legacy_source_aliases_json
+			 ) SELECT subject_id, internal_instance_id, canonical_source_id, declaration_version,
+			          accepted_legacy_source_aliases_json
+			     FROM pairwise_as_instance_authority
+			    WHERE true
+			   ON CONFLICT(subject_id,internal_instance_id,declaration_version) DO NOTHING`,
+		);
 		const currentResult = await postgresQuery(
 			`WITH merged AS (
 			   SELECT a.subject_id, a.internal_instance_id,
@@ -529,7 +591,11 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 				AND (v.canonical_source_id <> m.canonical
 					 OR v.accepted_legacy_source_aliases_json IS DISTINCT FROM m.aliases)`,
 		);
-		return (currentResult.rowCount ?? 0) + (result.rowCount ?? 0);
+		return (
+			(materializedResult.rowCount ?? 0) +
+			(currentResult.rowCount ?? 0) +
+			(result.rowCount ?? 0)
+		);
 	}
 	const current = `SELECT a.canonical_source_id FROM pairwise_as_instance_authority a
 	  WHERE a.subject_id = v.subject_id AND a.internal_instance_id = v.internal_instance_id`;
@@ -545,6 +611,17 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 			   WHERE v.subject_id = a.subject_id AND v.internal_instance_id = a.internal_instance_id)
 			 WHERE value <> a.canonical_source_id
 			 ORDER BY value))`;
+	const materializedResult = execDynamicSqlAcknowledged(
+		`INSERT INTO pairwise_as_instance_authority_versions(
+			   subject_id, internal_instance_id, canonical_source_id, declaration_version,
+			   accepted_legacy_source_aliases_json
+			 ) SELECT subject_id, internal_instance_id, canonical_source_id, declaration_version,
+			          accepted_legacy_source_aliases_json
+			     FROM pairwise_as_instance_authority
+			    WHERE true
+			   ON CONFLICT(subject_id,internal_instance_id,declaration_version) DO NOTHING`,
+		[],
+	);
 	const currentResult = execDynamicSqlAcknowledged(
 		`UPDATE pairwise_as_instance_authority AS a
 			SET accepted_legacy_source_aliases_json = ${mergedCurrentAliases}
@@ -569,7 +646,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 				 OR v.accepted_legacy_source_aliases_json <> ${mergedVersionAliases})`,
 		[],
 	);
-	return currentResult.changes + result.changes;
+	return materializedResult.changes + currentResult.changes + result.changes;
 }
 
 export async function readPairwiseAsInstanceAuthority(
