@@ -364,7 +364,7 @@ export function withStatusDemoVariant(model: ConnectorPageModel, variant: string
     source = { ...source, source_binding_kind: "historical_archive", source_kind: "account" };
   } else if (variant === "local-device") {
     source = { ...source, source_kind: "local_device" };
-    sourceInstances = buildRecoveryDemoModel(1).sourceInstances;
+    sourceInstances = buildRecoveryDemoModel(1, undefined, now).sourceInstances;
   } else if (variant === "stored-credential" || variant === "provider-interaction" || variant === "owner-device") {
     const surface = variant === "stored-credential"
       ? "stored_credential"
@@ -383,7 +383,7 @@ export function withStatusDemoVariant(model: ConnectorPageModel, variant: string
         ? { ...source.rendered_verdict, required_actions: [ownerAction(label, "reauth", surface)] }
         : null,
     };
-    if (variant === "owner-device") sourceInstances = buildRecoveryDemoModel(1).sourceInstances;
+    if (variant === "owner-device") sourceInstances = buildRecoveryDemoModel(1, undefined, now).sourceInstances;
   } else if (variant !== "browser-session" && currentActions.length === 0) {
     return model;
   }

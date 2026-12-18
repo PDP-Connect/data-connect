@@ -152,7 +152,12 @@ function personOf(options: Pick<SourceStatusOptions, "now" | "language" | "zone"
 /** One form for "when" on every page: the relative phrase from the one helper ("10 days ago"; a date from 7 days). No time clause without a usable timestamp. */
 function formatWhen(value: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): string | null {
   if (!value) return null;
-  const phrase = relativeTime(value, { now: options.now.getTime(), ...personOf(options) });
+  // Every value here is a past event (a sync or a run start). A stamp a little
+  // ahead of now (a fast device clock, inside lastSuccessfulSync's skew
+  // allowance) is measured from itself, so it reads as just now, not a date.
+  const stamp = Date.parse(value);
+  const now = Number.isFinite(stamp) ? Math.max(options.now.getTime(), stamp) : options.now.getTime();
+  const phrase = relativeTime(value, { now, ...personOf(options) });
   return phrase === TIME_NOT_AVAILABLE ? null : phrase;
 }
 

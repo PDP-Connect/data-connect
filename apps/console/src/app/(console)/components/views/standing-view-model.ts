@@ -581,7 +581,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const today = input.offset === null ? null : personDay(input.now.getTime(), offset);
   const syncedTodayCount = today === null ? null : connectedSources.filter((source) => {
     const at = lastSuccessfulSync(source.source, input.now.getTime());
-    return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
+    // A stamp inside the skew allowance counts as now, matching the "just now" age on Home.
+    return at !== null && Number.isFinite(Date.parse(at)) && personDay(Math.min(Date.parse(at), input.now.getTime()), offset) === today;
   }).length;
   const dataSourceCount = dataSourceTotal === null ? null : formatCount(dataSourceTotal, language);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);
