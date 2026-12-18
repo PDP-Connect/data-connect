@@ -833,6 +833,12 @@ async function assertSharedAliasHeal(
     isPostgres: boolean;
     installInsertRaceTrigger: () => Promise<void>;
     dropInsertRaceTrigger: () => Promise<void>;
+    // PostgreSQL only: run the two concurrent heals behind a trigger barrier so both recordings
+    // read the guess and attempt their CAS rewrite before either can land, with the first
+    // recording the deterministic winner.
+    runConcurrentHeals?: (
+      record: (aliases: string[]) => Promise<void>
+    ) => Promise<PromiseSettledResult<void>[]>;
   }
 ) {
   const seed = async (currentAliases: unknown[]) => {
@@ -909,17 +915,29 @@ async function assertSharedAliasHeal(
   await seed([PRE, OLD, EXTRA]);
   assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 1, "only the materialized v1 row");
   assert.deepEqual(await readV1(), [PRE], "post-union guess before the concurrent heals");
-  const outcomes = await Promise.allSettled([recordV1([PRE, OLD]), recordV1([PRE, EXTRA])]);
+  const outcomes = options.runConcurrentHeals
+    ? await options.runConcurrentHeals(recordV1)
+    : await Promise.allSettled([recordV1([PRE, OLD]), recordV1([PRE, EXTRA])]);
   const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
   const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
   assert.equal(fulfilled.length, 1, "exactly one concurrent heal succeeds");
   assert.equal(rejected.length, 1, "the other concurrent heal conflicts");
   assert.match(String((rejected[0] as PromiseRejectedResult).reason), /conflicts with accepted declaration/);
-  assert.deepEqual(
-    await readV1(),
-    outcomes[0]?.status === "fulfilled" ? [PRE, OLD] : [PRE, EXTRA],
-    "the stored row is the winning writer's declared set"
-  );
+  if (options.runConcurrentHeals) {
+    // Behind the barrier both writers read the guess [PRE] and attempted the CAS rewrite, and
+    // the first writer is the deterministic winner. Without the CAS predicates the second
+    // rewrite would overwrite the first, so either both would fulfil or the stored row would
+    // be the second writer's set while the first conflicts; both fail these assertions.
+    assert.equal(outcomes[0]?.status, "fulfilled", "the first heal behind the barrier wins");
+    assert.equal(outcomes[1]?.status, "rejected", "the second heal behind the barrier conflicts");
+    assert.deepEqual(await readV1(), [PRE, OLD], "the stored row is the first writer's declared set");
+  } else {
+    assert.deepEqual(
+      await readV1(),
+      outcomes[0]?.status === "fulfilled" ? [PRE, OLD] : [PRE, EXTRA],
+      "the stored row is the winning writer's declared set"
+    );
+  }
 
   // Malformed sibling row: numeric/empty aliases in the v2 row are skipped by the derivation exactly
   // as the materialize inserts skip them, so they do not block healing v1's guess.
@@ -931,6 +949,37 @@ async function assertSharedAliasHeal(
   );
   await recordV1([PRE, OLD]);
   assert.deepEqual(await readV1(), [PRE, OLD], "a malformed sibling row does not block the heal");
+
+  // Malformed aliases in a version row, then align: the union must not poison the clean current
+  // row with them on either backend, and normalize must clean the version row itself so
+  // re-recording that version no longer throws malformed forever.
+  await seed([PRE, OLD]);
+  await exec(
+    "UPDATE pairwise_as_instance_authority_versions SET accepted_legacy_source_aliases_json = ?::jsonb WHERE internal_instance_id = 'cin_gmail' AND declaration_version = '2'",
+    [JSON.stringify([OLD, EXTRA, 123, ""])]
+  );
+  assert.equal(
+    await alignPairwiseAuthorityVersionsWithCurrent(SCOPE),
+    3,
+    "materialized v1 plus unioned current plus cleaned v2"
+  );
+  assert.deepEqual(
+    (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+    [PRE, OLD, EXTRA],
+    "align does not union malformed version aliases into the current row"
+  );
+  assert.deepEqual(
+    (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "2"))?.acceptedLegacySourceAliases,
+    [OLD, EXTRA],
+    "normalize cleans the malformed version row"
+  );
+  await recordPairwiseAsInstanceAuthority({
+    acceptedLegacySourceAliases: [OLD, EXTRA],
+    canonicalSourceId: NEW,
+    declarationVersion: "2",
+    internalInstanceId: "cin_gmail",
+    subjectId: "owner-a",
+  });
 
   // Post-insert race heal: the repair materializes its guess after the record check reads no v1 row
   // but before the record insert lands (a trigger stands in for that interleaving deterministically),
@@ -946,9 +995,8 @@ async function assertSharedAliasHeal(
 
   // Malformed stored aliases, split so neither masks the other: a numeric-only and an empty-only
   // alias in the current row are never materialized into the guessed row and never cemented into the
-  // current row. PostgreSQL filters them out of the union/normalize inputs, so its current row reads
-  // clean without a coerced "123" or ""; SQLite preserves the malformed value, so its current row
-  // still throws malformed for readers instead of accepting it as a source id.
+  // current row. Both backends filter them out of the union/normalize inputs, so the current row
+  // reads clean without a coerced "123" or "".
   for (const malformed of [123, ""] as const) {
     await seed([PRE, OLD, malformed]);
     assert.equal(
@@ -957,19 +1005,11 @@ async function assertSharedAliasHeal(
       "materialized v1 plus unioned current"
     );
     assert.deepEqual(await readV1(), [PRE], "malformed aliases are filtered from the materialized row");
-    if (options.isPostgres) {
-      assert.deepEqual(
-        (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
-        [PRE, OLD, EXTRA],
-        "the PostgreSQL union drops the malformed alias instead of coercing it"
-      );
-    } else {
-      await assert.rejects(
-        readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"),
-        /malformed/i,
-        "the SQLite current row stays malformed rather than accepting the malformed alias"
-      );
-    }
+    assert.deepEqual(
+      (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+      [PRE, OLD, EXTRA],
+      "the union drops the malformed alias instead of coercing or preserving it"
+    );
   }
 }
 
@@ -1071,6 +1111,63 @@ test(
                 );
                 await postgresQuery("DROP FUNCTION IF EXISTS pairwise_test_insert_race()");
               },
+              runConcurrentHeals: async (record) => {
+                // Barrier: a BEFORE UPDATE trigger parks the first heal rewrite on an advisory
+                // lock this test holds. The second recording reads the guess [PRE] and attempts
+                // its CAS rewrite, which waits on the first rewrite's row lock. Both count as
+                // lock waits. Releasing the lock lets the first rewrite land; the second then
+                // re-checks its CAS predicate against the healed row and must lose.
+                await postgresQuery(
+                  `CREATE OR REPLACE FUNCTION pairwise_test_heal_barrier() RETURNS trigger AS $$
+                   BEGIN
+                     IF OLD.accepted_legacy_source_aliases_json = '${JSON.stringify([PRE])}'::jsonb
+                        AND NEW.accepted_legacy_source_aliases_json <> OLD.accepted_legacy_source_aliases_json THEN
+                       PERFORM pg_advisory_xact_lock(874531);
+                     END IF;
+                     RETURN NEW;
+                   END;
+                   $$ LANGUAGE plpgsql`
+                );
+                await postgresQuery(
+                  `CREATE TRIGGER pairwise_test_heal_barrier BEFORE UPDATE ON pairwise_as_instance_authority_versions
+                     FOR EACH ROW EXECUTE FUNCTION pairwise_test_heal_barrier()`
+                );
+                const waitForBlockedHeals = async (expected: number) => {
+                  let blocked = 0;
+                  for (let attempt = 0; attempt < 250; attempt += 1) {
+                    const activity = await postgresQuery<{ count: number }>(
+                      `SELECT count(*)::int AS count FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND query LIKE '%UPDATE pairwise_as_instance_authority_versions%'`
+                    );
+                    blocked = activity.rows[0]?.count ?? 0;
+                    if (blocked >= expected) break;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                  }
+                  assert.equal(blocked, expected, `${expected} heal rewrite(s) parked at the barrier`);
+                };
+                try {
+                  let first: Promise<PromiseSettledResult<void>[]> | undefined;
+                  let second: Promise<PromiseSettledResult<void>[]> | undefined;
+                  await withPostgresTransaction(async (client) => {
+                    await client.query("SELECT pg_advisory_xact_lock(874531)");
+                    first = Promise.allSettled([record([PRE, OLD])]);
+                    await waitForBlockedHeals(1);
+                    second = Promise.allSettled([record([PRE, EXTRA])]);
+                    await waitForBlockedHeals(2);
+                  });
+                  assert.ok(first && second);
+                  const [firstOutcome] = await first;
+                  const [secondOutcome] = await second;
+                  assert.ok(firstOutcome && secondOutcome);
+                  return [firstOutcome, secondOutcome];
+                } finally {
+                  await postgresQuery(
+                    "DROP TRIGGER IF EXISTS pairwise_test_heal_barrier ON pairwise_as_instance_authority_versions"
+                  );
+                  await postgresQuery("DROP FUNCTION IF EXISTS pairwise_test_heal_barrier()");
+                }
+              },
             }
           );
         } finally {
@@ -1143,6 +1240,144 @@ test(
             [PRE, OLD, OTHER],
             "the second union brings the concurrently recorded version's alias into the current row"
           );
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
+
+test(
+  "PostgreSQL: a heal committing during normalize is not clobbered, and a lost-race retry keeps a differing canonical",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30000 },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl,
+        databaseName: `pdpp_test_pairwise_heal_normalize_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [PRE],
+            canonicalSourceId: OLD,
+            declarationVersion: "1",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
+          });
+          // Current row on NEW (declaration v2, so align's materialize step does not touch the
+          // v1 row), v1 stale on OLD with guess aliases [PRE], v2 accepting [OLD, EXTRA].
+          await postgresQuery(
+            `UPDATE pairwise_as_instance_authority
+                SET canonical_source_id = $1, declaration_version = '2',
+                    accepted_legacy_source_aliases_json = $2::jsonb
+              WHERE internal_instance_id = 'cin_gmail'`,
+            [NEW, JSON.stringify([PRE, OLD, EXTRA])]
+          );
+          await postgresQuery(
+            `INSERT INTO pairwise_as_instance_authority_versions(
+               subject_id, internal_instance_id, canonical_source_id, declaration_version,
+               accepted_legacy_source_aliases_json
+             ) VALUES('owner-a', 'cin_gmail', $1, '2', $2::jsonb)`,
+            [NEW, JSON.stringify([OLD, EXTRA])]
+          );
+          const waitForBlockedUpdate = async (pattern: string) => {
+            let blocked = 0;
+            for (let attempt = 0; attempt < 250; attempt += 1) {
+              const activity = await postgresQuery<{ count: number }>(
+                `SELECT count(*)::int AS count FROM pg_stat_activity
+                  WHERE datname = current_database() AND wait_event_type = 'Lock'
+                    AND query LIKE $1`,
+                [pattern]
+              );
+              blocked = activity.rows[0]?.count ?? 0;
+              if (blocked >= 1) break;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.equal(blocked, 1, "the update is parked on the held row lock");
+          };
+
+          // Heal during normalize: the holder transaction heals v1 to [PRE, EXTRA] but does not
+          // commit until align's normalize (whose merged snapshot still sees stale OLD/[PRE],
+          // merging to [PRE, OLD]) is parked on the v1 row lock. A BEFORE UPDATE trigger cannot
+          // force this ordering, because it fires only after normalize holds the row lock, so
+          // the heal could never commit first; holding the lock in the heal transaction can.
+          // Normalize must skip the healed row instead of reverting it to [PRE, OLD].
+          let alignOutcome: Promise<PromiseSettledResult<number>[]> | undefined;
+          await withPostgresTransaction(async (client) => {
+            await client.query(
+              `UPDATE pairwise_as_instance_authority_versions
+                  SET canonical_source_id = $1, accepted_legacy_source_aliases_json = $2::jsonb
+                WHERE internal_instance_id = 'cin_gmail' AND declaration_version = '1'`,
+              [NEW, JSON.stringify([PRE, EXTRA])]
+            );
+            alignOutcome = Promise.allSettled([alignPairwiseAuthorityVersionsWithCurrent(SCOPE)]);
+            await waitForBlockedUpdate("%UPDATE pairwise_as_instance_authority_versions v%");
+          });
+          assert.ok(alignOutcome);
+          const [alignResult] = await alignOutcome;
+          assert.equal(alignResult?.status, "fulfilled");
+          assert.equal(
+            (alignResult as PromiseFulfilledResult<number>).value,
+            0,
+            "normalize skips the row a concurrent heal already rewrote"
+          );
+          const healed = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1");
+          assert.equal(healed?.canonicalSourceId, NEW);
+          assert.deepEqual(
+            healed?.acceptedLegacySourceAliases,
+            [PRE, EXTRA],
+            "the committed heal survives the normalize that started before it"
+          );
+
+          // Lost-race retry with a differing canonical: reset v1 to the stale guess, then a
+          // holder rewrites its canonical to OTHER (aliases still guess-shaped [PRE]) and holds
+          // the lock while a recording of [PRE, OLD] parks in its CAS rewrite. When the holder
+          // commits, the CAS loses; the retry must conflict rather than overwrite OTHER.
+          await postgresQuery(
+            `UPDATE pairwise_as_instance_authority_versions
+                SET canonical_source_id = $1, accepted_legacy_source_aliases_json = $2::jsonb
+              WHERE internal_instance_id = 'cin_gmail' AND declaration_version = '1'`,
+            [OLD, JSON.stringify([PRE])]
+          );
+          await postgresQuery(
+            "UPDATE pairwise_as_instance_authority SET declaration_version = '1' WHERE internal_instance_id = 'cin_gmail'"
+          );
+          let recordOutcome: Promise<PromiseSettledResult<void>[]> | undefined;
+          await withPostgresTransaction(async (client) => {
+            await client.query(
+              `UPDATE pairwise_as_instance_authority_versions
+                  SET canonical_source_id = $1
+                WHERE internal_instance_id = 'cin_gmail' AND declaration_version = '1'`,
+              [OTHER]
+            );
+            recordOutcome = Promise.allSettled([
+              recordPairwiseAsInstanceAuthority({
+                acceptedLegacySourceAliases: [PRE, OLD],
+                canonicalSourceId: NEW,
+                declarationVersion: "1",
+                internalInstanceId: "cin_gmail",
+                subjectId: "owner-a",
+              }),
+            ]);
+            await waitForBlockedUpdate("%UPDATE pairwise_as_instance_authority_versions%SET canonical_source_id%");
+          });
+          assert.ok(recordOutcome);
+          const [recordResult] = await recordOutcome;
+          assert.equal(recordResult?.status, "rejected", "the retry conflicts instead of dropping OTHER");
+          assert.match(
+            String((recordResult as PromiseRejectedResult).reason),
+            /conflicts with accepted declaration/
+          );
+          const retained = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1");
+          assert.equal(retained?.canonicalSourceId, OTHER, "the differing canonical is preserved");
+          assert.deepEqual(retained?.acceptedLegacySourceAliases, [PRE]);
         } finally {
           await closePostgresStorage();
           closeDb();
