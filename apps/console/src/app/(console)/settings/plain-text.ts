@@ -46,12 +46,6 @@ export function formatLocalTime(value: string | number | Date, options: LocalTim
     : personDateTime(at, options.zone, options.language, now);
 }
 
-// A disclosure value is shown as written, except an ISO timestamp, which is a
-// time and never appears as ISO on screen.
-export function verbatimValue(value: string, options: TimeOptions = {}): string {
-  return isoTimestamp.test(value) ? formatLocalTime(value, timeIn(options)) : withoutVendorName(value);
-}
-
 // For a code or label that a library or the host supplied: a status, a
 // reason, a capability flag, a group or a label. Each whitespace-separated word
 // is rewritten only if the whole word is a code, an ISO timestamp or the old

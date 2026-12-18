@@ -38,19 +38,23 @@ function startedWords(startedAt: string | null | undefined, dates: ReturnType<ty
   return startedAt && Number.isFinite(Date.parse(startedAt)) ? `Started ${formatRelative(startedAt, Date.now(), dates)}` : "";
 }
 
-export function SourceRowStatus({ instance, lastSyncShown = false, inSyncingGroup = false }: {
+export function SourceRowStatus({ instance, lastSyncShown = false, inSyncingGroup = false, inPausedGroup = false }: {
   instance: SourceInstanceView;
   /** True where the row itself shows when it last synced, so the status must not say it again. */
   lastSyncShown?: boolean;
   /** True in the "Syncing now" group: its rows do not repeat the group's name, only how long. */
   inSyncingGroup?: boolean;
+  /** True in the "Paused" group: its rows do not repeat the group's name, only how old the data is. */
+  inPausedGroup?: boolean;
 }) {
   const dates = usePersonDate();
   const { tone, words } = instance.statusWords;
   const startedAt = instance.runningStartedAt;
   const groupWords = inSyncingGroup && words === "Syncing now"
     ? startedWords(startedAt, dates)
-    : null;
+    : inPausedGroup && instance.statusWords.row === 10
+      ? (lastSyncShown ? "" : "Not synced yet")
+      : null;
   const shown = groupWords ?? (lastSyncShown ? withoutLastSync(words) : words);
   const { head, when } = splitStatusWhen(shown);
   if (!head && !when) {

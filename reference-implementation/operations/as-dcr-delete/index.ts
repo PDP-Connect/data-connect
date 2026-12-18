@@ -19,8 +19,6 @@
  *   `process` / `process.env`.
  */
 
-export type DcrDeleteErrorCode = "not_found" | "forbidden" | "invalid_request" | string;
-
 export interface DcrDeleteInput {
   /** Acting subject id (owner session sub or default placeholder). */
   readonly actingSubjectId: string;

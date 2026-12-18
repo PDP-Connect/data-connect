@@ -237,10 +237,19 @@ test("issuance negotiates versions and freezes nullable scalar types and declare
   assert.equal(legacy.streams[0]?.filter_fields, undefined);
   const [selected] = snapshot.resolved_streams;
   assert.ok(selected);
+  // A declaration whose required set is empty, so a grant of only the array field is a complete grant.
+  const emptyFloor = {
+    ...snapshot,
+    declaration: {
+      ...snapshot.declaration,
+      streams: snapshot.declaration.streams.map((stream) => ({ ...stream, schema: { ...stream.schema, required: [] } })),
+    },
+  };
   const noScalars = materializeCoreResolvedGrant({
     ...args,
     grantVersion: "0.2.0",
     resolvedStreams: [{ ...selected, fields: ["array"] }],
+    snapshot: emptyFloor,
   });
   assert.equal(noScalars.streams[0]?.filter_fields, undefined);
   const modern = materializeCoreResolvedGrant({ ...args, grantVersion: "0.2.0" });

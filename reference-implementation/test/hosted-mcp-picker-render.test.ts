@@ -1480,7 +1480,8 @@ test("batch consent renders both source names and keeps unresolved sources neutr
   const html = renderPendingGrantConsentHtml(pending, "request-uri", "csrf", "_csrf", "PDPP", ui, ["Spotify · Personal listening", null]);
   assert.match(html, /Spotify · Personal listening/);
   assert.match(html, /<h1[^>]*>An app wants to read your data<\/h1>/);
-  assert.match(html, /data-approval-source-count>2 data sources</);
+  assert.doesNotMatch(html, /data-approval-source-count/, "the count stands once, in the foot, not above the rows");
+  assert.match(html, /data-approval-summary><bdi>2 data sources/);
   assert.match(html, /github/i);
 });
 

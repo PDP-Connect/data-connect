@@ -12,7 +12,7 @@ import {
   validateResolvedGrantSemantics,
   validateSelectionRequestSemantics,
 } from "@pdpp/reference-contract/public/source";
-import { passesGrantRecordConstraints } from "./record-filters.ts";
+import { passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
 import { requireSourceDeclaration, snapshotSourceDeclaration } from "./source-declaration.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -248,7 +248,6 @@ function resolveResources(
   return [...resources];
 }
 
-const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Core: each bound has the type of the stream's `consent_time_field`, a
@@ -277,7 +276,7 @@ function requireBoundsOfFieldType(
     ["since", timeRange.since],
     ["until", timeRange.until],
   ] as const) {
-    if (bound !== undefined && FULL_DATE.test(bound) !== (expected === "full-date")) {
+    if (bound !== undefined && readBoundOfType(bound, type) === null) {
       fail(
         `Stream '${stream.name}' time_range.${name} must be a ${expected}, the type of its consent_time_field '${stream.consent_time_field}'`,
         [stream.name]
@@ -330,10 +329,6 @@ function projectResolvedStream(stream: CoreStreamSelection, requireInstances: bo
     ...(stream.resources ? { resources: cloneJson(stream.resources) } : {}),
     ...(stream.time_constraint ? { time_constraint: cloneJson(stream.time_constraint) } : {}),
   };
-}
-
-export function projectPendingCoreStream(stream: CoreStreamSelection): CoreStreamSelection {
-  return projectResolvedStream(stream, false);
 }
 
 export function projectResolvedCoreGrantStream(stream: CoreStreamSelection): CoreStreamSelection {
@@ -611,6 +606,28 @@ function freezeClientFilterFields(
   return Object.keys(filters).length ? filters : undefined;
 }
 
+/**
+ * Core "Grant" `required_fields`: the AS records the stream's schema-required set, taken from the declaration
+ * retained at consent, in the issued StreamGrant, inside `fields`, and never changes it afterwards. An empty array is
+ * a real value (an empty floor). Resolution already folds the set into `fields`, so a stream whose `fields` miss part
+ * of it is refused here rather than widened.
+ */
+function withFrozenRequiredFields(
+  stream: CoreStreamSelection,
+  declaration: SourceDeclaration["streams"][number] | undefined
+): CoreStreamSelection & { required_fields: string[] } {
+  if (!declaration) {
+    fail(`Resolved stream '${stream.name}' is not in the retained declaration`, [stream.name]);
+  }
+  const required = [...requiredFields(declaration)];
+  const granted = new Set(stream.fields ?? []);
+  const missing = required.filter((field) => !granted.has(field));
+  if (missing.length > 0) {
+    fail(`Resolved stream '${stream.name}' fields omit its required fields: ${missing.join(", ")}`, [stream.name]);
+  }
+  return { ...stream, required_fields: required };
+}
+
 export function materializeCoreResolvedGrant({
   accessMode,
   clientId,
@@ -655,11 +672,11 @@ export function materializeCoreResolvedGrant({
     source: cloneJson(snapshot.source),
     source_declaration: { version: snapshot.declaration_version },
     streams: resolvedStreams.map((stream) => {
-      const projected = projectResolvedStream(stream, true);
+      const declaration = snapshot.declaration.streams.find((entry) => entry.name === stream.name);
+      const projected = withFrozenRequiredFields(projectResolvedStream(stream, true), declaration);
       if (grantVersion !== "0.2.0") {
         return projected;
       }
-      const declaration = snapshot.declaration.streams.find((entry) => entry.name === stream.name);
       const filters = declaration ? freezeClientFilterFields(declaration, projected.fields ?? []) : undefined;
       return filters ? { ...projected, filter_fields: filters } : projected;
     }),

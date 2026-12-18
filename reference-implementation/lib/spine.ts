@@ -247,13 +247,6 @@ interface SpineEventRow {
   readonly version: string;
 }
 
-export interface SpineEventFilters {
-  readonly eventType?: string | null;
-  readonly grantId?: string | null;
-  readonly runId?: string | null;
-  readonly traceId?: string | null;
-}
-
 export interface SpineCorrelationFilters {
   readonly subjectId: string;
   readonly clientId?: string | null;

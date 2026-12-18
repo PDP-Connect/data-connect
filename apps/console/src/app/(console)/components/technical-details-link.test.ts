@@ -20,3 +20,10 @@ test("no page draws its own Technical details link", () => {
   const offenders = files(root).filter((path) => !path.endsWith("technical-details-link.tsx") && /(<Link|<a|<Text)[^>]*>\s*Technical details\s*<\/(Link|a|Text)>/.test(readFileSync(path, "utf8")));
   assert.deepEqual(offenders, []);
 });
+
+test("Other apps uses the page chevron and approval Technical details is quiet grey underlined", () => {
+  const page = readFileSync(join(root, "connect-an-app/technical/page.tsx"), "utf8");
+  assert.match(page, /<summary className="[^"]*list-none[^"]*\[&::-webkit-details-marker\]:hidden[^"]*">\s*<ChevronRight aria-hidden="true" className="rr-g-row__chevron group-open:rotate-90" \/>\s*Other apps/);
+  const css = readFileSync(new URL("../../../../../../reference-implementation/vendor/brand/styles/approval-page.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-approval-page\] :is\(\[data-approval-foot="technical"\] > :is\(summary, a\)[^{]*\{[^}]*color: var\(--muted-foreground\);[^}]*text-decoration: underline;/);
+});

@@ -344,7 +344,7 @@ if (POSTGRES_URL) {
       );
     });
 
-    await t.test("invalid_expand when combined with changes_since", async () => {
+    await t.test("invalid_request when combined with changes_since", async () => {
       await assert.rejects(
         () =>
           queryRecords(
@@ -354,7 +354,7 @@ if (POSTGRES_URL) {
             { changes_since: "beginning", expand: "recently_played" },
             manifest
           ),
-        (err: { code: string }) => err.code === "invalid_expand"
+        (err: { code: string }) => err.code === "invalid_request"
       );
     });
 

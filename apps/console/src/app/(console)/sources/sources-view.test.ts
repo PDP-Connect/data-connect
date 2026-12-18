@@ -425,17 +425,38 @@ test("only disconnected data sources: they are the list, with no sentence saying
   assert.doesNotMatch(renderSourcesView([base, { ...gone, id: "gone" }]), /<details[^>]*\bopen\b/);
 });
 
-test("a paused row says Paused with its last sync and offers Resume on the row", () => {
+test("a paused row shows its last sync under the Paused heading and offers Resume on the row", () => {
   const paused = seededViews("mixed").instances.find((instance) => instance.statusWords.row === 10 && instance.statusWords.action?.kind === "resume");
   assert.ok(paused, "the sample list has a paused source with a resume");
-  const row = new JSDOM(renderSourcesView([paused])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  const html = renderSourcesView([paused]);
+  assert.match(html, /Paused · 1/, "the group heading says Paused");
+  const row = new JSDOM(html).window.document.querySelector(`[data-source-row="${paused.id}"]`);
   assert.ok(row);
-  assert.match(row.textContent ?? "", /Paused/);
+  assert.doesNotMatch(row.textContent ?? "", /Paused/, "the row does not repeat the group heading");
+  assert.match(row.querySelector(".rr-s-row__last-sync")?.textContent ?? "", /Last synced/, "the line under the name is the age of its data");
   assert.match(paused.statusWords.words, /^Paused( · last synced .+)?$/);
+  const never = { ...paused, listSync: { at: null, scheduled: false, overdue: false, olderNeed: false } };
+  const neverRow = new JSDOM(renderSourcesView([never])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  assert.ok(neverRow);
+  assert.match(neverRow.textContent ?? "", /Not synced yet/, "a never-synced paused source says so plainly");
+  assert.doesNotMatch(neverRow.textContent ?? "", /Paused/);
   assert.ok([...row.querySelectorAll("button")].some((button) => button.textContent === "Resume"), "Resume is a button on the row, not only in the menu");
   // The server never starts a paused connection, so the row offers Resume and no Sync now; it keeps its age.
   assert.ok(![...row.querySelectorAll("button")].some((button) => button.textContent === "Sync now"), "a paused row offers no Sync now");
   assert.ok(row.querySelector(".rr-s-row__last-sync"), "the paused row shows its age");
+});
+
+test("a removed account is told apart from its live siblings by the shared naming function", () => {
+  const { summaries } = seededViews("mixed");
+  const base = summaries.find((summary) => summary.source_visibility !== "archived");
+  assert.ok(base);
+  const steam = { ...base, connector_id: "steam", connector_display_name: "Steam", display_name: "Steam" };
+  const views = toSourcesView([
+    { ...steam, connection_id: "steam-1", connection_account_label: "Account 1" },
+    { ...steam, connection_id: "steam-2", connection_account_label: "Account 2" },
+    { ...steam, connection_id: "steam-removed", connection_account_label: "", source_visibility: "archived" },
+  ], { now: NOW });
+  assert.deepEqual(views.map((view) => view.displayName), ["Steam · Account 1", "Steam · Account 2", "Steam (removed)"]);
 });
 
 test("a late scheduled age stays plain when the row asks for no action", () => {

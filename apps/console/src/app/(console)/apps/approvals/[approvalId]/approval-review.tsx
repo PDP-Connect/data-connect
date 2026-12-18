@@ -275,6 +275,8 @@ export function ApprovalReview({
   nameSource = appSourceName,
   now,
   canAllow = true,
+  requestedApprovalId,
+  listedRequest,
   person,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
@@ -293,16 +295,32 @@ export function ApprovalReview({
   connectorManifests?: readonly ConnectorManifest[];
   nameSource?: AppSourceNamer;
   now: number;
-  /**
-   * Owner-device requests only: false when the request the page was asked for and the one it found do not
-   * agree (a different id or kind). The owner can then only say no.
-   */
+  /** False when the exact request could not be confirmed for allowing it. */
   canAllow?: boolean;
+  /** The id of the opened request and kind evidence from the separately loaded approvals list. */
+  requestedApprovalId?: string;
+  listedRequest?: Pick<ApprovalReviewData, "approval_id" | "kind"> | null;
   /** The language and zone the request page is written in. */
   person: PersonDateSettings;
 }) {
-  const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
+  const denyApprovalId = requestedApprovalId ?? (canAllow ? detail.approval_id : undefined);
+  const reviewHref = `/apps/approvals/${encodeURIComponent(denyApprovalId ?? detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
+  const denyKind = listedRequest?.approval_id === denyApprovalId ? listedRequest?.kind
+    : detail.approval_id === denyApprovalId ? detail.kind : undefined;
+  const mismatchNotice = (
+    <p role="alert">
+      <StateMark tone="attention">We can’t confirm which request this is, so it can’t be allowed here.{denyKind ? " You can say no." : " Try again or go back to requests."}</StateMark> <TryAgain />
+    </p>
+  );
+  const denyForm = denyApprovalId && denyKind ? (
+    <form action={denyAction}>
+      <input name="approval_id" type="hidden" value={denyApprovalId} />
+      <input name="kind" type="hidden" value={denyKind} />
+      <input name="deny_confirmation" type="hidden" value="yes" />
+      <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+    </form>
+  ) : <Link className={buttonClass({ size: "large" })} href="/apps">Back</Link>;
   if (detail.kind === "consent") {
     if (technical) {
       return (
@@ -321,6 +339,15 @@ export function ApprovalReview({
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
     const reviewed = reviewedConsent({ client, connectorIcons, detail, identityUnreadable, nameSource });
     if (reviewed) {
+      if (!canAllow) {
+        return (
+          <>
+            {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+            {mismatchNotice}
+            {denyForm}
+          </>
+        );
+      }
       return (
         <>
           {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
@@ -349,19 +376,22 @@ export function ApprovalReview({
   // when that code is the one of this exact request. When the page cannot tie what it shows to this request, the
   // owner can still say no.
   const decisionControl = detail.kind === "consent" ? (
+    !canAllow ? (
+      <div className="rr-g-stack">
+        {mismatchNotice}
+        <div className="rr-g-buttons">{denyForm}</div>
+      </div>
+    ) : (
     <>
       <p>Open this request in the hosted approval page to choose which data sources to share.</p>
       <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
         Review what to share
       </a>
     </>
+    )
   ) : (
     <div className="rr-g-stack">
-      {detail.kind === "owner_device" && !canAllow ? (
-        <p role="alert">
-          <StateMark tone="attention">We can’t confirm which request this is, so it can’t be allowed here. You can say no.</StateMark> <TryAgain />
-        </p>
-      ) : null}
+      {detail.kind === "owner_device" && !canAllow ? mismatchNotice : null}
       {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
       <div className="rr-g-buttons">
         {!canAllow ? null : confirm ? (
@@ -385,12 +415,7 @@ export function ApprovalReview({
         {confirm && canAllow ? (
           <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>
         ) : (
-          <form action={denyAction}>
-            <input name="approval_id" type="hidden" value={detail.approval_id} />
-            <input name="kind" type="hidden" value={detail.kind} />
-            <input name="deny_confirmation" type="hidden" value="yes" />
-            <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
-          </form>
+          denyForm
         )}
       </div>
     </div>

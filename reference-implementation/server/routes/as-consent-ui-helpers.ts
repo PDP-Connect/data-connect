@@ -325,25 +325,6 @@ function renderClientNameNotice(client: Pick<ConsentClientDisplay, "nameNotice">
 // not be written as the client's commitment until the client has accepted it.
 export const HOSTED_MCP_PICKER_RETENTION: { max_duration: string; on_expiry: "anonymize" | "delete" } | null = null;
 
-// Grant expiry (Grant fields: `expires_at`) for every hosted-MCP package
-// grant, independent of the chosen access mode: auth.ts's package-minting
-// path (`buildPackageAndRedirect` -> child-grant loop) only applies a
-// non-null `expires_at` to `single_use` grants from a review-artifact expiry
-// this picker flow never sets, so in practice both access modes always issue
-// with no expiry. Stated once here, tied to the access-mode control, so this
-// copy can never drift into contradicting whichever mode the owner picks.
-// Grant expiry (`expires_at`) is its own protocol fact, orthogonal to
-// `access_mode` — spec-core.md:889 lists grant validity, data temporal scope,
-// and access pattern as three concepts that MUST NOT be conflated.
-//
-// The prior copy ("No expiry — access lasts until you revoke it, whichever
-// access mode you choose above") restated the access mode and contradicted
-// the control directly above it: under `One-time access`, "access lasts until
-// you revoke it" is false, because a single_use grant is consumed at first
-// token issuance (spec-core.md:920). This states the expiry fact alone and
-// never mentions the mode.
-export const HOSTED_MCP_PICKER_GRANT_EXPIRY_COPY = "This authorization has no scheduled end date.";
-
 // Input normalization helpers.
 
 type OAuthError = Error & { code?: string };
@@ -1580,12 +1561,6 @@ interface ConsentSummarySource {
   icon?: ConnectorIconLike | null;
 }
 
-/** The "N data sources" caption under a service with more than one account; one account needs no count. */
-function renderApprovalSourceCount(count: number, ui: Pick<ConsentUiRenderer, "escapeHtml">): string {
-  if (count < 2) return "";
-  return `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(count))}</p>`;
-}
-
 function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, name: string): string {
   const backdrop = hexColorOrNull(icon?.backgroundColor);
   const color = hexColorOrNull(icon?.color);
@@ -1909,7 +1884,23 @@ export interface PendingGrant {
   returnHost?: string | null | undefined;
 }
 
-export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; connectionId?: string | null; icon?: ConnectorIconLike | null; presentationName?: string } | null;
+
+/**
+ * The account entries the JSON consent review carries. A label keeps only
+ * the connection id its own source carries: a source with none is emitted
+ * with `connectionId: null` so the console drops the label, never a
+ * positional or first-account id that could name another account.
+ */
+export function consentDisplayAccounts(
+  sources: readonly ConsentSourceName[] | undefined
+): Array<{ name: string | null; accountLabel?: string | undefined; connectionId: string | null; presentationName?: string | undefined }> | undefined {
+  return sources?.map((source) =>
+    typeof source === "object" && source !== null
+      ? { name: source.name, accountLabel: source.accountLabel, connectionId: source.connectionId ?? null, presentationName: source.presentationName }
+      : { name: source, connectionId: null }
+  );
+}
 
 /** Names one source for the person reading the page; connection names are read for that person only. */
 export type ConsentSourceNameLookup = (
@@ -1955,8 +1946,9 @@ export async function resolvePendingSourceNames(
         ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}),
         ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}),
       }, ownerSubjectId);
+      const connectionId = connectionIds.length === 1 ? connectionIds[0] as string : null;
       return typeof resolved === "object" && resolved !== null
-        ? { ...resolved, name: resolved.name || fallbackName }
+        ? { ...resolved, connectionId: resolved.connectionId ?? connectionId, name: resolved.name || fallbackName }
         : resolved || fallbackName;
     } catch {
       return display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
@@ -2650,7 +2642,6 @@ function buildBatchConsentSummaryScript(): string {
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
   const sourceWords = ${sourceWords};
-  const sourceCaption = document.querySelector("[data-approval-source-count]");
   // The summary line in the Allow bar counts the same data sources; what follows the count ("· until you remove it")
   // is the page's own and stays as drawn.
   const summaryLine = document.querySelector("[data-approval-summary]");
@@ -2708,11 +2699,7 @@ function buildBatchConsentSummaryScript(): string {
       }
     }
     empty.hidden = count > 0;
-    // The caption counts the data sources still shown, the same ones the groups above keep.
-    if (sourceCaption) {
-      sourceCaption.hidden = shownSources <= 1;
-      sourceCaption.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other);
-    }
+    // The count stands once, in the foot summary line below; no caption above the rows repeats it.
     if (summaryBdi) {
       summaryLine.hidden = shownSources === 0;
       summaryBdi.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other) + summaryRest;
@@ -2973,7 +2960,6 @@ function renderBatchConsentHtml(
     ? `<section class="hosted-ui-batch-sources hosted-ui-surface" data-approval-read aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
         <p class="pdpp-caption" data-approval-picker-note>${approvalPickerNote}</p>
-        ${renderApprovalSourceCount(cards.length, ui)}
         ${perSourceForm}${sourceCards}
         <p data-hosted-consent-summary hidden>Nothing selected yet.</p>
       </section>`
@@ -3519,7 +3505,7 @@ function renderStreamScopeControls(
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
     JSON.stringify(scope.requiredFields)
   )}">
-      <summary class="hosted-ui-scope-summary"><bdi>${ui.escapeHtml(summary)}</bdi></summary>
+      <summary class="hosted-ui-scope-summary"><svg class="hosted-ui-disclosure-chevron" data-approval-chevron width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><bdi>${ui.escapeHtml(summary)}</bdi></summary>
       ${fieldControls}
       ${dateControls}
     </details>`;
@@ -3620,7 +3606,7 @@ function renderFinalHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer
   const disclosure = buildHostedMcpHeldDataDisclosure(clientName, "");
   const summary = disclosure.summary.slice(1).map(text => `<p><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("");
   const details = disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("");
-  return `<div data-approval-held>${summary}<details><summary data-approval-held-toggle><span aria-hidden="true" data-approval-chevron></span>${approvalHeldDataLabel}</summary><ul class="hosted-ui-held-data-list">${details}</ul></details></div>`;
+  return `<div data-approval-held>${summary}<details><summary data-approval-held-toggle><svg class="hosted-ui-disclosure-chevron" data-approval-chevron width="8" height="8" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>${approvalHeldDataLabel}</summary><ul class="hosted-ui-held-data-list">${details}</ul></details></div>`;
 }
 
 function renderHostedMcpHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
@@ -3967,6 +3953,7 @@ export async function renderHostedMcpSourceSelection(
       ? `
         <div class="hosted-ui-picker-filter">
           <input id="hosted-mcp-filter" type="search" class="hosted-ui-picker-filter-input" data-approval-search aria-label="${approvalSourceWords.find}" placeholder="${approvalSourceWords.find}" autocomplete="off" data-hosted-mcp-filter />
+          <button type="button" class="hosted-ui-picker-filter-clear" data-hosted-mcp-filter-clear aria-label="Clear search" hidden>×</button>
           <div class="pdpp-caption" data-hosted-mcp-filter-count role="status" aria-live="polite" hidden></div>
           <p class="hosted-ui-picker-filter-empty" data-hosted-mcp-filter-empty hidden></p>
         </div>
@@ -3979,6 +3966,12 @@ export async function renderHostedMcpSourceSelection(
           <span aria-hidden="true">·</span>
           <button type="button" class="hosted-ui-picker-link" data-hosted-mcp-clear-sources>Clear</button>
         </div>`
+    : "";
+
+  // As on the app's page: ticked sources the search hides are named above
+  // the list, with "Show all" clearing the search, not in the foot line.
+  const hiddenTickedLine = rows.length
+    ? `<div class="hosted-ui-picker-hidden-ticked" data-approval-hidden-ticked hidden><span data-hosted-mcp-hidden-ticked-text></span><button type="button" class="hosted-ui-picker-link" data-hosted-mcp-show-all>Show all</button></div>`
     : "";
 
   // One question, one list. Each choice names the (access mode, expiry) pair it
@@ -4035,6 +4028,16 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-option-source > .hosted-ui-option-summary {
   list-style: none;
   padding: 0;
+}
+.hosted-ui-scope-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+.hosted-ui-scope-summary::-webkit-details-marker {
+  display: none;
 }
 .hosted-ui-option-summary > .hosted-ui-option-mark {
   flex: none;
@@ -4118,15 +4121,6 @@ export async function renderHostedMcpSourceSelection(
 }
 [data-hosted-held-data-toggle][aria-expanded="true"] > .hosted-ui-picker-chevron {
   transform: rotate(45deg);
-}
-/* Technical details, drawn the one way the console draws it: a folded
-   details/summary link, never a boxed button or a heading. */
-[data-approval-foot="technical"] > summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--primary);
-  cursor: pointer;
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
@@ -4230,12 +4224,43 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 }
 .hosted-ui-picker-filter {
   margin: 0 0 0.75rem;
+  position: relative;
+}
+.hosted-ui-picker-filter-clear {
+  position: absolute;
+  top: 0;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.hosted-ui-picker-filter-clear[hidden] {
+  display: none;
+}
+.hosted-ui-picker-hidden-ticked {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--scale-8, 0.5rem);
+}
+.hosted-ui-picker-hidden-ticked[hidden] {
+  display: none;
+}
+.hosted-ui-picker-hidden-ticked > button {
+  min-height: 44px;
 }
 .hosted-ui-picker-filter-input {
   width: 100%;
   font: inherit;
   font-size: 0.875rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 3rem 0.5rem 0.75rem;
   min-height: 44px;
   border: 1px solid var(--input);
   border-radius: var(--radius-control);
@@ -4428,11 +4453,12 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Clear stays unscoped, deliberately: clearing a row the filter is hiding
-  // can only ever narrow the grant, and an owner who clicks "Clear"
-  // means all of it, not "all of it except what I searched away".
-  form.querySelector("[data-hosted-mcp-clear-sources]")?.addEventListener("click", () => {
-    for (const source of sources) {
+  // Clear mirrors Select and the console: it clears the rows on show, so a
+  // search ("Clear shown") keeps the ticked rows it hides, and with no search
+  // every row is shown. Its reach follows the same hidden state as the rows.
+  const clearSources = form.querySelector("[data-hosted-mcp-clear-sources]");
+  clearSources?.addEventListener("click", () => {
+    for (const source of visibleSources()) {
       for (const streamBox of streamsFor(source)) {
         streamBox.checked = false;
       }
@@ -4441,9 +4467,18 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     setError("");
     form.dispatchEvent(new Event("change"));
   });
-  // Filtering keeps the decision intact. The summary next to Allow tells the
+  // Filtering keeps the decision intact. The line above the list tells the
   // owner how many checked sources the current search hides.
   const filterInput = form.querySelector("[data-hosted-mcp-filter]");
+  const filterClear = form.querySelector("[data-hosted-mcp-filter-clear]");
+  const clearSearch = () => {
+    if (!filterInput) return;
+    filterInput.value = "";
+    filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    filterInput.focus();
+  };
+  filterClear?.addEventListener("click", clearSearch);
+  form.querySelector("[data-hosted-mcp-show-all]")?.addEventListener("click", clearSearch);
   const filterEmpty = form.querySelector("[data-hosted-mcp-filter-empty]");
   const filterCount = form.querySelector("[data-hosted-mcp-filter-count]");
   const noMatchWords = ${JSON.stringify(approvalSourceWords.noMatch)};
@@ -4472,7 +4507,9 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       filterCount.hidden = !needle;
       filterCount.textContent = needle ? approvalSourceMatches(shown, sources.length) : "";
     }
+    if (filterClear) filterClear.hidden = !filterInput.value;
     if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
+    if (clearSources) clearSources.textContent = needle ? "Clear shown" : "Clear";
     refreshDurationPreview();
   });
   // ── The approval artifact: live summary + decision digest ──────────────
@@ -4591,8 +4628,14 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
         ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
       const hiddenSummary = hiddenTickedSummaryFor(hiddenTickedCount, currentSelection.count - hiddenTickedCount);
-      summary.textContent = [durationSummary, hiddenSummary].filter(Boolean).join(summaryCopy.separator);
+      summary.textContent = durationSummary;
       summary.hidden = !summary.textContent;
+      const hiddenLine = form.querySelector("[data-approval-hidden-ticked]");
+      const hiddenText = form.querySelector("[data-hosted-mcp-hidden-ticked-text]");
+      if (hiddenLine && hiddenText) {
+        hiddenText.textContent = hiddenSummary;
+        hiddenLine.hidden = !hiddenSummary;
+      }
     }
     if (reasonLine) {
       reasonLine.textContent = currentSelection.reason;
@@ -4905,7 +4948,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     .join("\n");
   const requestDetails = detailContent ? renderConsentDetails(detailContent) : "";
   const sourceSelection = rows.length
-    ? `${sourceFilter}${bulkControls}<div class="hosted-ui-option-group">${options}</div>`
+    ? `${sourceFilter}${bulkControls}${hiddenTickedLine}<div class="hosted-ui-option-group">${options}</div>`
     : options;
   const introduction = clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui);
   const identity = renderSingleConsentIdentity(

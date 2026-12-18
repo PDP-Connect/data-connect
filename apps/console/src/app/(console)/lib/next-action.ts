@@ -24,8 +24,6 @@
  */
 
 import type { RefNextAction } from "./ref-client.ts";
-
-export type NextActionSource = RefNextAction["source"];
 export type NextActionVariant = "structured" | "schedule_fallback";
 
 export interface FormattedNextAction {

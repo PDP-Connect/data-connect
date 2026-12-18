@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 use tempfile::tempdir_in;
 
 use super::connector_store::{
-    activate_bundled_connector_install, get_active_connector_install, get_connectors_store_dir,
+    get_active_connector_install, get_connectors_store_dir,
     replace_active_connector_install, ActiveConnectorInstall,
 };
 use super::pdpp_installed_connector::{
@@ -202,62 +202,6 @@ fn catalog_entry_for_download<'a>(
                 "Connector {id} is not available in the signed catalog; refusing bundled fallback"
             )
         })
-}
-
-fn bundled_pdpp_connector_installs(
-    bundled_connectors_dir: &Path,
-) -> Result<Vec<ActiveConnectorInstall>, String> {
-    let lock = read_bundled_lock(bundled_connectors_dir)?;
-
-    lock.connectors
-        .iter()
-        .map(|connector| {
-            let connector_id = safe_store_segment(&connector.connector_id, "PDPP connector id")?;
-            let install_root = bundled_connectors_dir
-                .join("collection-profiles")
-                .join(connector_id);
-            active_pdpp_install_at(connector, &install_root)
-        })
-        .collect()
-}
-
-pub(crate) fn activate_bundled_pdpp_connectors(app: &AppHandle) -> Result<(), String> {
-    let installs = bundled_pdpp_connector_installs(&get_bundled_connectors_dir(&app))?;
-    log::info!("Activating {} bundled OCI connector(s)", installs.len());
-    for install in installs {
-        let replaced = activate_bundled_connector_install(install.clone())?;
-        let existing_root_path = if replaced {
-            None
-        } else {
-            get_active_connector_install(&install.connector_id)?.map(|existing| existing.root_path)
-        };
-        log::info!(
-            "{}",
-            bundled_activation_log_message(
-                &install.connector_id,
-                &install.version,
-                replaced,
-                existing_root_path.as_deref(),
-            )
-        );
-    }
-    Ok(())
-}
-
-fn bundled_activation_log_message(
-    connector_id: &str,
-    version: &str,
-    replaced: bool,
-    existing_root_path: Option<&str>,
-) -> String {
-    if replaced {
-        format!("Activating bundled OCI connector {connector_id}@{version}")
-    } else {
-        format!(
-            "Bundled OCI connector {connector_id}: kept existing install at {}",
-            existing_root_path.unwrap_or("<unknown>")
-        )
-    }
 }
 
 fn get_bundled_connectors_dir(app: &AppHandle) -> PathBuf {
@@ -810,7 +754,7 @@ fn verify_installed_file(path: &Path, expected: &str, label: &str) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::{
-        bundled_activation_log_message, bundled_pdpp_connector_installs, calculate_checksum,
+        calculate_checksum,
         BundledConnectorLock, LockedConnector,
     };
     use serde_json::json;
@@ -1189,23 +1133,6 @@ mod tests {
     }
 
     #[test]
-    fn bundled_activation_log_names_the_install_it_kept() {
-        assert_eq!(
-            bundled_activation_log_message(
-                "github-pdpp",
-                "0.5.0",
-                false,
-                Some("/home/test/.dataconnect/connectors-store/github-pdpp/0.5.0"),
-            ),
-            "Bundled OCI connector github-pdpp: kept existing install at /home/test/.dataconnect/connectors-store/github-pdpp/0.5.0"
-        );
-        assert_eq!(
-            bundled_activation_log_message("github-pdpp", "0.5.0", true, None),
-            "Activating bundled OCI connector github-pdpp@0.5.0"
-        );
-    }
-
-    #[test]
     fn host_binding_predicate_table() {
         use super::host_can_run;
         for (bindings, setup, runnable) in [
@@ -1248,77 +1175,6 @@ mod tests {
             }))
             .expect("supported lock major");
         }
-    }
-
-    #[test]
-    fn bundled_lock_activates_only_hash_verified_pdpp_profiles() {
-        let manifest = br#"{"version":"0.5.0","connector_id":"https://registry.pdpp.org/connectors/github","connector_key":"github"}"#;
-        let entrypoint = b"export default {};\n";
-        let provenance = br#"{"upstream":{"commit":"test"}}"#;
-        let temp = tempdir().expect("bundled connector tempdir");
-        let install_root = temp.path().join("collection-profiles/github-pdpp");
-        std::fs::create_dir_all(install_root.join("profile")).expect("manifest directory");
-        std::fs::create_dir_all(install_root.join("dist")).expect("entrypoint directory");
-        std::fs::write(
-            install_root.join("profile/collection-profile.json"),
-            manifest,
-        )
-        .expect("manifest");
-        std::fs::write(install_root.join("dist/collection-profile.mjs"), entrypoint)
-            .expect("entrypoint");
-        std::fs::write(install_root.join("provenance.json"), provenance).expect("provenance");
-        std::fs::write(
-            temp.path().join("lock.json"),
-            serde_json::to_vec(&v2_lock(manifest, entrypoint, provenance)).expect("lock JSON"),
-        )
-        .expect("lock file");
-
-        let installs = bundled_pdpp_connector_installs(temp.path()).expect("bundled installs");
-        assert_eq!(installs.len(), 1);
-        assert_eq!(installs[0].connector_id, "github-pdpp");
-        assert_eq!(PathBuf::from(&installs[0].root_path), install_root);
-        assert!(!temp.path().join("collection-profiles/github").exists());
-        assert_eq!(
-            installs[0].entrypoint_sha256.as_deref(),
-            Some(calculate_checksum(entrypoint).as_str())
-        );
-        assert_eq!(
-            installs[0].manifest_connector_id.as_deref(),
-            Some("https://registry.pdpp.org/connectors/github")
-        );
-
-        std::fs::write(
-            install_root.join("dist/collection-profile.mjs"),
-            b"tampered",
-        )
-        .expect("tampered entrypoint");
-        let error = bundled_pdpp_connector_installs(temp.path())
-            .expect_err("bundled profiles must match the pinned lock");
-        assert!(error.contains("checksum verification failed"), "{error}");
-    }
-
-    #[test]
-    fn checked_in_bundled_lock_resolves_all_oci_profiles() {
-        let bundled_connectors = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("DataConnect repository root")
-            .join("connectors");
-        let installs = bundled_pdpp_connector_installs(&bundled_connectors)
-            .expect("checked-in bundled profiles must match their lock hashes");
-        let mut connector_ids = installs
-            .iter()
-            .map(|install| install.connector_id.as_str())
-            .collect::<Vec<_>>();
-        connector_ids.sort_unstable();
-        assert_eq!(
-            connector_ids,
-            [
-                "apple-health-pdpp",
-                "chatgpt-pdpp",
-                "github-pdpp",
-                "ynab-pdpp"
-            ]
-        );
     }
 
     fn locked_profile(manifest: &[u8], entrypoint: &[u8], provenance: &[u8]) -> serde_json::Value {

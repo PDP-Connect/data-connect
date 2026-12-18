@@ -41,6 +41,19 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
   },
 });
 
+let stagedReview: string | Error = "revision-shown";
+mock.module(new URL("../../lib/operator-approvals.ts", import.meta.url).href, {
+  namedExports: {
+    REQUEST_CHANGED_MESSAGE: "The request changed since you reviewed it. Reload it before deciding.",
+    approveConsentRequest: async () => ({}),
+    denyConsentRequest: async () => ({}),
+    getConsentReviewRevision: async () => {
+      if (stagedReview instanceof Error) throw stagedReview;
+      return stagedReview;
+    },
+  },
+});
+
 const REQUEST = "urn:pdpp:pending-consent:abc";
 const LINK = `/consent?request_uri=${encodeURIComponent(REQUEST)}`;
 let authorizationUrl: unknown = null;
@@ -221,4 +234,19 @@ test("the console batch review hands off exactly the reviewed approval ID withou
 
 test("with no address offered there is no link", async () => {
   assert.deepEqual(consentAnchors(await render(null)), []);
+});
+
+test("an unreadable review hides Allow and says the request could not be read", async () => {
+  stagedReview = new Error("review unavailable");
+  const html = await render(`https://vault.example.com/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.match(html, /The request could not be read, so it cannot be approved here\./);
+  assert.ok(!html.includes("POST /consent/approve"), "Allow is not offered without a readable review");
+  stagedReview = "revision-shown";
+});
+
+test("a readable review offers Allow bound to the revision fetched for this page", async () => {
+  stagedReview = "revision-shown";
+  const html = await render(`https://vault.example.com/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.ok(html.includes("POST /consent/approve"), "Allow is offered");
+  assert.match(html, /name="approval_review_revision"[^>]*value="revision-shown"/);
 });
