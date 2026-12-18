@@ -19,6 +19,7 @@
  * regression at the route adapter (not just the helper) is caught.
  */
 
+import { clientBlobUrl } from "./helpers/client-blob-url.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { exec, referenceQueries } from "../lib/db.ts";
@@ -523,7 +524,7 @@ test("GET /v1/blobs/:blob_id (client mode) 404s when grant pins stream to a conn
       streams: [{ fields: ["id", "received_at"], instance_ids: [INSTANCE_A], name: STREAM_A }],
     });
 
-    const resp = await fetch(`${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}`, {
+    const resp = await fetch(await clientBlobUrl(rsUrl, approved.token, blobId), {
       headers: { Authorization: `Bearer ${approved.token}` },
     });
     assert.equal(resp.status, 404, `grant pinned to non-holding connection must 404, got ${resp.status}`);
@@ -572,7 +573,7 @@ test("client blob reads fail closed for an ungranted stream and an inactive gran
       purpose_description: "ungranted stream blob test",
       streams: [{ fields: ["id", "received_at"], instance_ids: [INSTANCE_A], name: STREAM_B }],
     });
-    const ungrantedResponse = await fetch(`${rsUrl}/v1/blobs/${ungrantedBlobId}`, {
+    const ungrantedResponse = await fetch(await clientBlobUrl(rsUrl, otherStreamGrant.token, ungrantedBlobId), {
       headers: { Authorization: `Bearer ${otherStreamGrant.token}` },
     });
     assert.equal(ungrantedResponse.status, 404);
@@ -585,11 +586,13 @@ test("client blob reads fail closed for an ungranted stream and an inactive gran
       purpose_description: "inactive instance blob test",
       streams: [{ fields: ["id", "received_at"], instance_ids: [INSTANCE_A], name: STREAM_A }],
     });
+    // The app was given its handle for the instance while it was active; the blob is asked for after it is paused.
+    const inactiveUrl = await clientBlobUrl(rsUrl, inactiveInstanceGrant.token, inactiveBlobId);
     await createSqliteConnectorInstanceStore().updateStatus(INSTANCE_A, {
       status: "paused",
       updatedAt: new Date().toISOString(),
     });
-    const inactiveResponse = await fetch(`${rsUrl}/v1/blobs/${inactiveBlobId}`, {
+    const inactiveResponse = await fetch(inactiveUrl, {
       headers: { Authorization: `Bearer ${inactiveInstanceGrant.token}` },
     });
     assert.equal(inactiveResponse.status, 404);

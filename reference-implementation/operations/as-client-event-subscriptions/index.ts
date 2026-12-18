@@ -264,13 +264,6 @@ export const SUBSCRIPTION_RESOURCE_PATH = "/v1/event-subscriptions";
 export const CLOUDEVENTS_SPECVERSION = "1.0";
 export const PDPP_EVENTS_PROFILE_VERSION = "1";
 
-/**
- * Structured-mode CloudEvents 1.0 content type. Receivers use this to
- * distinguish a structured envelope from an arbitrary JSON body and to drive
- * SDK auto-parsing. See CloudEvents HTTP Protocol Binding §3.2.
- */
-export const CLOUDEVENTS_STRUCTURED_CONTENT_TYPE = "application/cloudevents+json; charset=utf-8";
-
 function eventSource(subscriptionId: string): string {
   return `${SUBSCRIPTION_RESOURCE_PATH}/${subscriptionId}`;
 }

@@ -569,9 +569,9 @@ test("flat same-name rows expose different way descriptions and accessible link 
   assert.deepEqual(collision.rows.map(row => row.connectorKey), ["fixture-browser", "fixture-token"]);
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: collision, query: "example" }));
   assert.match(html, /aria-label="Example, from your signed-in browser"/);
-  assert.match(html, /aria-label="Example, with an access token"/);
+  assert.match(html, /aria-label="Example, with a key"/);
   assert.match(html, />From your signed-in browser</);
-  assert.match(html, />With an access token</);
+  assert.match(html, />With a key</);
   assert.doesNotMatch(html, />Example \(Browser Sign-In\)</);
 });
 

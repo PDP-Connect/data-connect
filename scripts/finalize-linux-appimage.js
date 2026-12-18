@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Restore the pkg personal-server binary and staged stacks after Tauri's Linux
+ * Restore the staged stacks after Tauri's Linux
  * bundler runs patchelf on resource ELF files, then rebuild the AppImage.
  */
 
@@ -30,7 +30,6 @@ const defaultAppImageDir = join(
   "appimage"
 )
 const appImageDir = resolve(process.argv[3] || defaultAppImageDir)
-const sourceDist = join(ROOT, "personal-server", "dist")
 const sourceReferenceStack = join(
   ROOT,
   "src-tauri",
@@ -47,23 +46,6 @@ function run(command, args, options = {}) {
       `${command} ${args.join(" ")} failed with exit code ${result.status}`
     )
   }
-}
-
-export function findPersonalServerDist(root) {
-  const entries = readdirSync(root, { withFileTypes: true })
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    const path = join(root, entry.name)
-    if (
-      entry.name === "dist" &&
-      path.endsWith(join("personal-server", "dist"))
-    ) {
-      return path
-    }
-    const found = findPersonalServerDist(path)
-    if (found) return found
-  }
-  return null
 }
 
 export function findResourceRoot(root, resourcePath) {
@@ -126,27 +108,6 @@ function repack(appDir, appImage) {
   renameSync(repacked, appImage)
 }
 
-export function restorePersonalServer(appDir, source = sourceDist) {
-  const destinationDist = findPersonalServerDist(appDir)
-  if (!destinationDist)
-    throw new Error(`personal-server dist not found in ${appDir}`)
-
-  const binary = join(source, "personal-server")
-  const nodeModules = join(source, "node_modules")
-  if (!existsSync(binary) || !existsSync(nodeModules)) {
-    throw new Error(
-      "personal-server dist is incomplete; build personal-server first"
-    )
-  }
-
-  cpSync(binary, join(destinationDist, "personal-server"), { force: true })
-  cpSync(nodeModules, join(destinationDist, "node_modules"), {
-    recursive: true,
-    force: true,
-  })
-  return destinationDist
-}
-
 export function restoreReferenceStacks(appDir, source = sourceReferenceStack) {
   const roots = ["ri", "console"]
   const destinations = {}
@@ -174,7 +135,6 @@ export function restoreReferenceStacks(appDir, source = sourceReferenceStack) {
 }
 
 function finalize(appDir, appImage) {
-  restorePersonalServer(appDir)
   restoreReferenceStacks(appDir)
   repack(appDir, appImage)
   console.log(`[finalize-linux-appimage] Finalized ${basename(appImage)}`)

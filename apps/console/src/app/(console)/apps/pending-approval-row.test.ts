@@ -8,6 +8,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PendingApproval } from "../lib/ref-client.ts";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
+import { pendingClientIdentity } from "./app-access-words.ts";
+import { requestIdentityUnreadable } from "./request-identity.ts";
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -33,7 +35,10 @@ test("pending approval queue renders Review and a confirmed Don’t allow action
   const html = renderToStaticMarkup(React.createElement(PendingApprovalRow, { appName: "Concert finder", approval, denyAction: noAction }));
   // apps-repair.md P2: the waiting row title uses the app name supplied from request details.
   assert.match(html, /Says it is Concert finder\./);
-  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html, /Approve only if you started this yourself a moment ago\./);
+  assert.match(html, /rr-g-row__name/);
+  assert.match(html, /rr-g-row__second[^>]*>Wants to read Github · /);
+  assert.match(html, /rr-app-pending-actions/);
   assert.match(html, REVIEW_LABEL_RE);
   assert.match(html, DENY_LABEL_RE);
   assert.match(html, /Wants to read Github/);
@@ -89,8 +94,14 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
       object: "approval",
     };
     const html = renderToStaticMarkup(React.createElement(PendingApprovalRow, { appName, approval, denyAction: noAction }));
-    for (const line of lines) assert.ok(html.includes(line), line);
-    assert.equal(html.includes("Approve only if you started this yourself a moment ago."), !lines[0].includes("set up on this server"));
+    assert.ok(html.includes(lines[0]), lines[0]);
+    const identity = pendingClientIdentity(appName, client, requestIdentityUnreadable(approval));
+    if (lines[1]) {
+      assert.equal(identity.address, lines[1], "review keeps the identity detail");
+      assert.ok(!html.includes(lines[1]), "the list does not repeat the review detail");
+    }
+    assert.equal(Boolean(identity.warning), !lines[0].includes("set up on this server"));
+    assert.doesNotMatch(html, /Approve only if you started this yourself a moment ago\./);
     assert.doesNotMatch(html, /registered|not verified/i);
   }
 });

@@ -12,7 +12,7 @@ import { getDb } from "./db.ts";
 import { placementSqlFor } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
 import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
 
@@ -133,6 +133,7 @@ import {
   normalizeExpandRequest,
   normalizePrimaryKey,
   parseIntegerValue,
+  rejectExpandWithChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -152,6 +153,8 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
+  parseDateValue as parseInstantValue,
+  parseBoundInstantKeyBigInt,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -180,7 +183,7 @@ import {
   ConnectorInstanceResolutionError,
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
@@ -3230,7 +3233,7 @@ function coerceComparableValue(
   }
 
   if (only === "string" && (fieldSchema?.format === "date" || fieldSchema?.format === "date-time")) {
-    return coerceStrictOrNull(parseDateValue(value), strict, `Invalid date value for '${String(value)}'`);
+    return coerceStrictOrNull(parseInstantValue(value), strict, `Invalid date value for '${String(value)}'`);
   }
 
   return String(value);
@@ -3964,6 +3967,15 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
+/** A grant bound as its instant key; a `since` rounds up to the next millisecond, an `until` is cut. */
+function requireBoundKey(bound: string, rounding: "down" | "up"): bigint {
+  const key = parseBoundInstantKeyBigInt(bound, rounding);
+  if (key === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return key;
+}
+
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
@@ -3977,14 +3989,15 @@ function appendSqliteGrantTimeConstraint(
 
   const timeExpr = sqliteTopLevelJsonExpr(constraint.field);
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
-  const julianExpr = `julianday(${timeExpr})`;
-  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
-  whereParts.push(`${julianExpr} IS NOT NULL`);
+  // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
+  const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
+  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
+  whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
+    whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundKey(constraint.since, "up")))}`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+    whereParts.push(`${instantExpr} < ${placeholder(whereBinds.push(requireBoundKey(constraint.until, "down")))}`);
   }
 }
 
@@ -4983,9 +4996,21 @@ function validateChangesSinceVersions(
   stream: string
 ): ValidatedChangeVersions {
   const changesCursor = paginationCursor?.session === "changes" ? paginationCursor : null;
-  const sinceVersion = changesSince === null ? (changesCursor?.since_version ?? null) : changesSince.version;
-  const afterVersion = changesSince === null ? (changesCursor?.after_version ?? null) : changesSince.version;
-  const sessionMaxVersion = changesSince === null ? (changesCursor?.session_max_version ?? null) : null;
+  // Core "List records": a page cursor is bound to the query context of the first page, including its
+  // `changes_since` token. An app that repeats the session's own token with the cursor it was given continues that
+  // session (the cursor holds its position and frozen end). Any other pairing is refused rather than restarted.
+  if (changesSince !== null && paginationCursor !== null) {
+    const sameBookmark =
+      changesCursor !== null &&
+      changesCursor.since_version === changesSince.version &&
+      (changesSince.version === 0 || (changesSince.epoch ?? "0") === (changesCursor.epoch ?? "0"));
+    if (!sameBookmark) {
+      throw codedError("Cursor does not belong to this changes_since session", "invalid_cursor");
+    }
+  }
+  const sinceVersion = changesCursor?.since_version ?? changesSince?.version ?? null;
+  const afterVersion = changesCursor?.after_version ?? changesSince?.version ?? null;
+  const sessionMaxVersion = changesCursor?.session_max_version ?? null;
 
   if (
     typeof sinceVersion !== "number" ||
@@ -5003,11 +5028,11 @@ function validateChangesSinceVersions(
   // that no longer exists and must not be replayed against the new one.
   // `beginning` and version-0 tokens hold no consumer state and stay valid.
   const epoch = readRecordResetGeneration(connectorInstanceId);
-  const tokenEpoch = changesSince === null ? changesCursor?.epoch : changesSince.epoch;
+  const tokenEpoch = changesCursor ? changesCursor.epoch : changesSince?.epoch;
   if (tokenEpoch !== undefined && typeof tokenEpoch !== "string") {
     throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
   }
-  const tokenHoldsNoState = changesSince !== null && changesSince.version === 0;
+  const tokenHoldsNoState = changesCursor === null && changesSince !== null && changesSince.version === 0;
   if (!tokenHoldsNoState && (tokenEpoch ?? "0") !== epoch) {
     throw codedError("changes_since cursor predates a stream reset; full re-sync required", "cursor_expired");
   }
@@ -5017,7 +5042,7 @@ function validateChangesSinceVersions(
     stream,
   ]);
   const currentMaxVersion = vcRow ? vcRow.max_version : 0;
-  const effectiveSessionMaxVersion = changesSince ? currentMaxVersion : sessionMaxVersion;
+  const effectiveSessionMaxVersion = changesCursor ? sessionMaxVersion : currentMaxVersion;
   if (typeof effectiveSessionMaxVersion !== "number" || !Number.isInteger(effectiveSessionMaxVersion)) {
     throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
   }
@@ -5031,7 +5056,7 @@ function validateChangesSinceVersions(
   // expires rather than serve an incomplete page.
   const changesFloor = vcRow?.changes_floor ?? 0;
   const belowFloor = sinceVersion > 0 && sinceVersion < changesFloor;
-  const sessionSnapshotPruned = changesSince === null && effectiveSessionMaxVersion < changesFloor;
+  const sessionSnapshotPruned = changesCursor !== null && effectiveSessionMaxVersion < changesFloor;
   if (belowFloor || sessionSnapshotPruned) {
     throw codedError("changes_since cursor predates pruned change history; full re-sync required", "cursor_expired");
   }
@@ -5420,7 +5445,6 @@ interface ValidatedQueryContext {
 
 function validateQueryCursors(
   requestParams: RequestParams,
-  expansions: ReturnType<typeof normalizeExpandRequest>,
   compiledFilters: readonly CompiledFilter[]
 ): { changesSince: ChangesSinceCursor | null; paginationCursor: PaginationCursor | null } {
   const changesSince =
@@ -5436,9 +5460,6 @@ function validateQueryCursors(
   if (changesSince !== null || paginationCursor?.session === "changes") {
     rejectListOnlyParamsForChangesFeed(requestParams);
     rejectFiltersWithChangesFeed(compiledFilters);
-  }
-  if ((changesSince !== null || paginationCursor?.session === "changes") && expansions.length) {
-    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
   }
   return { changesSince, paginationCursor };
 }
@@ -5471,21 +5492,26 @@ async function validateQueryRecordsRequest(
   const recordIdentity = await resolveRecordIdentityForBinding(connectorInstanceId, connectorId);
 
   if (Array.isArray(requestParams.fields) && streamGrant.fields) {
-    const unauthorized = requestParams.fields.filter((field) => !streamGrant.fields?.includes(field));
-    if (unauthorized.length) {
-      throw codedError(fieldsNotInGrantMessage(grantFieldNames(streamGrant)), "field_not_granted");
+    const refusal = ungrantedFieldsError(requestParams.fields, grantFieldNames(streamGrant));
+    if (refusal) {
+      throw refusal;
     }
   }
 
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, mStream);
   const effective = buildEffectiveReadScope(streamGrant, requestParams, requiredFields);
+  rejectExpandWithChangesFeed(
+    requestParams,
+    !!requestParams.changes_since ||
+      (typeof requestParams.cursor === "string" && parsePageCursor(requestParams.cursor)?.session === "changes")
+  );
   const expansions = normalizeExpandRequest(requestParams, stream, grant, mStream, order);
   const { limit, clamped: limitClamped, requested: requestedLimit } = clampRecordsPageLimit(requestParams.limit);
   if (limitClamped && requestedLimit !== null) {
     requestWarnings.push(buildLimitClampedWarning(requestedLimit));
   }
 
-  const { changesSince, paginationCursor } = validateQueryCursors(requestParams, expansions, compiledFilters);
+  const { changesSince, paginationCursor } = validateQueryCursors(requestParams, compiledFilters);
 
   return {
     changesSince,
@@ -5718,7 +5744,7 @@ function recordWindowTime(value: unknown): number | null {
  * lock-step and we never duplicate grant/filter semantics on a divergent path.
  *
  * Timestamp source is the stream's logical `consent_time_field` — the same
- * field `passesTimeRange` filters on — never the storage ingest `emitted_at`.
+ * field the grant time constraint filters on — never the storage ingest `emitted_at`.
  *
  * Honest-omission rules (never estimate; see spec scenario "Window metadata is
  * omitted rather than estimated"):
@@ -7231,18 +7257,23 @@ export async function listStreams(
   grant: ReadGrant,
   manifest: ReadManifest | null = null
 ): Promise<StreamListEntry[]> {
-  // Authority is checked before either backend enumerates physical history.
-  // A stale grant is a closed rejection, never an empty filtered list.
-  assertGrantedManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, grant, null);
+  // Authority is checked before either backend enumerates physical history. A granted stream the current manifest
+  // no longer declares is left out; a grant with none left is a closed rejection, never an empty list.
+  const declaredGrant = {
+    ...grant,
+    streams: declaredGrantedStreams(manifest?.streams ? { streams: manifest.streams } : null, grant, null),
+  };
   if (isPostgresStorageBackend()) {
-    return requireStreamList(await Reflect.apply(postgresListStreams, undefined, [storageTarget, grant, manifest]));
+    return requireStreamList(
+      await Reflect.apply(postgresListStreams, undefined, [storageTarget, declaredGrant, manifest])
+    );
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const result: StreamListEntry[] = [];
 
-  for (const sg of grant.streams) {
+  for (const sg of declaredGrant.streams) {
     const rows = iterate<StreamVisibleRow>(referenceQueries.recordsListStreamVisibleCandidates, [
       connectorInstanceId,
       sg.name,
@@ -8215,6 +8246,10 @@ function decodeVersion(value: unknown): number {
   throw malformedFanInToken();
 }
 
+function foreignChangesCursor(): Error {
+  return codedError("Cursor does not belong to this changes_since session", "invalid_cursor");
+}
+
 function decodeEpoch(value: unknown): string {
   if (typeof value === "string") {
     return value;
@@ -8301,10 +8336,7 @@ function rejectUnsupportedChangesParams(requestParams: RequestParams): void {
   // `order` is a Core list parameter and applies to change sessions too (Core
   // §8). The owner-only list extras stay rejected, as on one connection.
   rejectListOnlyParamsForChangesFeed({ ...requestParams, order: undefined });
-  const expand = requestParams.expand;
-  if ((Array.isArray(expand) && expand.length > 0) || (typeof expand === "string" && expand.length > 0)) {
-    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
-  }
+  rejectExpandWithChangesFeed(requestParams, true);
 }
 
 function fanInListAccumulator(requestedCount: string | null, requestedWindow: string | null): FanInListAccumulator {
@@ -8439,12 +8471,6 @@ export async function queryRecordsAcrossBindings(
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
-  if (rawCursor && changesSince) {
-    throw invalidQueryError(
-      "cursor and changes_since cannot be combined: pass changes_since to start a session, then follow next_cursor alone",
-      "invalid_request"
-    );
-  }
   const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
   const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream));
   const scope = fanInTokenScope(ordered, grant, stream, opts);
@@ -8466,6 +8492,26 @@ export async function queryRecordsAcrossBindings(
     requestParams,
     scope,
   };
+  if (changesSince && rawCursor) {
+    // Core "List records": a page cursor is bound to the query context of the first page, including its
+    // `changes_since` token. Repeating the session's own token beside its cursor continues the session; the same
+    // bookmark means the same epoch and version for every connection, not the same spelling of the token.
+    rejectUnsupportedChangesParams(requestParams);
+    const starts = await resolveFanInSince(changesSince, scope);
+    const { kind, state } = await resolveFanInPageToken(rawCursor, scope, pub.query);
+    if (kind !== "changes_page") {
+      throw foreignChangesCursor();
+    }
+    const windows = decodeChangesState(state, ordered.length);
+    const sameBookmark = windows.every((window, index) => {
+      const start = starts[index];
+      return !!start && start.since === window.since && (start.since === 0 || (start.epoch ?? "0") === window.epoch);
+    });
+    if (!sameBookmark) {
+      throw foreignChangesCursor();
+    }
+    return respondFanInChanges(pub, windows);
+  }
   if (changesSince) {
     rejectUnsupportedChangesParams(requestParams);
     const starts = await resolveFanInSince(changesSince, scope);
@@ -9007,7 +9053,7 @@ export async function listStreamsAcrossBindings(
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ): Promise<StreamListEntry[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredGrant = { ...grant, streams: declaredGrantedStreams(manifest, grant, null) };
   ensureBindingsOrThrow(defaultBindings, { connectorId: defaultBindings?.[0]?.connectorId });
 
   const resolveBindingsForStream =
@@ -9023,7 +9069,7 @@ export async function listStreamsAcrossBindings(
       fanInReadConcurrency(opts),
       async (binding) => {
         const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, grant, manifest);
+        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, declaredGrant, manifest);
         return perBinding.map((summary) => decorateStreamSummary(summary, binding));
       },
       fanInMapOptions(opts)
@@ -9034,64 +9080,7 @@ export async function listStreamsAcrossBindings(
     return summaries;
   }
 
-  return listStreamsByResolvedBindings(grant, manifest, resolveBindingsForStream, opts);
-}
-
-/**
- * Fan-in stream-detail summaries across multiple bindings.
- *
- * Returns a single stream view aggregating record counts and last_updated
- * across bindings, plus `available_connections` so callers can disambiguate
- * if they want to follow up with a `connection_id` filter.
- */
-export async function getStreamDetailAcrossBindings(
-  bindings: readonly ReadBinding[],
-  streamName: string,
-  grant: ReadGrant,
-  manifest: ReadManifest | null,
-  opts: FanInOptions = {}
-) {
-  assertManifestReadAuthority(manifest, streamName, { actor: "internal" });
-  ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
-
-  let recordCount = 0;
-  let lastUpdated: string | null = null;
-  const available: Array<{ connection_id: string; display_name?: string }> = [];
-  const perBindingResults = await mapWithConcurrency(
-    bindings,
-    fanInReadConcurrency(opts),
-    async (binding) => {
-      const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      const summaries = await listStreams(
-        target,
-        { streams: grant.streams.filter((s) => s.name === streamName) },
-        manifest
-      );
-      const wire = projectReadBindingForWire(binding);
-      return { summaries, wire };
-    },
-    fanInMapOptions(opts)
-  );
-
-  for (const { summaries, wire } of perBindingResults) {
-    const summary = summaries.find((s) => s.name === streamName);
-    if (summary) {
-      recordCount += Number(summary.record_count || 0);
-      if (!lastUpdated || (summary.last_updated && summary.last_updated > lastUpdated)) {
-        lastUpdated = summary.last_updated || lastUpdated;
-      }
-    }
-    if (wire) {
-      available.push(wire);
-    }
-  }
-  return {
-    available_connections: available,
-    last_updated: lastUpdated,
-    name: streamName,
-    object: "stream",
-    record_count: recordCount,
-  };
+  return listStreamsByResolvedBindings(declaredGrant, manifest, resolveBindingsForStream, opts);
 }
 
 /**

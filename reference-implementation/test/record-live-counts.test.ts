@@ -525,6 +525,17 @@ test("PostgreSQL: TRUNCATE or missing, disabled or changed triggers drop every s
       await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "unseen-disabled"]);
       await installPostgresRecordLiveCounts(SCOPE, client);
       assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null, "a disabled trigger drops seeds");
+      // The old catalog predicate accepted this trigger because name,
+      // enablement and referenced function all match the current install.
+      await seedPg(client, SOURCE);
+      await client.query(`DROP TRIGGER pdpp_record_live_counts ON records;
+        CREATE TRIGGER pdpp_record_live_counts AFTER INSERT OR DELETE ON records
+        FOR EACH ROW EXECUTE FUNCTION pdpp_record_live_count_row()`);
+      await installPostgresRecordLiveCounts(SCOPE, client);
+      assert.equal(
+        await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null,
+        "a stale trigger missing UPDATE support is repaired and invalidates the seed"
+      );
 
       await seedPg(client, SOURCE);
       await client.query(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)

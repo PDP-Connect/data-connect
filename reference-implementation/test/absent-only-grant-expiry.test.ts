@@ -77,6 +77,7 @@ function snapshot() {
     display: { name: "GitHub" },
     source: SOURCE,
     source_sensitivity: "sensitive",
+    declaration: declaration(),
     streams: declaration().streams,
   } as unknown as Parameters<typeof materializeCoreResolvedGrant>[0]["snapshot"];
 }

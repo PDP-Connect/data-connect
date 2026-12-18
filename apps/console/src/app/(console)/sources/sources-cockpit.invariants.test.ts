@@ -116,8 +116,7 @@ test("duplicate sources are not collapsed out of the list", async () => {
     assert.match(view, new RegExp(`groups\\.${group}\\.map\\(\\(instance\\) => <SourceRow [^\\n]*key=\\{instance\\.id\\}`, "u"));
   }
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
-  assert.match(model, /const views = summaries\.map\(/);
-  assert.match(model, /return views\.map\(/);
+  assert.match(model, /return summaries\.map\(/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the status action owns the row action; other labels open the safe detail address.

@@ -4,7 +4,7 @@
 "use client";
 
 import { SourceName } from "../../../components/source-name.tsx";
-import { formatRelative } from "@pdpp/display";
+import { sourceLastSyncAge } from "../lib/schedule-words.ts";
 import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -174,6 +174,7 @@ export function SourcesView({
             {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
           </ul>
         </RowGroup> : null}
+        <SourceGroup {...rowProps} instances={groups.paused} label="Paused" />
         {filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query) ? (
           <RowGroup><ul className="rr-s-list"><li className="rr-s-no-results">
             {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
@@ -249,10 +250,12 @@ function SourceRow({
   statusShown = true,
   manual = false,
   inSyncingGroup = false,
+  inPausedGroup = false,
 }: {
   continueSetup?: boolean;
   manual?: boolean;
   inSyncingGroup?: boolean;
+  inPausedGroup?: boolean;
   /** False where the group's own label already says the state (the Disconnected group). */
   statusShown?: boolean;
   instance: SourceInstanceView;
@@ -305,15 +308,15 @@ function SourceRow({
       ? "Add an export on this data source to copy more records."
       : "Open this data source to see what it needs before it can sync."))
     : null;
-  const last = lastSyncAt(instance);
-  const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last}><span className="rr-s-row__last-sync-label">{LAST_SYNCED_LABEL} </span>{formatRelative(last, now, dates)}</time> : undefined;
+  const last = sourceLastSyncAge(lastSyncAt(instance), now, dates);
+  const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last.at}><span className="rr-s-row__last-sync-label">{last.label} </span>{last.age}</time> : undefined;
   return (
     <NeedListRow menu sourceId={instance.id}>
       <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={<SourceName value={instance.rowTitle} />}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inPausedGroup={inPausedGroup} inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
         time={syncAge} />
       {manualStartShown ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : statusAction?.retryOlderItems ? statusAction.label : sourceRowSyncLabel(instance)}</Button> : null}
@@ -534,7 +537,7 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
       <LastSyncHeading instances={instances} />
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
-          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
+          <SourceRow continueSetup={continueSetup} inPausedGroup={label === "Paused"} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
         ))}
       </ul>
     </RowGroup>

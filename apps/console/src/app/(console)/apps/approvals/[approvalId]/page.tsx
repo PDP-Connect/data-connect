@@ -84,8 +84,10 @@ export default async function ApprovalReviewPage({
     const refusedByOwner = outcome.refusedByOwner === true;
     return <ConsentFinished allowed={allowed} appName={vouchedName} reopened={{ refusedByOwner }} />;
   }
+  // Bind the refusal type to the same request that the owner opened, even on the special no-record page.
+  const denialKind = listed?.approval_id === approvalId ? listed.kind : detail.approval_id === approvalId ? detail.kind : undefined;
   // Allow was pressed for an app the server has no record of: there is nothing to approve, only to remove.
-  if (detail.kind === "consent" && query.approval_error && noRecordOfApp(query.approval_error)) {
+  if (detail.kind === "consent" && denialKind === "consent" && query.approval_error && noRecordOfApp(query.approval_error)) {
     return (
       <RecordroomShellWithPalette>
         <NoRecordRequestPage approvalId={approvalId} denyAction={denyPendingApprovalAction} serverAnswer={query.approval_error} />
@@ -138,6 +140,8 @@ export default async function ApprovalReviewPage({
         error={query.approval_error}
         technical={query.technical === "1"}
         canAllow={requestsAgree}
+        requestedApprovalId={approvalId}
+        listedRequest={listed}
         nameSource={appSourceNamer(connectorManifests)}
         person={person}
         now={now}

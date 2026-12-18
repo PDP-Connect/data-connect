@@ -17,8 +17,6 @@
  */
 import { scopeToOwnerReads } from "./owner-rs-client.ts";
 
-export const ASK_MCP_PATH = "/api/chat/mcp";
-
 /** The read tools of the public `/mcp`. Anything else is refused here too. */
 const READ_TOOLS: ReadonlySet<string> = new Set([
   "schema",

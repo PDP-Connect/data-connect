@@ -52,3 +52,21 @@ test("a constraint staged before the type existed takes its form from the staged
   applySinceNarrowing(legacy, "2026-03-01", "Payroll");
   assert.equal(legacy.time_constraint?.since, "2026-03-01");
 });
+
+test("a staged bound that cannot be read refuses the narrowing instead of skipping the checks", () => {
+  for (const [since, until] of [
+    ["not a date", "2026-06-01"],
+    ["2026-01-01", "not a date"],
+  ] as [string, string][]) {
+    const stream = dated();
+    stream.time_constraint = { ...stream.time_constraint, field: "day", since, until, type: "date" };
+    assert.throws(() => applySinceNarrowing(stream, "2026-03-01", "Payroll"), /cannot be read/u, `${since} ${until}`);
+  }
+});
+
+test("a zoneless staged bound is read as UTC, whatever the process zone", () => {
+  const stream = timed();
+  stream.time_constraint = { ...stream.time_constraint, field: "at", since: "2026-01-01T00:00:00", type: "date-time" };
+  assert.throws(() => applySinceNarrowing(stream, "2025-12-31T23:00:00Z", "Events"), /widening/u);
+  applySinceNarrowing(stream, "2026-01-01T00:00:00Z", "Events");
+});

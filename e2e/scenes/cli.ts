@@ -22,8 +22,8 @@ import type { Finding } from "./checks.ts"
 import { seededBy } from "./scene-types.ts"
 import { scenes } from "./scenes/index.ts"
 import { seedScene, signIn } from "./seed.ts"
-import { findChromium, type ShotRecord, type SceneFailure, SIZES, shoot, type SizeName, type Theme } from "./shoot.ts"
-import { consoleBuildId, PORT_RANGE, releasePorts, repoRoot, SceneError, startStack, takePorts } from "./stack.ts"
+import { findChromium, type ShotRecord, type SceneFailure, SIZES, shoot, type SizeName, type Theme, withSceneContextsTeardown } from "./shoot.ts"
+import { consoleBuildId, PORT_RANGE, releasePorts, repoRoot, SceneError, startStack, takePorts, teardownStack } from "./stack.ts"
 import { DEFAULT_DIALS, DialError, type Dials, readDials, withDials, writeDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
 import { kindsOf } from "./world/kinds.ts"
@@ -462,19 +462,24 @@ async function facts() {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
         const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
-        try {
-          const owner = await browser.newContext()
-          await signIn(owner, stack)
-          const seeded = await seedScene(scene, stack, owner)
-          await signIn(owner, stack, seeded.adminSignInName)
-          const result = { facts: await worldFacts(stack, owner.request, seeded.connections), scene: scene.id }
-          if (flag("out")) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") as string), `${JSON.stringify(result, null, 2)}\n`)
-          emit(result, () => JSON.stringify(result, null, 2))
-          await owner.close()
-        } finally {
-          for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
-          releasePorts(stack.ports)
-        }
+        let owner: Awaited<ReturnType<typeof browser.newContext>> | undefined
+        // Beside teardownStack: a signIn/seed/worldFacts throw must
+        // not leak the context into the shared browser. A close
+        // failure is logged, not masking the primary error.
+        await withSceneContextsTeardown(
+          () => owner ? [owner] : [],
+          () => teardownStack(stack),
+          (kind, error) => console.error(kind === "context" ? `scene context close failed: ${String(error)}` : `scene proxy teardown failed: ${String(error)}`),
+          async () => {
+            owner = await browser.newContext()
+            await signIn(owner, stack)
+            const seeded = await seedScene(scene, stack, owner)
+            await signIn(owner, stack, seeded.adminSignInName)
+            const result = { facts: await worldFacts(stack, owner.request, seeded.connections), scene: scene.id }
+            if (flag("out")) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") as string), `${JSON.stringify(result, null, 2)}\n`)
+            emit(result, () => JSON.stringify(result, null, 2))
+          }
+        )
         return 0
       },
       { timeoutMs: 600_000 }
