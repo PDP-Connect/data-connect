@@ -1434,8 +1434,8 @@ test("SQLite: first heal conflicts when the version row already carries a differ
   }
 });
 
-test("SQLite: non-array stored aliases are skipped by align, never cemented as a source id", async () => {
-  for (const malformed of ['{"x":"evil"}', '"evil"']) {
+test("SQLite: non-array and non-JSON stored aliases are skipped by align, never cemented as a source id", async () => {
+  for (const malformed of ['{"x":"evil"}', '"evil"', 'evil-not-json']) {
     initDb(":memory:");
     try {
       await recordPairwiseAsInstanceAuthority({
@@ -1555,6 +1555,14 @@ test(
             "the retried union keeps the id the concurrent move retained"
           );
           assert.ok(current?.acceptedLegacySourceAliases.includes(PRE));
+          // OLD is supplied only by the version row's canonical id, which the held move
+          // did not retain: it reaches the current row only if the union re-runs against
+          // the moved row, so a skipped union that is never re-run leaves it absent.
+          assert.deepEqual(
+            current?.acceptedLegacySourceAliases,
+            [PRE, OLD, NEW],
+            "the retried union merges the version row's canonical id into the moved row"
+          );
         } finally {
           await Promise.allSettled([alignOutcome].filter((outcome) => outcome !== undefined));
           await closePostgresStorage();
@@ -1564,3 +1572,304 @@ test(
     );
   }
 );
+
+test(
+  "PostgreSQL: one busy row past its retry bound does not block healing another row, and only it is named",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30000 },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl,
+        databaseName: `pdpp_test_pairwise_busy_row_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          // Both rows are the stale-move state: current on NEW with only PRE, version 1 still
+          // on OLD with only PRE, so each needs the union (current gains OLD) and the version
+          // normalize (version follows NEW, keeping OLD as an alias).
+          for (const [subjectId, internalInstanceId] of [
+            ["owner-a", "cin_gmail"],
+            ["owner-b", "cin_busy"],
+          ] as const) {
+            await recordPairwiseAsInstanceAuthority({
+              acceptedLegacySourceAliases: [PRE],
+              canonicalSourceId: OLD,
+              declarationVersion: "1",
+              internalInstanceId,
+              subjectId,
+            });
+          }
+          await postgresQuery(
+            "UPDATE pairwise_as_instance_authority SET canonical_source_id = $1",
+            [NEW]
+          );
+          // Deterministically keep row A busy: every current-row union update of A is skipped
+          // (BEFORE UPDATE returning NULL), while the counter proves how often it was tried.
+          // Row B is untouched by the trigger and must heal through both unions and the
+          // normalize in between, even though A never finishes.
+          await postgresQuery("CREATE TABLE pairwise_test_busy_attempts (attempt int)");
+          await postgresQuery(
+            `CREATE FUNCTION pairwise_test_skip_busy() RETURNS trigger AS $$
+             BEGIN
+               INSERT INTO pairwise_test_busy_attempts VALUES (1);
+               RETURN NULL;
+             END;
+             $$ LANGUAGE plpgsql`
+          );
+          await postgresQuery(
+            `CREATE TRIGGER pairwise_test_skip_busy
+               BEFORE UPDATE ON pairwise_as_instance_authority
+               FOR EACH ROW WHEN (OLD.subject_id = 'owner-b')
+               EXECUTE FUNCTION pairwise_test_skip_busy()`
+          );
+          await assert.rejects(
+            alignPairwiseAuthorityVersionsWithCurrent(SCOPE),
+            (error: unknown) => {
+              const message = String(error);
+              assert.match(message, /Pairwise authority align incomplete/);
+              assert.ok(
+                message.includes("owner-b/cin_busy"),
+                "the incomplete error names the busy row"
+              );
+              assert.ok(
+                !message.includes("owner-a/cin_gmail"),
+                "the incomplete error does not name the row that healed"
+              );
+              return true;
+            }
+          );
+          const healedCurrent = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a");
+          assert.equal(healedCurrent?.canonicalSourceId, NEW);
+          assert.deepEqual(
+            healedCurrent?.acceptedLegacySourceAliases,
+            [PRE, OLD],
+            "the unbusy row's current row is healed despite the busy row"
+          );
+          const healedVersion = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1");
+          assert.equal(
+            healedVersion?.canonicalSourceId,
+            NEW,
+            "the unbusy row's version row follows the moved source despite the busy row"
+          );
+          assert.deepEqual(healedVersion?.acceptedLegacySourceAliases, [PRE, OLD]);
+          const busyCurrent = await readPairwiseAsInstanceAuthority("cin_busy", "owner-b");
+          assert.equal(busyCurrent?.canonicalSourceId, NEW);
+          assert.deepEqual(
+            busyCurrent?.acceptedLegacySourceAliases,
+            [PRE],
+            "the busy row's current row is left for a later align, not half-unioned"
+          );
+          const attempts = await postgresQuery<{ count: number }>(
+            "SELECT count(*)::int AS count FROM pairwise_test_busy_attempts"
+          );
+          assert.equal(
+            attempts.rows[0]?.count,
+            22,
+            "each of the two unions tried the busy row once install-wide plus its 10 per-row retries"
+          );
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
+
+test(
+  "PostgreSQL: a row skipped by the first union is unioned by the per-row retry, before the second union",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30000 },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl,
+        databaseName: `pdpp_test_pairwise_retry_pin_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        let alignOutcome: Promise<PromiseSettledResult<number>[]> | undefined;
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [PRE],
+            canonicalSourceId: NEW,
+            declarationVersion: "2",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
+          });
+          await postgresQuery(
+            `INSERT INTO pairwise_as_instance_authority_versions(
+               subject_id, internal_instance_id, canonical_source_id, declaration_version,
+               accepted_legacy_source_aliases_json
+             ) VALUES('owner-a', 'cin_gmail', $1, '1', $2::jsonb)`,
+            [OLD, JSON.stringify([PRE])]
+          );
+          // Capture the current row's aliases at the moment the version normalize rewrites a
+          // version row: that is the state between the first union (with its per-row retries)
+          // and the second union, so it pins the retry itself rather than the second union
+          // healing a dropped row afterwards.
+          await postgresQuery("CREATE TABLE pairwise_test_between_unions (aliases jsonb)");
+          await postgresQuery(
+            `CREATE FUNCTION pairwise_test_capture_current() RETURNS trigger AS $$
+             BEGIN
+               INSERT INTO pairwise_test_between_unions
+                 SELECT accepted_legacy_source_aliases_json
+                   FROM pairwise_as_instance_authority
+                  WHERE subject_id = 'owner-a' AND internal_instance_id = 'cin_gmail';
+               RETURN NEW;
+             END;
+             $$ LANGUAGE plpgsql`
+          );
+          await postgresQuery(
+            `CREATE TRIGGER pairwise_test_capture_current
+               BEFORE UPDATE ON pairwise_as_instance_authority_versions
+               FOR EACH ROW EXECUTE FUNCTION pairwise_test_capture_current()`
+          );
+          // Hold a source move (NEW -> OTHER, retaining NEW as a legacy alias) uncommitted
+          // while align's first current-row union parks on the row lock, so that union's stale
+          // snapshot is skipped when the move commits. OLD is supplied only by version 1's
+          // canonical id, which the move did not retain: it can be in the captured aliases
+          // only if the per-row retry re-ran the union against the moved row.
+          await withPostgresTransaction(async (client) => {
+            await client.query(
+              `UPDATE pairwise_as_instance_authority
+                  SET canonical_source_id = $1, accepted_legacy_source_aliases_json = $2::jsonb
+                WHERE internal_instance_id = 'cin_gmail'`,
+              [OTHER, JSON.stringify([PRE, NEW])]
+            );
+            alignOutcome = Promise.allSettled([alignPairwiseAuthorityVersionsWithCurrent(SCOPE)]);
+            let blocked = 0;
+            for (let attempt = 0; attempt < 250; attempt += 1) {
+              const activity = await postgresQuery<{ count: number }>(
+                `SELECT count(*)::int AS count FROM pg_stat_activity
+                  WHERE datname = current_database() AND wait_event_type = 'Lock'
+                    AND query LIKE '%a.canonical_source_id AS pre_canonical%'`
+              );
+              blocked = activity.rows[0]?.count ?? 0;
+              if (blocked >= 1) break;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.equal(blocked, 1, "the first union is parked on the held row lock");
+          });
+          assert.ok(alignOutcome);
+          const [alignResult] = await alignOutcome;
+          assert.equal(alignResult?.status, "fulfilled");
+          const captured = await postgresQuery<{ aliases: string[] }>(
+            "SELECT aliases FROM pairwise_test_between_unions"
+          );
+          assert.ok(captured.rows.length >= 1, "the normalize captured the between-unions state");
+          for (const row of captured.rows) {
+            assert.deepEqual(
+              row.aliases,
+              [PRE, OLD, NEW],
+              "the retry already unioned the skipped row before the second union ran"
+            );
+          }
+          const current = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a");
+          assert.equal(current?.canonicalSourceId, OTHER);
+          assert.deepEqual(current?.acceptedLegacySourceAliases, [PRE, OLD, NEW]);
+        } finally {
+          await Promise.allSettled([alignOutcome].filter((outcome) => outcome !== undefined));
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
+
+test("SQLite: malformed current aliases with no version row materialize as an empty alias list", async () => {
+  initDb(":memory:");
+  try {
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [PRE],
+      canonicalSourceId: NEW,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+    // No version row, so align's materialize insert runs over the malformed current aliases:
+    // its own json_each must be guarded, or expanding 'evil-not-json' aborts the align.
+    getDb().prepare("DELETE FROM pairwise_as_instance_authority_versions").run();
+    getDb()
+      .prepare("UPDATE pairwise_as_instance_authority SET accepted_legacy_source_aliases_json = 'evil-not-json'")
+      .run();
+    assert.equal(
+      await alignPairwiseAuthorityVersionsWithCurrent(SCOPE),
+      2,
+      "the materialized version row plus the current row rewritten to the empty alias list"
+    );
+    const materialized = getDb()
+      .prepare(
+        "SELECT canonical_source_id, accepted_legacy_source_aliases_json FROM pairwise_as_instance_authority_versions WHERE declaration_version = '1'"
+      )
+      .get() as
+      | { accepted_legacy_source_aliases_json: string; canonical_source_id: string }
+      | undefined;
+    assert.equal(materialized?.canonical_source_id, NEW);
+    assert.equal(
+      materialized?.accepted_legacy_source_aliases_json,
+      "[]",
+      "malformed current aliases materialize as no aliases, never cemented"
+    );
+    const current = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a");
+    assert.equal(current?.canonicalSourceId, NEW);
+    assert.deepEqual(current?.acceptedLegacySourceAliases, []);
+  } finally {
+    closeDb();
+  }
+});
+
+test("SQLite: a malformed other-version row does not abort the materialize EXISTS guard", async () => {
+  initDb(":memory:");
+  try {
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [PRE],
+      canonicalSourceId: OLD,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+    // Current row is on version 2 with no version-2 row, so the materialize insert runs and
+    // its NOT EXISTS check expands the other version's aliases; version 1's are malformed,
+    // so that json_each must be guarded or the align aborts on 'evil-not-json'.
+    getDb()
+      .prepare(
+        "UPDATE pairwise_as_instance_authority SET canonical_source_id = ?, declaration_version = '2', accepted_legacy_source_aliases_json = ? WHERE internal_instance_id = 'cin_gmail'"
+      )
+      .run(NEW, JSON.stringify([PRE, EXTRA]));
+    getDb()
+      .prepare("UPDATE pairwise_as_instance_authority_versions SET accepted_legacy_source_aliases_json = 'evil-not-json'")
+      .run();
+    assert.equal(
+      await alignPairwiseAuthorityVersionsWithCurrent(SCOPE),
+      3,
+      "materialized version 2, current row unioned, and version 1 normalized"
+    );
+    const materialized = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "2");
+    assert.equal(materialized?.canonicalSourceId, NEW);
+    assert.deepEqual(
+      materialized?.acceptedLegacySourceAliases,
+      [PRE, EXTRA],
+      "the materialized row keeps the current aliases the malformed row never claimed"
+    );
+    const current = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a");
+    assert.equal(current?.canonicalSourceId, NEW);
+    assert.deepEqual(
+      current?.acceptedLegacySourceAliases,
+      [PRE, OLD, EXTRA],
+      "the current row gains version 1's canonical id despite its malformed aliases"
+    );
+    const version = await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1");
+    assert.equal(version?.canonicalSourceId, NEW);
+    assert.deepEqual(version?.acceptedLegacySourceAliases, [OLD]);
+  } finally {
+    closeDb();
+  }
+});
