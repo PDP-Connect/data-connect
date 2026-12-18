@@ -1796,6 +1796,78 @@ test("a hung save is fenced so a later removal runs past it", { timeout: 10_000 
   assert.deepEqual(published, [], "nothing the hung save wrote was published");
 });
 
+test("a rename stalled past the bound cannot resurrect a way removed after it", { timeout: 10_000 }, async (t) => {
+  // Mutation: dropping the repair re-apply on a fenced publish leaves the hung rename's
+  // file in place after it lands, so the existsSync assertion below fails.
+  const world = routeOver(t);
+  await world.route.boot();
+  const gate = deferred();
+  const entered = deferred();
+  const internals = world.route as unknown as {
+    queueSave: (chosen: { way: string; need: "internet" }) => Promise<void>;
+    queueRemove: () => Promise<void>;
+    renameFile: (from: string, to: string) => Promise<void>;
+  };
+  const realRename = internals.renameFile;
+  let stalled = false;
+  internals.renameFile = async (from, to) => {
+    if (!stalled) {
+      stalled = true;
+      entered.resolve();
+      await gate.promise;
+    }
+    await realRename(from, to);
+  };
+  const hung = internals.queueSave({ way: "hung:session", need: "internet" });
+  await entered.promise;
+  // The removal fences the save inside rename (beforePublish already passed) and lands.
+  await internals.queueRemove();
+  assert.equal(existsSync(world.file), false, "the removal landed while the rename was stalled");
+  gate.resolve();
+  await hung;
+  await savesSettled(world.route);
+  assert.equal(existsSync(world.file), false,
+    "the late rename is repaired away: the file ends as the newest operation left it");
+});
+
+test("an rm stalled past the bound cannot delete a way saved after it", { timeout: 10_000 }, async (t) => {
+  // Mutation: dropping the repair re-apply on a fenced publish leaves the file deleted
+  // by the late rm, so the existsSync/content assertions below fail.
+  const world = routeOver(t);
+  await world.route.boot();
+  const gate = deferred();
+  const entered = deferred();
+  const internals = world.route as unknown as {
+    queueSave: (chosen: { way: string; need: "internet"; held?: boolean }) => Promise<void>;
+    queueRemove: () => Promise<void>;
+    removeFile: (path: string, options: { force: boolean }) => Promise<void>;
+  };
+  const realRemove = internals.removeFile;
+  let stalled = false;
+  internals.removeFile = async (path, options) => {
+    if (!stalled) {
+      stalled = true;
+      entered.resolve();
+      await gate.promise;
+    }
+    await realRemove(path, options);
+  };
+  const hung = internals.queueRemove();
+  await entered.promise;
+  // The save fences the removal inside rm and publishes the newer way.
+  await internals.queueSave({ way: "newer:session", need: "internet", held: true });
+  assert.equal((JSON.parse(readFileSync(world.file, "utf8")) as { way?: string }).way, "newer:session",
+    "the newer save landed while the rm was stalled");
+  gate.resolve();
+  await hung;
+  await savesSettled(world.route);
+  assert.equal(existsSync(world.file), true,
+    "the late rm is repaired: the newer saved way is back on disk");
+  assert.deepEqual(JSON.parse(readFileSync(world.file, "utf8")),
+    { way: "newer:session", need: "internet", held: true },
+    "the file ends as the newest operation left it, held included");
+});
+
 test("release joins a late confirmation within a fresh bound and never releases twice", { timeout: 10_000 }, async (t) => {
   // Mutations: freshAfterExpiry=false makes the joining release return instantly
   // unconfirmed; dropping the late-confirmation recording makes the third release start
