@@ -2620,11 +2620,13 @@ export function semanticIndexDeleteByConnectorStreamSync(
     "SELECT 1 AS one FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'semantic_search_vec'"
   ).get() as { one: number } | undefined;
   if (vecExists) {
+    // Delete vec rows directly by their metadata columns, not only through
+    // the rowid sidecar: a vec-only orphan whose sidecar row was already
+    // deleted must not survive this purge.
     execDynamicSqlAcknowledged(
-      `DELETE FROM semantic_search_vec WHERE rowid IN (
-         SELECT rowid FROM semantic_search_rowid
-         WHERE connector_id = ? AND connector_instance_id = ?
-           AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?)`,
+      `DELETE FROM semantic_search_vec
+       WHERE connector_id = ? AND connector_instance_id = ?
+         AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?`,
       [connectorId, connectorInstanceId, lower, upper]
     );
   }

@@ -19,6 +19,7 @@ import {
   __setPendingTeardownChunkHookForTest,
   __setPendingTeardownPauseHookForTest,
   drainConnectorInstanceIndexWorkForTests,
+  enumerateConnectionStreams,
   ingestRecord as ingestRecordUntyped,
   reconcileInstanceRecordIdentity,
 } from "../server/records.ts";
@@ -105,6 +106,59 @@ function seedProjection(stream: string, key: string): void {
       "INSERT INTO semantic_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at) VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z') ON CONFLICT DO NOTHING"
     )
     .run(CONNECTOR_ID, INSTANCE, stream);
+  // Both semantic index kinds: blob row, rowid+vec pair, vec-only orphan.
+  const db = getDb();
+  const scopeKey = JSON.stringify([stream, "content"]);
+  db.exec(
+    `CREATE VIRTUAL TABLE IF NOT EXISTS semantic_search_vec USING vec0(
+       connector_instance_id TEXT PARTITION KEY,
+       connector_id TEXT,
+       scope_key TEXT,
+       +record_key TEXT,
+       embedding FLOAT[3] distance_metric=cosine
+     )`
+  );
+  db.prepare(
+    `INSERT INTO semantic_search_blob (connector_instance_id, connector_id, scope_key, record_key, embedding)
+     VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+  ).run(INSTANCE, CONNECTOR_ID, scopeKey, key, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+  const vecCount = (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM semantic_search_vec WHERE connector_instance_id = ? AND scope_key = ?")
+      .get(INSTANCE, scopeKey) as { n: number }
+  ).n;
+  if (vecCount === 0) {
+    const info = db
+      .prepare(
+        "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run(INSTANCE, CONNECTOR_ID, scopeKey, key, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+    db.prepare(
+      `INSERT INTO semantic_search_rowid (connector_instance_id, connector_id, scope_key, record_key, rowid)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+    ).run(INSTANCE, CONNECTOR_ID, scopeKey, key, Number(info.lastInsertRowid));
+    db.prepare(
+      "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, 'orphan:1', ?)"
+    ).run(INSTANCE, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([0, 1, 0]).buffer));
+  }
+}
+
+function semanticKindCounts(stream: string): { blob: number; rowid: number; vec: number } {
+  const scopeKey = JSON.stringify([stream, "content"]);
+  return getDb()
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM semantic_search_blob
+                WHERE connector_instance_id = ? AND scope_key = ?) AS blob,
+              (SELECT COUNT(*) FROM semantic_search_rowid
+                WHERE connector_instance_id = ? AND scope_key = ?) AS rowid,
+              (SELECT COUNT(*) FROM semantic_search_vec
+                WHERE connector_instance_id = ? AND scope_key = ?) AS vec`
+    )
+    .get(INSTANCE, scopeKey, INSTANCE, scopeKey, INSTANCE, scopeKey) as {
+    blob: number;
+    rowid: number;
+    vec: number;
+  };
 }
 
 function marker(): string | null {
@@ -149,6 +203,11 @@ test(
       { lexical: 1, semantic: 1 },
       "newer generation's lexical+semantic rows survive the stale teardown"
     );
+    assert.deepEqual(
+      semanticKindCounts("items"),
+      { blob: 1, rowid: 1, vec: 2 },
+      "newer generation's blob/rowid/vec rows (incl. vec-only orphan) survive the stale teardown"
+    );
     const surviving = marker();
     assert.notEqual(surviving, null, "newer generation's marker is not cleared by the stale teardown");
     assert.deepEqual((JSON.parse(surviving as string) as { streams: string[] }).streams, ["items"]);
@@ -171,9 +230,23 @@ test(
       )
       .run(CONNECTOR_ID, INSTANCE);
     seedProjection("counter_only", "gone:0");
+    // Rowid/vec-only stream: no meta, no blob, no record family. The
+    // marker must still name it, or it retires with vec rows left.
+    const rowidOnlyScope = JSON.stringify(["rowid_only", "content"]);
+    const orphanInfo = getDb()
+      .prepare(
+        "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, 'gone:1', ?)"
+      )
+      .run(INSTANCE, CONNECTOR_ID, rowidOnlyScope, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+    getDb()
+      .prepare(
+        "INSERT INTO semantic_search_rowid (connector_instance_id, connector_id, scope_key, record_key, rowid) VALUES (?, ?, ?, 'gone:1', ?)"
+      )
+      .run(INSTANCE, CONNECTOR_ID, rowidOnlyScope, Number(orphanInfo.lastInsertRowid));
     const result = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
     assert.equal(result.advanced, true);
     assert.ok(result.streams.includes("counter_only"), "counter-only stream is in the teardown set");
+    assert.ok(result.streams.includes("rowid_only"), "rowid/vec-only stream is in the teardown set");
     assert.deepEqual(
       getDb()
         .prepare(
@@ -189,6 +262,16 @@ test(
         .get(INSTANCE, INSTANCE, INSTANCE, INSTANCE),
       { counter: 0, lexical: 0, semantic: 0, reset_generation: 1 },
       "counter and projections cleared (semantic even with no embedding backend), reset generation advanced"
+    );
+    assert.deepEqual(
+      semanticKindCounts("counter_only"),
+      { blob: 0, rowid: 0, vec: 0 },
+      "blob, rowid and vec rows (incl. vec-only orphan) cleared under both index kinds"
+    );
+    assert.deepEqual(
+      semanticKindCounts("rowid_only"),
+      { blob: 0, rowid: 0, vec: 0 },
+      "rowid/vec-only stream's rows cleared"
     );
     assert.equal(marker(), null, "teardown marker retired after projections are gone");
   })
@@ -244,4 +327,26 @@ test(
       rmSync(dir, { force: true, recursive: true });
     }
   }
+);
+
+test(
+  "[sqlite] connection-delete enumeration includes history-only and projection-only streams",
+  withFixture(async () => {
+    getDb()
+      .prepare(
+        `INSERT INTO record_changes (connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at, deleted)
+         VALUES (?, ?, 'history_only', 'gone:1', 1, '{}', '2026-06-01T00:00:00Z', 1)`
+      )
+      .run(CONNECTOR_ID, INSTANCE);
+    seedProjection("projection_only", "gone:0");
+    const enumerated = await enumerateConnectionStreams({
+      connector_id: CONNECTOR_ID,
+      connector_instance_id: INSTANCE,
+    });
+    assert.deepEqual(
+      [...enumerated.streams].sort(),
+      ["history_only", "projection_only"],
+      "streams with no live records but history/projection rows are enumerated for teardown"
+    );
+  })
 );

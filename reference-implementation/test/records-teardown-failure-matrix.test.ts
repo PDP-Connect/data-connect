@@ -712,10 +712,10 @@ for (const mode of ["connector-wide teardown", "owner connection deletion"] as c
   });
 }
 
-// Pins a dependency the matrix relies on: after the durable delete committed, the
-// reconcile retry no longer finds the pair (it enumerates `records` and
-// `version_counter`), so only the startup lexical backfill removes the index rows.
-test("[sqlite] index rows left by a failure after the durable delete survive the reconcile retry and are removed by the startup backfill", async () => {
+// After the durable delete committed, the pair has no records or history left, but its
+// search projection rows remain. Teardown discovery also enumerates projection-only
+// streams, so the reconcile retry itself removes them; the startup backfill stays a no-op.
+test("[sqlite] index rows left by a failure after the durable delete are removed by the reconcile retry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-index-"));
   try {
     const backend = sqliteBackend(dir);
@@ -724,15 +724,17 @@ test("[sqlite] index rows left by a failure after the durable delete survive the
       const retry = await deleteAllRecordsForConnector(ids.connector);
       const afterRetry = await readTeardownState(backend.sql, ids);
       assert.equal(retry.deletedCount, 0, "the retry finds no records left to delete");
-      assert.ok(
-        (afterRetry.pairs["A/items"]?.lexical ?? 0) > 0,
-        "the reconcile retry alone does not reach the orphan lexical rows"
+      assert.equal(
+        afterRetry.pairs["A/items"]?.lexical ?? 0,
+        0,
+        "the reconcile retry reaches the projection-only lexical rows"
       );
+      assert.equal(afterRetry.pairs["A/notes"]?.lexical ?? 0, 0);
       await lexicalIndexBackfillForManifest({
         manifest: manifestFor(ids.connector) as never,
       });
       const afterBackfill = await readTeardownState(backend.sql, ids);
-      assert.equal(afterBackfill.pairs["A/items"]?.lexical, 0, "the startup backfill removes them");
+      assert.equal(afterBackfill.pairs["A/items"]?.lexical, 0, "the startup backfill leaves them gone");
       assert.equal(afterBackfill.pairs["A/notes"]?.lexical, 0);
     });
   } finally {

@@ -79,6 +79,79 @@ const deleteAllRecordsForConnector = deleteAllRecordsForConnectorUntyped as (
 
 const CONNECTOR_ID = "seed-flip";
 
+/**
+ * Seed one stream's full lexical+semantic projection footprint under BOTH
+ * semantic index kinds: lexical index/meta, semantic meta/backfill, a blob
+ * row, a rowid+vec pair, and a vec-only orphan with no rowid sidecar.
+ */
+function seedSearchProjectionRows(instanceId: string, stream: string): void {
+  const db = getDb();
+  const scopeKey = JSON.stringify([stream, "name"]);
+  db.exec(
+    `CREATE VIRTUAL TABLE IF NOT EXISTS semantic_search_vec USING vec0(
+       connector_instance_id TEXT PARTITION KEY,
+       connector_id TEXT,
+       scope_key TEXT,
+       +record_key TEXT,
+       embedding FLOAT[3] distance_metric=cosine
+     )`
+  );
+  db.prepare(
+    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, text)
+     VALUES (?, ?, ?, 'gone:1', 'name', 'stale')`
+  ).run(CONNECTOR_ID, instanceId, stream);
+  db.prepare(
+    `INSERT INTO lexical_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint)
+     VALUES (?, ?, ?, 'fp') ON CONFLICT DO NOTHING`
+  ).run(CONNECTOR_ID, instanceId, stream);
+  for (const table of ["semantic_search_meta", "semantic_search_backfill_progress"]) {
+    db.prepare(
+      `INSERT INTO ${table} (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+       VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z') ON CONFLICT DO NOTHING`
+    ).run(CONNECTOR_ID, instanceId, stream);
+  }
+  db.prepare(
+    `INSERT INTO semantic_search_blob (connector_instance_id, connector_id, scope_key, record_key, embedding)
+     VALUES (?, ?, ?, 'gone:1', ?) ON CONFLICT DO NOTHING`
+  ).run(instanceId, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+  const vecCount = (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM semantic_search_vec WHERE connector_instance_id = ? AND scope_key = ?")
+      .get(instanceId, scopeKey) as { n: number }
+  ).n;
+  if (vecCount === 0) {
+    const info = db
+      .prepare(
+        "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, 'gone:1', ?)"
+      )
+      .run(instanceId, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+    db.prepare(
+      `INSERT INTO semantic_search_rowid (connector_instance_id, connector_id, scope_key, record_key, rowid)
+       VALUES (?, ?, ?, 'gone:1', ?) ON CONFLICT DO NOTHING`
+    ).run(instanceId, CONNECTOR_ID, scopeKey, Number(info.lastInsertRowid));
+    // Vec-only orphan: no rowid sidecar row names it.
+    db.prepare(
+      "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, 'orphan:1', ?)"
+    ).run(instanceId, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([0, 1, 0]).buffer));
+  }
+}
+
+function searchProjectionRowCount(instanceId: string): number {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM lexical_search_index WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM lexical_search_meta WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_meta WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_backfill_progress WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_blob WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_rowid WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_vec WHERE connector_instance_id = ?) AS n`
+    )
+    .get(instanceId, instanceId, instanceId, instanceId, instanceId, instanceId, instanceId) as { n: number };
+  return row.n;
+}
+
 function referenceFixtureManifest(overrides: Partial<Manifest> = {}): Manifest {
   return withFixtureSourceDeclaration({
     connector_id: CONNECTOR_ID,
@@ -1481,6 +1554,14 @@ test(
       );
     }
     assert.equal(recordCount(CONNECTOR_ID), 2);
+    // Search rows for both instances: the first instance's projection
+    // teardown is interrupted after its durable delete commits, so the
+    // retry must still tear these down (pending marker + projection
+    // discovery), not just report the banked count.
+    for (const id of ["cin_cumulative_a", "cin_cumulative_b"]) {
+      seedSearchProjectionRows(id, "top_artists");
+      assert.ok(searchProjectionRowCount(id) > 0);
+    }
     const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
     let durableDeletes = 0;
     __setCrashPointHookForTest((point) => {
@@ -1500,6 +1581,9 @@ test(
     assert.equal(summary.invalidatedRecords, 2, "count includes the first attempt's committed delete");
     assert.equal(summary.invalidatedConnectors, 1);
     assert.equal(recordCount(CONNECTOR_ID), 0);
+    for (const id of ["cin_cumulative_a", "cin_cumulative_b"]) {
+      assert.equal(searchProjectionRowCount(id), 0, `no lexical/semantic rows survive for ${id}`);
+    }
   })
 );
 
@@ -1596,24 +1680,31 @@ test(
        VALUES ('blob_sha256_history_binding', ?, ?, 'binding_only', 'gone:2')`
     ).run(CONNECTOR_ID, instanceId);
     // Semantic leftovers on both streams, with no embedding backend
-    // configured: teardown must still purge them.
+    // configured: teardown must still purge them, under both index kinds
+    // (blob and rowid/vec, including a vec-only orphan).
     for (const stream of ["history_only", "binding_only"]) {
-      db.prepare(
-        `INSERT INTO semantic_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
-         VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z')`
-      ).run(CONNECTOR_ID, instanceId, stream);
+      seedSearchProjectionRows(instanceId, stream);
     }
+    // Projection-only stream: no record family at all, only search rows.
+    // Connector-wide discovery must surface it or they survive.
+    seedSearchProjectionRows(instanceId, "projection_only");
+    assert.ok(searchProjectionRowCount(instanceId) > 0);
     const count = (sql: string) => (db.prepare(sql).get(instanceId) as { n: number }).n;
     assert.equal(count("SELECT COUNT(*) AS n FROM record_changes WHERE connector_instance_id = ?"), 1);
     assert.equal(count("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?"), 1);
 
     const result = await deleteAllRecordsForConnector(CONNECTOR_ID);
 
-    assert.deepEqual([...result.streams].sort(), ["binding_only", "history_only"]);
+    assert.deepEqual([...result.streams].sort(), ["binding_only", "history_only", "projection_only"]);
     assert.equal(result.deletedCount, 0, "no live records existed to count");
     assert.equal(count("SELECT COUNT(*) AS n FROM record_changes WHERE connector_instance_id = ?"), 0);
     assert.equal(count("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?"), 0);
     assert.equal(count("SELECT COUNT(*) AS n FROM semantic_search_meta WHERE connector_instance_id = ?"), 0);
+    assert.equal(
+      searchProjectionRowCount(instanceId),
+      0,
+      "lexical index/meta and semantic meta/backfill/blob/rowid/vec all purged with no backend configured"
+    );
   })
 );
 
