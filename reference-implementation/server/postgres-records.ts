@@ -33,7 +33,7 @@ import {
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import {
   type BulkChunkBudget,
@@ -3843,10 +3843,10 @@ export async function postgresListStreams(
   grant: ConnectorGrant,
   manifest: ConnectorManifest | null = null
 ): Promise<JsonObject[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredStreams = declaredGrantedStreams(manifest, grant, null);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
-  const entries = grant.streams.map((streamGrant) => ({
+  const entries = declaredStreams.map((streamGrant) => ({
     streamGrant,
     effective: buildEffectiveFilter(streamGrant, {}) as unknown as EffectiveFilter,
   }));
