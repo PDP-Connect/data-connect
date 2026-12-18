@@ -80,7 +80,10 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       try {
         const parsed = new URL(entry.trim())
         const scheme = parsed.protocol === "https:" ? "https" : "http"
-        const effective = `${parsed.hostname.toLowerCase()}:${parsed.port ? Number(parsed.port) : scheme === "https" ? 443 : 80}`
+        // URL.hostname keeps IPv6 brackets ("[::1]") while
+        // authorityKey strips them from Host; compare unbracketed
+        // or an IPv6 Origin/Referer never matches the proxy.
+        const effective = `${parsed.hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1")}:${parsed.port ? Number(parsed.port) : scheme === "https" ? 443 : 80}`
         if (effective !== proxy) return entry.trim()
         parsed.protocol = upstream.protocol
         parsed.host = upstream.host

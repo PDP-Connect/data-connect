@@ -1187,7 +1187,10 @@ export async function launchSceneBrowser(
     // A launch that resolves after the deadline must not leak its browser:
     // await a bounded cleanup (close, killing the process if close does not
     // settle) before rethrowing. The bound also caps the wait when the
-    // launch itself never settles.
+    // launch itself never settles. closeSceneBrowser spends at most its
+    // one closeTimeoutMs deadline across close, exit wait and SIGKILL
+    // wait, so closeTimeoutMs + graceMs covers the launch settling
+    // (grace) plus the whole close, kill included.
     const cleanup = launched.then(browser => closeSceneBrowser(browser, deps.closeTimeoutMs)).catch(() => {})
     await withSceneDeadline(cleanup, deps.cleanupTimeoutMs ?? (deps.closeTimeoutMs ?? 5_000) + graceMs, "scene browser late-launch cleanup").catch(() => {})
     throw error
@@ -1196,26 +1199,37 @@ export async function launchSceneBrowser(
 
 export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, timeoutMs = 5_000): Promise<void> {
   if (!browser) return
+  // One absolute deadline for the whole teardown: close, the
+  // post-close exit wait and the post-SIGKILL exit wait share
+  // timeoutMs instead of each spending it again. With a live
+  // process handle, reserve the tail of the budget for SIGKILL
+  // plus its exit wait, so a slow-resolving close cannot consume
+  // the time the kill needs and leave the browser alive.
+  const deadline = Date.now() + timeoutMs
+  const remaining = () => Math.max(0, deadline - Date.now())
   // Capture the process handle before close: on the failure path the
   // browser may be wedged and process() may then throw or return
   // null, which must be recorded, not silently mean no kill.
   let proc: SceneBrowserProcessLike | undefined
   let processUnavailable: string | undefined
   try {
-    proc = browser.process?.() ?? undefined
-    if (!proc) processUnavailable = "process() returned null"
+    if (typeof browser.process !== "function") processUnavailable = "no process() method"
+    else {
+      proc = browser.process() ?? undefined
+      if (!proc) processUnavailable = "process() returned null"
+    }
   } catch (error) {
     processUnavailable = `process() threw: ${String(error)}`
   }
   const exited = () => proc !== undefined && (proc.exitCode != null || proc.signalCode != null)
-  const waitForExit = async (boundMs: number): Promise<boolean> => {
+  const killReserveMs = proc && !exited() ? Math.min(1_000, Math.ceil(timeoutMs / 2)) : 0
+  const waitForExitUntil = async (until: number): Promise<boolean> => {
     if (!proc || exited()) return exited()
-    const deadline = Date.now() + boundMs
     return new Promise<boolean>(resolve => {
       let settled = false
       const done = (value: boolean) => { if (!settled) { settled = true; clearInterval(poll); clearTimeout(timer); resolve(value) } }
       const poll = setInterval(() => { if (exited()) done(true) }, 10)
-      const timer = setTimeout(() => done(exited()), Math.max(0, deadline - Date.now()))
+      const timer = setTimeout(() => done(exited()), Math.max(0, until - Date.now()))
       try { proc.once?.("exit", () => done(true)) } catch { /* polling still applies */ }
       if (exited()) done(true)
     })
@@ -1223,7 +1237,7 @@ export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, t
   let closeError: unknown
   let closeFailed = false
   try {
-    await withSceneDeadline(browser.close(), timeoutMs, "scene browser close")
+    await withSceneDeadline(browser.close(), Math.max(0, remaining() - killReserveMs), "scene browser close")
   } catch (error) {
     closeFailed = true
     closeError = error
@@ -1241,22 +1255,23 @@ export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, t
   }
   // Process present and not positively exited, whether close failed,
   // timed out, or resolved while it is still alive: give a resolved
-  // close a bounded chance to finish exiting, then SIGKILL and wait,
-  // bounded, for actual exit. Only the main process can be signalled
-  // through this handle; its exit is what is proven here.
-  if (!closeFailed && await waitForExit(timeoutMs)) return
+  // close the budget up to the kill reserve to finish exiting, then
+  // SIGKILL and wait for actual exit within the same deadline. Only
+  // the main process can be signalled through this handle; its exit
+  // is what is proven here.
+  if (!closeFailed && await waitForExitUntil(deadline - killReserveMs)) return
   let killNote = ""
   try {
     if (!proc.kill("SIGKILL")) killNote = "kill(SIGKILL) returned false; "
   } catch (error) {
     killNote = `kill(SIGKILL) threw: ${String(error)}; `
   }
-  if (await waitForExit(timeoutMs)) {
+  if (await waitForExitUntil(deadline)) {
     if (closeFailed) throw closeError
     throw new Error(`scene browser close resolved but the browser process had not exited; it was killed with SIGKILL`)
   }
   const prefix = closeFailed ? `${String(closeError)}; ` : "scene browser close resolved but the browser process had not exited; "
-  throw new Error(`${prefix}${killNote}browser process did not exit within ${timeoutMs}ms after SIGKILL`, closeFailed ? { cause: closeError } : undefined)
+  throw new Error(`${prefix}${killNote}browser process did not exit within the ${timeoutMs}ms close bound`, closeFailed ? { cause: closeError } : undefined)
 }
 
 export async function closeSceneContext(context: { close(): Promise<void> }, timeoutMs = 5_000): Promise<void> {

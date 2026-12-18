@@ -8,7 +8,8 @@ import { once } from "node:events"
 import { test } from "node:test"
 import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
-import { ownSceneStartupListeners, teardownStack } from "./stack.ts"
+import { claimPort } from "./claims.ts"
+import { ownSceneStartupListeners, releasePorts, takePorts, teardownStack } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
 import { closeSceneBrowser, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
 
@@ -230,21 +231,106 @@ test("browser teardown captures the process first, waits for exit after SIGKILL,
 })
 
 test("shared stack teardown quarantines unsettled proxy ports and releases the rest", { timeout: 3000 }, async () => {
-  // Ports outside the scene range are not claimed, so release is a
-  // no-op for them; what matters is the helper maps proxies to
-  // ports[3..] and returns every close error. Quarantine itself is
-  // asserted through teardownSceneProxies above.
-  const errors = await teardownStack({
-    ports: [4201, 4202, 4203, 4204, 4205, 4206],
-    proxies: [
-      { server: { close: (cb: (error?: Error) => void) => cb(new Error("as proxy stuck")) } },
-      { server: { close: (cb: (error?: Error) => void) => cb() } },
-      { server: { close: () => {} } },
-    ],
-  }, 50)
-  assert.equal(errors.length, 2)
-  assert.match(String(errors[0]), /as proxy stuck/)
-  assert.match(String(errors[1]), /scene proxy close timed out/)
+  const ports = await takePorts(6)
+  try {
+    const errors = await teardownStack({
+      ports,
+      proxies: [
+        { server: { close: (cb: (error?: Error) => void) => cb(new Error("as proxy stuck")) } },
+        { server: { close: (cb: (error?: Error) => void) => cb() } },
+        { server: { close: () => {} } },
+      ],
+    }, 50)
+    assert.equal(errors.length, 2)
+    assert.match(String(errors[0]), /as proxy stuck/)
+    assert.match(String(errors[1]), /scene proxy close timed out/)
+    // Proxies map to ports[3..]: the errored first proxy quarantines
+    // ports[3] and the hung third proxy quarantines ports[5], so
+    // neither is re-issued; the settled proxy's ports[4] and the
+    // non-proxy ports[0..2] are released and claimable again.
+    assert.equal(claimPort(ports[3]!), false, "errored proxy port stays quarantined")
+    assert.equal(claimPort(ports[5]!), false, "hung proxy port stays quarantined")
+    const reissued = await takePorts(4)
+    try {
+      assert.ok(!reissued.includes(ports[3]!), "quarantined port is not re-issued")
+      assert.ok(!reissued.includes(ports[5]!), "quarantined port is not re-issued")
+    } finally {
+      releasePorts(reissued)
+    }
+    for (const port of [ports[0]!, ports[1]!, ports[2]!, ports[4]!])
+      assert.equal(claimPort(port), true, `released port ${port} is claimable again`)
+  } finally {
+    releasePorts(ports)
+  }
+})
+
+test("a startup abort at own() still quarantines the listener port when its close fails", { timeout: 3000 }, async () => {
+  const ports = await takePorts(3)
+  const controller = new AbortController()
+  const stuck = {
+    listening: true,
+    close: (cb: (error?: Error) => void) => cb(new Error("listener close stuck")),
+    closeAllConnections: () => {},
+  }
+  try {
+    let caught: unknown
+    try {
+      await ownSceneStartupListeners(controller.signal, async own => {
+        // The abort lands after the listener started but before
+        // own() returns: ownership and the port mapping must
+        // already be recorded together.
+        controller.abort()
+        own({ server: stuck as never }, ports[1])
+      })
+    } catch (error) {
+      caught = error
+    }
+    const failedPorts = (caught as { sceneListenerCleanupFailedPorts?: number[] } | undefined)?.sceneListenerCleanupFailedPorts
+    assert.deepEqual(failedPorts, [ports[1]], "the aborted listener's port is named for quarantine")
+    releasePorts(ports.filter(port => !failedPorts?.includes(port)))
+    assert.equal(claimPort(ports[1]!), false, "aborted listener port stays quarantined")
+    assert.equal(claimPort(ports[0]!), true, "other ports are released")
+    assert.equal(claimPort(ports[2]!), true, "other ports are released")
+  } finally {
+    releasePorts(ports)
+  }
+})
+
+test("browser close shares one deadline across close, exit wait and SIGKILL wait", { timeout: 3000 }, async () => {
+  // Slow-resolving close, process alive until killed: the kill is
+  // issued inside the same 200ms bound, not after another full
+  // timeout of exit waiting.
+  const proc: { kill(signal?: string): boolean; exitCode: number | null; signalCode: string | null } = {
+    exitCode: null, signalCode: null,
+    kill: (signal?: string) => { assert.equal(signal, "SIGKILL"); setTimeout(() => { proc.signalCode = "SIGKILL" }, 10); return true },
+  }
+  const started = Date.now()
+  await assert.rejects(
+    closeSceneBrowser({ close: () => new Promise<void>(resolve => setTimeout(resolve, 60)), process: () => proc }, 200),
+    /had not exited; it was killed/
+  )
+  assert.equal(proc.signalCode, "SIGKILL")
+  assert.ok(Date.now() - started < 200, `close finished within its bound (took ${Date.now() - started}ms)`)
+  // A close resolving near the bound beside a process that never
+  // exits still finishes around the bound, not bound x3.
+  let killSignal: string | undefined
+  const startedSlow = Date.now()
+  await assert.rejects(
+    closeSceneBrowser({
+      close: () => new Promise<void>(resolve => setTimeout(resolve, 160)),
+      process: () => ({ kill: (signal?: string) => { killSignal = signal; return true }, exitCode: null, signalCode: null }),
+    }, 200),
+    /scene browser close timed out|did not exit/
+  )
+  assert.equal(killSignal, "SIGKILL", "the kill is not abandoned past the bound")
+  assert.ok(Date.now() - startedSlow < 300, `slow close stayed bounded (took ${Date.now() - startedSlow}ms)`)
+})
+
+test("browser close distinguishes a missing process() method from a null return", { timeout: 3000 }, async () => {
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("close exploded")) }, 50),
+    /close exploded; browser process unavailable \(no process\(\) method\)/
+  )
 })
 
 test("closing viewer contexts attempts every context and returns every error", { timeout: 3000 }, async () => {

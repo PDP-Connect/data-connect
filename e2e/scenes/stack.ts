@@ -203,16 +203,23 @@ function closeSceneListener(server: SceneListener["server"]): Promise<void> {
 /** Own each listener synchronously, before any later readiness step can fail. */
 export async function ownSceneStartupListeners<T>(
   signal: AbortSignal,
-  start: (own: <L extends SceneListener>(listener: L) => L) => Promise<T>
+  start: (own: <L extends SceneListener>(listener: L, port?: number) => L) => Promise<T>
 ): Promise<T> {
   const servers = new Set<SceneListener["server"]>()
+  const portsByServer = new Map<SceneListener["server"], number>()
   const closeAll = () => Promise.allSettled([...servers].map(closeSceneListener))
   const onAbort = () => { void closeAll() }
   signal.addEventListener("abort", onAbort, { once: true })
   try {
     signal.throwIfAborted()
-    return await start(listener => {
+    return await start((listener, port) => {
+      // Register the server and its port together, before the abort
+      // check: an abort landing here must not leave a started
+      // listener owned for cleanup but missing from the quarantine
+      // mapping, or its port would be released while it may still
+      // be listening.
       servers.add(listener.server)
+      if (port !== undefined) portsByServer.set(listener.server, port)
       signal.throwIfAborted()
       return listener
     })
@@ -225,12 +232,17 @@ export async function ownSceneStartupListeners<T>(
     // caller can quarantine exactly their ports instead of releasing
     // a possibly-still-listening port to the next scene.
     const failedServers = new Set(serversList.filter((_server, index) => results[index]?.status === "rejected"))
+    const failedPorts = [...failedServers].flatMap(server => {
+      const port = portsByServer.get(server)
+      return port === undefined ? [] : [port]
+    })
     if (failures.length) {
       const aggregate = new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`, { cause: error })
-      Object.assign(aggregate, { sceneListenerCleanupFailedServers: failedServers })
+      Object.assign(aggregate, { sceneListenerCleanupFailedServers: failedServers, sceneListenerCleanupFailedPorts: failedPorts })
       throw aggregate
     }
-    if (error && typeof error === "object") Object.assign(error, { sceneListenerCleanupFailedServers: failedServers })
+    if (error && typeof error === "object")
+      Object.assign(error, { sceneListenerCleanupFailedServers: failedServers, sceneListenerCleanupFailedPorts: failedPorts })
     throw error
   }
 }
@@ -330,19 +342,15 @@ async function startStackOn(
     server = startServer({ ...base, ...bootEnvironment(next, worldDir) })
     await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, server, signal)
   }
-  const proxyServers: { server: SceneListener["server"]; port: number }[] = []
   try {
     return await ownSceneStartupListeners(signal, async own => {
     // The console reaches the server through delay proxies so `--loading` can hold its reads.
-    const asProxy = own(await startDelayProxy(asProxyPort, shared.PDPP_AS_URL))
-    proxyServers.push({ server: asProxy.server, port: asProxyPort })
-    const rsProxy = own(await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL))
-    proxyServers.push({ server: rsProxy.server, port: rsProxyPort })
+    const asProxy = own(await startDelayProxy(asProxyPort, shared.PDPP_AS_URL), asProxyPort)
+    const rsProxy = own(await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL), rsProxyPort)
     const proxies = [asProxy, rsProxy]
     // The fake remote browser. The scene connector registers its address for an interaction
     // (it reads the address from this file: a connector's environment is filtered).
-    const fakeCdp = own(await startFakeCdp(cdpPort as number, worldDir))
-    proxyServers.push({ server: fakeCdp.server, port: cdpPort as number })
+    const fakeCdp = own(await startFakeCdp(cdpPort as number, worldDir), cdpPort as number)
     await mkdir(join(dataDir, "scene-queue"), { recursive: true })
     await writeFile(join(dataDir, "scene-queue", "cdp-ws"), fakeCdp.wsUrl)
     proxies.push(fakeCdp as unknown as DelayProxy)
@@ -389,8 +397,7 @@ async function startStackOn(
     }
     })
   } catch (error) {
-    const failed = (error as { sceneListenerCleanupFailedServers?: Set<SceneListener["server"]> } | null)?.sceneListenerCleanupFailedServers
-    const quarantined = proxyServers.filter(entry => failed?.has(entry.server)).map(entry => entry.port)
+    const quarantined = (error as { sceneListenerCleanupFailedPorts?: number[] } | null)?.sceneListenerCleanupFailedPorts ?? []
     releasePorts(ports.filter(port => !quarantined.includes(port)))
     if (error && typeof error === "object") Object.assign(error, { scenePortsReleased: true })
     throw error
