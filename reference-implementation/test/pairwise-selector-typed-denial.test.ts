@@ -130,13 +130,15 @@ test("the trace id on a refused selector resolves to query.received and query.re
 		// helper needs a people row this fixture does not seed.
 		const rows =
 			process.env.CORE1_DETAIL_PG === "1"
-				? (await postgresQuery("SELECT event_type FROM spine_events WHERE trace_id = $1", [traceId])).rows
+				? (await postgresQuery("SELECT * FROM spine_events WHERE trace_id = $1", [traceId])).rows
 				: (getDb()
-						.prepare("SELECT event_type FROM spine_events WHERE trace_id = ?")
+						.prepare("SELECT * FROM spine_events WHERE trace_id = ?")
 						.all(traceId) as { event_type: string }[]);
 		const kinds = rows.map((row) => row.event_type);
-		assert.ok(kinds.includes("query.received"), `${route.label}: ${kinds.join(",")}`);
-		assert.ok(kinds.includes("query.rejected"), `${route.label}: ${kinds.join(",")}`);
+		assert.equal(kinds.filter((k) => k === "query.received").length, 1, `${route.label}: ${kinds.join(",")}`);
+		assert.equal(kinds.filter((k) => k === "query.rejected").length, 1, `${route.label}: ${kinds.join(",")}`);
+		assert.doesNotMatch(JSON.stringify(rows), new RegExp(INTERNAL_B), route.label);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), route.label);
 	}
 });
 
@@ -168,4 +170,28 @@ test("a malformed filter value answers its own error, not the selector denial, o
 		"grant_stream_not_allowed",
 		stream.text,
 	);
+});
+
+test("cross-stream-disabled search without streams[] answers streams-required for usable and unusable selectors alike", async (t) => {
+	const fx = await makeFixture(t, { lexicalCrossStreamDisabled: true });
+	// Make CLIENT_B unusable while keeping the grant naming A only for search.
+	const info = fx.introspection.get("pairwise-detail-client-token") as { authorization_details?: { streams?: { instance_ids?: string[] }[] }[]; pdpp_instance_bindings?: unknown };
+	for (const detail of info.authorization_details ?? []) for (const stream of detail.streams ?? []) stream.instance_ids = [INTERNAL_A];
+	info.pdpp_instance_bindings = (info.pdpp_instance_bindings as Record<string, unknown>[]).filter((b) => b.rs_instance === INTERNAL_A);
+	for (const selector of [`instance_id=${CLIENT_A}`, `instance_id=${CLIENT_B}`]) {
+		const reply = await fx.client(`/v1/search?q=application&${selector}`);
+		assert.equal(reply.status, 400, `${selector}: ${reply.text}`);
+		assert.equal((reply.body.error as Record<string, unknown>)?.code, "invalid_request", `${selector}: ${reply.text}`);
+		assert.match(reply.text, /streams\[\] is required/, selector);
+	}
+});
+
+test("ambiguous detail=full schema answers ambiguous_schema_detail for an unusable selector and with no selector alike", async (t) => {
+	const fx = await makeFixture(t);
+	const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+	assert.equal((plain.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", plain.text);
+	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
+	assert.equal(refused.status, plain.status, refused.text);
+	assert.equal((refused.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", refused.text);
+	assert.doesNotMatch(refused.text, new RegExp(INTERNAL_B), refused.text);
 });
