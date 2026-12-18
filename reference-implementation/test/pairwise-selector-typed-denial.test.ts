@@ -9,9 +9,11 @@ import { postgresQuery } from "../server/postgres-storage.ts";
 import {
 	CLIENT_A,
 	CLIENT_B,
+	CONNECTOR_ID,
 	INTERNAL_A,
 	INTERNAL_B,
 	makeFixture,
+	OWNER_SUBJECT,
 	type Reply,
 } from "./helpers/pairwise-rs-read-fixture.ts";
 
@@ -173,16 +175,26 @@ test("a malformed filter value answers its own error, not the selector denial, o
 });
 
 test("cross-stream-disabled search without streams[] answers streams-required for usable and unusable selectors alike", async (t) => {
-	const fx = await makeFixture(t, { lexicalCrossStreamDisabled: true });
-	// Make CLIENT_B unusable while keeping the grant naming A only for search.
-	const info = fx.introspection.get("pairwise-detail-client-token") as { authorization_details?: { streams?: { instance_ids?: string[] }[] }[]; pdpp_instance_bindings?: unknown };
-	for (const detail of info.authorization_details ?? []) for (const stream of detail.streams ?? []) stream.instance_ids = [INTERNAL_A];
-	info.pdpp_instance_bindings = (info.pdpp_instance_bindings as Record<string, unknown>[]).filter((b) => b.rs_instance === INTERNAL_A);
-	for (const selector of [`instance_id=${CLIENT_A}`, `instance_id=${CLIENT_B}`]) {
-		const reply = await fx.client(`/v1/search?q=application&${selector}`);
-		assert.equal(reply.status, 400, `${selector}: ${reply.text}`);
-		assert.equal((reply.body.error as Record<string, unknown>)?.code, "invalid_request", `${selector}: ${reply.text}`);
-		assert.match(reply.text, /streams\[\] is required/, selector);
+	const cases = [
+		{ label: "lexical", options: { lexicalCrossStreamDisabled: true }, route: "/v1/search" },
+		{ label: "semantic", options: { semanticCrossStreamDisabled: true }, route: "/v1/search/semantic" },
+		// Hybrid: lexical cross_stream enabled, semantic disabled only. The either-capability gate must still
+		// answer streams-required before any lexical planning, for usable and unusable selectors alike.
+		{ label: "hybrid semantic-only-disabled", options: { lexicalCrossStreamEnabled: true, semanticCrossStreamDisabled: true }, route: "/v1/search/hybrid" },
+		{ label: "hybrid both-disabled", options: { lexicalCrossStreamDisabled: true, semanticCrossStreamDisabled: true }, route: "/v1/search/hybrid" },
+	] as const;
+	for (const { label, options, route } of cases) {
+		const fx = await makeFixture(t, options);
+		// Make CLIENT_B unusable while keeping the grant naming A only for search.
+		const info = fx.introspection.get("pairwise-detail-client-token") as { authorization_details?: { streams?: { instance_ids?: string[] }[] }[]; pdpp_instance_bindings?: unknown };
+		for (const detail of info.authorization_details ?? []) for (const stream of detail.streams ?? []) stream.instance_ids = [INTERNAL_A];
+		info.pdpp_instance_bindings = (info.pdpp_instance_bindings as Record<string, unknown>[]).filter((b) => b.rs_instance === INTERNAL_A);
+		for (const selector of [`instance_id=${CLIENT_A}`, `instance_id=${CLIENT_B}`]) {
+			const reply = await fx.client(`${route}?q=application&${selector}`);
+			assert.equal(reply.status, 400, `${label} ${selector}: ${reply.text}`);
+			assert.equal((reply.body.error as Record<string, unknown>)?.code, "invalid_request", `${label} ${selector}: ${reply.text}`);
+			assert.match(reply.text, /streams\[\] is required/, `${label} ${selector}`);
+		}
 	}
 });
 
@@ -193,5 +205,39 @@ test("ambiguous detail=full schema answers ambiguous_schema_detail for an unusab
 	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
 	assert.equal(refused.status, plain.status, refused.text);
 	assert.equal((refused.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", refused.text);
-	assert.doesNotMatch(refused.text, new RegExp(INTERNAL_B), refused.text);
+	// Same error body as the no-selector reply, modulo the per-request id: the early error carries the same
+	// available_connections policy and stored-id sanitising as the handler error.
+	const withoutRequestId = (reply: Reply) => {
+		const error = { ...(reply.body.error as Record<string, unknown>) };
+		delete error.request_id;
+		return error;
+	};
+	assert.deepEqual(withoutRequestId(refused), withoutRequestId(plain));
+	// A caller who already sent connection_id keeps the selector denial, not "retry with connection_id".
+	const byConnection = await fx.client(`/v1/schema?stream=top_artists&detail=full&connection_id=cin_never_existed`);
+	assert.equal(byConnection.status, 403, byConnection.text);
+	assert.equal((byConnection.body.error as Record<string, unknown>)?.code, "grant_instance_not_allowed", byConnection.text);
+});
+
+test("ambiguous detail=full schema counts a revoked second connection the same with or without a refused selector", async (t) => {
+	const fx = await makeFixture(t);
+	const now = new Date().toISOString();
+	await fx.store.upsert({
+		connectorId: CONNECTOR_ID,
+		connectorInstanceId: INTERNAL_B,
+		createdAt: now,
+		displayName: INTERNAL_B,
+		ownerSubjectId: OWNER_SUBJECT,
+		sourceBinding: { fixture: INTERNAL_B },
+		sourceBindingKey: INTERNAL_B,
+		sourceKind: "account",
+		status: "revoked",
+		updatedAt: now,
+	});
+	// The early refusal counts sources the way the handler does, so a refused selector answers exactly what the
+	// plain request answers, whatever the handler decides about the revoked connection.
+	const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
+	assert.equal(refused.status, plain.status, refused.text);
+	assert.equal((refused.body.error as Record<string, unknown>)?.code, (plain.body.error as Record<string, unknown>)?.code, refused.text);
 });

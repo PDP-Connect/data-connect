@@ -547,7 +547,8 @@ async function capture(
       viewerContexts.set(viewer, opened)
       return made
     }
-    const forwardingFailure = await withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
+    const forwardingFailure = await withViewerContextTeardown(() => [...viewerContexts.values()], failures, scene.id, () =>
+      withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
       await adminContext.addInitScript(NAME_SHIM)
       await adminContext.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -943,15 +944,7 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      // Close every viewer context even if one hits its deadline: a leaked
-      // context or a discarded scene result helps nobody. The first close
-      // error is recorded as a scene failure after all closes were tried.
-      const viewers = [...viewerContexts.values()]
-      for (const { forwarding } of viewers) forwarding.closing = true
-      const viewerCloseError = await closeSceneContexts(viewers.map(viewer => viewer.context))
-      if (viewerCloseError)
-        failures.push({ code: "scene", hint: "Check viewer context teardown", message: `A viewer context did not close cleanly: ${String(viewerCloseError)}`, scene: scene.id })
-    })
+      }))
     const viewerForwardingFailed = [...viewerContexts.values()].some(viewer => viewer.forwarding.failed)
     if (forwardingFailure || viewerForwardingFailed) {
       failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure ?? "A public-origin scene request could not be forwarded to its practice server.", scene: scene.id })
@@ -1064,8 +1057,18 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
                   scene: current.id,
                 })
               } finally {
-                for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
-                releasePorts(stack.ports)
+                // Every proxy gets its own bounded close attempt and the
+                // ports are released whatever happens; a proxy-close error
+                // is recorded beside (never instead of) the scene error.
+                for (const proxyError of await teardownSceneProxies(stack.proxies, () => releasePorts(stack.ports)))
+                  failures.push({
+                    code: "scene",
+                    hint: "Check scene proxy teardown",
+                    message: sceneError
+                      ? `Scene proxy close also failed (${String(proxyError)}); original scene error: ${String(sceneError)}`
+                      : `A scene proxy did not close cleanly: ${String(proxyError)}`,
+                    scene: current.id,
+                  })
               }
             }
             if (sceneError) throw sceneError
@@ -1108,21 +1111,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
   }
   // Write the run's results before closing the browser, so a hung or failed
   // close cannot lose a manifest for shots that all succeeded.
-  let outputError: unknown
-  try {
-    await writeOutputs()
-  } catch (error) {
-    outputError = error
-  }
-  try {
-    await closeSceneBrowser(browser)
-  } catch (closeError) {
-    failures.push({ code: "scene", hint: "Check browser teardown", message: `Scene browser did not close cleanly: ${String(closeError)}`, scene: options.scenes[0]?.id ?? "scene" })
-    // Refresh the outputs so the recorded failure is in them; the copies
-    // written before the close already stand if this rewrite fails.
-    if (!outputError) await writeOutputs().catch(() => {})
-  }
-  if (outputError) throw outputError
+  await finishSceneOutputs(writeOutputs, () => closeSceneBrowser(browser), failures)
   return { failures, manifest, records }
 }
 
@@ -1194,9 +1183,13 @@ export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, t
   try {
     await withSceneDeadline(browser.close(), timeoutMs, "scene browser close")
   } catch (error) {
-    // Only a hung close earns a kill: a close that rejected at once (for
-    // example already-closed) must not SIGKILL a possibly healthy process.
-    if ((error as { code?: string }).code === "SCENE_DEADLINE") {
+    // A hung close and any other close failure can leave a wedged
+    // Chromium running, so kill the process — unless the rejection is
+    // specifically the benign already-closed case, where there is no
+    // live process of ours left to kill.
+    const message = error instanceof Error ? error.message : String(error)
+    const alreadyClosed = /already closed|has been closed|browser.*closed|target closed/i.test(message)
+    if (!alreadyClosed) {
       try { browser.process?.()?.kill("SIGKILL") } catch { /* already gone */ }
     }
     throw error
@@ -1207,12 +1200,99 @@ export async function closeSceneContext(context: { close(): Promise<void> }, tim
   await withSceneDeadline(context.close(), timeoutMs, "scene browser context close")
 }
 
-/** Close every context, returning the first error instead of throwing it. */
+/** Close every context, returning every rejection reason instead of throwing. */
 export async function closeSceneContexts(
   contexts: readonly { close(): Promise<void> }[],
   timeoutMs = 5_000
-): Promise<unknown> {
+): Promise<unknown[]> {
   const results = await Promise.allSettled(contexts.map(context => closeSceneContext(context, timeoutMs)))
-  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
-  return failed?.reason
+  // A rejection with no reason is still a failed close, never a success.
+  return results
+    .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+    .map(result => result.reason ?? new Error("scene browser context close rejected without a reason"))
+}
+
+export interface SceneViewerLike {
+  context: { close(): Promise<void> }
+  forwarding: { closing: boolean }
+}
+
+/**
+ * Run a capture, then close every viewer context it opened — on the throw
+ * path too, not only on success. Forwarding is marked closing first, each
+ * close error is recorded in `failures`, and the capture's own error (if
+ * any) propagates unmasked. `viewers` is read at teardown time so contexts
+ * opened during the capture are included.
+ */
+export async function withViewerContextTeardown<T>(
+  viewers: () => readonly SceneViewerLike[],
+  failures: SceneFailure[],
+  sceneId: string,
+  run: () => Promise<T>,
+  timeoutMs = 5_000
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    const opened = [...viewers()]
+    for (const { forwarding } of opened) forwarding.closing = true
+    for (const closeError of await closeSceneContexts(opened.map(viewer => viewer.context), timeoutMs))
+      failures.push({ code: "scene", hint: "Check viewer context teardown", message: `A viewer context did not close cleanly: ${String(closeError)}`, scene: sceneId })
+  }
+}
+
+/**
+ * Close every scene proxy with its own deadline, returning every error
+ * instead of throwing, and release the scene's ports in a finally so a
+ * hung or throwing proxy close can never strand the rest or the ports.
+ */
+export async function teardownSceneProxies(
+  proxies: readonly { server: { close(callback: (error?: Error) => void): unknown } }[],
+  releasePortsFn: () => void,
+  timeoutMs = 1_500
+): Promise<unknown[]> {
+  try {
+    const results = await Promise.allSettled(proxies.map(proxy =>
+      withSceneDeadline(
+        new Promise<void>((resolve, reject) => {
+          proxy.server.close(error => error ? reject(error) : resolve())
+        }),
+        timeoutMs,
+        "scene proxy close"
+      )
+    ))
+    return results
+      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+      .map(result => result.reason ?? new Error("scene proxy close rejected without a reason"))
+  } finally {
+    releasePortsFn()
+  }
+}
+
+/**
+ * Write the run's outputs, then close the browser. A close failure is
+ * recorded as a run-level failure and the outputs are refreshed
+ * best-effort so it reaches the manifest/gallery even when the first
+ * write already failed; that first output error still throws.
+ */
+export async function finishSceneOutputs(
+  writeOutputs: () => Promise<void>,
+  closeBrowser: () => Promise<void>,
+  failures: SceneFailure[]
+): Promise<void> {
+  let outputError: unknown
+  try {
+    await writeOutputs()
+  } catch (error) {
+    outputError = error
+  }
+  try {
+    await closeBrowser()
+  } catch (closeError) {
+    failures.push({ code: "scene", hint: "Check browser teardown", message: `Scene browser did not close cleanly: ${String(closeError)}`, scene: "(run)" })
+    // Refresh the outputs so the recorded failure is in them; the copies
+    // written before the close already stand if this rewrite fails.
+    await writeOutputs().catch(() => {})
+  }
+  if (outputError) throw outputError
 }

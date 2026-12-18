@@ -43,6 +43,23 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   if (upstream.protocol !== "http:")
     throw new Error(`delay proxy target must be http (https is not supported), got ${upstream.protocol}`)
   const upstreamPort = upstream.port ? Number(upstream.port) : 80
+  // Host is rewritten to the upstream, so an Origin/Referer naming the
+  // proxy would no longer match it and origin-vs-host validation upstream
+  // would reject a handshake that previously matched. Rewrite those
+  // authorities (and X-Forwarded-Host) to the upstream when they name the
+  // proxy host the client used; leave foreign origins untouched.
+  const rewriteAuthority = (name: string, value: string, proxyHost: string | undefined): string => {
+    const lower = name.toLowerCase()
+    if (!proxyHost) return value
+    if (lower === "x-forwarded-host") return value === proxyHost ? upstream.host : value
+    if (lower !== "origin" && lower !== "referer") return value
+    try {
+      const parsed = new URL(value)
+      if (parsed.host !== proxyHost) return value
+      parsed.host = upstream.host
+      return lower === "origin" ? parsed.origin : parsed.href
+    } catch { return value }
+  }
   let active: {
     enter(): boolean
     answer(status: number | null): void
@@ -138,9 +155,10 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       for (let index = 0; index < req.rawHeaders.length; index += 2) {
         const name = req.rawHeaders[index]!
         // The upstream must see its own Host, not the proxy's, or vhost /
-        // origin validation on the handshake rejects the upgrade.
+        // origin validation on the handshake rejects the upgrade. Origin
+        // and friends naming the proxy are rewritten to match (above).
         if (name.toLowerCase() === "host") { sawHost = true; lines.push(`Host: ${upstream.host}`) }
-        else lines.push(`${name}: ${req.rawHeaders[index + 1]}`)
+        else lines.push(`${name}: ${rewriteAuthority(name, req.rawHeaders[index + 1]!, req.headers.host)}`)
       }
       if (!sawHost) lines.push(`Host: ${upstream.host}`)
       upstreamSocket.write(`${lines.join("\r\n")}\r\n\r\n`)
@@ -171,6 +189,11 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       return
     }
     const forward = () => {
+      // Re-check every disposition when a held request finally forwards
+      // (delay or summary-hold release): the scene may have turned
+      // unavailable while it was held, as upgrades already re-check.
+      const unavailableNow = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
+      if (closing || proxy.unavailable || unavailableNow) { req.socket.destroy(); return }
       if (req.method === "GET" && proxy.failRead?.test(req.url ?? "")) {
         res.writeHead(503)
         res.end()
@@ -184,8 +207,11 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
         res.end(JSON.stringify({ error: "server_error", retryable: proxy.approvalSubmitRetryable }))
         return
       }
+      const headers = { ...req.headers, host: upstream.host }
+      for (const name of ["origin", "referer", "x-forwarded-host"] as const)
+        if (typeof headers[name] === "string") headers[name] = rewriteAuthority(name, headers[name], req.headers.host)
       const out = request(
-        { headers: { ...req.headers, host: upstream.host }, hostname: upstream.hostname, method: req.method, path: req.url, port: upstreamPort },
+        { headers, hostname: upstream.hostname, method: req.method, path: req.url, port: upstreamPort },
         answer => {
           res.writeHead(answer.statusCode ?? 502, answer.headers)
           answer.pipe(res)
