@@ -543,8 +543,11 @@ if (POSTGRES_URL) {
       // Aggregates whose DROP identity is not oidvectortypes: a zero-argument
       // (*) aggregate and an ordered-set aggregate are dropped by their
       // pg_get_function_identity_arguments identity, not name()/name(text, bigint).
+      // The zero-argument aggregate has the real trigger function's signature, so it replaces that function
+      // (and, by CASCADE, its triggers); the repair must drop the aggregate and restore both.
       await postgresQuery(
-        "CREATE AGGREGATE pdpp_record_live_count_row(*) (SFUNC = int8inc, STYPE = BIGINT, INITCOND = '0')"
+        `DROP FUNCTION pdpp_record_live_count_row() CASCADE;
+         CREATE AGGREGATE pdpp_record_live_count_row(*) (SFUNC = int8inc, STYPE = BIGINT, INITCOND = '0')`
       );
       assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
       assert.equal(await pgProcCount("pdpp_record_live_count_row"), "1", "zero-argument aggregate dropped");
