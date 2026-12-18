@@ -5115,7 +5115,7 @@ export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(
     "connector summary source-revision primitive",
     timeouts,
     log,
-    () => installPostgresConnectorSummarySourceRevisionPrimitive(client),
+    () => installPostgresConnectorSummarySourceRevisionPrimitive(scope, client),
     { data: "the connector summary source-revision primitive", tables: "records, connector_instances", lockOnly: true }
   );
 }
@@ -5241,6 +5241,8 @@ const SOURCE_REVISION_MANIFEST_BODY = `
 
 /**
  * Catalog-only steady-state check by exact function and trigger identity, definition and schema.
+ * Function ACL, owner and support function (proacl/proowner/prosupport) are
+ * intentionally out of scope for this check and for install.
  * Trigger flags are PostgreSQL pg_trigger bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
  * Any doubt -> false, and the caller falls through to the locked install.
  */
@@ -5254,19 +5256,32 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
       AND EXISTS (SELECT 1 FROM information_schema.columns
                WHERE table_schema = current_schema() AND table_name = 'connector_summary_evidence'
                  AND column_name = 'source_revision' AND data_type = 'bigint' AND is_nullable = 'YES')
+      AND (SELECT count(*) FROM pg_proc p
+            WHERE p.pronamespace = to_regnamespace(current_schema())
+              AND p.proname IN ('pdpp_advance_connector_summary_source_revision',
+                                'pdpp_touch_connector_summary_source_row',
+                                'pdpp_touch_connector_summary_instance',
+                                'pdpp_touch_connector_summary_manifest')) = 4
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
-          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', $1::text),
-          ('pdpp_touch_connector_summary_source_row', '', 'trigger', $2::text),
-          ('pdpp_touch_connector_summary_instance', '', 'trigger', $3::text),
-          ('pdpp_touch_connector_summary_manifest', '', 'trigger', $4::text)
-        ) AS expected(name, args, return_type, body)
+          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', 'plpgsql',
+            ARRAY['target_id']::text[], $1::text),
+          ('pdpp_touch_connector_summary_source_row', '', 'trigger', 'plpgsql', NULL::text[], $2::text),
+          ('pdpp_touch_connector_summary_instance', '', 'trigger', 'plpgsql', NULL::text[], $3::text),
+          ('pdpp_touch_connector_summary_manifest', '', 'trigger', 'plpgsql', NULL::text[], $4::text)
+        ) AS expected(name, args, return_type, language, arg_names, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
           WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
             AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
             AND p.prorettype = to_regtype(expected.return_type)
             AND p.prosrc = expected.body
+            AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = expected.language)
+            AND p.proconfig IS NULL AND NOT p.prosecdef AND p.provolatile = 'v' AND NOT p.proisstrict
+            AND p.proargnames IS NOT DISTINCT FROM expected.arg_names
+            AND p.proargdefaults IS NULL AND p.pronargdefaults = 0
+            AND p.prokind = 'f' AND NOT p.proretset AND p.proargmodes IS NULL
+            AND p.proparallel = 'u' AND p.procost = 100 AND p.prorows = 0 AND NOT p.proleakproof
         )
       )
       AND NOT EXISTS (
@@ -5311,7 +5326,9 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
   return result.rows[0]?.current === true;
 }
 
-async function installPostgresConnectorSummarySourceRevisionPrimitive(client: PoolClient): Promise<void> {
+async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: SystemScope, client: PoolClient): Promise<void> {
+  // The repair advances every connection's source revision, which is install-wide work.
+  requireSystemScope(scope);
   const sourceTables = [
     "records",
     "version_counter",
@@ -5364,6 +5381,124 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
     }
 
     await client.query(`
+      DO $do$
+      DECLARE
+        extra record;
+        dependent text;
+        drop_kind text;
+        trig record;
+      BEGIN
+        -- Repair every pg_proc row carrying an expected name. Extra overloads
+        -- are dropped by prokind; an expected-signature row whose argument
+        -- names/defaults/modes or return type drifted cannot be repaired by
+        -- CREATE OR REPLACE, so it is dropped (after this install's own
+        -- dependent triggers, recreated below) and created fresh. No CASCADE:
+        -- any other dependent object fails the install naming that object.
+        FOR extra IN
+          SELECT p.oid, p.proname, p.prokind,
+                 pg_catalog.oidvectortypes(p.proargtypes) AS args,
+                 pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
+                 (pg_catalog.oidvectortypes(p.proargtypes) = expected.args) AS is_expected_signature,
+                 (p.prokind <> 'f'
+                  OR p.prorettype <> to_regtype(expected.return_type)
+                  OR p.proretset
+                  OR p.proargnames IS DISTINCT FROM expected.arg_names
+                  OR p.proargmodes IS NOT NULL
+                  OR p.proargdefaults IS NOT NULL
+                  OR p.pronargdefaults <> 0) AS signature_drifted
+            FROM pg_proc p
+            JOIN (VALUES
+              ('pdpp_advance_connector_summary_source_revision', 'text', 'void', ARRAY['target_id']::text[]),
+              ('pdpp_touch_connector_summary_source_row', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_instance', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_manifest', '', 'trigger', NULL::text[])
+            ) AS expected(name, args, return_type, arg_names) ON expected.name = p.proname
+           WHERE p.pronamespace = to_regnamespace(current_schema())
+             AND (pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+                  OR p.prokind <> 'f'
+                  OR p.prorettype <> to_regtype(expected.return_type)
+                  OR p.proretset
+                  OR p.proargnames IS DISTINCT FROM expected.arg_names
+                  OR p.proargmodes IS NOT NULL
+                  OR p.proargdefaults IS NOT NULL
+                  OR p.pronargdefaults <> 0)
+        LOOP
+          SELECT found.dependent INTO dependent FROM (
+            SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
+              FROM pg_depend d
+             WHERE d.refclassid = 'pg_proc'::regclass
+               AND d.refobjid = extra.oid
+               AND d.deptype IN ('n', 'e', 'a')
+               AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
+               AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
+                 SELECT 1 FROM pg_trigger t
+                   JOIN pg_class c ON c.oid = t.tgrelid
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE t.oid = d.objid AND n.nspname = current_schema()
+                    AND (c.relname, t.tgname) IN (('connector_instances', 'pdpp_source_revision_connector_instances_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_insert'),
+                                                ('connectors', 'pdpp_source_revision_connectors_delete'),
+                                                ('records', 'pdpp_source_revision_records'),
+                                                ('version_counter', 'pdpp_source_revision_version_counter'),
+                                                ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
+                                                ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
+                                                ('retained_size_connection', 'pdpp_source_revision_retained_size_connection'),
+                                                ('retained_size_stream', 'pdpp_source_revision_retained_size_stream'),
+                                                ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations'),
+                                                ('spine_events', 'pdpp_source_revision_spine_events'))))
+            UNION ALL
+            SELECT 'extension ' || e.extname
+              FROM pg_depend d
+              JOIN pg_extension e ON e.oid = d.refobjid
+             WHERE d.classid = 'pg_proc'::regclass AND d.objid = extra.oid
+               AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+          ) found
+           LIMIT 1;
+          IF dependent IS NOT NULL THEN
+            RAISE EXCEPTION 'cannot repair drifted function %(%) in schema %: dependent object % must be removed first',
+              extra.proname, extra.args, current_schema(), dependent;
+          END IF;
+          IF extra.is_expected_signature AND extra.signature_drifted THEN
+            -- Drop only this install's own triggers on the drifted function;
+            -- they are recreated below in this same transaction.
+            BEGIN
+              FOR trig IN
+                SELECT t.tgname, c.relname, n.nspname AS schema_name
+                  FROM pg_trigger t
+                  JOIN pg_class c ON c.oid = t.tgrelid
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
+                   AND n.nspname = current_schema()
+                   AND (c.relname, t.tgname) IN (('connector_instances', 'pdpp_source_revision_connector_instances_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_insert'),
+                                                ('connectors', 'pdpp_source_revision_connectors_delete'),
+                                                ('records', 'pdpp_source_revision_records'),
+                                                ('version_counter', 'pdpp_source_revision_version_counter'),
+                                                ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
+                                                ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
+                                                ('retained_size_connection', 'pdpp_source_revision_retained_size_connection'),
+                                                ('retained_size_stream', 'pdpp_source_revision_retained_size_stream'),
+                                                ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations'),
+                                                ('spine_events', 'pdpp_source_revision_spine_events'))
+              LOOP
+                EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, trig.schema_name, trig.relname);
+              END LOOP;
+            END;
+          END IF;
+          drop_kind := CASE extra.prokind
+            WHEN 'a' THEN 'AGGREGATE'
+            WHEN 'p' THEN 'PROCEDURE'
+            ELSE 'FUNCTION'
+          END;
+          EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname,
+          -- A zero-argument aggregate has an empty identity, and DROP AGGREGATE spells it (*).
+          CASE WHEN extra.prokind = 'a' AND extra.identity_args = '' THEN '*' ELSE extra.identity_args END);
+        END LOOP;
+      END
+      $do$;
+
       CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
       RETURNS VOID
       LANGUAGE plpgsql
@@ -5383,6 +5518,15 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
       RETURNS TRIGGER
       LANGUAGE plpgsql
       AS $function$${SOURCE_REVISION_MANIFEST_BODY}$function$;
+
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() RESET ALL;
     `);
 
     // Trigger names intentionally enumerate the source boundary. The instance
@@ -5432,6 +5576,20 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
     // A complete reinstall is itself a knowledge boundary. Existing evidence
     // must be rebuilt after the last trigger is present; otherwise a writer
     // could have landed in an installation gap and left a clean-looking row.
+    // This install only runs when the steady-state check found drift, so
+    // advancing every instance here (saturating like the advance function)
+    // invalidates evidence computed while a touch/advance function or
+    // trigger was broken, without touching revisions on a steady-state boot.
+    // source_revision is excluded from the instance trigger's column list,
+    // so this update does not re-enter the touch function.
+    await client.query(`
+      UPDATE connector_instances
+         SET source_revision = CASE
+           WHEN source_revision IS NULL THEN 0
+           WHEN source_revision < 9223372036854775807::bigint THEN source_revision + 1
+           ELSE 9223372036854775807::bigint
+         END
+    `);
     await client.query("COMMIT");
   } catch (error) {
     try {
