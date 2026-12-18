@@ -457,9 +457,6 @@ describe("release workflow", () => {
     expect(files).toContain("scripts/console-stack-smoke.test.mjs")
     expect(files).toContain("scripts/resolve-node-binary.mjs")
     expect(files).toContain("scripts/is-main-module.js")
-    expect(files).toContain(
-      "personal-server/scripts/verify-artifact-relocatable.js"
-    )
     expect(files).toContain("scripts/check-startup-asset.mjs") // pnpm run build
     expect(files).toContain("scripts/sync-skills.js") // postinstall of pnpm install --frozen-lockfile
     expect(files).toContain("scripts/resolve-connectors.js") // spawned
@@ -503,7 +500,6 @@ describe("release workflow", () => {
       "src-tauri/tauri.conf.json",
       "src-tauri/src/main.rs",
       ".github/workflows/release.yml",
-      "personal-server/index.js",
     ]) {
       expect(includedByPaths(file, paths), file).toBe(true)
     }
@@ -866,12 +862,10 @@ describe("release workflow", () => {
       "Restore dependency download caches",
       "Install frontend dependencies",
       "Install playwright-runner dependencies",
-      "Install personal-server dependencies",
       "Install PDPP runtime dependencies",
       "List installed files",
       "Save installed dependencies",
       "Build playwright-runner",
-      "Test and build personal-server",
     ]
     const steps = Object.fromEntries(
       stepNames.map(name => [name, readWorkflowStep(workflow, name)])
@@ -926,7 +920,6 @@ describe("release workflow", () => {
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
       "playwright-runner/pnpm-lock.yaml",
-      "personal-server/pnpm-lock.yaml",
       "pdpp-runtime/pnpm-lock.yaml",
       "connectors/lock.json",
     ]) {
@@ -966,7 +959,6 @@ describe("release workflow", () => {
     for (const path of [
       "node_modules",
       "playwright-runner/node_modules",
-      "personal-server/node_modules",
       "pdpp-runtime/node_modules",
       "pdpp-runtime/.install-stamp",
     ]) {
@@ -995,16 +987,12 @@ describe("release workflow", () => {
     for (const [name, command] of [
       ["Install frontend dependencies", "run: pnpm install --frozen-lockfile"],
       ["Install playwright-runner dependencies", "run: pnpm install --frozen-lockfile"],
-      ["Install personal-server dependencies", "run: pnpm install --frozen-lockfile"],
     ] as const) {
       expect(steps[name], name).toContain(`if: ${ready} != 'true'`)
       expect(steps[name], name).toContain(command)
     }
     expect(steps["Install playwright-runner dependencies"]).toContain(
       "working-directory: playwright-runner"
-    )
-    expect(steps["Install personal-server dependencies"]).toContain(
-      "working-directory: personal-server"
     )
     expect(workflow).not.toContain(`${valid} != 'true'`)
     // A hit still does what pnpm install does besides unpacking. A failure there
@@ -1020,11 +1008,8 @@ describe("release workflow", () => {
     // The PDPP runtime script checks its own stamp, so it runs every time.
     expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
 
-    // Tests and builds run on every path.
-    const testAndBuild = steps["Test and build personal-server"]
-    expect(testAndBuild).not.toContain("if:")
-    expect(testAndBuild).toContain("pnpm run test:security")
-    expect(testAndBuild).toContain("pnpm run build")
+    // Builds run on every path; the bundled personal-server is gone.
+    expect(workflow).not.toContain("working-directory: personal-server")
     expect(steps["Build playwright-runner"]).not.toContain("if:")
     expect(steps["Build playwright-runner"]).toContain("--require-browser")
 
@@ -1094,7 +1079,6 @@ describe("release workflow", () => {
     expect(finalizeBundles).not.toContain("env:")
     // The signer applies these entitlements under the hardened runtime.
     for (const path of [
-      "personal-server/entitlements.plist",
       "playwright-runner/entitlements.plist",
     ]) {
       const entitlements = readFileSync(resolve(process.cwd(), path), "utf8")

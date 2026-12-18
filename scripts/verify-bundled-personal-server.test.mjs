@@ -53,8 +53,6 @@ const runtimeEntries = [
   "usr/lib/DataConnect/connectors/collection-profiles/chatgpt-pdpp/dist/collection-profile.mjs",
   "usr/lib/DataConnect/connectors/collection-profiles/chatgpt-pdpp/provenance.json",
   "usr/lib/DataConnect/licenses/pdpp-node-LICENSE",
-  "usr/lib/DataConnect/personal-server/dist/personal-server",
-  "usr/lib/DataConnect/personal-server/dist/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
   "usr/lib/DataConnect/playwright-runner/dist/playwright-runner",
   "usr/lib/DataConnect/pdpp-runtime/connector-loader.mjs",
   "usr/lib/DataConnect/pdpp-runtime/connector-loader-bootstrap.mjs",
@@ -70,10 +68,6 @@ const windowsRuntimeEntries = runtimeEntries
     entry
       .replace("usr/lib/DataConnect/", "")
       .replace(
-        "personal-server/dist/personal-server",
-        "personal-server/dist/personal-server.exe"
-      )
-      .replace(
         "playwright-runner/dist/playwright-runner",
         "playwright-runner/dist/playwright-runner.exe"
       )
@@ -81,7 +75,6 @@ const windowsRuntimeEntries = runtimeEntries
 
 const macRuntimeEntries = windowsRuntimeEntries.map(entry =>
   `Contents/Resources/${entry}`
-    .replace("personal-server.exe", "personal-server")
     .replace("playwright-runner.exe", "playwright-runner")
 )
 
@@ -125,7 +118,7 @@ function writePackagedConsoleStack(consoleRoot, bundleOptions) {
   )
 }
 
-describe("bundled personal-server verifier", () => {
+describe("bundled runtime verifier", () => {
   it("hashes a nested manifest.json that the stager recorded; only the root manifest is excluded", () => {
     const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
     try {
@@ -261,57 +254,6 @@ describe("bundled personal-server verifier", () => {
     ).not.toThrow()
   })
 
-  it("rejects an artifact missing the native dependency", () => {
-    expect(() =>
-      assertPackagedRuntime(
-        runtimeEntries.filter(entry => !entry.includes("better_sqlite3.node")),
-        "DataConnect.exe"
-      )
-    ).toThrow("better-sqlite3")
-  })
-
-  it("accepts either better-sqlite3 addon layout", () => {
-    // 12.x builds `build/Release/better_sqlite3.node`; 13.x ships
-    // `prebuilds/<platform>-<arch>.node` and builds no `build/Release` at all.
-    // Either is an addon the sidecar can open a database with, so requiring one
-    // release's filename fails a correct bundle built from the other.
-    // `runtimeEntries` already carries the 12.x shape.
-    expect(() =>
-      assertPackagedRuntime(runtimeEntries, "DataConnect.deb")
-    ).not.toThrow()
-
-    const napiEntries = runtimeEntries.map(entry =>
-      entry.includes("better_sqlite3.node")
-        ? "usr/lib/DataConnect/personal-server/dist/node_modules/better-sqlite3/prebuilds/linux-x64.node"
-        : entry
-    )
-    expect(() =>
-      assertPackagedRuntime(napiEntries, "DataConnect.deb")
-    ).not.toThrow()
-  })
-
-  it("rejects an artifact carrying neither better-sqlite3 addon layout", () => {
-    // Still all-or-nothing: an addon in one of its two real shapes, not an
-    // addon optionally.
-    expect(() =>
-      assertPackagedRuntime(
-        runtimeEntries.filter(entry => !entry.includes("better-sqlite3")),
-        "DataConnect.deb"
-      )
-    ).toThrow("better-sqlite3")
-  })
-
-  it("rejects an addon path that is neither shape", () => {
-    const strayEntries = runtimeEntries.map(entry =>
-      entry.includes("better_sqlite3.node")
-        ? "usr/lib/DataConnect/personal-server/dist/node_modules/better-sqlite3/build/Debug/better_sqlite3.node"
-        : entry
-    )
-    expect(() =>
-      assertPackagedRuntime(strayEntries, "DataConnect.deb")
-    ).toThrow("better-sqlite3")
-  })
-
   it("rejects an artifact missing a PDPP runtime dependency", () => {
     expect(() =>
       assertPackagedRuntime(
@@ -433,7 +375,7 @@ describe("bundled personal-server verifier", () => {
       assertBinaryArchitecture(
         "Mach-O 64-bit executable x86_64",
         "arm64",
-        "personal-server"
+        "playwright-runner"
       )
     ).toThrow("expected arm64")
     expect(() =>
@@ -606,10 +548,9 @@ describe("bundled personal-server verifier", () => {
       write("pdpp-node.exe")
       write("playwright-runner/dist/browsers/chromium-1200/chrome-win/chrome.exe")
       write("deps/noise.rlib")
-      write("build/crate/out/personal-server/dist/personal-server.exe")
+      write("build/crate/out/connectors/lock.json")
       const roots = [
         "connectors",
-        "personal-server",
         "playwright-runner",
         "pdpp-runtime",
         "licenses",
@@ -668,7 +609,7 @@ describe("bundled personal-server verifier", () => {
       ]
     )
 
-    expect(entries).toHaveLength(19)
+    expect(entries).toHaveLength(17)
     expect(() =>
       assertPackagedRuntime(entries, "DataConnect.exe")
     ).not.toThrow()
@@ -709,7 +650,7 @@ describe("bundled personal-server verifier", () => {
     })
 
     const entries = await entriesPromise
-    expect(entries).toHaveLength(19)
+    expect(entries).toHaveLength(17)
     expect(() =>
       assertPackagedNode(entries, "DataConnect.exe", "windows")
     ).not.toThrow()

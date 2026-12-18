@@ -33,6 +33,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
   "test/connector-auto-update-state-postgres.test.ts",
+  // Evaluates the grant time-range SQL expression on a seeded row; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/grant-time-range-values.test.ts",
   // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
   "test/person-scope.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.
@@ -95,6 +97,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-attention-store.test.ts",
   // Exercises install, lock and post-install repair behavior over seeded data, not schema bootstrap.
   "test/connector-install-postgres.test.ts",
+  "test/connector-lifecycle-lock-pool-bound.test.ts",
   // Install-to-registry journey over a fresh database: Postgres is a fixture for registration and reuse, not schema bootstrap.
   "test/connector-install-registry-integration.test.ts",
   "test/connector-install-sql-persistence.test.ts",
@@ -174,6 +177,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/owner-session.test.ts",
   "test/owner-token-malformed-expiry.test.ts",
   "test/pairwise-as-context.test.ts",
+  "test/pairwise-renamed-source-authority.test.ts",
   "test/physical-footprint-helper.test.ts",
   "test/polyfill-manifest-reconcile-bounded-work-postgres.test.ts",
   "test/postgres-bulk-lane-isolation.test.ts",
@@ -227,6 +231,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",
   "test/record-window-count-parity.test.ts",
+  // Reads seeded records under different session time zones; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/records-time-constraint-session-zone.test.ts",
+  // Reads seeded records under different session time zones and DateStyles; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/records-time-constraint-type-and-leap.test.ts",
   // Uses PostgreSQL as a fixture for the pushed request_uri claim, not for schema bootstrap.
   "test/par-standard-request.test.ts",
   // Reads approval rows and registered clients from seeded storage, not schema bootstrap.
@@ -326,6 +334,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
  * inventory test for the fail-closed check.
  */
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
+  // Exercises the real bootstrap trigger and online-index DDL on a fresh schema: the bootstrap is the subject.
+  "test/postgres-bootstrap-online-ddl-live-postgres.test.ts",
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   "test/access-family-lock.test.ts",
   "test/access-lock-order.test.ts",
@@ -419,7 +429,6 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
 ];
 
 const ELIGIBLE_SET = new Set(POSTGRES_TEMPLATE_ELIGIBLE_FILES);
-const COLD_REQUIRED_SET = new Set(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES);
 
 /** Normalize an absolute or relative filesystem path to its `test/...`-rooted repository-relative form. */
 function toTestRelativePath(rawPath: string): string {
@@ -448,8 +457,4 @@ export function isPostgresTemplateEligibleFilePath(filePath: string): boolean {
  */
 export function currentTestFileIsPostgresTemplateEligible(argv1: string | undefined = process.argv[1]): boolean {
   return argv1 !== undefined && isPostgresTemplateEligibleFilePath(argv1);
-}
-
-export function isPostgresTemplateColdRequired(relativePath: string): boolean {
-  return COLD_REQUIRED_SET.has(relativePath);
 }

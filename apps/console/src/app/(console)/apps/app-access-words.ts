@@ -27,11 +27,6 @@ export function removeConnectionQuestion(appName: string, connectionName: string
   return `Remove ${appName}’s ${connectionName.charAt(0).toLowerCase()}${connectionName.slice(1)}?`;
 }
 
-export function appServiceLabel(name: string, accountCount: number): string {
-  if (accountCount > 1) return `${name} (${formatCount(accountCount, "en-US")} accounts)`;
-  return name;
-}
-
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
   return row.kindNames ?? row.kinds.map((kind) => sourceRecordLabel(kind));

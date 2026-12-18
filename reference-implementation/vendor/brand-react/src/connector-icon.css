@@ -49,12 +49,14 @@
 
 .pdpp-connector-icon--letter {
   background-color: var(--connector-letter-brand, var(--foreground));
-  /* Even a black brand colour gives a mid-grey tile and a readable dark initial. */
-  background-color: light-dark(
-    var(--connector-letter-brand, var(--foreground)),
-    color-mix(in srgb, var(--connector-letter-brand, var(--foreground)), white 50%)
-  );
   color: var(--background);
+}
+
+/* Dark is the data-theme attribute, not color-scheme, so light-dark() would
+   never switch here. One mid-grey tile with a dark initial on every page,
+   whether or not that page loaded the manifest's optional tile colour. */
+[data-theme="dark"] .pdpp-connector-icon--letter {
+  background-color: var(--muted-foreground);
 }
 
 .pdpp-connector-icon--branded {

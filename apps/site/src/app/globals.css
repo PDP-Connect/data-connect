@@ -1,0 +1,20 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Same import order as apps/console/src/app/globals.css. Every @import precedes any other rule. */
+@import "@pdpp/brand/styles.css";
+@import "../../../console/src/styles/ink-carbon.css";
+@import "@pdpp/brand-react/components.css";
+@import "@pdpp/brand-react/shell.css";
+@import "../../../console/src/styles/grammar-tokens.css";
+@import "../../../console/src/styles/grammar.css";
+/* The site's tokens and layout come last so they read, and never redefine, the app's. */
+@import "../styles/site-tokens.css";
+@import "../styles/site.css";
+
+/* Tailwind v4 scans only this app's tree; the app's own components live elsewhere. */
+@source "../../../../reference-implementation/vendor/brand-react/src/**/*.{ts,tsx}";
+@source "../../../console/src/app/(console)/components/**/*.{ts,tsx}";
+@source "../../../console/src/app/(console)/lib/**/*.{ts,tsx}";

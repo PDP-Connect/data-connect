@@ -28,12 +28,16 @@ function combinedCacheSteps(file: string): string[] {
 	if (!runsOnPullRequest(workflow.on)) return [];
 	return Object.entries(workflow.jobs ?? {}).flatMap(([job, { steps = [] }]) =>
 		steps
-			// setup-node's `cache` input saves in its post step on any event.
+			// setup-node's `cache` input saves in its post step on any event, and
+			// the pinned setup-node also caches the package manager automatically
+			// unless package-manager-cache is false.
 			.filter(
 				(step) =>
 					step.uses?.startsWith("actions/cache@") ||
 					(step.uses?.startsWith("actions/setup-node@") &&
-						step.with?.cache !== undefined),
+						(step.with?.cache !== undefined ||
+							(step.with?.["package-manager-cache"] !== false &&
+								step.with?.["package-manager-cache"] !== "false"))),
 			)
 			.map((step) => `${file} ${job}: ${step.name ?? step.uses}`),
 	);

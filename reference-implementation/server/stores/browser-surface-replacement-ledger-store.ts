@@ -18,7 +18,6 @@ import {
 } from "../../runtime/browser-surface/replacement-receipt-ledger.ts";
 import {
   getStorageBackendKind,
-  isPostgresStorageBackend,
   postgresQuery,
   withPostgresReadOnlyTransaction,
   withPostgresTransaction,
@@ -1998,12 +1997,6 @@ export function createPostgresBrowserSurfaceReplacementReceiptStore(
   query?: (sql: string, values?: readonly unknown[]) => Promise<{ rows: ReplacementReceiptRow[] }>
 ): BrowserSurfaceReplacementReceiptStore {
   return new PostgresBrowserSurfaceReplacementReceiptStore(query);
-}
-
-export function createBrowserSurfaceReplacementReceiptStore(): BrowserSurfaceReplacementReceiptStore {
-  return isPostgresStorageBackend()
-    ? createPostgresBrowserSurfaceReplacementReceiptStore()
-    : createSqliteBrowserSurfaceReplacementReceiptStore();
 }
 
 export function getDefaultBrowserSurfaceReplacementReceiptStore(): BrowserSurfaceReplacementReceiptStore {

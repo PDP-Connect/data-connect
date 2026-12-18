@@ -57,6 +57,12 @@ export interface PairwiseBindingSources {
    * instances, so no caller passes a raw subject id around.
    */
   listInstanceOwners(): Promise<readonly PairwiseBackfillOwner[]>;
+  /**
+   * Install-wide repair run at the start of each backfill pass: point retained declaration versions at the source
+   * their instance's current authority names (see alignPairwiseAuthorityVersionsWithCurrent). Absent in tests that
+   * have no storage.
+   */
+  alignAuthorityVersions?(): Promise<number>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -184,7 +190,8 @@ export function createPairwiseBindingProducer(
    */
   async function recordAuthority(
     instance: PairwiseBindingInstance,
-    grant?: { sourceId: string; version: string }
+    grant?: { sourceId: string; version: string },
+    alignOnMismatch = false
   ): Promise<"recorded" | "undeclared"> {
     const declared = await declaredFor(instance.connectorId);
     if (!declared) {
@@ -201,6 +208,10 @@ export function createPairwiseBindingProducer(
     );
     if (retained) {
       if (retained.canonicalSourceId !== declared.sourceId) {
+        if (alignOnMismatch && sources.alignAuthorityVersions) {
+          await sources.alignAuthorityVersions();
+          return recordAuthority(instance, grant, false);
+        }
         throw new PairwiseIdentityContextError("Retained instance source authority conflicts with accepted declaration");
       }
       return "recorded";
@@ -222,6 +233,14 @@ export function createPairwiseBindingProducer(
         declarationVersion
       );
       if (winner?.canonicalSourceId !== declared.sourceId) {
+        if (
+          alignOnMismatch &&
+          sources.alignAuthorityVersions &&
+          error.message.includes("conflicts with accepted declaration")
+        ) {
+          await sources.alignAuthorityVersions();
+          return recordAuthority(instance, grant, false);
+        }
         throw error;
       }
     }
@@ -253,7 +272,7 @@ export function createPairwiseBindingProducer(
           continue;
         }
         connectorId = instance.connectorId;
-        await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
+        await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version }, true);
       } catch (error) {
         reportAttachError(info, error, { connectorId, stage: "client_authority" });
       }
@@ -369,12 +388,18 @@ export function createPairwiseBindingProducer(
       if (signal?.aborted) {
         return { failures, undeclared };
       }
+      try {
+        await sources.alignAuthorityVersions?.();
+      } catch (error) {
+        failures += 1;
+        reportBackfillError({}, error);
+      }
       let owners: readonly PairwiseBackfillOwner[];
       try {
         owners = await sources.listInstanceOwners();
       } catch (error) {
         reportBackfillError({}, error);
-        return { failures: 1, undeclared };
+        return { failures: failures + 1, undeclared };
       }
       let ownerOrdinal = 0;
       for (const owner of owners) {

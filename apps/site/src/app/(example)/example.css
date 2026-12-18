@@ -1,0 +1,13 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * The example's whole stylesheet is the app's own: the console's file, imported by path, so a change to the app's look arrives here by itself.
+ * Nothing of the site's styles is loaded on this page (the site's stylesheet is imported by the other root layout, (site)/layout.tsx).
+ */
+@import "../../../../console/src/app/globals.css";
+
+/* Tailwind v4 scans only the project it runs in; the console's sources live outside it. In the console this scan is the project's own. */
+@source "../../../../console/src";

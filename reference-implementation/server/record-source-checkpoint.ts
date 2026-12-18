@@ -176,8 +176,3 @@ export async function readRecordSourceCheckpoint(connectorInstanceId: string): P
   }
   return readSqliteCheckpoint(connectorInstanceId);
 }
-
-/** Synchronous SQLite read for callers already inside one better-sqlite3 transaction. */
-export function readRecordSourceCheckpointSqliteSync(connectorInstanceId: string): RecordSourceCheckpoint {
-  return readSqliteCheckpoint(connectorInstanceId);
-}

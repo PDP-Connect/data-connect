@@ -47,9 +47,6 @@
 // This module is deliberately pure and clock-injected so every branch —
 // including the exact-boundary case — is unit-testable without a database.
 
-/** The three lifecycle states the spec defines for a grant. */
-export type GrantLifecycle = "active" | "expired" | "revoked";
-
 /**
  * Derives the lifecycle to REPORT for one grant or grant package.
  *
