@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { declaredGrantedStreams } from "../server/manifest-read-authority.ts";
 import { CLIENT_A, INTERNAL_A, makeFixture } from "./helpers/pairwise-rs-read-fixture.ts";
 
 // The grant names top_artists (A) and coverage_diagnostics (B); the current
@@ -42,4 +43,32 @@ test("schema lists a connection whose grant names a stream the manifest no longe
 	const recordsB = await fx.client("/v1/streams/coverage_diagnostics/records");
 	assert.notEqual(recordsB.status, 200, recordsB.text);
 	assert.match(recordsB.text, /stream_not_declared|not declared/);
+
+	const streams = await fx.client("/v1/streams");
+	assert.equal(streams.status, 200, streams.text);
+	assert.match(streams.text, /top_artists/);
+	assert.doesNotMatch(streams.text, /coverage_diagnostics/);
+
+	const searchA = await fx.client("/v1/search?q=artist&streams=top_artists");
+	assert.equal(searchA.status, 200, searchA.text);
+
+	const searchAll = await fx.client("/v1/search?q=artist");
+	assert.equal(searchAll.status, 200, searchAll.text);
+
+	const searchB = await fx.client("/v1/search?q=artist&streams=coverage_diagnostics");
+	assert.equal(searchB.status, 404, searchB.text);
+	assert.match(searchB.text, /stream_not_declared/);
+});
+
+test("a granted stream the manifest dropped is left out; a grant with none left is still refused", () => {
+	const manifest = { streams: [{ name: "top_artists" }] };
+	const grant = { streams: [{ name: "top_artists" }, { name: "coverage_diagnostics" }] };
+	assert.deepEqual(declaredGrantedStreams(manifest, grant, null), [{ name: "top_artists" }]);
+	assert.throws(() => declaredGrantedStreams(manifest, grant, ["coverage_diagnostics"]), /coverage_diagnostics/);
+	assert.throws(
+		() => declaredGrantedStreams(manifest, { streams: [{ name: "coverage_diagnostics" }] }, null),
+		/coverage_diagnostics/
+	);
+	assert.throws(() => declaredGrantedStreams(null, grant, null), /current manifest is required/);
+	assert.deepEqual(declaredGrantedStreams(manifest, grant, ["unrelated"]), [{ name: "top_artists" }]);
 });
