@@ -364,7 +364,7 @@ function whenOlderThanAWeek(at: string | null, now: Date, person: PersonDateSett
 
 // The one "last synced" fact (schedule-words): the same derivation the Data sources row reads, so the two surfaces cannot name different dates for one account.
 function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, person: PersonDateSettings): HomeNeedItem {
-  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source), now, person);
+  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source, now.getTime()), now, person);
   return {
     actionHref: row.href, actionLabel: row.status.action?.label ?? HOME_REVIEW, detail: null,
     href: row.href, iconId: row.source.connector_id, id: row.id,
@@ -382,7 +382,7 @@ export function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], n
   // date or null, so the cached ms needs no second finite check.
   const neverFirst = kind === "waiting" || kind === "collector";
   const datedRows = sources.map((row) => {
-    const at = lastSuccessfulSync(row.source);
+    const at = lastSuccessfulSync(row.source, now.getTime());
     const ms = at ? Date.parse(at) : neverFirst ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
     return { at, ms, row };
   });
@@ -418,8 +418,8 @@ function sourceListRank(source: PreparedSource): number {
   return 2;
 }
 
-function lastSyncTime({ source }: PreparedSource): number {
-  const at = lastSuccessfulSync(source);
+function lastSyncTime({ source }: PreparedSource, now: number): number {
+  const at = lastSuccessfulSync(source, now);
   return at ? Date.parse(at) || 0 : 0;
 }
 
@@ -499,14 +499,14 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     .filter((source) => !source.status.needsYou)
     .sort((left, right) =>
       sourceListRank(left) - sourceListRank(right) ||
-      lastSyncTime(right) - lastSyncTime(left) ||
+      lastSyncTime(right, input.now.getTime()) - lastSyncTime(left, input.now.getTime()) ||
       compareNames(left.name, right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT).map((row) => {
     // Keep action, waiting and problem words. Only rewrite a standalone age.
     // Row words carry no full stop, and some dates have periods ("15. Nov. 2026").
     if (!/^(?:Synced|Last synced) [^·]+$/u.test(row.status.words)) return row;
-    const age = sourceLastSyncAge(lastSuccessfulSync(row.source), input.now.getTime(), person);
+    const age = sourceLastSyncAge(lastSuccessfulSync(row.source, input.now.getTime()), input.now.getTime(), person);
     return age ? { ...row, status: { ...row.status, words: age.text } } : row;
   });
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
@@ -580,7 +580,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const offset = input.offset ?? 0;
   const today = input.offset === null ? null : personDay(input.now.getTime(), offset);
   const syncedTodayCount = today === null ? null : connectedSources.filter((source) => {
-    const at = lastSuccessfulSync(source.source);
+    const at = lastSuccessfulSync(source.source, input.now.getTime());
     return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
   }).length;
   const dataSourceCount = dataSourceTotal === null ? null : formatCount(dataSourceTotal, language);

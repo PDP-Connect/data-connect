@@ -64,7 +64,7 @@ export function isScheduled(schedule: ScheduleFacts | null | undefined): boolean
 }
 
 /** The one "last synced" fact: what Last synced, the status sentences and the overdue Schedule line all read. */
-export function lastSuccessfulSync(source: RefConnectorSummary, now: number = Date.now()): string | null {
+export function lastSuccessfulSync(source: RefConnectorSummary, now: number): string | null {
   // The latest parseable candidate that has actually happened: a valid but stale
   // device date (a lagging device summary) must not shadow a newer health or
   // successful-run date, an empty or unreadable date must not shadow a valid one
@@ -92,12 +92,15 @@ export function lastSuccessfulSync(source: RefConnectorSummary, now: number = Da
 /** The same last-sync label and clock formatting for Home and Data sources. */
 export function sourceLastSyncAge(at: string | null | undefined, now: number, person: PersonDateSettings) {
   if (!at || !Number.isFinite(Date.parse(at)) || Date.parse(at) > now + FUTURE_SKEW_MS) return null;
-  const age = formatRelative(at, now, person);
+  // A stamp inside the skew allowance counts as the sync it was, but its age
+  // never goes negative: measured from the later of now and the stamp, it
+  // reads as just now, never "in 2 minutes".
+  const age = formatRelative(at, Math.max(now, Date.parse(at)), person);
   return { at, age, label: LAST_SYNCED_LABEL, text: `${LAST_SYNCED_LABEL} ${age}` };
 }
 
 /** A completed run or a stored record of a kind the active profile declares. */
-export function sourceHasSynced(source: RefConnectorSummary, now: number = Date.now()): boolean {
+export function sourceHasSynced(source: RefConnectorSummary, now: number): boolean {
   return lastSuccessfulSync(source, now) !== null || (source.stream_records?.some(
     (kind) => (knownStreamRecordCount(kind) ?? 0) > 0 && source.streams.includes(kind.stream)
   ) ?? false);

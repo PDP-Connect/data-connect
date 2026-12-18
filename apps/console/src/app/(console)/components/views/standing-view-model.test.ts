@@ -1630,8 +1630,11 @@ test("a collector need has no date to fold by until a stored blocked-since fact 
   // Today: undated, so shown as recent even months later (the regression).
   assert.equal(needingSince(blockedLongAgo, "collector"), null);
   assert.equal(isRecentNeed(needingSince(blockedLongAgo, "collector"), NOW.getTime()), true);
-  // Intended expiry: a blocked-since date older than a week is not recent, so
-  // the need folds into the older-needs line like any other old need.
+  // Generic isRecentNeed expiry only (not the collector fold): a date older
+  // than a week is not recent. This does not pin needingSince returning a
+  // blocked-since fact, because no such fact exists yet; when it lands, drive
+  // this assertion through needingSince(source, "collector") instead of a
+  // literal date, so a heartbeat/last-sync date cannot pass it.
   assert.equal(isRecentNeed("2026-08-24T12:00:00Z", NOW.getTime()), false);
   assert.equal(isRecentNeed("2026-11-23T12:00:00Z", NOW.getTime()), true);
 });

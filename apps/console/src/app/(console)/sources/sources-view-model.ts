@@ -755,16 +755,16 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const listNow = options.now ?? new Date();
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: listNow,language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
   const { fusedStatus } = actionability;
 
   const listNeed = needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow });
-  const lastSyncAt = lastSuccessfulSync(summary);
+  const lastSyncAt = lastSuccessfulSync(summary, listNow.getTime());
   const scheduled = summary.schedule?.effective_mode !== "paused" && !summary.schedule?.ineligibility_reason && isScheduled(summary.schedule);
-  const listNow = options.now ?? new Date();
   const overdue = scheduled && overdueScheduleSentence(service, summary.schedule, listNow, lastSyncAt, { language, zone: options.zone ?? options.offset ?? 0 }) !== null;
   const olderNeed = statusWordsNow.needsYou && !isRecentNeed(needingSince(summary, listNeed), listNow.getTime());
   const streamsByName = new Map<string, StreamManifestEntry | undefined>();
@@ -832,7 +832,7 @@ export function toSourceInstanceView(
     connectorNotInstalled,
     manualStartWithheld: manualStartWithheld(summary),
     manualStartNote: manualStartWithheldWords(summary, { now: listNow, language, zone: options.zone ?? options.offset }, service),
-    unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary),
+    unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary, listNow.getTime()),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,

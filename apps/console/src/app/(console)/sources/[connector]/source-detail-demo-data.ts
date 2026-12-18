@@ -20,7 +20,7 @@ import { type SourceStatusRow, sourceStatusWords } from "../../lib/source-status
 import type { ConnectorPageModel } from "./source-page.tsx";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
-function demoSuccess() { return new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(); }
+function demoSuccess(now: number) { return new Date(now - 2 * 60 * 60 * 1000).toISOString(); }
 
 function toRunRef(summary: RefConnectorRunSummary | null) {
   if (!summary) {
@@ -39,7 +39,8 @@ function toRunRef(summary: RefConnectorRunSummary | null) {
 
 export function buildRecoveryDemoModel(
   statusRow: SourceStatusRow = 16,
-  includePendingDetails = statusRow === 16
+  includePendingDetails = statusRow === 16,
+  now: number = Date.now()
 ): ConnectorPageModel {
   const connectionId = "cin_demo_claude_code_workstation";
   const run: RunSummary = {
@@ -48,10 +49,10 @@ export function buildRecoveryDemoModel(
     connector_instance_id: connectionId,
     event_count: 14,
     failure_reason: "dead_letter_backlog",
-    first_at: new Date(Date.now() - 2700000).toISOString(),
+    first_at: new Date(now - 2700000).toISOString(),
     grant_id: null,
     kinds: ["messages"],
-    last_at: new Date(Date.now() - 2520000).toISOString(),
+    last_at: new Date(now - 2520000).toISOString(),
     needs_input: false,
     object: "run_summary",
     run_id: "run_demo_recovery",
@@ -59,13 +60,13 @@ export function buildRecoveryDemoModel(
   };
   const streams: StreamSummary[] = [
     {
-      last_updated: new Date(Date.now() - 7200000).toISOString(),
+      last_updated: new Date(now - 7200000).toISOString(),
       name: "messages",
       object: "stream",
       record_count: 428,
     },
     {
-      last_updated: new Date(Date.now() - 64800000).toISOString(),
+      last_updated: new Date(now - 64800000).toISOString(),
       name: "sessions",
       object: "stream",
       record_count: 36,
@@ -87,7 +88,7 @@ export function buildRecoveryDemoModel(
   const collectionFactsByStream = new Map<string, StreamCollectionFacts>(
     collectionReport.map((entry) => [entry.stream, formatStreamCollectionFacts(entry)])
   );
-  const checkedNow = Date.now();
+  const checkedNow = now;
   const renderedVerdict: RefRenderedVerdict = {
     annotations: [{ kind: "freshness", text: `collector checked in ${relativeTime(checkedNow - 12 * 60_000, { now: checkedNow, language: DEFAULT_LANGUAGE, zone: 0 })}` }],
     channel: "attention",
@@ -97,7 +98,7 @@ export function buildRecoveryDemoModel(
     progress: {
       gaps_drained_last_run: null,
       headline: "3 local rows need recovery before collection can resume.",
-      last_refreshed_at: new Date(Date.now() - 0).toISOString(),
+      last_refreshed_at: new Date(now - 0).toISOString(),
       mode: "local_device",
       records_committed_last_run: 24,
       retained_records: 464,
@@ -160,7 +161,7 @@ export function buildRecoveryDemoModel(
         expires_at: null,
         id: "cond_demo_dead_letter",
         message: "The computer that holds this data could not send some records.",
-        observed_at: new Date(Date.now() - 120000).toISOString(),
+        observed_at: new Date(now - 120000).toISOString(),
         origin: "local_collector",
         reason: "dead_letter_backlog",
         remediation: {
@@ -185,7 +186,7 @@ export function buildRecoveryDemoModel(
     },
     dominant_condition_id: "cond_demo_dead_letter",
     forward_disposition: "awaiting_owner",
-    last_success_at: new Date(Date.now() - 7200000).toISOString(),
+    last_success_at: new Date(now - 7200000).toISOString(),
     next_action: null,
     next_attempt_at: null,
     reason_code: "local_collector_dead_letter",
@@ -202,9 +203,9 @@ export function buildRecoveryDemoModel(
       device_id: "device_demo_workstation",
       display_name: "workstation",
       last_error: null,
-      last_heartbeat_at: new Date(Date.now() - 120000).toISOString(),
+      last_heartbeat_at: new Date(now - 120000).toISOString(),
       last_heartbeat_status: "ok",
-      last_ingest_at: new Date(Date.now() - 7200000).toISOString(),
+      last_ingest_at: new Date(now - 7200000).toISOString(),
       local_binding_name: "workstation",
       object: "device_source_instance",
       outbox_diagnostics: { dead_letter: 3, pending: 3, total: 27 },
@@ -232,7 +233,7 @@ export function buildRecoveryDemoModel(
     lastRun: toRunRef({
       event_count: run.event_count,
       failure_reason: run.failure_reason,
-      finished_at: new Date(Date.now() - 2520000).toISOString(),
+      finished_at: new Date(now - 2520000).toISOString(),
       first_at: run.first_at,
       last_at: run.last_at,
       run_id: run.run_id,
@@ -242,17 +243,17 @@ export function buildRecoveryDemoModel(
     lastSuccessfulRun: toRunRef({
       event_count: 8,
       failure_reason: null,
-      finished_at: new Date(Date.now() - 7200000).toISOString(),
-      first_at: new Date(Date.now() - 7260000).toISOString(),
-      last_at: new Date(Date.now() - 7200000).toISOString(),
+      finished_at: new Date(now - 7200000).toISOString(),
+      first_at: new Date(now - 7260000).toISOString(),
+      last_at: new Date(now - 7200000).toISOString(),
       run_id: "run_demo_previous_success",
-      started_at: new Date(Date.now() - 7260000).toISOString(),
+      started_at: new Date(now - 7260000).toISOString(),
       status: "succeeded",
     }),
     localDeviceProgress: {
-      last_heartbeat_at: new Date(Date.now() - 120000).toISOString(),
+      last_heartbeat_at: new Date(now - 120000).toISOString(),
       last_heartbeat_status: "ok",
-      last_ingest_at: new Date(Date.now() - 7200000).toISOString(),
+      last_ingest_at: new Date(now - 7200000).toISOString(),
       outbox_counts: { dead_letter: 3, pending: 3, total: 27 },
       records_pending: 3,
       source_count: 1,
@@ -332,10 +333,10 @@ export function buildRecoveryDemoModel(
     streams,
     totalRecords: 464,
   };
-  return applyStatusRow(model, statusRow, includePendingDetails);
+  return applyStatusRow(model, statusRow, includePendingDetails, now);
 }
 
-export function withStatusDemoVariant(model: ConnectorPageModel, variant: string): ConnectorPageModel {
+export function withStatusDemoVariant(model: ConnectorPageModel, variant: string, now: number = Date.now()): ConnectorPageModel {
   let source = model.source;
   let sourceInstances = model.sourceInstances;
   const currentActions = source.rendered_verdict?.required_actions ?? [];
@@ -351,11 +352,11 @@ export function withStatusDemoVariant(model: ConnectorPageModel, variant: string
       last_run: {
         event_count: 0,
         failure_reason: "The source did not return records.",
-        finished_at: demoSuccess(),
-        first_at: demoSuccess(),
-        last_at: demoSuccess(),
+        finished_at: demoSuccess(now),
+        first_at: demoSuccess(now),
+        last_at: demoSuccess(now),
         run_id: "run_demo_failed_without_rows",
-        started_at: demoSuccess(),
+        started_at: demoSuccess(now),
         status: "failed",
       },
     };
@@ -400,6 +401,7 @@ export function withStatusDemoVariant(model: ConnectorPageModel, variant: string
 
 function statusSchedule(
   effectiveMode: RefSchedule["effective_mode"],
+  now: number,
   backoff: RefSchedule["scheduler_backoff"] = null,
   nextDueAt: string | null = null
 ): RefSchedule {
@@ -408,7 +410,7 @@ function statusSchedule(
     automation_mode: "unattended",
     automation_summary: effectiveMode === "manual" ? "Manual" : "Automatic",
     connector_id: "claude-code",
-    created_at: demoSuccess(),
+    created_at: demoSuccess(now),
     effective_mode: effectiveMode,
     enabled: effectiveMode === "automatic",
     human_attention_needed: false,
@@ -418,7 +420,7 @@ function statusSchedule(
     last_error_code: null,
     last_finished_at: null,
     last_started_at: null,
-    last_successful_at: demoSuccess(),
+    last_successful_at: demoSuccess(now),
     minimum_interval_warning: null,
     next_due_at: nextDueAt,
     notification_posture: "none",
@@ -426,7 +428,7 @@ function statusSchedule(
     recommended_policy: null,
     scheduler_backoff: backoff,
     trigger_kind: "scheduled",
-    updated_at: demoSuccess(),
+    updated_at: demoSuccess(now),
   };
 }
 
@@ -447,7 +449,7 @@ function ownerAction(
   };
 }
 
-function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, includePendingDetails: boolean): ConnectorPageModel {
+function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, includePendingDetails: boolean, now: number): ConnectorPageModel {
   if (row === 16) {
     return {
       ...model,
@@ -467,20 +469,20 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
   const demoHealth = model.connectionHealth!;
   const statusActionSource = {
     ...model.source,
-    connection_health: { ...demoHealth, last_success_at: demoSuccess() },
+    connection_health: { ...demoHealth, last_success_at: demoSuccess(now) },
     display_name: `Status example ${row}`,
     last_successful_run: {
       event_count: 8,
       failure_reason: null,
-      finished_at: demoSuccess(),
-      first_at: demoSuccess(),
-      last_at: demoSuccess(),
+      finished_at: demoSuccess(now),
+      first_at: demoSuccess(now),
+      last_at: demoSuccess(now),
       run_id: "run_demo_previous_success",
-      started_at: demoSuccess(),
+      started_at: demoSuccess(now),
       status: "succeeded",
     },
     owner_state: {
-      evidence_as_of: demoSuccess(),
+      evidence_as_of: demoSuccess(now),
       owner_of_state: "system" as const,
       posture: "observed" as const,
       resolver: "healthy" as const,
@@ -512,12 +514,12 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
       source = { ...source, source_kind: "local_device", source_visibility: "archived", status: "paused" };
       break;
     case 2:
-      source = { ...source, total_records: 0, total_records_state: "known_zero", connection_health: { ...source.connection_health, last_success_at: null }, last_successful_run: null, revoked_at: demoSuccess(), source_visibility: "setup_failed", status: "revoked" };
+      source = { ...source, total_records: 0, total_records_state: "known_zero", connection_health: { ...source.connection_health, last_success_at: null }, last_successful_run: null, revoked_at: demoSuccess(now), source_visibility: "setup_failed", status: "revoked" };
       connectionStatus = "revoked";
       setupFailed = true;
       break;
     case 3:
-      source = { ...source, revoked_at: demoSuccess(), status: "revoked" };
+      source = { ...source, revoked_at: demoSuccess(now), status: "revoked" };
       connectionStatus = "revoked";
       break;
     case 4:
@@ -542,7 +544,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     case 8:
       source = {
         ...source,
-        owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "needs_owner" },
+        owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "owner", posture: "observed", resolver: "needs_owner" },
         rendered_verdict: {
           ...source.rendered_verdict!,
           pill: { label: "Can’t collect", tone: "red" },
@@ -554,61 +556,61 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     case 9:
       source = {
         ...source,
-        owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "setup_in_progress" },
+        owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "owner", posture: "observed", resolver: "setup_in_progress" },
       };
       break;
     case 10:
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "owner_paused" }, status: "paused" };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "owner", posture: "observed", resolver: "owner_paused" }, status: "paused" };
       connectionStatus = "paused";
       break;
     case 11: {
-      const startedAt = new Date(Date.now() - 120000).toISOString();
+      const startedAt = new Date(now - 120000).toISOString();
       source = {
         ...source,
         last_run: { event_count: 0, failure_reason: null, finished_at: null, first_at: startedAt, last_at: startedAt, run_id: "run_demo_active", started_at: startedAt, status: "started" },
-        owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "collecting" },
+        owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "collecting" },
       };
       running = true;
       break;
     }
     case 12:
-      schedule = statusSchedule("automatic", {
+      schedule = statusSchedule("automatic", now, {
         backoff_applied: true,
         consecutive_failures: 2,
-        next_run_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
+        next_run_at: new Date(now + 20 * 60 * 1000).toISOString(),
         reason_class: "retry",
         recommended_health_state: "cooling_off",
       });
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "system_degraded" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label: "Missing data", tone: "amber" } }, schedule };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "system_degraded" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label: "Missing data", tone: "amber" } }, schedule };
       break;
     case 13:
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "blocked_maintainer" } };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "blocked_maintainer" } };
       break;
     case 14:
     case 15: {
       const label = row === 14 ? "Missing optional data" : "Some records stuck";
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "system_degraded" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label, tone: "amber" } } };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "system_degraded" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label, tone: "amber" } } };
       break;
     }
     case 17:
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "refresh_due" }, schedule: statusSchedule("manual") };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "owner", posture: "observed", resolver: "refresh_due" }, schedule: statusSchedule("manual", now) };
       schedule = source.schedule;
       break;
     case 18:
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "healthy" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label: "Import complete", tone: "green" } }, source_kind: "manual" };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "healthy" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label: "Import complete", tone: "green" } }, source_kind: "manual" };
       break;
     case 19:
-      schedule = statusSchedule("automatic", null, new Date(Date.now() + 30 * 60 * 1000).toISOString());
-      source = { ...source, connection_health: { ...source.connection_health, lateness: { state: "on_time" } }, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "healthy" }, schedule };
+      schedule = statusSchedule("automatic", now, null, new Date(now + 30 * 60 * 1000).toISOString());
+      source = { ...source, connection_health: { ...source.connection_health, lateness: { state: "on_time" } }, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "healthy" }, schedule };
       break;
     case 20:
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "frozen-since-last-run", resolver: "healthy" } };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "frozen-since-last-run", resolver: "healthy" } };
       break;
     case 21:
-      source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "not_measured" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label: "Collected, not independently checked", tone: "grey" } } };
+      source = { ...source, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "not_measured" }, rendered_verdict: { ...source.rendered_verdict!, pill: { label: "Collected, not independently checked", tone: "grey" } } };
       break;
     case 22:
-      source = { ...source, connection_health: { ...source.connection_health, last_success_at: null }, last_successful_run: null, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "system", posture: "observed", resolver: "not_measured" }, rendered_verdict: null, source_kind: "manual" };
+      source = { ...source, connection_health: { ...source.connection_health, last_success_at: null }, last_successful_run: null, owner_state: { evidence_as_of: demoSuccess(now), owner_of_state: "system", posture: "observed", resolver: "not_measured" }, rendered_verdict: null, source_kind: "manual" };
       break;
     case 23:
       source = { ...source, owner_state: undefined };

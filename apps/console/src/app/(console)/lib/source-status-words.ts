@@ -262,7 +262,7 @@ export function newestSyncFinished(source: Pick<RefConnectorSummary, "last_run">
 
 /** What is true of a source whose newest sync finished but that the server marks as having a problem: which kinds were not copied, else only when it last synced. Existing wording only. */
 function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOptions): string {
-  const when = formatWhen(lastSuccessfulSync(source), options);
+  const when = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
   const lines = notCopiedSentences(source, options);
   if (lines.length > 0) return `${lines.join(" ")}${when ? ` Last synced ${when}.` : ""}`;
   // Items still missing but too few to say on this line are in the Details fold; this line says only when it last synced.
@@ -290,10 +290,10 @@ export function sourceNeverConnected(source: RefConnectorSummary): boolean {
 // These are the two exact CTAs authored only by the unmeasured-completeness
 // branch in runtime/rendered-verdict.ts. Unknown or changed server copy stays
 // on the maintainer path; never infer this exception from code_fix alone.
-export function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
+export function onlyUnmeasuredCompleteness(source: RefConnectorSummary, now: number): boolean {
   const actions = source.rendered_verdict?.required_actions ?? [];
   const item = actions[0];
-  return Boolean(lastSuccessfulSync(source)) &&
+  return Boolean(lastSuccessfulSync(source, now)) &&
     (!source.last_run || isFinishedRunStatus(source.last_run.status)) &&
     actions.length === 1 &&
     item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
@@ -323,7 +323,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
     return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
   // A source that is more than two intervals behind says so in the one overdue sentence, which is also the Schedule row's.
-  const overdue = overdueScheduleSentence(name, source.schedule, now, lastSuccessfulSync(source), personOf(options));
+  const overdue = overdueScheduleSentence(name, source.schedule, now, lastSuccessfulSync(source, options.now.getTime()), personOf(options));
   if (overdue !== null) return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: overdue, slot: null, overdueScheduleStated: true }, problem: false };
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
   const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
@@ -383,7 +383,7 @@ function lifecycleRow(
 ): MatchedStatus | null {
   const {signInRepairAvailable} = options;
   const name = serviceNameOf(source, options);
-  const when = formatWhen(lastSuccessfulSync(source), options);
+  const when = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
   if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Removed", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
     const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
@@ -546,7 +546,7 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   const name = serviceNameOf(source, options);
   const code = verdictCode(source);
   if (!code) return null;
-  const when = formatWhen(lastSuccessfulSync(source), options);
+  const when = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
   if (code === "missing_optional_data") return { row: 14, words: withWhen("Some optional data is missing"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some optional data is missing")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
   if (code === "records_stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
@@ -554,13 +554,13 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (code === "import_complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
   if (code === "needs_refresh") return refreshRow(source, name, when, options);
   if (code === "not_measured") {
-    if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
-    return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+    if (sourceHasSynced(source, options.now.getTime())) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source, options.now.getTime()) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
   if (code === "healthy" || code === "collected_unverified") {
     return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
   }
-  return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+  return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source, options.now.getTime()) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
 }
 
 /**
@@ -607,11 +607,11 @@ function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boole
 function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false, cause?: string): MatchedStatus {
   if (olderItems) {
     // A small backlog is in Details once; the line says only when it last synced.
-    const synced = formatWhen(lastSuccessfulSync(source), options);
+    const synced = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
     const sentence = synced ? `Last synced ${synced}.` : "Synced.";
     return { row: 12, words: sentence.slice(0, -1), tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: false };
   }
-  const when = formatWhen(lastSuccessfulSync(source), options);
+  const when = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
   const sentence = backoffSentence(source, options, name, cause);
   const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
   // "Trying again" or "did not finish" speaks for the run; a cause that is a gap's own is not a stop (see `didNotComeRow`).
@@ -765,7 +765,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     // instead of promising another check. With no successful sync there is no time to name.
     const armed = scheduleArmed(source, options.now);
     const thirdFailure = armed && (source.scheduled_failure_streak ?? 0) >= 3;
-    const lastSynced = lastSuccessfulSync(source);
+    const lastSynced = lastSuccessfulSync(source, options.now.getTime());
     const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
     const sentence = thirdFailure && synced
       ? `${name} has not synced since ${formatLocalTime(lastSynced, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? 0 })}. The last 3 checks did not finish.`
@@ -781,7 +781,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   // A connection that has never completed a run was never signed in, so a rejected
   // credential is wrong details to check, not a sign-in to redo.
   const neverCompleted = (cause.credentialRejected === true || cause.newSignInAsked === true) && source.source_binding_kind === "static_secret" &&
-    !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0;
+    !lastSuccessfulSync(source, options.now.getTime()) && sourceRecordCount(source).count === 0;
   const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false, cause.credentialRejected === true) : null;
   const sentence = wrongDetails ? wrongDetails.sentence : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
@@ -921,7 +921,7 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
   }
   if (gaps.length > 0 && gaps.every(entry => entry.kind === "automatic_retry")) {
     const lateness = source.connection_health.lateness?.state;
-    if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
+    if (lastSuccessfulSync(source, options.now.getTime()) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
       return retryingStatus(source, options, name, true);
     }
   }
@@ -944,7 +944,7 @@ function smallUnattendedBacklog(source: RefConnectorSummary, name: string): bool
 }
 
 function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
-  const synced = formatWhen(lastSuccessfulSync(source), options);
+  const synced = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
   const text = synced ? `Last synced ${synced}.` : "Synced.";
   return { row: 20, words: text.slice(0, -1), tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
 }
@@ -959,7 +959,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
 
   const resolver = source.owner_state?.resolver;
   const code = verdictCode(source);
-  const when = formatWhen(lastSuccessfulSync(source), options);
+  const when = formatWhen(lastSuccessfulSync(source, options.now.getTime()), options);
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
 
   if (resolver === "owner_paused") {
@@ -976,7 +976,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return ended;
   }
   if (resolver === "blocked_maintainer") {
-    if (onlyUnmeasuredCompleteness(source)) {
+    if (onlyUnmeasuredCompleteness(source, options.now.getTime())) {
       return { row: 13, words: `Synced${when ? ` ${when}` : ""}`, tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     }
     // The server blames the program for every failed run it cannot classify.
@@ -1069,8 +1069,8 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
   }
   if (resolver === "not_measured") {
-    if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
-    return { row: 22, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+    if (sourceHasSynced(source, options.now.getTime())) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    return { row: 22, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source, options.now.getTime()) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
 
   const fallback = fallbackPillRow(source, options);
@@ -1079,7 +1079,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return fallback;
   }
   if (!source.owner_state && (source.status || source.source_visibility)) {
-    return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+    return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source, options.now.getTime()) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
   return { row: 24, words: "Status not available", tone: "faint", action: null , sentence: { text: "Status not available.", slot: null }, problem: false };
 }

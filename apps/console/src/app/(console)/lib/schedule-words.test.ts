@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, scheduleState } from "./schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, scheduleState, sourceLastSyncAge } from "./schedule-words.ts";
 
 const hourly = { effective_mode: "automatic", enabled: true, interval_seconds: 3600 } as const;
 
@@ -70,15 +70,16 @@ test("lastSuccessfulSync names the latest parseable candidate, skipping unparsea
     last_device_sync_at,
     last_successful_run: last_at ? { last_at } : null,
   }) as unknown as Parameters<typeof lastSuccessfulSync>[0];
-  assert.equal(lastSuccessfulSync(source("not-a-date", "2026-09-24T12:00:00Z", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
-  assert.equal(lastSuccessfulSync(source("", "not-a-date", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
-  assert.equal(lastSuccessfulSync(source("2026-09-25T12:00:00Z", "2026-09-24T12:00:00Z", null)), "2026-09-25T12:00:00Z");
+  const now = Date.parse("2026-09-26T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("not-a-date", "2026-09-24T12:00:00Z", "2026-09-24T12:00:00Z"), now), "2026-09-24T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("", "not-a-date", "2026-09-24T12:00:00Z"), now), "2026-09-24T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("2026-09-25T12:00:00Z", "2026-09-24T12:00:00Z", null), now), "2026-09-25T12:00:00Z");
   // Device summary lagging days behind health: the health date is the last sync.
-  assert.equal(lastSuccessfulSync(source("2026-09-20T12:00:00Z", "2026-09-24T12:00:00Z", "2026-09-22T12:00:00Z")), "2026-09-24T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("2026-09-20T12:00:00Z", "2026-09-24T12:00:00Z", "2026-09-22T12:00:00Z"), now), "2026-09-24T12:00:00Z");
   // A successful run newer than both device and health wins too.
-  assert.equal(lastSuccessfulSync(source("2026-09-20T12:00:00Z", "2026-09-22T12:00:00Z", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
-  assert.equal(lastSuccessfulSync(source("not-a-date", "", null)), null);
-  assert.equal(lastSuccessfulSync(source("not-a-date", "also-not-a-date", "nope")), null);
+  assert.equal(lastSuccessfulSync(source("2026-09-20T12:00:00Z", "2026-09-22T12:00:00Z", "2026-09-24T12:00:00Z"), now), "2026-09-24T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("not-a-date", "", null), now), null);
+  assert.equal(lastSuccessfulSync(source("not-a-date", "also-not-a-date", "nope"), now), null);
 });
 
 // Risk: one clock-skewed future candidate (a device a month ahead) won latest-wins,
@@ -130,10 +131,20 @@ test("the overdue sentence names the newer health date, not a stale device date"
   // Both long past, health newer: the sentence dates the last sync by health.
   const staleDevice = source("2026-11-20T12:00:00Z", "2026-11-30T12:00:00Z");
   assert.equal(
-    overdueScheduleSentence("Steam", schedule, now, lastSuccessfulSync(staleDevice), PERSON),
+    overdueScheduleSentence("Steam", schedule, now, lastSuccessfulSync(staleDevice, now.getTime()), PERSON),
     "It should check about every hour, but the last successful sync was Nov\u00a030.",
   );
   // Health synced within two intervals though the device date is stale: not overdue.
   const recentHealth = source("2026-11-20T12:00:00Z", "2026-12-10T11:30:00Z");
-  assert.equal(overdueScheduleSentence("Steam", schedule, now, lastSuccessfulSync(recentHealth), PERSON), null);
+  assert.equal(overdueScheduleSentence("Steam", schedule, now, lastSuccessfulSync(recentHealth, now.getTime()), PERSON), null);
+});
+
+test("sourceLastSyncAge clamps a stamp inside the skew allowance to just now", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const ahead = sourceLastSyncAge("2026-12-24T12:02:00Z", now, PERSON);
+  assert.ok(ahead);
+  assert.doesNotMatch(ahead.age, /in 2 minutes/);
+  assert.equal(ahead.age, sourceLastSyncAge("2026-12-24T12:00:00Z", now, PERSON)?.age);
+  // Beyond the allowance there is no honest age to name.
+  assert.equal(sourceLastSyncAge("2026-12-24T12:06:00Z", now, PERSON), null);
 });
