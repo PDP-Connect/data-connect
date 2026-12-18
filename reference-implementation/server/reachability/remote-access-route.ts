@@ -210,11 +210,17 @@ export class RemoteAccessRoute {
       await this.waitForTarget();
       if (this.released || this.offAsked) return this.snapshot();
       this.conflictRetryEnabled = true;
+      this.conflictRetryDeadline ??= Date.now() + 20_000;
+      this.chosen = chosen;
       const snapshot = await this.open(chosen, this.conflictEpoch);
       if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") {
         this.scheduleConflictRetry(this.route);
+      } else if (snapshot.status === "starting" || snapshot.status === "down") {
+        // Not settled yet: the library can still report off/route_conflict asynchronously (the
+        // retained-session case), so the retry stays armed, bounded by the deadline above,
+        // until on/needs-you or an off for another reason settles it (see `follow`).
       } else {
-        // Boot settled (on/needs-you/starting/down/off for another reason): retry window closed.
+        // Boot settled (on/needs-you/off for another reason): retry window closed.
         this.cancelConflictRetry();
       }
     } catch (error) {
@@ -285,7 +291,8 @@ export class RemoteAccessRoute {
     const snapshot = this.snapshot();
     // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
     if (this.conflictRetryPending || (this.leftOn && this.exposureCheckPending())) return { routeId: null, state: "checking" };
-    const status: StayOnStatus = this.held ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
+    const held = this.held && snapshot?.status !== "on" && snapshot?.status !== "needs-you" ? this.held : null;
+    const status: StayOnStatus = held ? { ...held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
     return offOnlyWhenKnown(status, this.exposure());
   }
 
@@ -317,7 +324,12 @@ export class RemoteAccessRoute {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
-      if (snapshot.status === "on" || snapshot.status === "needs-you") this.cancelConflictRetry();
+      if (snapshot.status === "on" || snapshot.status === "needs-you") {
+        // The route recovered on its own: any held/off-since state from an exhausted retry is stale.
+        this.held = null;
+        this.cancelConflictRetry();
+      }
+      if (snapshot.status === "off" && snapshot.error?.code !== "route_conflict") this.cancelConflictRetry();
       // A restart can open while the earlier process's retained session still owns the directory: the
       // library reports that as off/route_conflict and never retries on its own, so try again here.
       if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") this.scheduleConflictRetry(route);
@@ -346,6 +358,16 @@ export class RemoteAccessRoute {
 
   /** Dispose of a handle we own: the action itself is retained, so a rejection can be retried later. */
   private async dispose(route: ManagedRoute, act: () => Promise<unknown>): Promise<boolean> {
+    // A disposal already in flight for this handle is joined, never duplicated or overwritten:
+    // concurrent retryDisposals() callers (release draining beside an in-flight retry) share it.
+    const existing = this.disposing.get(route);
+    if (existing && !existing.failed) {
+      await existing.attempt;
+      if (existing.failed) return false;
+      if (this.disposing.get(route) === existing) this.disposing.delete(route);
+      this.unfollows.get(route)?.();
+      return true;
+    }
     const entry = { act, attempt: Promise.resolve(), error: null as unknown, failed: false };
     entry.attempt = (async () => { await act(); })().catch((error: unknown) => { entry.error = error; entry.failed = true; });
     this.disposing.set(route, entry);
@@ -401,7 +423,17 @@ export class RemoteAccessRoute {
     const delay = Math.min(250 * 2 ** this.conflictRetries, 2000);
     if (this.conflictRetries >= 6 || Date.now() + delay > this.conflictRetryDeadline) {
       this.conflictRetryEnabled = false;
+      this.conflictRetryPending = false;
       this.held = { cause: "route_conflict", oldAddress: chosen.address ?? null, since: new Date().toISOString() };
+      // Persist and settle exactly like `hold()`, so the owner-facing state and the next boot
+      // agree (held way kept, intent off). Queued behind owner actions already waiting, and
+      // abandoned if one (or a self-recovery) cancels meanwhile: the epoch moves on then.
+      const epoch = this.conflictEpoch;
+      const run = this.queue.then(async () => {
+        if (epoch !== this.conflictEpoch || this.released || this.offAsked) return;
+        await this.hold(chosen, "route_conflict");
+      });
+      this.queue = run.catch(() => undefined);
       return;
     }
     const epoch = this.conflictEpoch;
@@ -424,13 +456,28 @@ export class RemoteAccessRoute {
           if (!stillConflicted()) return;
           const snapshot = await this.open(chosen, epoch, failed ?? undefined);
           if (snapshot.status === "off" && snapshot.error?.code === "route_conflict") next = this.route;
-          else this.cancelConflictRetry();
+          else if (snapshot.status === "starting" || snapshot.status === "down") {
+            // Not settled: stay armed (bounded by the deadline/budget) in case the library
+            // next reports off/route_conflict asynchronously; `follow` schedules then.
+          } else this.cancelConflictRetry();
         } catch (error) {
           if (epoch !== this.conflictEpoch) return;
           const code = codeOf(error);
-          if (code === "route_conflict") next = failed;
+          if (code === "route_conflict") {
+            // The superseded handle may already be disposed (this.route is then null, not the
+            // failed handle): reschedule against the current state, not the disposed handle,
+            // or the schedule guard would drop the retry inside its budget.
+            next = this.route === failed ? failed : null;
+          }
           else if (code !== null && REFUSALS.has(code)) { this.cancelConflictRetry(); await this.stopRoute(); }
-          else this.cancelConflictRetry();
+          else {
+            // A transient non-refusal failure (the listener blipping, or the deadline passing
+            // during a bounded disposal wait, which refuseOpening reports as busy) ends the
+            // retry the way boot does: held, with the way kept for the next start. Owner
+            // Turn off and shutdown cancel first (the epoch check above), so they never hold.
+            this.cancelConflictRetry();
+            await this.hold(chosen, code === "busy" ? "route_conflict" : code ?? "host_supervisor_unavailable");
+          }
         }
       }, false).catch(() => {}).finally(() => {
         if (epoch !== this.conflictEpoch) return;
@@ -470,13 +517,15 @@ export class RemoteAccessRoute {
     if (!this.booted) throw new ReachabilityError("busy");
     return this.exclusive(async () => {
       await this.options.gate.prepare();
-      // Only an accepted owner action disarms the boot conflict retry; a refused one leaves it armed.
-      this.cancelConflictRetry();
       const current = this.route?.snapshot();
       if (current?.intent === "on" && this.chosen?.way === way && current.status !== "off") {
+        // A no-op start (already on through this way) disarms nothing.
         if (!haltedRoute(current)) return current;
+        // Only an accepted owner action disarms the boot conflict retry; a refused one leaves it armed.
+        this.cancelConflictRetry();
         return this.reopen({ ...this.chosen, need });
       }
+      this.cancelConflictRetry();
       if (this.route) await this.stopRoute();
       return this.open({ address: null, need, way });
     });
@@ -494,8 +543,9 @@ export class RemoteAccessRoute {
       const current = this.route?.snapshot();
       const chosen = this.chosen;
       if (!current || !chosen) throw new ReachabilityError("route_not_found");
-      this.cancelConflictRetry();
+      // A stale-revision or not-halted retry is a no-op: it must not disarm boot recovery.
       if (current.revision !== revision || !haltedRoute(current)) return current;
+      this.cancelConflictRetry();
       return this.reopen(chosen);
     });
   }
@@ -506,8 +556,29 @@ export class RemoteAccessRoute {
   }
 
   private async open(chosen: ChosenWay, retryEpoch?: number, superseded?: ManagedRoute): Promise<RouteSnapshot> {
+    this.refuseOpening(retryEpoch);
+    // The owner's choice is persisted before any disposal gate: a still-unconfirmed earlier
+    // disposal throwing route_conflict below must not lose the way they just chose (or the one
+    // a restart is bringing back), and `chosen` in memory matches disk from here on.
+    // A retry reopens the way that is already saved: writing it again puts a file sync and rename
+    // between the retry firing and the new handle starting, for no change on disk. Only a choice
+    // that differs from the one already kept is written before the handle starts.
+    const unchanged = this.chosen !== null && this.chosen.way === chosen.way && this.chosen.need === chosen.need &&
+      (this.chosen.address ?? null) === (chosen.address ?? null) && !chosen.held;
+    if (!unchanged) {
+      await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
+    }
+    this.refuseOpening(retryEpoch);
+    this.chosen = chosen;
+    this.acknowledged.clear();
+    this.originProof = null;
+    this.answeringOrigin = null;
+    const saved = httpsOrigin(chosen.address);
+    this.suppliedOrigin = saved?.origin ?? null;
+    if (saved) this.acknowledged.add(saved.host);
     const port = portOf(await this.options.gate.currentTarget());
     this.refuseOpening(retryEpoch);
+    this.routeTarget = `127.0.0.1:${port}`;
     if (superseded) {
       // Never two live handles: the superseded one must let go before a new one starts. The wait is
       // bounded so a queued Turn off still wins; unconfirmed, the retry re-arms and tries disposal
@@ -523,24 +594,6 @@ export class RemoteAccessRoute {
     await Promise.race([this.retryDisposals().catch(() => undefined), pause(SUPERSEDED_DISPOSAL_BOUND_MS)]);
     if (this.disposing.size > 0) throw new ReachabilityError("route_conflict");
     this.refuseOpening(retryEpoch);
-    // A retry reopens the way that is already saved: writing it again puts a file sync and rename
-    // between the retry firing and the new handle starting, for no change on disk. Only a choice
-    // that differs from the one already kept is written before the handle starts.
-    const unchanged = this.chosen !== null && this.chosen.way === chosen.way && this.chosen.need === chosen.need &&
-      (this.chosen.address ?? null) === (chosen.address ?? null) && !chosen.held;
-    if (!unchanged) {
-      await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
-    }
-    this.refuseOpening(retryEpoch);
-    this.chosen = chosen;
-    this.acknowledged.clear();
-    this.originProof = null;
-    this.answeringOrigin = null;
-    this.routeTarget = `127.0.0.1:${port}`;
-    const saved = httpsOrigin(chosen.address);
-    this.suppliedOrigin = saved?.origin ?? null;
-    if (saved) this.acknowledged.add(saved.host);
-    this.refuseOpening(retryEpoch);
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       appName: REMOTE_ACCESS_APP_NAME,
@@ -554,7 +607,9 @@ export class RemoteAccessRoute {
     });
     if (retryEpoch !== undefined && retryEpoch !== this.conflictEpoch) {
       // Owned until disposal is confirmed, conflicted or not; a stop() rejection keeps it tracked.
-      await this.dispose(route, () => route.stop());
+      // Bounded, like the superseded disposal: a hanging stop must not wedge the owner queue
+      // (a queued Turn off still runs; the entry stays owned in `disposing`).
+      await this.boundedDispose(route, () => route.stop());
       throw new ReachabilityError("busy");
     }
     this.route = route;
@@ -579,17 +634,22 @@ export class RemoteAccessRoute {
       if (!route) throw new ReachabilityError("route_not_found");
       await this.options.gate.prepare();
       await this.options.gate.currentTarget();
-      this.cancelConflictRetry();
       const step = route.snapshot().step;
       const url =
         step?.kind === "value" && step.format === "https-origin" && step.id === input.stepId &&
         step.revision === input.stepRevision && step.generation === input.generation ? httpsOrigin(input.value) : null;
-      if (!url) return route.answer(input as RouteAnswer);
+      if (!url) {
+        // Only an accepted answer disarms boot recovery; an expired or rejected one leaves it armed.
+        const answered = await route.answer(input as RouteAnswer);
+        this.cancelConflictRetry();
+        return answered;
+      }
       const pending: AnsweringOrigin = { url, proof: null };
       this.answeringOrigin = pending;
       try {
         // The library can request its trusted proof callback before it returns the answer.
         const answer = await route.answer(input as RouteAnswer);
+        this.cancelConflictRetry();
         this.suppliedOrigin = url.origin;
         this.acknowledged.add(url.host);
         if (pending.proof) this.originProof = pending.proof;
@@ -640,8 +700,11 @@ export class RemoteAccessRoute {
     this.held = null;
     this.memory = { changedFrom: null, lastOn: null, seenAt: new Date().toISOString() };
     if (!route) {
-      // A handle whose stop/release rejected earlier is still owned: retry it before settling.
-      await this.retryDisposals();
+      // A handle whose stop/release rejected earlier is still owned: retry it before settling,
+      // bounded so a disposal that now hangs cannot wedge Turn off itself; an unconfirmed
+      // entry stays owned in `disposing` for a later retry, and the settle below reports
+      // what the library says is left.
+      await Promise.race([this.retryDisposals().catch(() => undefined), pause(SUPERSEDED_DISPOSAL_BOUND_MS)]);
       // Nothing runs here now: the library turns off what an earlier run left on, without starting it.
       this.settled = await this.library.settle({ app: REMOTE_ACCESS_APP, intent: "off", owner: this.options.owner });
       // That settle answered for what an earlier run left: it is known now.

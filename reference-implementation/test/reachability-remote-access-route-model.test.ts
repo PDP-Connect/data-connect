@@ -1,11 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Exhaustive interleaving model of the remote-access-route handle lifecycle state machine in
-// server/reachability/remote-access-route.ts. Run: node --test test/reachability-remote-access-route-model.test.ts
-// Invariants: I1 one current owner; I2 every created handle owned (current or disposing) until disposal
-// confirmed; I3 at most one live route; I4 retry armed only inside the boot window (any settle or owner
-// action disarms); I5 unfollow only after disposal settles; I6 release/shutdown drains the in-flight retry.
+// Design sketch, not a test of the implementation: an idealized interleaving model of the
+// remote-access-route handle lifecycle in server/reachability/remote-access-route.ts. It does not
+// import RemoteAccessRoute; its step() encodes the intended invariants by construction, so it cannot
+// catch implementation defects and claims no invariant coverage of the real class. The real class is
+// driven with scripted handles and mock timers in test/reachability-remote-access-route.test.ts.
+// Intended invariants the sketch illustrates: I1 one current owner; I2 every created handle owned
+// (current or disposing) until disposal confirmed; I3 at most one live route; I4 retry armed only
+// inside the boot window (any settle or accepted owner action disarms); I5 unfollow only after
+// disposal settles; I6 release/shutdown drains the in-flight retry.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -88,7 +92,7 @@ function step(s0: State, event: string): State | null {
   }
   return s;
 }
-test("handle lifecycle state machine: exhaustive interleavings to depth 6 keep I1-I6", () => {
+test("design sketch: idealized handle lifecycle interleavings to depth 6 (does not drive RemoteAccessRoute)", () => {
   const events = ["retryStart", "epochChange", "selfRecovery", "turnOff", "changeWay", "releaseRejection", "stopRejection", "shutdown", "settle", "answer"];
   const initial: State = { current: { id: 1, live: false, followed: true }, disposing: [], created: 1, retryArmed: true, retryInFlight: false, epoch: 0, off: false, released: false, unfollowedBeforeSettle: false };
   let frontier = [initial];
