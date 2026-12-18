@@ -891,7 +891,8 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		// attempts, and a row that still cannot be unioned after its bound is reported as
 		// incomplete (the caller logs it and the next align retries) instead of the align
 		// returning success while that connection still rejects a retained source id.
-		const runCurrentUnion = async (): Promise<Set<string>> => {
+		type UnionOutcome = { changed: Set<string>; incomplete: { internal_instance_id: string; subject_id: string }[] };
+		const runCurrentUnion = async (): Promise<UnionOutcome> => {
 			const changed = new Set<string>();
 			type UnionRow = { internal_instance_id: string; subject_id: string; updated: boolean };
 			const collect = (rows: UnionRow[]): UnionRow[] => {
@@ -905,7 +906,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 				}
 				return skipped;
 			};
-			let pending = collect(
+			const pending = collect(
 				(await postgresQuery<UnionRow>(currentUnionQuery, [null, null])).rows,
 			);
 			const incomplete: UnionRow[] = [];
@@ -923,17 +924,11 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 				}
 				incomplete.push(...skipped);
 			}
-			pending = incomplete;
-			if (pending.length > 0) {
-				throw new Error(
-					`Pairwise authority align incomplete: current-row union could not finish for ${pending
-						.map((row) => `${row.subject_id}/${row.internal_instance_id}`)
-						.join(", ")} after per-row retries; a later align must retry`,
-				);
-			}
-			return changed;
+			return { changed, incomplete };
 		};
-		const currentChanged = await runCurrentUnion();
+		// A row still incomplete after the first union does not stop the version normalize or the
+		// second union for every other row; only what the second union also cannot finish is reported.
+		const { changed: currentChanged } = await runCurrentUnion();
 		// Normalize only a row still matching the pre-image the merged set was computed from: if a
 		// concurrent heal committed while this update waited on the row lock, READ COMMITTED
 		// re-evaluates the WHERE against the healed row, the pre-image check fails, and the stale
@@ -971,7 +966,14 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		// align, even though this align already saw that row. Repeating the union is the smaller change
 		// than wrapping the repair in a transaction, because the record path takes no lock a transaction
 		// here could share, so a transaction alone would not exclude that concurrent record.
-		const reunitedChanged = await runCurrentUnion();
+		const { changed: reunitedChanged, incomplete } = await runCurrentUnion();
+		if (incomplete.length > 0) {
+			const named = incomplete.slice(0, 5).map((row) => `${row.subject_id}/${row.internal_instance_id}`);
+			const more = incomplete.length > named.length ? ` and ${incomplete.length - named.length} more` : "";
+			throw new Error(
+				`Pairwise authority align incomplete: current-row union could not finish for ${named.join(", ")}${more} after per-row retries; a later align must retry`,
+			);
+		}
 		const changedCurrentRows = new Set([...currentChanged, ...reunitedChanged]);
 		return (
 			(materializedResult.rowCount ?? 0) +
