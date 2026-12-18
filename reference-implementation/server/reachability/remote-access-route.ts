@@ -300,7 +300,7 @@ export class RemoteAccessRoute {
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
     // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
-    if (this.conflictRetryPending || this.conflictRetryEnabled || (this.leftOn && this.exposureCheckPending())) return { routeId: null, state: "checking" };
+    if (this.conflictRetryPending || this.conflictRetryArmedAfterConflict() || (this.leftOn && this.exposureCheckPending())) return { routeId: null, state: "checking" };
     const held = this.held && snapshot?.status !== "on" && snapshot?.status !== "needs-you" ? this.held : null;
     const status: StayOnStatus = held ? { ...held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
     return offOnlyWhenKnown(status, this.exposure());
@@ -308,7 +308,13 @@ export class RemoteAccessRoute {
 
   /** Whether the startup check is still pending, even when no way was left on. */
   exposureCheckPending(): boolean {
-    return !this.released && (this.recovering || !this.booted || this.conflictRetryPending || this.conflictRetryEnabled);
+    return !this.released && (this.recovering || !this.booted || this.conflictRetryPending || this.conflictRetryArmedAfterConflict());
+  }
+
+  /** A retry window is open and a conflict was already seen in it. A restart that is only still
+   * starting, with no conflict, reads as returning, not checking. */
+  private conflictRetryArmedAfterConflict(): boolean {
+    return this.conflictRetryEnabled && this.conflictRetries > 0;
   }
 
   /**
@@ -469,7 +475,13 @@ export class RemoteAccessRoute {
         this.scheduleConflictRetry(this.route);
         return;
       }
-      // Still starting/down (or no handle) at the deadline: exhaust into hold.
+      // Still starting/down at the deadline with no conflict seen: a slow start is not a
+      // conflict, so close the retry window and let the library keep starting the route.
+      if (this.conflictRetries === 0 && this.route) {
+        this.cancelConflictRetry();
+        return;
+      }
+      // A conflict was seen and the route is still not up (or there is no handle): exhaust into hold.
       if (this.chosen) this.exhaustConflictRetry(this.chosen);
     }, Math.max(0, this.conflictRetryDeadline - Date.now()));
     this.conflictDeadlineTimer.unref?.();

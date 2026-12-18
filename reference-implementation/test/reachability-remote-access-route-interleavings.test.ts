@@ -310,7 +310,7 @@ test("Turn off joins a hanging superseded release instead of stopping beside it"
   assert.equal(existsSync(file), false);
 });
 
-test("an armed retry through starting exhausts into hold at the deadline with no further snapshot", async (t) => {
+test("a restart still starting at the deadline with no conflict closes the retry window and is not held", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const root = mkdtempSync(join(tmpdir(), "route-interleavings-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
@@ -327,12 +327,13 @@ test("an armed retry through starting exhausts into hold at the deadline with no
     wayFile: file,
   });
   await route.boot();
-  assert.equal(route.stayOn().state, "checking", "armed-not-pending still reads as checking");
+  assert.equal(route.stayOn().state, "returning", "a restart still starting with no conflict reads as returning");
   t.mock.timers.tick(21_000);
-  for (let i = 0; i < 200 && route.stayOn().state !== "off-since"; i++) await flush();
-  assert.equal((JSON.parse(readFileSync(file, "utf8")) as { held?: boolean }).held, true,
-    "the deadline timer exhausted the inert retry into a persisted hold");
-  assert.equal(route.stayOn().state, "off-since");
+  for (let i = 0; i < 20; i++) await flush();
+  assert.notEqual((JSON.parse(readFileSync(file, "utf8")) as { held?: boolean }).held, true,
+    "a slow start is not a conflict: the deadline does not hold the route");
+  assert.equal(route.stayOn().state, "returning");
+  assert.equal(route.snapshot()?.status, "starting", "the library keeps starting the route");
 });
 
 test("a held way recovered at boot is cleared on disk, not resurrected later", async (t) => {

@@ -121,7 +121,7 @@ test("a restart brings back only what the owner left on, through the way they ch
   await again.boot();
   assert.equal(leftOn.last()!.request.way, WAY);
   assert.deepEqual(leftOn.last()!.request.needs, { reach: "internet" });
-  assert.equal(again.stayOn().state, "checking", "armed through starting, the restart is still being checked");
+  assert.equal(again.stayOn().state, "returning");
   leftOn.last()!.set(onAt("https://second.example"));
   assert.deepEqual(again.stayOn(), {
     address: "https://second.example",
@@ -436,7 +436,7 @@ test("a restart waits for this computer's window to answer, then brings the rout
   assert.equal(world.routes.length, 1, "the route comes back once the window answers");
   assert.equal(world.last()!.request.way, WAY);
   assert.equal(existsSync(world.file), true, "the owner's way is kept");
-  assert.equal(world.route.stayOn().state, "checking", "armed through starting, the restart is still being checked");
+  assert.equal(world.route.stayOn().state, "returning");
 });
 
 test("a restart whose window never answers keeps the owner's way, says since when it is off, and tries again next start", async (t) => {
@@ -464,7 +464,7 @@ test("a restart whose window never answers keeps the owner's way, says since whe
   await again.boot();
   assert.equal(world.routes.length, 1);
   assert.equal(world.last()!.request.way, WAY);
-  assert.equal(again.stayOn().state, "checking", "armed through starting, the restart is still being checked");
+  assert.equal(again.stayOn().state, "returning");
 });
 
 test("Turn off while a restart waits for the window ends the wait and forgets the way", async (t) => {
