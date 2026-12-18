@@ -440,7 +440,9 @@ async function installPostgresRecordLiveCountsInTransaction(
           WHEN 'p' THEN 'PROCEDURE'
           ELSE 'FUNCTION'
         END;
-        EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname, extra.identity_args);
+        EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname,
+          -- A zero-argument aggregate has an empty identity, and DROP AGGREGATE spells it (*).
+          CASE WHEN extra.prokind = 'a' AND extra.identity_args = '' THEN '*' ELSE extra.identity_args END);
       END LOOP;
     END
     $do$;
