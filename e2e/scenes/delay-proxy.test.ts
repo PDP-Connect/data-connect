@@ -236,10 +236,10 @@ test("forwarded HTTP requests rewrite a proxy-named Origin/Referer/X-Forwarded-H
     try {
       const proxyOrigin = url(proxy.server)
       const { request } = await import("node:http")
-      const send = (headers: Record<string, string>) => new Promise<void>((resolve, reject) => {
+      const send = (headers: Record<string, string>, setHost = true) => new Promise<void>((resolve, reject) => {
         const address = proxy.server.address()
         assert.ok(address && typeof address !== "string")
-        const client = request({ headers, hostname: "127.0.0.1", port: address.port, path: "/fixture" }, response => {
+        const client = request({ headers, hostname: "127.0.0.1", port: address.port, path: "/fixture", setHost }, response => {
           response.resume()
           response.on("end", () => resolve())
         })
@@ -248,12 +248,33 @@ test("forwarded HTTP requests rewrite a proxy-named Origin/Referer/X-Forwarded-H
       })
       await send({ Origin: proxyOrigin, Referer: `${proxyOrigin}/page`, "X-Forwarded-Host": new URL(proxyOrigin).host })
       await send({ Origin: "http://foreign.example:1234" })
+      await send({ Origin: `ftp://${new URL(proxyOrigin).host}` })
+      // IPv6 authority: Host/Origin/Referer/X-Forwarded-Host all name
+      // the proxy as [::1]:port and must all rewrite to the upstream.
+      const proxyAddress = proxy.server.address()
+      assert.ok(proxyAddress && typeof proxyAddress !== "string")
+      await send({
+        Host: `[::1]:${proxyAddress.port}`,
+        Origin: `http://[::1]:${proxyAddress.port}`,
+        Referer: `http://[::1]:${proxyAddress.port}/page`,
+        "X-Forwarded-Host": `[::1]:${proxyAddress.port}`,
+      }, false)
+      // Non-canonical spellings of the same loopback name the proxy too.
+      await send({
+        Host: `[0:0::1]:${proxyAddress.port}`,
+        Origin: `http://[0:0::1]:${proxyAddress.port}`,
+        Referer: `http://[::ffff:127.0.0.1]:${proxyAddress.port}/page`,
+        "X-Forwarded-Host": `[0:0::1]:${proxyAddress.port}`,
+      }, false)
       const address = upstream.address()
       assert.ok(address && typeof address !== "string")
       const upstreamHost = `127.0.0.1:${address.port}`
       assert.deepEqual(seen, [
         { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://${upstreamHost}/page`, xfh: upstreamHost },
         { host: upstreamHost, origin: "http://foreign.example:1234", referer: undefined, xfh: undefined },
+        { host: upstreamHost, origin: `ftp://${new URL(proxyOrigin).host}`, referer: undefined, xfh: undefined },
+        { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://${upstreamHost}/page`, xfh: upstreamHost },
+        { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://[::ffff:127.0.0.1]:${proxyAddress.port}/page`, xfh: upstreamHost },
       ])
     } finally {
       await new Promise<void>(resolve => proxy.server.close(() => resolve()))
