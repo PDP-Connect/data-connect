@@ -1434,8 +1434,8 @@ test("SQLite: first heal conflicts when the version row already carries a differ
   }
 });
 
-test("SQLite: non-array stored aliases are skipped by align, never cemented as a source id", async () => {
-  for (const malformed of ['{"x":"evil"}', '"evil"']) {
+test("SQLite: non-array and non-JSON stored aliases are skipped by align, never cemented as a source id", async () => {
+  for (const malformed of ['{"x":"evil"}', '"evil"', 'evil-not-json']) {
     initDb(":memory:");
     try {
       await recordPairwiseAsInstanceAuthority({
@@ -1555,6 +1555,14 @@ test(
             "the retried union keeps the id the concurrent move retained"
           );
           assert.ok(current?.acceptedLegacySourceAliases.includes(PRE));
+          // OLD is supplied only by the version row's canonical id, which the held move
+          // did not retain: it reaches the current row only if the union re-runs against
+          // the moved row, so a skipped union that is never re-run leaves it absent.
+          assert.deepEqual(
+            current?.acceptedLegacySourceAliases,
+            [PRE, OLD, NEW],
+            "the retried union merges the version row's canonical id into the moved row"
+          );
         } finally {
           await Promise.allSettled([alignOutcome].filter((outcome) => outcome !== undefined));
           await closePostgresStorage();
