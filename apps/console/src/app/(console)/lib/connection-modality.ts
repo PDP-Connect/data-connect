@@ -32,14 +32,6 @@ import { isBrowserSessionBindingKind } from "@pdpp/display/binding-kinds";
 import { canonicalConnectorKey as sharedCanonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 
 /**
- * Connector creation modalities the console understands, matching the backend
- * intent route's taxonomy. `local_collector` is the only one-click path the
- * console can complete today; whether a given connector can use it is a fact
- * of its manifest, read through the server's owner connector templates.
- */
-export type ConnectionAddModality = "local_collector" | "browser_bound" | "api_network";
-
-/**
  * Public canonical bare key for a manifest's (possibly registry-URL-shaped)
  * `connector_id`. The connector catalog keys, displays, and routes on this value;
  * exporting the existing private helper keeps one canonicalization rule for the

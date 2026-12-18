@@ -662,6 +662,25 @@ test("a question that ended for lack of the download says so and offers Download
 	await ui.unmount();
 });
 
+test("an empty Chat composer uses the shared disabled Send button in either theme", async () => {
+	const ui = await mount([]);
+	const root = document.documentElement;
+	const wasDark = root.classList.contains("dark");
+	try {
+		for (const dark of [false, true]) {
+			root.classList.toggle("dark", dark);
+			const send = [...ui.container.querySelectorAll("button")].find((button) => button.textContent === "Send");
+			assert.ok(send?.disabled);
+			assert.equal(send.dataset.slot, "button");
+			assert.equal(send.dataset.tone, "filled");
+			assert.ok(send.classList.contains("pdpp-btn"));
+		}
+	} finally {
+		root.classList.toggle("dark", wasDark);
+		await ui.unmount();
+	}
+});
+
 test("Stop replaces Send while answering and keeps what was shown", async () => {
 	const ui = await mount([{ hang: true, text: ["Looking at "] }]);
 	await ui.type("q");

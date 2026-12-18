@@ -54,6 +54,7 @@ export interface ConnectionNameRow {
   connection_account_identity?: string | null;
   connection_account_label?: string;
   connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connector_display_name?: string | null;
   connector_id: string;
   display_name?: string | null | undefined;
@@ -124,14 +125,14 @@ export function connectionPresentationNames(
     const serviceId = row.connector_id;
     const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
     const isArchived = isArchivedRow(row);
-    const hasDate = !isArchived && formatDate && row.connection_added_at && Number.isFinite(Date.parse(row.connection_added_at));
-    const account = row.connection_account_label ?? (statedAccountOf(row) || (hasDate ? "" : fallbackLabels.get(row.connection_id)));
+    const account = row.connection_account_label ?? (statedAccountOf(row) || fallbackLabels.get(row.connection_id));
     const input: SourcePresentationInput = {
       id: row.connection_id,
       serviceId,
       service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
       account,
       connectedAt: row.connection_added_at,
+      hasSibling: row.connection_has_sibling,
     };
     // An archived entry is never a sibling: it gets no date, and it gives none to a live source of the same service.
     if (isArchived) {

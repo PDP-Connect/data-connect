@@ -1162,6 +1162,11 @@ button.rr-g-chip:focus-visible {
   .rr-g-copy__button {
     min-height: var(--touch-min);
   }
+  /* Apps, waiting for you: on a phone Review and Don't allow sit under the two lines, equal widths. */
+  .rr-g-row.rr-app-pending-row { grid-template-columns: minmax(0, 1fr); }
+  .rr-app-pending-row > .rr-g-row__trail { justify-self: stretch; min-width: 0; width: 100%; }
+  .rr-app-pending-row .rr-app-pending-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .rr-app-pending-row .rr-app-pending-actions > :only-child { grid-column: 1 / -1; }
 }
 
 /* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */
@@ -1200,14 +1205,19 @@ button.rr-g-chip:focus-visible {
 
 .rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
 
-.rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-g-record-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 600px) {
   .rr-g-record-name {
-    /* A record title wraps on a phone; it is never cut with an ellipsis. */
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    /* Keep the whole name in the DOM; ellipsize only at the final visible line. */
+    -webkit-line-clamp: 3;
   }
   .rr-g-row.rr-g-add-way[data-mark] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(45%);
@@ -1276,6 +1286,36 @@ button.rr-g-chip:focus-visible {
   }
   .rr-g-row:has(> .rr-g-row__trail .rr-g-row__time) > .rr-g-row__text .rr-source-name__part[data-source-address] {
     inline-size: max-content;
+  }
+  /* One record row on every page: on a phone the words take the full width and
+     the time sits under them. This comes last so it also wins over the source
+     address rules above. */
+  .rr-g-row:has(> .rr-g-row__text .rr-g-record-name):has(> .rr-g-row__trail .rr-g-row__time) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+
+    &[data-mark] {
+      grid-template-columns: var(--row-mark) minmax(0, 1fr);
+    }
+
+    &[data-mark] > .rr-g-row__text {
+      max-width: none;
+    }
+
+    & > .rr-g-row__mark {
+      align-self: start;
+    }
+
+    & > .rr-g-row__trail {
+      grid-column: -2 / -1;
+      justify-content: start;
+      max-width: none;
+      margin-inline-start: 0;
+    }
+
+    & .rr-g-row__time {
+      text-align: start;
+    }
   }
 }
 

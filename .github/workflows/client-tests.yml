@@ -196,6 +196,11 @@ jobs:
       - name: Typecheck console
         run: pnpm --dir apps/console run types:check
 
+      - name: Typecheck and scan product site
+        run: |
+          pnpm --dir apps/site run types:check
+          pnpm --dir apps/site test
+
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache
 

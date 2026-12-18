@@ -30,48 +30,6 @@ export interface ConnectorSummaryCacheEntry<T extends ConnectorSummaryCacheValue
 
 export type ConnectorSummaryCacheDecision = "await_refresh" | "compute";
 
-function dynamicObservationExpiry(value: ConnectorSummaryCacheValue): number | null {
-  const runtime = value.connection_health.ephemeral_browser_runtime;
-  if (runtime?.surface_mode !== "dynamic-managed") {
-    return null;
-  }
-  const expiry = runtime.allocator_observation?.expires_at;
-  const parsed = expiry ? Date.parse(expiry) : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-/**
- * Earliest expiry across a summary batch's dynamic-allocator observations,
- * or `null` when none are dynamic-managed. This is capability-currentness
- * evidence (does the allocator still vouch for this surface), a distinct
- * concern from the removed time-relative value cache — kept as a pure
- * utility for any caller that still needs to reason about allocator
- * observation freshness directly.
- */
-export function dynamicRuntimeObservationExpiry(value: readonly ConnectorSummaryCacheValue[]): number | null {
-  let earliest: number | null = null;
-  for (const summary of value) {
-    earliest = earliestDynamicExpiry(earliest, dynamicObservationExpiry(summary));
-  }
-  return earliest;
-}
-
-function earliestDynamicExpiry(earliest: number | null, candidate: number | null): number | null {
-  if (earliest === 0) {
-    return 0;
-  }
-  if (candidate === 0) {
-    return 0;
-  }
-  if (candidate === null) {
-    return earliest;
-  }
-  if (earliest === null) {
-    return candidate;
-  }
-  return Math.min(earliest, candidate);
-}
-
 /**
  * Pure in-flight-coalescing decision: `await_refresh` when a compute for
  * this key is already running, `compute` otherwise. Never returns a

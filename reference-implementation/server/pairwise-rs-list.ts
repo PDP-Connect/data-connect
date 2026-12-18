@@ -191,6 +191,20 @@ export function clientReadScope(token: PairwiseReadToken): ClientReadScope {
 	return { all, mapFor: (stream) => maps.get(stream), storedIds: storedIdsOf(token) };
 }
 
+/**
+ * The `freshness` array of a client reply: each entry names its instance by the app's handle, and carries no
+ * failure time (Core: a client-token response MUST NOT carry one). A token with no handles gets no array.
+ */
+function projectClientFreshness(freshness: unknown, map: PairwiseReadMap | undefined, unbound: boolean): unknown[] | undefined {
+	if (unbound || !Array.isArray(freshness)) return undefined;
+	return freshness.map((entry) => {
+		const source = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+		const handle = typeof source.instance_id === "string" ? map?.byInternalId.get(source.instance_id) : undefined;
+		if (!handle) throw identityError("grant_invalid", "Freshness names an instance outside the authenticated instance set");
+		return { instance_id: handle, last_success_at: source.last_success_at ?? null };
+	});
+}
+
 /** A stream-summary row (`GET /v1/streams`): the stored members become the app's handle. */
 export function projectClientStreamSummary(row: unknown, scope: ClientReadScope): unknown {
 	if (!row || typeof row !== "object" || Array.isArray(row)) {
@@ -207,9 +221,11 @@ export function projectClientStreamSummary(row: unknown, scope: ClientReadScope)
 	}
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(summary)) {
-		if (key === "connection_id" || key === "connector_instance_id") continue;
+		if (key === "connection_id" || key === "connector_instance_id" || key === "freshness") continue;
 		out[key] = value;
 	}
+	const freshness = projectClientFreshness(summary.freshness, scope.mapFor(String(summary.name)), isUnboundMap(scope.all));
+	if (freshness) out.freshness = freshness;
 	if (handle) out.instance_id = handle;
 	return out;
 }
@@ -407,6 +423,9 @@ export function safeClientListError(error: unknown, storedIds: readonly string[]
 export function projectClientStreamMetadata(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
 	const streamMap = typeof body.name === "string" ? scope.mapFor(body.name) : undefined;
 	const out: Record<string, unknown> = { ...body };
+	delete out.freshness;
+	const freshness = projectClientFreshness(body.freshness, streamMap ?? scope.all, isUnboundMap(scope.all));
+	if (freshness) out.freshness = freshness;
 	if (Array.isArray(body.instance_ids) && isUnboundMap(scope.all)) {
 		delete out.instance_ids;
 	} else if (Array.isArray(body.instance_ids)) {

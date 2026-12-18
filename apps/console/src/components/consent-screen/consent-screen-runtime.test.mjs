@@ -263,9 +263,14 @@ test("many-source state keeps search and filters the source rows", () => {
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "person12@example.com" } });
   assert.ok(view.getByText("1 of 12 data sources match"));
-  assert.ok(view.getByRole("checkbox", { name: "person12@example.com" }));
+  const shown = view.getByRole("checkbox", { name: "person12@example.com" });
+  assert.equal(shown.checked, false);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
+  assert.ok(view.getByText("2 ticked, not shown."));
+  fireEvent.click(shown);
   assert.ok(view.getByText("2 more ticked, not shown."));
+  fireEvent.click(shown);
+  assert.ok(view.getByText("2 ticked, not shown."));
   assertPlainCopy(view.container);
 });
 
@@ -1306,12 +1311,12 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
  fireEvent.click(view.getByRole("checkbox",{name:"Bob"}));
  fireEvent.change(view.getByRole("searchbox"),{target:{value:"Alice"}});
  fireEvent.click(view.getByRole("button",{name:"Clear shown"}));
- assert.ok(view.getByText("1 more ticked, not shown."));
+ assert.ok(view.getByText("1 ticked, not shown."));
  await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-1"]);
  fireEvent.click(view.getByRole("button",{name:"Show all"}));
  assert.equal(view.getByRole("searchbox").value,"");
- assert.equal(view.queryByText(/more ticked, not shown/),null);
+ assert.equal(view.queryByText(/ticked, not shown/),null);
 });
 
 test("search announces its active account, restores focus and disables empty bulk", () => {
@@ -1364,7 +1369,7 @@ test("unlabelled accounts keep IDs inside their disclosure, without a redundant 
  const sample=structuredClone(buildConsentDemoModel("normal"));
  sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`row-${i}`,connectorId:`service-${i}`,name:`Service ${i}`,account:"",connectionId:`cin-private-${i}`}));
  const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})}));
- assert.equal(view.queryAllByText("9 data sources").length, 1);
+ assert.equal(view.queryAllByText("9 data sources").length, 0, "no count above the rows; the foot counts what is ticked");
  assert.ok(!view.queryByText("cin-private-0"));
  assert.equal(view.queryByText("Account id cin-private-0"), null);
 });

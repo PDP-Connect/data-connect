@@ -67,7 +67,7 @@ async function HomePendingRunCode(props: ComponentProps<typeof PendingRunCode>) 
 
 export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
   if (data.summaryError) {
-    return <p className="rr-g-second">{HOME_SUMMARY_NOT_UPDATED} <Link className="text-primary underline" href={data.reloadHref}>Try again</Link></p>;
+    return <p className="rr-g-second">{HOME_SUMMARY_NOT_UPDATED} <TryAgainLink href={data.reloadHref} /></p>;
   }
   return data.warning ? <PageWarning href={data.deploymentHref} /> : null;
 }
