@@ -20,8 +20,8 @@ import { publicOriginHeaders, simulatePublicPostOrigin } from "../public-origin.
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
 import { autoScript, seedScene, signIn } from "../seed.ts"
-import { fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
-import { releasePorts, SceneError, startStack } from "../stack.ts"
+import { closeSceneContexts, fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
+import { SceneError, startStack, teardownStack } from "../stack.ts"
 import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
 import { worldFacts } from "../world/facts.ts"
@@ -329,11 +329,11 @@ try {
         await done
         clearTimeout(timer)
         server.close()
-        await person.close()
-        await owner.close()
+        for (const error of await closeSceneContexts([person, owner]))
+          console.error(`scene context close failed: ${String(error)}`)
       } finally {
-        for (const proxy of stack.proxies) await new Promise(resolve => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => resolve(null)))
-        releasePorts(stack.ports)
+        for (const error of await teardownStack(stack))
+          console.error(`scene proxy teardown failed: ${String(error)}`)
       }
       return 0
     },
