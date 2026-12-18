@@ -8,9 +8,10 @@ import { once } from "node:events"
 import { test } from "node:test"
 import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
-import { ownSceneStartupListeners } from "./stack.ts"
+import { claimPort } from "./claims.ts"
+import { ownSceneStartupListeners, releasePorts, sceneListenerCleanupFailedPorts, takePorts, teardownStack } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
-import { closeSceneBrowser, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
+import { closeSceneBrowser, closeSceneContext, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withSceneContextsTeardown, withViewerContextTeardown } from "./shoot.ts"
 
 test("a failed scene startup closes every listener acquired before readiness", { timeout: 3000 }, async () => {
   const first = createServer()
@@ -193,6 +194,143 @@ test("a browser release that never settles fails within its bound", { timeout: 3
   const targetClosed = { close: () => Promise.reject(new Error("Protocol error (Browser.close): Target closed")), process: hung.process }
   await assert.rejects(closeSceneBrowser(targetClosed, 100), /Target closed/)
   assert.equal(killSignal, "SIGKILL", "a Target closed protocol error still kills the browser process")
+})
+
+test("browser teardown captures the process first, waits for exit after SIGKILL, and records an unavailable process", { timeout: 3000 }, async () => {
+  // process() throwing / returning null on the failure path is
+  // recorded in the error, not silently no-kill.
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("close exploded")), process: () => { throw new Error("no process") } }, 50),
+    /close exploded; browser process unavailable \(process\(\) threw: Error: no process\)/
+  )
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("close exploded")), process: () => null }, 50),
+    /browser process unavailable \(process\(\) returned null\)/
+  )
+  // Close resolving while the process has not exited: bounded wait,
+  // then SIGKILL, then wait for the actual exit before reporting.
+  const proc: { kill(signal?: string): boolean; exitCode: number | null; signalCode: string | null } = {
+    exitCode: null, signalCode: null,
+    kill: (signal?: string) => { assert.equal(signal, "SIGKILL"); setTimeout(() => { proc.signalCode = "SIGKILL" }, 20); return true },
+  }
+  await assert.rejects(closeSceneBrowser({ close: async () => {}, process: () => proc }, 50), /had not exited; it was killed/)
+  assert.equal(proc.signalCode, "SIGKILL", "teardown waited for the killed process to exit")
+  // kill() returning false beside a non-exited process is recorded.
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("wedged")), process: () => ({ kill: () => false, exitCode: null, signalCode: null }) }, 50),
+    /wedged; kill\(SIGKILL\) returned false; browser process did not exit/
+  )
+  // A kill that exits promptly satisfies a failed close with the
+  // original error only.
+  const dying: typeof proc = { exitCode: null, signalCode: null, kill: () => { setTimeout(() => { dying.signalCode = "SIGKILL" }, 10); return true } }
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("wedged")), process: () => dying }, 200),
+    /^Error: wedged$/
+  )
+  assert.equal(dying.signalCode, "SIGKILL")
+})
+
+test("shared stack teardown quarantines unsettled proxy ports and releases the rest", { timeout: 3000 }, async () => {
+  const ports = await takePorts(6)
+  try {
+    const errors = await teardownStack({
+      ports,
+      proxies: [
+        { server: { close: (cb: (error?: Error) => void) => cb(new Error("as proxy stuck")) } },
+        { server: { close: (cb: (error?: Error) => void) => cb() } },
+        { server: { close: () => {} } },
+      ],
+    }, 50)
+    assert.equal(errors.length, 2)
+    assert.match(String(errors[0]), /as proxy stuck/)
+    assert.match(String(errors[1]), /scene proxy close timed out/)
+    // Proxies map to ports[3..]: the errored first proxy quarantines
+    // ports[3] and the hung third proxy quarantines ports[5], so
+    // neither is re-issued; the settled proxy's ports[4] and the
+    // non-proxy ports[0..2] are released and claimable again.
+    assert.equal(claimPort(ports[3]!), false, "errored proxy port stays quarantined")
+    assert.equal(claimPort(ports[5]!), false, "hung proxy port stays quarantined")
+    const reissued = await takePorts(4)
+    try {
+      assert.ok(!reissued.includes(ports[3]!), "quarantined port is not re-issued")
+      assert.ok(!reissued.includes(ports[5]!), "quarantined port is not re-issued")
+    } finally {
+      releasePorts(reissued)
+    }
+    for (const port of [ports[0]!, ports[1]!, ports[2]!, ports[4]!])
+      assert.equal(claimPort(port), true, `released port ${port} is claimable again`)
+  } finally {
+    releasePorts(ports)
+  }
+})
+
+test("a startup abort at own() still quarantines the listener port when its close fails", { timeout: 3000 }, async () => {
+  const ports = await takePorts(3)
+  const controller = new AbortController()
+  const stuck = {
+    listening: true,
+    close: (cb: (error?: Error) => void) => cb(new Error("listener close stuck")),
+    closeAllConnections: () => {},
+  }
+  try {
+    let caught: unknown
+    try {
+      await ownSceneStartupListeners(controller.signal, async own => {
+        // The abort lands after the listener started but before
+        // own() returns: ownership and the port mapping must
+        // already be recorded together.
+        controller.abort()
+        own({ server: stuck as never }, ports[1])
+      })
+    } catch (error) {
+      caught = error
+    }
+    const failedPorts = sceneListenerCleanupFailedPorts(caught)
+    assert.deepEqual(failedPorts, [ports[1]], "the aborted listener's port is named for quarantine")
+    releasePorts(ports.filter(port => !failedPorts?.includes(port)))
+    assert.equal(claimPort(ports[1]!), false, "aborted listener port stays quarantined")
+    assert.equal(claimPort(ports[0]!), true, "other ports are released")
+    assert.equal(claimPort(ports[2]!), true, "other ports are released")
+  } finally {
+    releasePorts(ports)
+  }
+})
+
+test("browser close shares one deadline across close, exit wait and SIGKILL wait", { timeout: 3000 }, async () => {
+  // Slow-resolving close, process alive until killed: the kill is
+  // issued inside the same 200ms bound, not after another full
+  // timeout of exit waiting.
+  const proc: { kill(signal?: string): boolean; exitCode: number | null; signalCode: string | null } = {
+    exitCode: null, signalCode: null,
+    kill: (signal?: string) => { assert.equal(signal, "SIGKILL"); setTimeout(() => { proc.signalCode = "SIGKILL" }, 10); return true },
+  }
+  const started = Date.now()
+  await assert.rejects(
+    closeSceneBrowser({ close: () => new Promise<void>(resolve => setTimeout(resolve, 60)), process: () => proc }, 200),
+    /had not exited; it was killed/
+  )
+  assert.equal(proc.signalCode, "SIGKILL")
+  assert.ok(Date.now() - started < 300, `close finished within its bound plus slack (took ${Date.now() - started}ms)`)
+  // A close resolving near the bound beside a process that never
+  // exits still finishes around the bound, not bound x3.
+  let killSignal: string | undefined
+  const startedSlow = Date.now()
+  await assert.rejects(
+    closeSceneBrowser({
+      close: () => new Promise<void>(resolve => setTimeout(resolve, 160)),
+      process: () => ({ kill: (signal?: string) => { killSignal = signal; return true }, exitCode: null, signalCode: null }),
+    }, 200),
+    /scene browser close timed out|did not exit/
+  )
+  assert.equal(killSignal, "SIGKILL", "the kill is not abandoned past the bound")
+  assert.ok(Date.now() - startedSlow < 300, `slow close stayed bounded (took ${Date.now() - startedSlow}ms)`)
+})
+
+test("browser close distinguishes a missing process() method from a null return", { timeout: 3000 }, async () => {
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("close exploded")) }, 50),
+    /close exploded; browser process unavailable \(no process\(\) method\)/
+  )
 })
 
 test("closing viewer contexts attempts every context and returns every error", { timeout: 3000 }, async () => {
@@ -552,14 +690,244 @@ test("proxy rewrites https/default-port/duplicate/list authorities to the upstre
     assert.equal(seen[2]!.origin, "http://localhost:443")
     assert.equal(seen[2]!.referer, "http://localhost:443/page")
     assert.equal(seen[2]!["x-forwarded-host"], "localhost:443, other.example")
-    // But :443 is the https default port, so an https Origin naming
-    // the proxy host still rewrites to the upstream http origin.
-    await get({ Host: "localhost:80", Origin: "https://localhost:443" })
-    assert.equal(seen[3]!.origin, `http://${upstreamHost}`)
+    // Effective ports decide, not bare hosts: https://localhost:443
+    // has effective port 443, never named this plain-http proxy on
+    // effective port 80, and is left untouched...
+    await get({ Host: "localhost:80", Origin: "https://localhost:443", Referer: "https://localhost:443/page" })
+    assert.equal(seen[3]!.origin, "https://localhost:443")
+    assert.equal(seen[3]!.referer, "https://localhost:443/page")
+    // ...while https://localhost:80 names the proxy by effective
+    // port and rewrites to the upstream origin.
+    await get({ Host: "localhost:80", Origin: "https://localhost:80", Referer: "https://localhost:80/page" })
+    assert.equal(seen[4]!.origin, `http://${upstreamHost}`)
+    assert.equal(seen[4]!.referer, `http://${upstreamHost}/page`)
   } finally {
     proxy.server.closeAllConnections()
     upstream.closeAllConnections()
     if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
+})
+
+test("abort after a successful startup does not close owned listeners; teardown twice releases once", { timeout: 3000 }, async () => {
+  const server = createServer()
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const controller = new AbortController()
+  const ports = await takePorts(4)
+  try {
+    await ownSceneStartupListeners(controller.signal, async own => { own({ server }, ports[3]) })
+    controller.abort()
+    assert.equal(server.listening, true, "post-success abort leaves the listener to its owner")
+    const stack = { ports, proxies: [{ server }] }
+    assert.deepEqual(await teardownStack(stack), [])
+    assert.equal(server.listening, false)
+    assert.deepEqual(await teardownStack(stack), [], "second teardown is a no-op, not a re-release")
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    releasePorts(ports)
+  }
+})
+
+test("a hung context close is bounded and stack teardown still runs", { timeout: 3000 }, async () => {
+  const server = createServer()
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const ports = await takePorts(4)
+  try {
+    await assert.rejects(closeSceneContext({ close: () => new Promise<void>(() => {}) }, 20), /timed out|deadline/i)
+    assert.deepEqual(await teardownStack({ ports, proxies: [{ server }] }), [])
+    assert.equal(server.listening, false)
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    releasePorts(ports)
+  }
+})
+
+test("an abort after the last own() fails startup and closes the owned listener", { timeout: 3000 }, async () => {
+  const server = createServer()
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const controller = new AbortController()
+  try {
+    await assert.rejects(
+      ownSceneStartupListeners(controller.signal, async own => {
+        own({ server }, 4191)
+        // The abort lands after the final own(), while start() is
+        // still awaiting, and start() then resolves: startup must
+        // fail with the abort, not hand out the closing listener.
+        controller.abort()
+        return "started"
+      }),
+      /abort/i
+    )
+    assert.equal(server.listening, false, "the owned listener is closed, not handed out")
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+})
+
+test("a broken proxy-to-port mapping still closes every proxy and releases nothing", { timeout: 3000 }, async () => {
+  const ports = await takePorts(4)
+  const closed: string[] = []
+  try {
+    const errors = await teardownStack({
+      ports,
+      proxies: [
+        { server: { close: (cb: (error?: Error) => void) => { closed.push("first"); cb() } } },
+        { server: { close: (cb: (error?: Error) => void) => { closed.push("second"); cb(new Error("second proxy stuck")) } } },
+      ],
+    }, 50)
+    assert.deepEqual(closed, ["first", "second"], "every proxy close is attempted despite the broken mapping")
+    assert.equal(errors.length, 2, "the close error plus the mapping error")
+    assert.match(String(errors[0]), /second proxy stuck/)
+    assert.match(String(errors[1]), /2 proxies for 4 ports; ports quarantined/)
+    for (const port of ports)
+      assert.equal(claimPort(port), false, `port ${port} stays quarantined: nothing is released`)
+  } finally {
+    releasePorts(ports)
+  }
+})
+
+test("teardownSceneProxies twice releases once, by array and by server set", { timeout: 3000 }, async () => {
+  let closes = 0
+  let releases = 0
+  const proxies = [{ port: 4192, server: { close: (cb: (error?: Error) => void) => { closes++; cb() } } }]
+  assert.deepEqual(await teardownSceneProxies(proxies, () => { releases++ }, 50), [])
+  assert.deepEqual(await teardownSceneProxies(proxies, () => { releases++ }, 50), [], "same array: no second release")
+  assert.deepEqual(
+    await teardownSceneProxies([{ port: 4192, server: proxies[0]!.server }], () => { releases++ }, 50),
+    [],
+    "fresh array over the same server: no second release"
+  )
+  assert.equal(closes, 1)
+  assert.equal(releases, 1, "release runs exactly once, so re-claimed ports are never released by a repeat")
+})
+
+test("startup and teardown share one close: a pending close is joined, not reported settled", { timeout: 3000 }, async () => {
+  let closes = 0
+  let finishClose: (() => void) | undefined
+  const server = {
+    // Already not listening because a close is in flight elsewhere.
+    listening: false,
+    close: (cb: (error?: Error) => void) => {
+      closes++
+      finishClose = () => cb(Object.assign(new Error("Server is not running."), { code: "ERR_SERVER_NOT_RUNNING" }))
+    },
+    closeAllConnections: () => {},
+  }
+  let quarantined: readonly number[] | undefined
+  const startup = ownSceneStartupListeners(new AbortController().signal, async own => {
+    own({ server: server as never }, 4193)
+    throw new Error("fixture readiness failed")
+  })
+  const teardown = teardownSceneProxies([{ port: 4193, server }], ports => { quarantined = ports }, 1000)
+  let teardownSettled = false
+  void teardown.then(() => { teardownSettled = true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(teardownSettled, false, "teardown joins the pending close instead of settling on !listening")
+  assert.equal(closes, 1, "one close call across both paths")
+  finishClose!()
+  await assert.rejects(startup, /fixture readiness failed/)
+  assert.deepEqual(await teardown, [])
+  assert.deepEqual(quarantined, [], "the joined close settled cleanly, so the port is releasable")
+  assert.equal(closes, 1)
+})
+
+test("teardownSceneProxies tracks release per server: partial overlap, subset, empty set", { timeout: 3000 }, async () => {
+  const make = (port: number) => {
+    let closes = 0
+    return { port, closes: () => closes, server: { close: (cb: (error?: Error) => void) => { closes++; cb() } } }
+  }
+  const a = make(4201)
+  const b = make(4202)
+  const releases: { quarantined: readonly number[]; tornDown: readonly number[] }[] = []
+  const release = (quarantined: readonly number[], tornDown: readonly number[]) => { releases.push({ quarantined, tornDown }) }
+  assert.deepEqual(await teardownSceneProxies([a], release, 50), [])
+  assert.deepEqual(await teardownSceneProxies([a, b], release, 50), [], "partial overlap tears down only the fresh server")
+  assert.deepEqual(releases, [
+    { quarantined: [], tornDown: [4201] },
+    { quarantined: [], tornDown: [4202] },
+  ], "the already-released port is never handed to a release function again")
+  assert.equal(a.closes(), 1)
+  assert.equal(b.closes(), 1)
+  assert.deepEqual(await teardownSceneProxies([a], release, 50), [], "subset of a torn-down set is a no-op")
+  assert.deepEqual(await teardownSceneProxies([], release, 50), [], "empty set is already torn down")
+  assert.deepEqual(await teardownSceneProxies([], release, 50), [], "a fresh empty array is still already torn down")
+  assert.equal(releases.length, 2, "no release for subset or empty calls")
+  const c = make(4203)
+  assert.deepEqual(await teardownSceneProxies([c, c], release, 50), [], "a duplicated server tears down once")
+  assert.equal(c.closes(), 1)
+  assert.deepEqual(releases[2], { quarantined: [], tornDown: [4203] })
+})
+
+test("a throwing release function still counts as the one release", { timeout: 3000 }, async () => {
+  let releases = 0
+  const proxy = { port: 4204, server: { close: (cb: (error?: Error) => void) => cb() } }
+  const errors = await teardownSceneProxies([proxy], () => { releases++; throw new Error("release exploded") }, 50)
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /release exploded/)
+  const again = await teardownSceneProxies([proxy], () => { releases++ }, 50)
+  assert.equal(releases, 1, "no retry double-release")
+  assert.equal(again.length, 1, "the prior failure is still reported")
+})
+
+test("throwing signIn or seed still closes the context once and tears down", { timeout: 3000 }, async () => {
+  for (const stage of ["signIn", "seed"] as const) {
+    let closes = 0
+    let teardowns = 0
+    const reported: unknown[] = []
+    const contexts: { close(): Promise<void> }[] = []
+    const signIn = async () => { if (stage === "signIn") throw new Error("signIn exploded") }
+    const seed = async () => { if (stage === "seed") throw new Error("seed exploded") }
+    await assert.rejects(
+      withSceneContextsTeardown(
+        () => contexts,
+        async () => { teardowns++; return [] },
+        (_kind, error) => { reported.push(error) },
+        async () => {
+          contexts.push({ close: async () => { closes++ } })
+          await signIn()
+          await seed()
+        }
+      ),
+      new RegExp(`${stage} exploded`),
+      "the original error propagates unmasked"
+    )
+    assert.equal(closes, 1, `${stage} throw: context closed exactly once`)
+    assert.equal(teardowns, 1, `${stage} throw: teardown still runs`)
+    assert.deepEqual(reported, [])
+  }
+  // A close failure is reported, teardown still runs, and the
+  // run's own error still wins.
+  let teardowns = 0
+  const reported: [string, unknown][] = []
+  await assert.rejects(
+    withSceneContextsTeardown(
+      () => [{ close: async () => { throw new Error("close exploded") } }],
+      async () => { teardowns++; return [new Error("teardown error")] },
+      (kind, error) => { reported.push([kind, error]) },
+      async () => { throw new Error("seed exploded") }
+    ),
+    /seed exploded/
+  )
+  assert.equal(teardowns, 1)
+  assert.deepEqual(reported.map(([kind, error]) => [kind, String(error)]), [
+    ["context", "Error: close exploded"],
+    ["teardown", "Error: teardown error"],
+  ])
+})
+
+test("a throwing reporter does not skip teardown or mask the run's error", { timeout: 3000 }, async () => {
+  let teardowns = 0
+  await assert.rejects(
+    withSceneContextsTeardown(
+      () => { throw new Error("contexts exploded") },
+      async () => { teardowns++; return [new Error("teardown error")] },
+      () => { throw new Error("stderr closed") },
+      async () => { throw new Error("seed exploded") }
+    ),
+    /seed exploded/
+  )
+  assert.equal(teardowns, 1)
 })

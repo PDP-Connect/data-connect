@@ -30,7 +30,8 @@ import type { Scene, ScenePage } from "./scene-types.ts"
 import { PRACTICE_RECOVERY_CODE } from "./practice-recovery-code.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
-import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
+import { SceneError, type Stack, startStack, teardownStack } from "./stack.ts"
+export { teardownSceneProxies } from "./stack.ts"
 import { DEFAULT_DIALS, type Dials, readDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
 import { readCalls } from "./world/call-log.ts"
@@ -994,9 +995,14 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
             const stack = await startStack({ advertisedOrigin: current.advertisedOrigin, catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
-            const owner = await browser.newContext()
+            // Owner creation is inside the try whose finally tears the
+            // proxies down: if newContext throws (shared browser died
+            // between scenes), the started stack's proxies still close
+            // and its ports are released/quarantined, not leaked.
+            let owner!: Awaited<ReturnType<typeof browser.newContext>>
             let sceneError: unknown
             try {
+              owner = await browser.newContext()
               try {
               await signIn(owner, stack)
               const seeded = await seedScene(current, stack, owner)
@@ -1044,7 +1050,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
               }
             } finally {
               try {
-                await closeSceneContext(owner)
+                if (owner) await closeSceneContext(owner)
               } catch (closeError) {
                 // Never let a close timeout mask the scene's own error: keep
                 // the original as the failure and record the close beside it.
@@ -1063,10 +1069,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
                 // released. A
                 // proxy-close error is recorded beside (never instead of)
                 // the scene error. Proxy ports are ports[3..] (stack.ts).
-                for (const proxyError of await teardownSceneProxies(
-                  stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] })),
-                  quarantined => releasePorts(stack.ports.filter(port => !quarantined.includes(port)))
-                ))
+                for (const proxyError of await teardownStack(stack))
                   failures.push({
                     code: "scene",
                     hint: "Check scene proxy teardown",
@@ -1148,9 +1151,16 @@ export async function withSceneDeadline<T>(work: Promise<T>, timeoutMs: number, 
   }
 }
 
+export interface SceneBrowserProcessLike {
+  kill(signal?: string): boolean
+  exitCode?: number | null
+  signalCode?: string | null
+  once?: (event: "exit", listener: () => void) => unknown
+}
+
 export interface SceneBrowserLike {
   close(): Promise<void>
-  process?: () => { kill(signal?: string): boolean; exitCode?: number | null; signalCode?: string | null } | null
+  process?: () => SceneBrowserProcessLike | null
 }
 
 export async function launchSceneBrowser(
@@ -1177,7 +1187,10 @@ export async function launchSceneBrowser(
     // A launch that resolves after the deadline must not leak its browser:
     // await a bounded cleanup (close, killing the process if close does not
     // settle) before rethrowing. The bound also caps the wait when the
-    // launch itself never settles.
+    // launch itself never settles. closeSceneBrowser spends at most its
+    // one closeTimeoutMs deadline across close, exit wait and SIGKILL
+    // wait, so closeTimeoutMs + graceMs covers the launch settling
+    // (grace) plus the whole close, kill included.
     const cleanup = launched.then(browser => closeSceneBrowser(browser, deps.closeTimeoutMs)).catch(() => {})
     await withSceneDeadline(cleanup, deps.cleanupTimeoutMs ?? (deps.closeTimeoutMs ?? 5_000) + graceMs, "scene browser late-launch cleanup").catch(() => {})
     throw error
@@ -1186,28 +1199,83 @@ export async function launchSceneBrowser(
 
 export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, timeoutMs = 5_000): Promise<void> {
   if (!browser) return
+  // One absolute deadline for the whole teardown: close, the
+  // post-close exit wait and the post-SIGKILL exit wait share
+  // timeoutMs instead of each spending it again. With a live
+  // process handle, reserve the tail of the budget for SIGKILL
+  // plus its exit wait, so a slow-resolving close cannot consume
+  // the time the kill needs and leave the browser alive.
+  const deadline = Date.now() + timeoutMs
+  const remaining = () => Math.max(0, deadline - Date.now())
+  // Capture the process handle before close: on the failure path the
+  // browser may be wedged and process() may then throw or return
+  // null, which must be recorded, not silently mean no kill.
+  let proc: SceneBrowserProcessLike | undefined
+  let processUnavailable: string | undefined
   try {
-    await withSceneDeadline(browser.close(), timeoutMs, "scene browser close")
-  } catch (error) {
-    // A hung close and any other close failure can leave a wedged
-    // Chromium running, so kill the process unless it positively
-    // exited (below).
-    // Only an anchored, exact already-closed message is benign, and
-    // only when the process positively exited: a "Target closed"
-    // protocol/transport error does not prove the process is gone,
-    // and neither does an already-closed message beside a process
-    // whose exit state is unknown (exitCode/signalCode are optional
-    // on SceneBrowserLike, so a present process lacking both may
-    // still be alive). Kill a present process unless it positively
-    // exited (exitCode or signalCode non-null).
-    let proc: ReturnType<NonNullable<SceneBrowserLike["process"]>> | undefined
-    try { proc = browser.process?.() ?? undefined } catch { proc = undefined }
-    const exited = proc !== undefined && (proc.exitCode != null || proc.signalCode != null)
-    if (proc !== undefined && !exited) {
-      try { proc.kill("SIGKILL") } catch { /* already gone */ }
+    if (typeof browser.process !== "function") processUnavailable = "no process() method"
+    else {
+      proc = browser.process() ?? undefined
+      if (!proc) processUnavailable = "process() returned null"
     }
-    throw error
+  } catch (error) {
+    processUnavailable = `process() threw: ${String(error)}`
   }
+  const exited = () => proc !== undefined && (proc.exitCode != null || proc.signalCode != null)
+  // Reserve a fixed slice for SIGKILL plus the exit wait (a killed
+  // process still takes a few to tens of ms to be reaped). Capped at
+  // 250ms so a real close bound keeps nearly all of its graceful time;
+  // only a tiny bound gives up half.
+  const killReserveMs = proc && !exited() ? Math.min(250, Math.ceil(timeoutMs / 2)) : 0
+  const waitForExitUntil = async (until: number): Promise<boolean> => {
+    if (!proc || exited()) return exited()
+    return new Promise<boolean>(resolve => {
+      let settled = false
+      const done = (value: boolean) => { if (!settled) { settled = true; clearInterval(poll); clearTimeout(timer); resolve(value) } }
+      const poll = setInterval(() => { if (exited()) done(true) }, 10)
+      const timer = setTimeout(() => done(exited()), Math.max(0, until - Date.now()))
+      try { proc.once?.("exit", () => done(true)) } catch { /* polling still applies */ }
+      if (exited()) done(true)
+    })
+  }
+  let closeError: unknown
+  let closeFailed = false
+  try {
+    await withSceneDeadline(browser.close(), Math.max(0, remaining() - killReserveMs), "scene browser close")
+  } catch (error) {
+    closeFailed = true
+    closeError = error
+  }
+  if (exited()) {
+    if (closeFailed) throw closeError
+    return
+  }
+  if (!proc) {
+    // Close succeeded with no process handle (e.g. remote browser):
+    // nothing to kill. Close failed with none: say so in the error.
+    if (closeFailed)
+      throw new Error(`${String(closeError)}; browser process unavailable (${processUnavailable ?? "no process handle"}) so no kill could be attempted and exit is unproven`, { cause: closeError })
+    return
+  }
+  // Process present and not positively exited, whether close failed,
+  // timed out, or resolved while it is still alive: give a resolved
+  // close the budget up to the kill reserve to finish exiting, then
+  // SIGKILL and wait for actual exit within the same deadline. Only
+  // the main process can be signalled through this handle; its exit
+  // is what is proven here.
+  if (!closeFailed && await waitForExitUntil(deadline - killReserveMs)) return
+  let killNote = ""
+  try {
+    if (!proc.kill("SIGKILL")) killNote = "kill(SIGKILL) returned false; "
+  } catch (error) {
+    killNote = `kill(SIGKILL) threw: ${String(error)}; `
+  }
+  if (await waitForExitUntil(deadline)) {
+    if (closeFailed) throw closeError
+    throw new Error(`scene browser close resolved but the browser process had not exited; it was killed with SIGKILL`)
+  }
+  const prefix = closeFailed ? `${String(closeError)}; ` : "scene browser close resolved but the browser process had not exited; "
+  throw new Error(`${prefix}${killNote}browser process did not exit within the ${timeoutMs}ms close bound`, closeFailed ? { cause: closeError } : undefined)
 }
 
 export async function closeSceneContext(context: { close(): Promise<void> }, timeoutMs = 5_000): Promise<void> {
@@ -1224,6 +1292,40 @@ export async function closeSceneContexts(
   return results
     .filter((result): result is PromiseRejectedResult => result.status === "rejected")
     .map(result => result.reason ?? new Error("scene browser context close rejected without a reason"))
+}
+
+/**
+ * Run `run` (sign-in, seeding, the scene itself), then close every
+ * context it opened and run `teardown` -- on the throw path too, so
+ * a throwing signIn/seed cannot leak a context into the shared
+ * browser. `contexts` is read at teardown time so contexts opened
+ * during `run` are included. Close/teardown errors go to `report`
+ * (kind "context" or "teardown") and never mask `run`'s own error;
+ * teardown runs even if listing or closing contexts fails.
+ */
+export async function withSceneContextsTeardown<T>(
+  contexts: () => readonly { close(): Promise<void> }[],
+  teardown: () => Promise<unknown[]>,
+  report: (kind: "context" | "teardown", error: unknown) => void,
+  run: () => Promise<T>,
+  timeoutMs = 5_000
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    // A throwing reporter (e.g. a closed stderr) must not skip teardown or mask run's error.
+    const tell = (kind: "context" | "teardown", error: unknown) => {
+      try { report(kind, error) } catch { /* reporter failed: nothing safer to do */ }
+    }
+    let opened: readonly { close(): Promise<void> }[] = []
+    try { opened = contexts() } catch (error) { tell("context", error) }
+    for (const error of await closeSceneContexts(opened, timeoutMs)) tell("context", error)
+    try {
+      for (const error of await teardown()) tell("teardown", error)
+    } catch (error) {
+      tell("teardown", error)
+    }
+  }
 }
 
 export interface SceneViewerLike {
@@ -1257,54 +1359,6 @@ export async function withViewerContextTeardown<T>(
     for (const closeError of await closeSceneContexts(opened.map(viewer => viewer.context), timeoutMs))
       failures.push({ code: "scene", hint: "Check viewer context teardown", message: `A viewer context did not close cleanly: ${String(closeError)}`, scene: sceneId })
   }
-}
-
-/**
- * Close every scene proxy with its own deadline, returning every error
- * instead of throwing. Ports of proxies whose close did not settle
- * cleanly are quarantined: they are passed to `releasePortsFn` as the
- * quarantined list so the caller releases every other port but never
- * returns a possibly-still-listening proxy port to the pool. Settled
- * cleanly means the close callback fired with no error, or with a
- * proven ERR_SERVER_NOT_RUNNING (the server was never listening, so
- * its port cannot still be held). Any other close error quarantines
- * too: the delay proxy's internal deadline resolves its close
- * callback with a timeout error while the underlying server close may
- * still be pending and listening, so an errored close is not proof
- * the port is free. A throw from `releasePortsFn` is recorded as an
- * error, never masking the collected close errors (or, at the call
- * site, the scene error). The default external deadline (3000ms) sits
- * comfortably above the delay proxy's own internal close deadline
- * (1500ms), so the proxy's verdict wins deterministically instead of
- * racing it.
- */
-export async function teardownSceneProxies(
-  proxies: readonly { port?: number | undefined; server: { close(callback: (error?: Error) => void): unknown } }[],
-  releasePortsFn: (quarantinedPorts: readonly number[]) => void,
-  timeoutMs = 3_000
-): Promise<unknown[]> {
-  const settledCleanly = proxies.map(() => false)
-  const results = await Promise.allSettled(proxies.map((proxy, index) =>
-    withSceneDeadline(
-      new Promise<void>((resolve, reject) => {
-        proxy.server.close(error => {
-          if (!error || (error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") {
-            settledCleanly[index] = true
-            resolve()
-          } else reject(error)
-        })
-      }),
-      timeoutMs,
-      "scene proxy close"
-    )
-  ))
-  const errors: unknown[] = results
-    .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-    .map(result => result.reason ?? new Error("scene proxy close rejected without a reason"))
-  const quarantined = proxies.flatMap((proxy, index) =>
-    !settledCleanly[index] && proxy.port !== undefined ? [proxy.port] : [])
-  try { releasePortsFn(quarantined) } catch (error) { errors.push(error) }
-  return errors
 }
 
 /**
