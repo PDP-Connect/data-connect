@@ -56,8 +56,10 @@ export function declaredGrantedStreams<S extends { readonly name?: unknown }>(
   grant: { readonly streams?: readonly S[] } | null | undefined,
   requestedStreams: readonly string[] | null | undefined
 ): S[] {
-  const declared = declaredNames(manifest);
   const granted = grant?.streams ?? [];
+  // A grant with no streams authorizes nothing to check, so it reads as empty even when the manifest is missing.
+  if (granted.length === 0) return [];
+  const declared = declaredNames(manifest);
   const kept = granted.filter((entry) => typeof entry?.name === "string" && declared.has(entry.name));
   for (const stream of requestedStreams ?? []) {
     if (!declared.has(stream) && granted.some((entry) => entry?.name === stream)) {
