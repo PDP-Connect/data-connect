@@ -542,7 +542,13 @@ test("unverified files lead the source page, with the last good sync below the f
   const model = {
     ...base,
     manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
-    source: { ...base.source, manual_start, connection_health: { ...base.source.connection_health, last_success_at: lastSuccess } },
+    source: {
+      ...base.source,
+      manual_start,
+      last_device_sync_at: null,
+      last_successful_run: null,
+      connection_health: { ...base.source.connection_health, last_success_at: lastSuccess },
+    },
   };
   const { document } = await renderModelPage(model);
   const status = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
@@ -1402,7 +1408,7 @@ test("a source far behind its schedule says so once on its page", async (t) => {
   const model = buildRecoveryDemoModel(17, true);
   const last = new Date(NOW.getTime() - 2 * 86_400_000).toISOString();
   const schedule = { ...(model.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", interval_seconds: 3600, active_run_id: null, next_due_at: null, ineligibility_reason: null, last_successful_at: last } as never;
-  const behind = { ...model, schedule, source: { ...model.source, schedule, last_device_sync_at: last } } as typeof model;
+  const behind = { ...model, schedule, source: { ...model.source, schedule, connection_health: { ...model.source.connection_health, last_success_at: last }, last_device_sync_at: last, last_successful_run: null } } as typeof model;
   const page = await renderModelPage(behind);
   const sentence = page.document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "";
   assert.match(sentence, /^It should check about every hour, but the last successful sync was /);

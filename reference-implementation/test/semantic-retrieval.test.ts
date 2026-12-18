@@ -51,6 +51,7 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
@@ -2562,7 +2563,7 @@ for (const indexKind of ["sqlite-vec", "blob-flat"] as const) {
         const expected = (names: string[]) => names.map((name) => JSON.stringify([name, "title"])).sort();
         assert.deepEqual(scopeKeys(table), expected(streams), "all streams are indexed before deletion");
         for (const stream of ["a_b", "a%b"]) {
-          await semanticIndexDeleteByConnectorStream({
+          await semanticIndexDeleteByConnectorStream(systemScope("semantic retrieval test stream delete"), {
             connectorId: MANIFEST_A.connector_id,
             connectorInstanceId: SEMANTIC_A_TEST_INSTANCE_ID,
             stream,

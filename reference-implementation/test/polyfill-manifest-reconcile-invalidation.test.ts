@@ -31,7 +31,10 @@ import {
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
-import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
+import {
+  deleteAllRecordsForConnector as deleteAllRecordsForConnectorUntyped,
+  ingestRecord as ingestRecordUntyped,
+} from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installCollectionProfiles, readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
@@ -70,7 +73,84 @@ const ingestRecordForInstance = ingestRecordUntyped as (
   record: { stream: string; key: string; data: Record<string, unknown>; emitted_at: string }
 ) => Promise<unknown>;
 
+const deleteAllRecordsForConnector = deleteAllRecordsForConnectorUntyped as (
+  connectorId: string
+) => Promise<{ deletedCount: number; streams: string[] }>;
+
 const CONNECTOR_ID = "seed-flip";
+
+/**
+ * Seed one stream's full lexical+semantic projection footprint under BOTH
+ * semantic index kinds: lexical index/meta, semantic meta/backfill, a blob
+ * row, a rowid+vec pair, and a vec-only orphan with no rowid sidecar.
+ */
+function seedSearchProjectionRows(instanceId: string, stream: string): void {
+  const db = getDb();
+  const scopeKey = JSON.stringify([stream, "name"]);
+  db.exec(
+    `CREATE VIRTUAL TABLE IF NOT EXISTS semantic_search_vec USING vec0(
+       connector_instance_id TEXT PARTITION KEY,
+       connector_id TEXT,
+       scope_key TEXT,
+       +record_key TEXT,
+       embedding FLOAT[3] distance_metric=cosine
+     )`
+  );
+  db.prepare(
+    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, text)
+     VALUES (?, ?, ?, 'gone:1', 'name', 'stale')`
+  ).run(CONNECTOR_ID, instanceId, stream);
+  db.prepare(
+    `INSERT INTO lexical_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint)
+     VALUES (?, ?, ?, 'fp') ON CONFLICT DO NOTHING`
+  ).run(CONNECTOR_ID, instanceId, stream);
+  for (const table of ["semantic_search_meta", "semantic_search_backfill_progress"]) {
+    db.prepare(
+      `INSERT INTO ${table} (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+       VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z') ON CONFLICT DO NOTHING`
+    ).run(CONNECTOR_ID, instanceId, stream);
+  }
+  db.prepare(
+    `INSERT INTO semantic_search_blob (connector_instance_id, connector_id, scope_key, record_key, embedding)
+     VALUES (?, ?, ?, 'gone:1', ?) ON CONFLICT DO NOTHING`
+  ).run(instanceId, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+  const vecCount = (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM semantic_search_vec WHERE connector_instance_id = ? AND scope_key = ?")
+      .get(instanceId, scopeKey) as { n: number }
+  ).n;
+  if (vecCount === 0) {
+    const info = db
+      .prepare(
+        "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, 'gone:1', ?)"
+      )
+      .run(instanceId, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([1, 0, 0]).buffer));
+    db.prepare(
+      `INSERT INTO semantic_search_rowid (connector_instance_id, connector_id, scope_key, record_key, rowid)
+       VALUES (?, ?, ?, 'gone:1', ?) ON CONFLICT DO NOTHING`
+    ).run(instanceId, CONNECTOR_ID, scopeKey, Number(info.lastInsertRowid));
+    // Vec-only orphan: no rowid sidecar row names it.
+    db.prepare(
+      "INSERT INTO semantic_search_vec (connector_instance_id, connector_id, scope_key, record_key, embedding) VALUES (?, ?, ?, 'orphan:1', ?)"
+    ).run(instanceId, CONNECTOR_ID, scopeKey, Buffer.from(new Float32Array([0, 1, 0]).buffer));
+  }
+}
+
+function searchProjectionRowCount(instanceId: string): number {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM lexical_search_index WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM lexical_search_meta WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_meta WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_backfill_progress WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_blob WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_rowid WHERE connector_instance_id = ?)
+            + (SELECT COUNT(*) FROM semantic_search_vec WHERE connector_instance_id = ?) AS n`
+    )
+    .get(instanceId, instanceId, instanceId, instanceId, instanceId, instanceId, instanceId) as { n: number };
+  return row.n;
+}
 
 function referenceFixtureManifest(overrides: Partial<Manifest> = {}): Manifest {
   return withFixtureSourceDeclaration({
@@ -547,6 +627,26 @@ function recordIdentityGeneration(connectorInstanceId: string): number {
   return row.generation;
 }
 
+test("a later identity checkpoint fences a stale invalidation on the same instance", withTmpDb(async () => {
+  await registerConnector(generationManifestV1());
+  await seedGenerationInstance("cin_gen_guarded", "guarded@example.test");
+  const { reconcileInstanceRecordIdentity, setRecordIdentityGeneration } = await import("../server/records.ts");
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: "cin_gen_guarded" });
+  const fromRegistry = `https://registry.pdpp.dev/connectors/${GENERATION_STORAGE_CONNECTOR_ID}`;
+  assert.equal((await reconcileInstanceRecordIdentity(fromRegistry, "cin_gen_guarded", 3)).deletedCount, 2);
+  assert.equal(recordIdentityGeneration("cin_gen_guarded"), 3);
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: "cin_gen_guarded" });
+  for (const generation of [3, 2]) {
+    assert.deepEqual(await reconcileInstanceRecordIdentity(GENERATION_STORAGE_CONNECTOR_ID, "cin_gen_guarded", generation),
+      { advanced: false, instanceFound: true, deletedCount: 0, streams: [] });
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  }
+  assert.deepEqual(await reconcileInstanceRecordIdentity("another-connector", "cin_gen_guarded", 4),
+    { advanced: false, instanceFound: false, deletedCount: 0, streams: [] });
+  await setRecordIdentityGeneration("cin_gen_guarded", 1);
+  assert.equal(recordIdentityGeneration("cin_gen_guarded"), 3);
+}));
+
 test(
   "reconciliation invalidates prior-generation records for an instance behind the shipped manifest's declared record_identity.generation",
   withTmpDb(async ({ dir }) => {
@@ -564,12 +664,21 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let attempts = 0;
+    __setCrashPointHookForTest(point => {
+      if (point === "connector-teardown:before-durable-delete" && ++attempts === 1) {
+        throw Object.assign(new Error("fixture SQLite lock contention"), { code: "SQLITE_BUSY_SNAPSHOT" });
+      }
+    });
     const summary = await reconcilePolyfillManifests({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
       referenceFixturesDir,
-    });
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.equal(attempts, 2, "one failed attempt then one fenced success");
+    assert.ok(lines.some(line => line.includes("retrying")), "exercised the real retry branch");
 
     assert.equal(
       recordCount(GENERATION_STORAGE_CONNECTOR_ID),
@@ -1168,3 +1277,458 @@ test(
     );
   })
 );
+
+// ─── Reconcile redesign scenarios (behind-checkpoint on every path) ─────────
+
+function pendingTeardown(connectorInstanceId: string): string | null {
+  const row = getDb()
+    .prepare("SELECT record_identity_pending_teardown AS marker FROM connector_instances WHERE connector_instance_id = ?")
+    .get(connectorInstanceId) as { marker: string | null } | undefined;
+  assert.ok(row, `expected a connector_instances row for ${connectorInstanceId}`);
+  return row.marker;
+}
+
+test("an unlisted missing manifest leaves its old records and checkpoint alone", withTmpDb(async ({ dir }) => {
+  await registerConnector(generationManifestV1());
+  const id = "cin_gen_unlisted_missing";
+  await seedGenerationInstance(id, "unlisted@example.test");
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: id });
+  // Model a restored instance whose records and manifest row were restored separately.
+  getDb().exec("PRAGMA foreign_keys = OFF");
+  try {
+    getDb().prepare("DELETE FROM connectors WHERE connector_id = ?").run(GENERATION_STORAGE_CONNECTOR_ID);
+  } finally {
+    getDb().exec("PRAGMA foreign_keys = ON");
+  }
+  assert.equal(await getConnectorManifest(GENERATION_STORAGE_CONNECTOR_ID), null);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  const shipped = generationManifestV2({
+    capabilities: { record_identity: { generation: 1 }, public_listing: { tier: "development" } },
+  });
+  const summary = await reconcilePolyfillManifests({
+    manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": shipped }),
+    referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+  });
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.invalidatedRecords, 0);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  assert.equal(recordIdentityGeneration(id), 0);
+  assert.equal(pendingTeardown(id), null);
+}));
+
+test("failed registration of an invalid persisted manifest does not reset generation data", withTmpDb(async ({ dir }) => {
+  await registerConnector(generationManifestV1());
+  const id = "cin_gen_registration_failure";
+  await seedGenerationInstance(id, "registration-failure@example.test");
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: id });
+  const invalid = generationManifestV1();
+  mustFirstStream(invalid).query = { aggregations: { count: true, time_bucket: ["source_updated_at"] } };
+  insertRawConnectorManifest(GENERATION_STORAGE_CONNECTOR_ID, invalid);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  const lines: string[] = [];
+  getDb().exec(`
+    CREATE TRIGGER fail_generation_connector_registration
+      BEFORE INSERT ON connectors
+      WHEN NEW.connector_id = 'generation-fixture'
+      BEGIN SELECT RAISE(ABORT, 'fixture registration failure'); END;
+    CREATE TRIGGER fail_generation_connector_update
+      BEFORE UPDATE OF manifest ON connectors
+      WHEN NEW.connector_id = 'generation-fixture'
+      BEGIN SELECT RAISE(ABORT, 'fixture registration failure'); END;
+  `);
+  const summary = await reconcilePolyfillManifests({
+    log: (line) => lines.push(line),
+    manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
+    referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+  });
+  assert.ok(lines.some((line) => line.includes("lookup failed")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.includes("fixture registration failure")), lines.join("\n"));
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.invalidatedRecords, 0);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+  assert.equal(recordIdentityGeneration(id), 0);
+  assert.equal(pendingTeardown(id), null);
+}));
+
+for (const [label, marker] of [
+  ["invalid JSON", "{"],
+  ["invalid shape", '{"streams":["items",7],"deletedCount":2}'],
+  ["empty text", ""],
+] as const) {
+  test(`a pending teardown with ${label} is reported and kept`, withTmpDb(async ({ dir }) => {
+    const manifest = generationManifestV2();
+    const id = "cin_gen_bad_pending";
+    await registerConnector(manifest);
+    await seedGenerationInstance(id, "bad-pending@example.test");
+    getDb().prepare(
+      "UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?"
+    ).run(marker, id);
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      log: (line) => lines.push(line),
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": manifest }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+    assert.equal(summary.errors, 1);
+    assert.ok(lines.some((line) => line.includes("Malformed pending record identity teardown marker")));
+    assert.equal(pendingTeardown(id), marker);
+    assert.equal(recordIdentityGeneration(id), 1);
+  }));
+}
+
+test("a corrupt generation marker does not block a later connection of the same connector", withTmpDb(async ({ dir }) => {
+  const manifest = generationManifestV2();
+  const corrupt = "cin_gen_a_corrupt";
+  const later = "cin_gen_z_later";
+  await registerConnector(manifest);
+  await seedGenerationInstance(corrupt, "corrupt@example.test");
+  await seedGenerationInstance(later, "later@example.test");
+  getDb().prepare(
+    "UPDATE connector_instances SET record_identity_generation = 0 WHERE connector_instance_id = ?"
+  ).run(later);
+  getDb().prepare(
+    "UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?"
+  ).run("{", corrupt);
+  await ingestOldGenerationItems({ connector_id: GENERATION_STORAGE_CONNECTOR_ID, connector_instance_id: later });
+  const logs: string[] = [];
+  const summary = await reconcilePolyfillManifests({
+    log: (line) => logs.push(line),
+    manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": manifest }),
+    referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+  });
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.invalidatedConnectors, 1);
+  assert.equal(summary.invalidatedRecords, 2);
+  assert.ok(logs.some((line) => line.includes("Malformed pending record identity teardown marker")));
+  assert.equal(pendingTeardown(corrupt), "{");
+  assert.equal(pendingTeardown(later), null);
+  assert.equal(recordIdentityGeneration(later), 1);
+  assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+}));
+
+test(
+  "unchanged manifest still reconciles an instance left behind the shipped generation",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV2());
+    await seedGenerationInstance("cin_gen_unchanged_behind", "unchanged-behind@example.com");
+    // Simulate an instance restored from backup / left behind by a missed step.
+    getDb().prepare("UPDATE connector_instances SET record_identity_generation = 0 WHERE connector_instance_id = ?")
+      .run("cin_gen_unchanged_behind");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_unchanged_behind",
+    });
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2);
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: () => {},
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.unchanged, 1);
+    assert.equal(summary.invalidatedRecords, 2, "behind instance is cleaned up on the unchanged path");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+    assert.equal(recordIdentityGeneration("cin_gen_unchanged_behind"), 1);
+  })
+);
+
+test(
+  "connector_key spelling wins over a different connector_id when reconciling generation",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV1());
+    await seedGenerationInstance("cin_gen_key_spelling", "key-spelling@example.com");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_key_spelling",
+    });
+    // Only the legacy connector_id spelling differs; connector_key (and the
+    // manifest_uri / source declaration derived from it) stay canonical.
+    const shipped = { ...generationManifestV2(), connector_id: "generation-fixture-legacy" };
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: (line) => lines.push(line),
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": shipped }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+    assert.equal(summary.errors, 0, lines.join("\n"));
+    assert.equal(summary.invalidatedRecords, 2, "canonical id finds the behind instance");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+    assert.equal(recordIdentityGeneration("cin_gen_key_spelling"), 1);
+  })
+);
+
+test(
+  "crash between checkpoint commit and projection teardown is retried on restart",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV1());
+    await seedGenerationInstance("cin_gen_crash_teardown", "crash-teardown@example.com");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_crash_teardown",
+    });
+    const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() });
+    const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let crashes = 0;
+    __setCrashPointHookForTest((point) => {
+      if (point === "connector-teardown:after-checkpoint-commit" && ++crashes === 1) {
+        throw new Error("simulated crash after checkpoint commit");
+      }
+    });
+    const first = await reconcilePolyfillManifests({
+      enabled: true, log: () => {}, manifestsDir, referenceFixturesDir,
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.equal(crashes, 1);
+    assert.equal(first.errors, 1);
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0, "checkpoint transaction deleted the records");
+    assert.equal(recordIdentityGeneration("cin_gen_crash_teardown"), 1);
+    assert.ok(pendingTeardown("cin_gen_crash_teardown"), "pending-teardown marker survives the crash");
+    // Restart: manifest now persisted at v2, so this is the unchanged path;
+    // the pending marker must still drive teardown and then clear.
+    await registerConnector(generationManifestV2());
+    const second = await reconcilePolyfillManifests({
+      enabled: true, log: () => {}, manifestsDir, referenceFixturesDir,
+    });
+    assert.equal(second.errors, 0);
+    assert.equal(pendingTeardown("cin_gen_crash_teardown"), null, "teardown retried and marker cleared");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0);
+  })
+);
+
+test(
+  "contention during fixture-transition invalidation is retried, not reported as failure",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(referenceFixtureManifest());
+    await ingestSeedFakeArtists(CONNECTOR_ID);
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let attempts = 0;
+    __setCrashPointHookForTest((point) => {
+      if (point === "connector-teardown:before-durable-delete" && ++attempts === 1) {
+        throw Object.assign(new Error("fixture lock contention"), { code: "connector_instance_busy" });
+      }
+    });
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: (line) => lines.push(line),
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "seed-flip.json": shippedPolyfillManifest() }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", { "seed-flip.json": referenceFixtureManifest() }),
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.ok(attempts >= 2, "invalidation was retried after contention");
+    assert.ok(lines.some((line) => line.includes("retrying")), "retry is logged");
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.invalidatedRecords, 2);
+    assert.equal(recordCount(CONNECTOR_ID), 0);
+  })
+);
+
+test(
+  "retried invalidation reports the cumulative deleted count across attempts",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(referenceFixtureManifest());
+    for (const id of ["cin_cumulative_a", "cin_cumulative_b"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup.
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId: CONNECTOR_ID,
+        connectorInstanceId: id,
+        createdAt: "2026-06-01T00:00:00Z",
+        displayName: id,
+        ownerSubjectId: "owner-cumulative-test",
+        sourceBinding: { account_hint: `${id}@example.com` },
+        sourceBindingKey: `${id}@example.com`,
+        sourceKind: "account",
+        status: "active",
+        updatedAt: "2026-06-01T00:00:00Z",
+      });
+      // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup.
+      await ingestRecordForInstance(
+        { connector_id: CONNECTOR_ID, connector_instance_id: id },
+        {
+          data: { id: `artist:${id}`, name: id, source_updated_at: "2026-04-20T00:00:00Z" },
+          emitted_at: "2026-04-20T00:00:00Z",
+          key: `artist:${id}`,
+          stream: "top_artists",
+        }
+      );
+    }
+    assert.equal(recordCount(CONNECTOR_ID), 2);
+    // Search rows for both instances: the first instance's projection
+    // teardown is interrupted after its durable delete commits, so the
+    // retry must still tear these down (pending marker + projection
+    // discovery), not just report the banked count.
+    for (const id of ["cin_cumulative_a", "cin_cumulative_b"]) {
+      seedSearchProjectionRows(id, "top_artists");
+      assert.ok(searchProjectionRowCount(id) > 0);
+    }
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let durableDeletes = 0;
+    __setCrashPointHookForTest((point) => {
+      // First instance's durable delete has committed; contention here
+      // forces a retry that only deletes the second instance.
+      if (point === "connector-teardown:after-durable-delete" && ++durableDeletes === 1) {
+        throw Object.assign(new Error("fixture lock contention"), { code: "connector_instance_busy" });
+      }
+    });
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: () => {},
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "seed-flip.json": shippedPolyfillManifest() }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", { "seed-flip.json": referenceFixtureManifest() }),
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.invalidatedRecords, 2, "count includes the first attempt's committed delete");
+    assert.equal(summary.invalidatedConnectors, 1);
+    assert.equal(recordCount(CONNECTOR_ID), 0);
+    for (const id of ["cin_cumulative_a", "cin_cumulative_b"]) {
+      assert.equal(searchProjectionRowCount(id), 0, `no lexical/semantic rows survive for ${id}`);
+    }
+  })
+);
+
+test(
+  "unchanged-manifest shipped-origin marking retries through writer contention and still reconciles behind instances",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV2());
+    await seedGenerationInstance("cin_gen_unchanged_busy", "unchanged-busy@example.com");
+    getDb().prepare("UPDATE connector_instances SET record_identity_generation = 0 WHERE connector_instance_id = ?")
+      .run("cin_gen_unchanged_busy");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_unchanged_busy",
+    });
+    // A second connection holding the SQLite write lock, opened through the
+    // same driver package so the two actually contend: the unchanged
+    // path's marking write meets SQLITE_BUSY and must retry, not fail
+    // the pass before generation reconcile runs.
+    const { SqliteDriver: Database } = await import("../server/sqlite-driver.ts");
+    const sibling = new Database(join(dir, "pdpp.sqlite"), { timeout: 0 });
+    const previousBusyTimeout = getDb().pragma("busy_timeout", { simple: true }) as number;
+    let held = false;
+    try {
+      sibling.pragma("busy_timeout = 0");
+      sibling.exec("BEGIN IMMEDIATE");
+      held = true;
+      getDb().pragma("busy_timeout = 0");
+      const lines: string[] = [];
+      const summary = await reconcilePolyfillManifests({
+        enabled: true,
+        // Release the lock the moment the marking write reports its retry, so the retry succeeds.
+        log: (line) => {
+          lines.push(line);
+          if (held && line.includes("shipped-origin marking") && line.includes("retrying")) {
+            held = false;
+            sibling.exec("ROLLBACK");
+          }
+        },
+        manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
+        referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+      });
+      assert.equal(summary.errors, 0, lines.join("\n"));
+      assert.equal(summary.unchanged, 1);
+      assert.ok(
+        lines.some((line) => line.includes("shipped-origin marking") && line.includes("retrying")),
+        lines.join("\n")
+      );
+      assert.equal(summary.invalidatedRecords, 2, "behind instance is still reconciled that pass");
+      assert.equal(recordIdentityGeneration("cin_gen_unchanged_busy"), 1);
+    } finally {
+      // Restore even when the marking write never contended (or the retry
+      // log wording changed): a held sibling lock or a zero busy_timeout
+      // must not leak into the rest of the test.
+      if (held) {
+        held = false;
+        sibling.exec("ROLLBACK");
+      }
+      getDb().pragma(`busy_timeout = ${previousBusyTimeout}`);
+      sibling.close();
+    }
+  })
+);
+
+test(
+  "connector-wide teardown discovers history-only and binding-only streams",
+  withTmpDb(async () => {
+    await registerConnector(referenceFixtureManifest());
+    const instanceId = "cin_history_binding_only";
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: instanceId,
+      createdAt: "2026-06-01T00:00:00Z",
+      displayName: instanceId,
+      ownerSubjectId: "owner-history-binding-test",
+      sourceBinding: { account_hint: "history-binding@example.com" },
+      sourceBindingKey: "history-binding@example.com",
+      sourceKind: "account",
+      status: "active",
+      updatedAt: "2026-06-01T00:00:00Z",
+    });
+    const db = getDb();
+    // History-only stream: live records pruned, only record_changes left.
+    db.prepare(
+      `INSERT INTO record_changes (connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at, deleted)
+       VALUES (?, ?, 'history_only', 'gone:1', 1, '{}', '2026-06-01T00:00:00Z', 1)`
+    ).run(CONNECTOR_ID, instanceId);
+    // Binding-only stream: only a blob binding (and its blob) left.
+    db.prepare(
+      `INSERT INTO blobs (blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
+       VALUES ('blob_sha256_history_binding', ?, ?, 'binding_only', 'gone:2', 'text/plain', 1, 'history-binding-sha', X'61')`
+    ).run(CONNECTOR_ID, instanceId);
+    db.prepare(
+      `INSERT INTO blob_bindings (blob_id, connector_id, connector_instance_id, stream, record_key)
+       VALUES ('blob_sha256_history_binding', ?, ?, 'binding_only', 'gone:2')`
+    ).run(CONNECTOR_ID, instanceId);
+    // Semantic leftovers on both streams, with no embedding backend
+    // configured: teardown must still purge them, under both index kinds
+    // (blob and rowid/vec, including a vec-only orphan).
+    for (const stream of ["history_only", "binding_only"]) {
+      seedSearchProjectionRows(instanceId, stream);
+    }
+    // Projection-only stream: no record family at all, only search rows.
+    // Connector-wide discovery must surface it or they survive.
+    seedSearchProjectionRows(instanceId, "projection_only");
+    assert.ok(searchProjectionRowCount(instanceId) > 0);
+    const count = (sql: string) => (db.prepare(sql).get(instanceId) as { n: number }).n;
+    assert.equal(count("SELECT COUNT(*) AS n FROM record_changes WHERE connector_instance_id = ?"), 1);
+    assert.equal(count("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?"), 1);
+
+    const result = await deleteAllRecordsForConnector(CONNECTOR_ID);
+
+    assert.deepEqual([...result.streams].sort(), ["binding_only", "history_only", "projection_only"]);
+    assert.equal(result.deletedCount, 0, "no live records existed to count");
+    assert.equal(count("SELECT COUNT(*) AS n FROM record_changes WHERE connector_instance_id = ?"), 0);
+    assert.equal(count("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?"), 0);
+    assert.equal(count("SELECT COUNT(*) AS n FROM semantic_search_meta WHERE connector_instance_id = ?"), 0);
+    assert.equal(
+      searchProjectionRowCount(instanceId),
+      0,
+      "lexical index/meta and semantic meta/backfill/blob/rowid/vec all purged with no backend configured"
+    );
+  })
+);
+
+test("registration retry is narrowed to the concurrent-insert unique violation", async () => {
+  const { isConcurrentRegistrationUniqueViolation } = await import("../server/polyfill-manifest-reconcile.ts");
+  assert.equal(
+    isConcurrentRegistrationUniqueViolation({ code: "23505", constraint: "connectors_pkey", table: "connectors" }),
+    true
+  );
+  assert.equal(
+    isConcurrentRegistrationUniqueViolation({
+      code: "23505",
+      message: 'duplicate key value violates unique constraint "connector_accepted_declarations_pkey"',
+    }),
+    true
+  );
+  assert.equal(
+    isConcurrentRegistrationUniqueViolation({
+      code: "23505",
+      constraint: "source_declarations_source_id_key",
+      table: "source_declarations",
+    }),
+    false,
+    "an unrelated unique violation surfaces immediately"
+  );
+  assert.equal(isConcurrentRegistrationUniqueViolation({ code: "23503", table: "connectors" }), false);
+});

@@ -1259,6 +1259,8 @@ test("late bulk-delete failure restores records, history, counter and reset gene
         await postgresQuery("SELECT record_reset_generation FROM connector_instances WHERE connector_instance_id = $1", [instance])
       ).rows,
     });
+    const { systemScope } = await import("../server/person-scope.ts");
+    const scope = systemScope("test the fenced PostgreSQL record reset");
     const before = await snapshot();
     await postgresQuery(`CREATE FUNCTION gap_delete_abort() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'gap late delete abort'; RETURN OLD; END $$`);
@@ -1266,13 +1268,13 @@ test("late bulk-delete failure restores records, history, counter and reset gene
       "CREATE TRIGGER gap_delete_abort BEFORE DELETE ON version_counter FOR EACH ROW EXECUTE FUNCTION gap_delete_abort()"
     );
     try {
-      await assert.rejects(postgresDeleteAllRecords(target, "messages"), /gap late delete abort/);
+      await assert.rejects(postgresDeleteAllRecords(scope, target, "messages"), /gap late delete abort/);
       assert.deepEqual(await snapshot(), before, "earlier DELETEs and reset generation must roll back");
     } finally {
       await postgresQuery("DROP TRIGGER gap_delete_abort ON version_counter");
       await postgresQuery("DROP FUNCTION gap_delete_abort()");
     }
-    assert.equal(await postgresDeleteAllRecords(target, "messages"), 2);
+    assert.equal(await postgresDeleteAllRecords(scope, target, "messages"), 2);
     const after = await snapshot();
     assert.deepEqual(after.records, before.records.filter((row) => row.stream !== "messages"));
     assert.deepEqual(after.changes, before.changes.filter((row) => row.stream !== "messages"));

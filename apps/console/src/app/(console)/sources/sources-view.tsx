@@ -9,7 +9,7 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { FilterBox } from "../components/filter-box.tsx";
-import { NeedsYou, NeedListRow, useNeedActionTone, type NeedEntry } from "../components/needs-you.tsx";
+import { NeedsYou, NeedListRow, useNeedActionTone, useOpenNeedOnArrival, type NeedEntry } from "../components/needs-you.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
@@ -92,7 +92,14 @@ export function SourcesView({
   updatesReadyDemo,
 }: SourcesViewProps) {
   const { language } = usePersonDate();
-  const [query, setQuery] = useState("");
+  const { key: arrival } = useOpenNeedOnArrival();
+  const [filter, setFilter] = useState({ arrival, query: "" });
+  // Reconcile a changed arrival before rendering, so an older filter cannot
+  // reappear when leaving a named section that cleared it.
+  const arrivalChanged = filter.arrival !== arrival;
+  const query = arrivalChanged && arrival !== null ? "" : filter.query;
+  if (arrivalChanged) setFilter({ arrival, query });
+  const setQuery = (value: string) => setFilter({ arrival, query: value });
   const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);

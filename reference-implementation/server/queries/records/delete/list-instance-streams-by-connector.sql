@@ -3,6 +3,8 @@
 -- @table: records
 -- @max_rows: 1024
 -- Distinct instance namespaces for a connector type, from the UNION of
+-- `record_changes` (history-only) and `blob_bindings` (binding-only)
+-- streams as well as the tables named below, matching Postgres.
 -- `records` (at least one row, live or soft-deleted) and `version_counter`
 -- (a stream whose live records were already fully deleted but whose reset
 -- checkpoint has not converged yet still needs its counter cleared — see
@@ -17,6 +19,10 @@
 SELECT connector_instance_id, stream
 FROM (
   SELECT connector_instance_id, stream FROM records WHERE connector_id = ?
+  UNION
+  SELECT connector_instance_id, stream FROM record_changes WHERE connector_id = ?
+  UNION
+  SELECT connector_instance_id, stream FROM blob_bindings WHERE connector_id = ?
   UNION
   SELECT connector_instance_id, stream FROM version_counter WHERE connector_id = ?
 ) AS namespaces

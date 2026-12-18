@@ -897,7 +897,7 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
-  const hasSynced = sourceHasSynced(source);
+  const hasSynced = sourceHasSynced(source, Date.parse(now));
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
     (pill?.code === undefined ? pill?.label === "Import complete" : pill.code === "import_complete");
@@ -948,7 +948,7 @@ export function ConnectorPageView({
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
   const renderedAt = new Date(now);
-  const lastSynced = installedFilesInvalid ? sourceDateLabel(lastSuccessfulSync(source), zone, language, renderedAt.getTime()) : null;
+  const lastSynced = installedFilesInvalid ? sourceDateLabel(lastSuccessfulSync(source, renderedAt.getTime()), zone, language, renderedAt.getTime()) : null;
   const signInRepairAvailable = credentialUpdateHref !== null;
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
@@ -1073,7 +1073,7 @@ export function ConnectorPageView({
             />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
-      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
+      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source, renderedAt.getTime())} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
       {!practiceState && !neverConnected && !archived && !oneTime && schedule?.enabled && connectorInstanceId ? <Suspense fallback={null}>
         <SourceWaitRecommendation connectorId={connectorId} connectionId={connectorInstanceId} displayName={displayName} />
       </Suspense> : null}

@@ -10,7 +10,8 @@ SELECT
   source_binding_json,
   created_at,
   updated_at,
-  revoked_at
+  revoked_at,
+  record_identity_pending_teardown
 FROM connector_instances
 WHERE connector_instance_id = ?
 LIMIT 1;

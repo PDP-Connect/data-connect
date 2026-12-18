@@ -477,7 +477,10 @@ export function InviteFlow() {
                 </Link>
               ) : (
                 <>
-                  <Button disabled={busy} onClick={signOut} tone="filled">
+                  {/* Both actions take the full line below sm, at one width (F29): the submit
+                      styles only stretch a filled button below 560px, so without this the two
+                      disagreed between 561px and sm. */}
+                  <Button className="max-sm:w-full" disabled={busy} onClick={signOut} tone="filled">
                     {busy ? "Signing out…" : "Sign out"}
                   </Button>
                   <Link className={buttonClass({ tone: "outlined", className: "max-sm:w-full" })} href="/" prefetch={false}>

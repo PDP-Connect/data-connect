@@ -111,6 +111,7 @@ export default async function RecordsIndexPage({
   searchParams?: Promise<{
     source_connector?: string | string[];
     need?: string | string[];
+    need_arrival?: string | string[];
     demo?: string;
     error?: string;
     message?: string;
@@ -123,6 +124,7 @@ export default async function RecordsIndexPage({
   const afterAccountFilter = (instances: ReturnType<typeof toSourcesView>) => connectorKeys.length === 0 ? instances :
     instances.filter((instance) => connectorKeys.includes(instance.connectorId) && !instance.revoked && !instance.archived && !instance.setupUnfinished);
   const openNeed = params.need === "install" ? "install" : null;
+  const needArrival = typeof params.need_arrival === "string" ? params.need_arrival : undefined;
   const host = await resolveHost();
   const pageState = parseConnectorSummaryPageState(params);
 
@@ -140,7 +142,7 @@ export default async function RecordsIndexPage({
       <RecordroomShellWithPalette host={host}>
         <SourcesPage addAction={addSourceAction(visible)} notice={`Seeded demo · ${scenario} · fictional data`}>
           {/* The demo never reaches a live server, so its Sync and Revoke controls are read-only. */}
-          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+          <OpenNeedOnArrival kind={openNeed} arrival={needArrival}>
             <SourcesView
               instances={visible}
               interactive={false}
@@ -212,7 +214,7 @@ export default async function RecordsIndexPage({
       <SourcesPage addAction={addSourceAction(visible)} error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
         <RecordsPagePoller readAt={requestTime()} running={runningCount > 0}>
           {connectorKeys.length > 0 ? <p>Showing connected accounts for this data source. <Link href={SOURCES_PATH}>Show all data sources</Link></p> : null}
-          <OpenNeedOnArrival key={openNeed ?? "default"} kind={openNeed}>
+          <OpenNeedOnArrival kind={openNeed} arrival={needArrival}>
             <SourcesView
               instances={visible}
               interactive={true}
