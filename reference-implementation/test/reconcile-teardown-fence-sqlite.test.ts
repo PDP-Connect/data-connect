@@ -9,15 +9,20 @@
  * the in-process instance gate.
  */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { registerConnector as registerConnectorUntyped } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
+  __setPendingTeardownChunkHookForTest,
   __setPendingTeardownPauseHookForTest,
   drainConnectorInstanceIndexWorkForTests,
   ingestRecord as ingestRecordUntyped,
   reconcileInstanceRecordIdentity,
 } from "../server/records.ts";
+import { SqliteDriver } from "../server/sqlite-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
@@ -35,9 +40,9 @@ async function ingestRecord(...args: Parameters<typeof ingestRecordNow>): Promis
   await drainConnectorInstanceIndexWorkForTests();
 }
 
-function withFixture(fn: () => Promise<void>): () => Promise<void> {
+function withFixture(fn: () => Promise<void>, dbPath = ":memory:"): () => Promise<void> {
   return async () => {
-    initDb(":memory:");
+    initDb(dbPath);
     try {
       const manifest = withFixtureSourceDeclaration({
         connector_id: CONNECTOR_ID,
@@ -77,6 +82,7 @@ function withFixture(fn: () => Promise<void>): () => Promise<void> {
       });
       await fn();
     } finally {
+      __setPendingTeardownChunkHookForTest(null);
       __setPendingTeardownPauseHookForTest(null);
       closeDb();
     }
@@ -186,4 +192,56 @@ test(
     );
     assert.equal(marker(), null, "teardown marker retired after projections are gone");
   })
+);
+
+test(
+  "[sqlite] teardown chunk holds its write lock against a second connection",
+  async () => {
+    // File-backed, so a second connection can open the same database. The
+    // chunk hook runs inside the teardown's immediate write transaction
+    // after the fence re-read; contending synchronously from there (no
+    // timer — the hook returning is the release) must fail with
+    // SQLITE_BUSY. If a later change drops the fence transaction, the
+    // second connection's BEGIN IMMEDIATE succeeds and this test fails.
+    // The second connection goes through server/sqlite-driver.ts, never
+    // the better-sqlite3 package: two SQLite builds in one process keep
+    // separate inode lock tables and do not contend.
+    const dir = mkdtempSync(join(tmpdir(), "teardown-contention-sqlite-"));
+    const dbPath = join(dir, "teardown.db");
+    try {
+      await withFixture(async () => {
+        await ingestRecord(
+          { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+          { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
+        );
+        const chunks: Array<{ backend: string; stream: string }> = [];
+        let busyError: (Error & { code?: string }) | null = null;
+        __setPendingTeardownChunkHookForTest((chunk) => {
+          chunks.push({ backend: chunk.backend, stream: chunk.stream });
+          const second = new SqliteDriver(dbPath, { timeout: 0 });
+          try {
+            second.pragma("busy_timeout = 0");
+            second.exec("BEGIN IMMEDIATE");
+            second.exec("ROLLBACK");
+          } catch (error) {
+            busyError = error as Error & { code?: string };
+          } finally {
+            second.close();
+          }
+        });
+        const result = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+        assert.equal(result.advanced, true);
+        assert.deepEqual(chunks, [{ backend: "sqlite", stream: "items" }], "hook ran once, inside the fenced chunk");
+        assert.ok(busyError, "second connection's BEGIN IMMEDIATE must not succeed inside the fenced chunk");
+        assert.equal(
+          (busyError as Error & { code?: string }).code,
+          "SQLITE_BUSY",
+          `expected SQLITE_BUSY, got: ${(busyError as Error).message}`
+        );
+        assert.equal(marker(), null, "teardown still completes and clears the marker");
+      }, dbPath)();
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  }
 );

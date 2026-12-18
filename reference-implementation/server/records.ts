@@ -6929,6 +6929,37 @@ export function __setPendingTeardownPauseHookForTest(hook: (() => Promise<void>)
   pendingTeardownPauseHookForTest = hook;
 }
 
+/** One fenced per-stream teardown chunk, as seen by the test hook below. */
+export interface PendingTeardownChunkForTest {
+  backend: "postgres" | "sqlite";
+  connectorInstanceId: string;
+  stream: string;
+}
+
+let pendingTeardownChunkHookForTest:
+  | ((chunk: PendingTeardownChunkForTest) => void | Promise<void>)
+  | null = null;
+/**
+ * Test seam: invoked INSIDE each per-stream teardown chunk's fenced
+ * transaction, after the fence re-read passes and before that stream's
+ * projection deletes — so a test can contend from a second real database
+ * connection and prove the chunk really holds its write/row lock (a later
+ * change that drops the fence then fails that test instead of silently
+ * reopening the stale-teardown race). Postgres awaits the hook, so the
+ * transaction stays open until the hook's contention attempt settles
+ * (release by event, never a timer). SQLite's chunk is a synchronous
+ * `writeTransaction`, so the hook must contend synchronously there: a
+ * returned promise is not awaited and does not hold the lock.
+ */
+export function __setPendingTeardownChunkHookForTest(
+  hook: ((chunk: PendingTeardownChunkForTest) => void | Promise<void>) | null
+): void {
+  // Test-only by construction, like the pause hook above: inert in
+  // production even if a caller somehow reaches the setter.
+  if (process.env.NODE_ENV === "production") return;
+  pendingTeardownChunkHookForTest = hook;
+}
+
 async function postgresProjectionStreams(
   system: SystemScope,
   query: (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
@@ -7156,6 +7187,9 @@ async function reconcileRecordIdentityUnderScope(
               Number(row.record_identity_generation) !== expectedGeneration) {
             return true;
           }
+          if (pendingTeardownChunkHookForTest) {
+            await pendingTeardownChunkHookForTest({ backend: "postgres", connectorInstanceId, stream });
+          }
           const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
           // Purge persisted rows even when runtime embedding is switched off.
           await projection.postgresLexicalIndexDeleteByConnectorStreamWithClient(client, scope);
@@ -7231,6 +7265,9 @@ async function reconcileRecordIdentityUnderScope(
       sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
         writeTransaction(() => {
           if (!sqliteFenceCurrent()) return true;
+          // Synchronous contention only (see the hook's doc): this call
+          // runs while the immediate write transaction holds the lock.
+          pendingTeardownChunkHookForTest?.({ backend: "sqlite", connectorInstanceId, stream });
           const target = { connectorId: storageConnectorId, connectorInstanceId, stream };
           lexicalSync(target);
           crashPoint("connector-teardown:after-lexical-delete");

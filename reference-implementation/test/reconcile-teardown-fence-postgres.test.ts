@@ -11,8 +11,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector as registerConnectorUntyped } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
+  __setPendingTeardownChunkHookForTest,
   __setPendingTeardownPauseHookForTest,
   drainConnectorInstanceIndexWorkForTests,
   ingestRecord as ingestRecordUntyped,
@@ -87,6 +88,7 @@ if (POSTGRES_URL) {
         });
         await fn();
       } finally {
+        __setPendingTeardownChunkHookForTest(null);
         __setPendingTeardownPauseHookForTest(null);
         await cleanup();
         await closePostgresStorage();
@@ -267,5 +269,47 @@ if (POSTGRES_URL) {
         [INSTANCE]
       )).rows[0];
       assert.equal(Number(indexed?.n ?? 0), 1, "one reconcile pass after teardown makes search return the surviving record");
+    }));
+
+  test("[postgres] teardown chunk holds its row lock against a second pool client",
+    withFixture(async () => {
+      await ingestRecord(
+        { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+        { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
+      );
+      // The chunk hook is awaited inside the teardown's fenced
+      // transaction after the FOR UPDATE fence re-read, so contending
+      // from a second pool client here proves the chunk really holds
+      // the row lock: SELECT ... FOR UPDATE NOWAIT must fail with
+      // 55P03 (lock_not_available). Release is by event — the hook
+      // returning after the attempt settles — never a timer. If a
+      // later change drops the fence, the NOWAIT select succeeds and
+      // this test fails.
+      const chunks: Array<{ backend: string; stream: string }> = [];
+      let lockError: (Error & { code?: string }) | null = null;
+      __setPendingTeardownChunkHookForTest(async (chunk) => {
+        chunks.push({ backend: chunk.backend, stream: chunk.stream });
+        const second = await getPostgresPool().connect();
+        try {
+          await second.query(
+            "SELECT connector_instance_id FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE NOWAIT",
+            [INSTANCE]
+          );
+        } catch (error) {
+          lockError = error as Error & { code?: string };
+        } finally {
+          second.release();
+        }
+      });
+      const result = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+      assert.equal(result.advanced, true);
+      assert.deepEqual(chunks, [{ backend: "postgres", stream: "items" }], "hook ran once, inside the fenced chunk");
+      assert.ok(lockError, "second client's FOR UPDATE NOWAIT must not succeed inside the fenced chunk");
+      assert.equal(
+        (lockError as Error & { code?: string }).code,
+        "55P03",
+        `expected lock_not_available (55P03), got: ${(lockError as Error).message}`
+      );
+      assert.equal(await marker(), null, "teardown still completes and clears the marker");
     }));
 }
