@@ -28,7 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { requireSystemScope, type SystemScope } from "./person-scope.ts";
+import { requireSystemScope, systemScope, type SystemScope } from "./person-scope.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -2562,23 +2562,19 @@ export async function semanticIndexDeleteByConnectorStream({
   connectorInstanceId: string;
   stream: string;
 }): Promise<void> {
-  if (!backend) {
-    return;
-  }
+  // Unconditional purge, mirroring Postgres and the sync variant: with
+  // no embedding backend configured, teardown must still clear persisted
+  // meta/blob/rowid/backfill rows for deleted records, or stale meta can
+  // suppress or misdirect a later backfill once a backend is enabled.
   if (isPostgresStorageBackend()) {
     await postgresSemanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     return;
   }
-  const index = ensureVectorIndex();
-  if (!index) {
-    return;
-  }
-  await index.deleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  execDynamicSqlAcknowledged("DELETE FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?", [
+  semanticIndexDeleteByConnectorStreamSync(systemScope("semantic teardown purge"), {
+    connectorId,
     connectorInstanceId,
     stream,
-  ]);
-  deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
+  });
 }
 
 /**
@@ -2606,34 +2602,38 @@ export function semanticIndexDeleteByConnectorStreamSync(
   const index = ensureVectorIndex();
   if (index) {
     index.deleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  } else {
-    const lower = scopeKeyPrefixForStream(stream);
-    const upper = `${lower.slice(0, -1)}-`;
+  }
+  // Always run the blob + vec + rowid deletes, not only when no index
+  // exists: rows persisted under the other index kind (blob rows written
+  // before sqlite-vec became available, or rowid/vec rows after falling
+  // back to blob-flat) must not survive teardown. The deletes are
+  // instance/stream-scoped and idempotent.
+  const lower = scopeKeyPrefixForStream(stream);
+  const upper = `${lower.slice(0, -1)}-`;
+  execDynamicSqlAcknowledged(
+    `DELETE FROM semantic_search_blob
+     WHERE connector_id = ? AND connector_instance_id = ?
+       AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?`,
+    [connectorId, connectorInstanceId, lower, upper]
+  );
+  const vecExists = getDb().prepare(
+    "SELECT 1 AS one FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'semantic_search_vec'"
+  ).get() as { one: number } | undefined;
+  if (vecExists) {
     execDynamicSqlAcknowledged(
-      `DELETE FROM semantic_search_blob
-       WHERE connector_id = ? AND connector_instance_id = ?
-         AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?`,
-      [connectorId, connectorInstanceId, lower, upper]
-    );
-    const vecExists = getDb().prepare(
-      "SELECT 1 AS one FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'semantic_search_vec'"
-    ).get() as { one: number } | undefined;
-    if (vecExists) {
-      execDynamicSqlAcknowledged(
-        `DELETE FROM semantic_search_vec WHERE rowid IN (
-           SELECT rowid FROM semantic_search_rowid
-           WHERE connector_id = ? AND connector_instance_id = ?
-             AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?)`,
-        [connectorId, connectorInstanceId, lower, upper]
-      );
-    }
-    execDynamicSqlAcknowledged(
-      `DELETE FROM semantic_search_rowid
-       WHERE connector_id = ? AND connector_instance_id = ?
-         AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?`,
+      `DELETE FROM semantic_search_vec WHERE rowid IN (
+         SELECT rowid FROM semantic_search_rowid
+         WHERE connector_id = ? AND connector_instance_id = ?
+           AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?)`,
       [connectorId, connectorInstanceId, lower, upper]
     );
   }
+  execDynamicSqlAcknowledged(
+    `DELETE FROM semantic_search_rowid
+     WHERE connector_id = ? AND connector_instance_id = ?
+       AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ?`,
+    [connectorId, connectorInstanceId, lower, upper]
+  );
   execDynamicSqlAcknowledged("DELETE FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?", [
     connectorInstanceId,
     stream,

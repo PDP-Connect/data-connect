@@ -6616,9 +6616,16 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByStream, [connectorInstanceId, stream]);
-  const deletedRecordCount = countRow?.count || 0;
+  // Live rows only, counted inside the fenced write transaction over
+  // exactly the stream being deleted — matching Postgres
+  // `deleted = FALSE` inside its fence. Counting every row before the
+  // transaction overstated soft-deleted rows and raced concurrent
+  // soft-deletes/inserts.
+  let deletedRecordCount = 0;
   writeTransaction(() => {
+    deletedRecordCount =
+      getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByStream, [connectorInstanceId, stream])
+        ?.count ?? 0;
     advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, [stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
@@ -6701,7 +6708,7 @@ export async function deleteAllRecordsForConnector(
   // to direct/device writers without holding a lock for a second instance.
   const namespaceRowsUnfiltered = allowUnboundedReadAcknowledged<StreamNamespaceRow>(
     referenceQueries.recordsDeleteListInstanceStreamsByConnector,
-    [storageConnectorId, storageConnectorId]
+    [storageConnectorId, storageConnectorId, storageConnectorId, storageConnectorId]
   );
   const namespaceRows = instanceIdFilter
     ? namespaceRowsUnfiltered.filter((row) => instanceIdFilter.has(row.connector_instance_id))
@@ -6726,8 +6733,17 @@ export async function deleteAllRecordsForConnector(
       let instanceDeletedCount = 0;
       crashPoint("connector-teardown:before-durable-delete");
       writeTransaction(() => {
-        instanceDeletedCount =
-          getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByInstance, [connectorInstanceId])?.count ?? 0;
+        // Sum live rows over exactly the streams this transaction
+        // deletes. A whole-instance count would also count a stream a
+        // concurrent ingest created after pre-fence discovery, which
+        // this teardown does not delete.
+        instanceDeletedCount = instanceStreams.reduce(
+          (total, stream) =>
+            total +
+            (getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByStream, [connectorInstanceId, stream])
+              ?.count ?? 0),
+          0
+        );
         advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, instanceStreams);
         for (const stream of instanceStreams) {
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);

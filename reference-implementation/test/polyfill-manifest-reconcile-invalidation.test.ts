@@ -31,7 +31,10 @@ import {
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
-import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
+import {
+  deleteAllRecordsForConnector as deleteAllRecordsForConnectorUntyped,
+  ingestRecord as ingestRecordUntyped,
+} from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installCollectionProfiles, readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
@@ -69,6 +72,10 @@ const ingestRecordForInstance = ingestRecordUntyped as (
   storageTarget: { connector_id: string; connector_instance_id: string },
   record: { stream: string; key: string; data: Record<string, unknown>; emitted_at: string }
 ) => Promise<unknown>;
+
+const deleteAllRecordsForConnector = deleteAllRecordsForConnectorUntyped as (
+  connectorId: string
+) => Promise<{ deletedCount: number; streams: string[] }>;
 
 const CONNECTOR_ID = "seed-flip";
 
@@ -1513,11 +1520,13 @@ test(
     // the pass before generation reconcile runs.
     const { SqliteDriver: Database } = await import("../server/sqlite-driver.ts");
     const sibling = new Database(join(dir, "pdpp.sqlite"), { timeout: 0 });
+    const previousBusyTimeout = getDb().pragma("busy_timeout", { simple: true }) as number;
+    let held = false;
     try {
       sibling.pragma("busy_timeout = 0");
       sibling.exec("BEGIN IMMEDIATE");
+      held = true;
       getDb().pragma("busy_timeout = 0");
-      let held = true;
       const lines: string[] = [];
       const summary = await reconcilePolyfillManifests({
         enabled: true,
@@ -1541,8 +1550,70 @@ test(
       assert.equal(summary.invalidatedRecords, 2, "behind instance is still reconciled that pass");
       assert.equal(recordIdentityGeneration("cin_gen_unchanged_busy"), 1);
     } finally {
+      // Restore even when the marking write never contended (or the retry
+      // log wording changed): a held sibling lock or a zero busy_timeout
+      // must not leak into the rest of the test.
+      if (held) {
+        held = false;
+        sibling.exec("ROLLBACK");
+      }
+      getDb().pragma(`busy_timeout = ${previousBusyTimeout}`);
       sibling.close();
     }
+  })
+);
+
+test(
+  "connector-wide teardown discovers history-only and binding-only streams",
+  withTmpDb(async () => {
+    await registerConnector(referenceFixtureManifest());
+    const instanceId = "cin_history_binding_only";
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: instanceId,
+      createdAt: "2026-06-01T00:00:00Z",
+      displayName: instanceId,
+      ownerSubjectId: "owner-history-binding-test",
+      sourceBinding: { account_hint: "history-binding@example.com" },
+      sourceBindingKey: "history-binding@example.com",
+      sourceKind: "account",
+      status: "active",
+      updatedAt: "2026-06-01T00:00:00Z",
+    });
+    const db = getDb();
+    // History-only stream: live records pruned, only record_changes left.
+    db.prepare(
+      `INSERT INTO record_changes (connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at, deleted)
+       VALUES (?, ?, 'history_only', 'gone:1', 1, '{}', '2026-06-01T00:00:00Z', 1)`
+    ).run(CONNECTOR_ID, instanceId);
+    // Binding-only stream: only a blob binding (and its blob) left.
+    db.prepare(
+      `INSERT INTO blobs (blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
+       VALUES ('blob_sha256_history_binding', ?, ?, 'binding_only', 'gone:2', 'text/plain', 1, 'history-binding-sha', X'61')`
+    ).run(CONNECTOR_ID, instanceId);
+    db.prepare(
+      `INSERT INTO blob_bindings (blob_id, connector_id, connector_instance_id, stream, record_key)
+       VALUES ('blob_sha256_history_binding', ?, ?, 'binding_only', 'gone:2')`
+    ).run(CONNECTOR_ID, instanceId);
+    // Semantic leftovers on both streams, with no embedding backend
+    // configured: teardown must still purge them.
+    for (const stream of ["history_only", "binding_only"]) {
+      db.prepare(
+        `INSERT INTO semantic_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+         VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z')`
+      ).run(CONNECTOR_ID, instanceId, stream);
+    }
+    const count = (sql: string) => (db.prepare(sql).get(instanceId) as { n: number }).n;
+    assert.equal(count("SELECT COUNT(*) AS n FROM record_changes WHERE connector_instance_id = ?"), 1);
+    assert.equal(count("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?"), 1);
+
+    const result = await deleteAllRecordsForConnector(CONNECTOR_ID);
+
+    assert.deepEqual([...result.streams].sort(), ["binding_only", "history_only"]);
+    assert.equal(result.deletedCount, 0, "no live records existed to count");
+    assert.equal(count("SELECT COUNT(*) AS n FROM record_changes WHERE connector_instance_id = ?"), 0);
+    assert.equal(count("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?"), 0);
+    assert.equal(count("SELECT COUNT(*) AS n FROM semantic_search_meta WHERE connector_instance_id = ?"), 0);
   })
 );
 
