@@ -369,7 +369,10 @@ test(
             subjectId: "owner-a",
           });
           // Same already-unioned state, healed by re-recording before any repair runs: the fallback derives
-          // v1's aliases by subtracting v2's ids, so the true set succeeds and a divergent set still conflicts.
+          // v1's aliases by subtracting v2's ids, so the true set succeeds. A divergent set naming an id
+          // absent from the current row still conflicts; [PRE, EXTRA] would now heal under the bounded
+          // rule, because EXTRA is already in the post-union current row and cannot be told apart from a
+          // shared alias (see the shared-alias tests below).
           await postgresQuery(
             "DELETE FROM pairwise_as_instance_authority_versions WHERE internal_instance_id='cin_gmail' AND declaration_version='1'"
           );
@@ -383,7 +386,7 @@ test(
           );
           await assert.rejects(
             recordPairwiseAsInstanceAuthority({
-              acceptedLegacySourceAliases: [PRE, EXTRA],
+              acceptedLegacySourceAliases: [PRE, OTHER],
               canonicalSourceId: NEW,
               declarationVersion: "1",
               internalInstanceId: "cin_gmail",
@@ -777,7 +780,10 @@ test("SQLite: an already-unioned legacy current row materializes only its own ve
       subjectId: "owner-a",
     });
     // Same already-unioned state, healed by re-recording before any repair runs: the fallback derives v1's
-    // aliases by subtracting v2's ids, so the true set succeeds and a divergent set still conflicts.
+    // aliases by subtracting v2's ids, so the true set succeeds. A divergent set naming an id absent from
+    // the current row still conflicts; [PRE, EXTRA] would now heal under the bounded rule, because EXTRA
+    // is already in the post-union current row and cannot be told apart from a shared alias (see the
+    // shared-alias tests below).
     getDb().prepare("DELETE FROM pairwise_as_instance_authority_versions WHERE declaration_version = '1'").run();
     getDb()
       .prepare("UPDATE pairwise_as_instance_authority SET accepted_legacy_source_aliases_json = ?")
@@ -789,7 +795,7 @@ test("SQLite: an already-unioned legacy current row materializes only its own ve
       .run(OLD, JSON.stringify([EXTRA]));
     await assert.rejects(
       recordPairwiseAsInstanceAuthority({
-        acceptedLegacySourceAliases: [PRE, EXTRA],
+        acceptedLegacySourceAliases: [PRE, OTHER],
         canonicalSourceId: NEW,
         declarationVersion: "1",
         internalInstanceId: "cin_gmail",
@@ -814,3 +820,142 @@ test("SQLite: an already-unioned legacy current row materializes only its own ve
     closeDb();
   }
 });
+
+/**
+ * Shared-alias legacy state, both backends: current row is declaration v1 on NEW with true v1 aliases
+ * [PRE, OLD] and no v1 version row, while a v2 version row on NEW accepts [OLD, EXTRA] — OLD is shared
+ * between versions, the normal renamed-source pattern. `exec` runs raw SQL with ? placeholders and
+ * ?::jsonb for alias JSON, so one scenario drives SQLite and PostgreSQL.
+ */
+async function assertSharedAliasHeal(
+  exec: (sql: string, params?: unknown[]) => Promise<void>
+) {
+  const seed = async (currentAliases: unknown[]) => {
+    await exec("DELETE FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_gmail'");
+    await exec(
+      "UPDATE pairwise_as_instance_authority SET canonical_source_id = ?, declaration_version = '1', accepted_legacy_source_aliases_json = ?::jsonb WHERE internal_instance_id = 'cin_gmail'",
+      [NEW, JSON.stringify(currentAliases)]
+    );
+    await exec(
+      "INSERT INTO pairwise_as_instance_authority_versions(subject_id, internal_instance_id, canonical_source_id, declaration_version, accepted_legacy_source_aliases_json) VALUES('owner-a','cin_gmail',?,'2',?::jsonb)",
+      [NEW, JSON.stringify([OLD, EXTRA])]
+    );
+  };
+  const recordV1 = (aliases: string[]) =>
+    recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: aliases,
+      canonicalSourceId: NEW,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+  const readV1 = async () =>
+    (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a", "1"))?.acceptedLegacySourceAliases;
+
+  // Record before any repair, pre-union current [PRE, OLD]: the fallback derivation is [PRE], yet the
+  // true shared-alias declaration heals instead of conflicting. EXTRA, only v2's and absent from the
+  // pre-union current row, still conflicts.
+  await seed([PRE, OLD]);
+  await assert.rejects(recordV1([PRE, OLD, EXTRA]), /conflicts with accepted declaration/);
+  await recordV1([PRE, OLD]);
+  assert.deepEqual(await readV1(), [PRE, OLD], "fallback heal records the shared alias");
+
+  // Repair first, pre-union: subtraction materializes v1 as [PRE] (fail closed, OLD dropped because v2
+  // also accounts for it) and unions the current row. Re-recording the true [PRE, OLD] then heals the
+  // guessed row; after that heal, [PRE, OLD, EXTRA] conflicts again because the stored row no longer
+  // matches the derivation.
+  await seed([PRE, OLD]);
+  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 2, "materialized v1 plus unioned current");
+  assert.deepEqual(await readV1(), [PRE], "repair materializes the fail-closed guess");
+  assert.deepEqual(
+    (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+    [PRE, OLD, EXTRA],
+    "current row is the instance-wide union after repair"
+  );
+  await recordV1([PRE, OLD]);
+  assert.deepEqual(await readV1(), [PRE, OLD], "re-recording heals the guessed row");
+  await assert.rejects(recordV1([PRE, OLD, EXTRA]), /conflicts with accepted declaration/);
+  assert.deepEqual(await readV1(), [PRE, OLD], "the healed row is unchanged by the conflict");
+
+  // Materialized guess against a pre-union current row: EXTRA is not in the current row, so claiming
+  // it for v1 conflicts even though the stored row is still the guess.
+  await seed([PRE, OLD]);
+  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 2);
+  await exec(
+    "UPDATE pairwise_as_instance_authority SET accepted_legacy_source_aliases_json = ?::jsonb WHERE internal_instance_id = 'cin_gmail'",
+    [JSON.stringify([PRE, OLD])]
+  );
+  await assert.rejects(recordV1([PRE, OLD, EXTRA]), /conflicts with accepted declaration/);
+  assert.deepEqual(await readV1(), [PRE]);
+
+  // Post-union current [PRE, OLD, EXTRA]: the repair still materializes [PRE]. From that guess,
+  // [PRE, OLD, EXTRA] also heals under the bounded rule — a post-union current row cannot distinguish
+  // EXTRA (only v2's) from OLD (shared), and every claimed id is one the instance already accepts.
+  // That is the stated relaxation; it cannot reach an id absent from the current row, and once healed
+  // to the true [PRE, OLD] above, EXTRA conflicts again.
+  await seed([PRE, OLD, EXTRA]);
+  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 1, "only the materialized v1 row");
+  assert.deepEqual(await readV1(), [PRE], "post-union repair materializes the same guess");
+  await recordV1([PRE, OLD, EXTRA]);
+  assert.deepEqual(await readV1(), [PRE, OLD, EXTRA], "post-union EXTRA heals from the guess (bounded rule)");
+
+  // Malformed stored aliases: a numeric and an empty-string alias in the current row are never
+  // materialized (no coerced "123", no ""), matching parseVersionAuthorityAliases. The current row
+  // itself stays malformed for readers; only the guessed version row is asserted.
+  await seed([PRE, OLD, 123, ""]);
+  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 2, "materialized v1 plus unioned current");
+  assert.deepEqual(await readV1(), [PRE], "malformed aliases are filtered from the materialized row");
+}
+
+test("SQLite: a shared alias dropped by the repair heals on re-recording its version", async () => {
+  initDb(":memory:");
+  try {
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: [PRE],
+      canonicalSourceId: OLD,
+      declarationVersion: "1",
+      internalInstanceId: "cin_gmail",
+      subjectId: "owner-a",
+    });
+    await assertSharedAliasHeal(async (sql, params = []) => {
+      getDb().prepare(sql.replaceAll("::jsonb", "")).run(...(params as never[]));
+    });
+  } finally {
+    closeDb();
+  }
+});
+
+test(
+  "PostgreSQL: a shared alias dropped by the repair heals on re-recording its version",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30000 },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl,
+        databaseName: `pdpp_test_pairwise_shared_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [PRE],
+            canonicalSourceId: OLD,
+            declarationVersion: "1",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
+          });
+          await assertSharedAliasHeal(async (sql, params = []) => {
+            let index = 0;
+            await postgresQuery(sql.replaceAll("?", () => `$${++index}`), params);
+          });
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
