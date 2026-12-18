@@ -1517,17 +1517,18 @@ test(
       sibling.pragma("busy_timeout = 0");
       sibling.exec("BEGIN IMMEDIATE");
       getDb().pragma("busy_timeout = 0");
-      setTimeout(() => {
-        try {
-          sibling.exec("ROLLBACK");
-        } catch {
-          // Already rolled back.
-        }
-      }, 300);
+      let held = true;
       const lines: string[] = [];
       const summary = await reconcilePolyfillManifests({
         enabled: true,
-        log: (line) => lines.push(line),
+        // Release the lock the moment the marking write reports its retry, so the retry succeeds.
+        log: (line) => {
+          lines.push(line);
+          if (held && line.includes("shipped-origin marking") && line.includes("retrying")) {
+            held = false;
+            sibling.exec("ROLLBACK");
+          }
+        },
         manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
         referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
       });
