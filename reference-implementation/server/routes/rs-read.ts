@@ -113,7 +113,7 @@ import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/ind
 import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
 import { parsePageOrder, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
-import { listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
+import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
 import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -881,11 +881,13 @@ function buildAmbiguousSchemaDetailError(streamScope: string, sourceCount: numbe
 }
 
 /**
- * Early ambiguous detail=full check, counted over the same source set the handler counts: the schema item built
- * from the resolved manifest (declared streams of live granted connections), through schemaSourceOptions. A granted
- * instance that is retired, or whose stream the manifest no longer declares, contributes no source here exactly as
- * in the handler, so a refused selector gets the no-selector answer. No record data is read. A caller who already
- * sent connection_id keeps the selector denial instead of being told to retry with one.
+ * Early ambiguous detail=full check, counted over the same source set the handler counts (declared stream of live
+ * granted connections, through schemaSourceOptions over the built item), but counted narrowly for the one stream:
+ * no schema item is built, so no stream summaries, record counts or freshness evidence are read and their failure
+ * or latency cannot change or delay the refusal. A granted instance that is retired, or whose stream the manifest
+ * no longer declares, contributes no source here exactly as in the handler, so a refused selector gets the
+ * no-selector answer. A caller who already sent connection_id keeps the selector denial instead of being told to
+ * retry with one.
  */
 async function buildEarlyFullDetailConstraintError(ctx: MountRsReadContext, tokenInfo: TokenInfo, query: Record<string, unknown>, sentSelectorKeys: readonly string[] = []): Promise<(Error & {code?:string;param?:string;retry_with?:string;available_connections?:unknown[]}) | null> {
   if (sentSelectorKeys.includes("connection_id")) return null;
@@ -895,15 +897,14 @@ async function buildEarlyFullDetailConstraintError(ctx: MountRsReadContext, toke
   if (!streamScope) return buildFullDetailConstraintError(true, null, null, null);
   if (readSchemaConnectionScope(query)) return null;
   const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
-  const item = await ctx.buildConnectorSchemaItem({
-    connectionId: null,
-    grant: tokenInfo.grant,
-    manifest: grantResolved.manifest,
+  const sources = await listLiveGrantedSchemaSources({
+    grant: (tokenInfo.grant ?? null) as Record<string, unknown> | null,
+    manifest: grantResolved.manifest as Record<string, unknown>,
     person: personScopeFromBearer(tokenInfo),
-    source: grantResolved.source,
+    source: grantResolved.source as { kind?: string; id?: string },
     storageBinding: grantResolved.storageBinding,
+    streamName: streamScope,
   });
-  const sources = schemaSourceOptions({ connectors: [item] } as Parameters<typeof schemaSourceOptions>[0], { stream: streamScope });
   if (sources.length > 1) {
     return buildAmbiguousSchemaDetailError(streamScope, sources.length, sources);
   }
