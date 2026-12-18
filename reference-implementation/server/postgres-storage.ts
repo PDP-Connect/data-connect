@@ -968,6 +968,99 @@ function assertBarePostgresTableName(table: string): void {
 }
 
 /**
+ * Resolve a bare table name once, through search_path, to the schema that
+ * actually holds it. Catalog reads and ALTER targets both use this identity,
+ * so a table living in a non-public schema on search_path is read and altered
+ * as the same relation even when current_schema() names another schema.
+ */
+const BOOTSTRAP_INDEX_STATEMENT =
+  /CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+([a-z_][a-z0-9_]*)\s+ON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\b[^;]*;?/giu;
+
+/**
+ * Drop the `CREATE INDEX IF NOT EXISTS` statements of one bootstrap batch whose
+ * index already exists. Such a statement takes a SHARE lock on its table before
+ * it checks the name, so on a current database it would still wait behind any
+ * sync holding an open write. An index counts as existing when its name is
+ * taken in its table's schema, the same rule IF NOT EXISTS applies. Statements
+ * whose table is created earlier in the same batch stay, because the table is
+ * not in the catalog yet.
+ */
+export async function withoutExistingPostgresIndexes(
+  client: Pick<PoolClient, "query">,
+  sql: string
+): Promise<string> {
+  const statements = [...sql.matchAll(BOOTSTRAP_INDEX_STATEMENT)];
+  if (statements.length === 0) {
+    return sql;
+  }
+  const existing = await client.query<{ index_name: string }>(
+    `SELECT x.index_name
+       FROM unnest($1::text[], $2::text[]) AS x(index_name, table_name)
+       JOIN pg_class t ON t.oid = to_regclass(x.table_name)
+       JOIN pg_class i ON i.relname = x.index_name
+                      AND i.relnamespace = t.relnamespace
+                      AND i.relkind IN ('i', 'I')`,
+    [statements.map((match) => match[1]?.toLowerCase()), statements.map((match) => match[2]?.toLowerCase())]
+  );
+  const present = new Set(existing.rows.map((row) => row.index_name));
+  if (present.size === 0) {
+    return sql;
+  }
+  return sql.replace(BOOTSTRAP_INDEX_STATEMENT, (statement, indexName: string) =>
+    present.has(indexName.toLowerCase()) ? "" : statement
+  );
+}
+
+/**
+ * The bootstrap's client, with each parameterless batch passed through
+ * withoutExistingPostgresIndexes. A batch left with no statements is not sent.
+ */
+function bootstrapClientSkippingExistingIndexes(connection: PoolClient): PoolClient {
+  const query = async (sql: unknown, ...rest: unknown[]) => {
+    if (typeof sql !== "string" || rest.length > 0 || !/INDEX\s+IF\s+NOT\s+EXISTS/iu.test(sql)) {
+      return (connection.query as (...args: unknown[]) => unknown)(sql, ...rest);
+    }
+    const remaining = await withoutExistingPostgresIndexes(connection, sql);
+    if (remaining.replace(/--[^\n]*/gu, "").trim() === "") {
+      return { command: "", fields: [], oid: 0, rowCount: 0, rows: [] };
+    }
+    return connection.query(remaining);
+  };
+  return new Proxy(connection, {
+    get(target, property, receiver) {
+      if (property === "query") {
+        return query;
+      }
+      const value = Reflect.get(target, property, receiver) as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+}
+
+async function resolvePostgresTable(
+  client: PoolClient,
+  table: string
+): Promise<{ oid: string; qualified: string; schema: string }> {
+  assertBarePostgresTableName(table);
+  const result = await client.query<{ name: string; oid: string; schema: string }>(
+    `SELECT c.oid::text AS oid, n.nspname AS schema, c.relname AS name
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.oid = to_regclass($1)`,
+    [table]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    throw new Error(`expected table ${table} to exist before ensuring its schema`);
+  }
+  return {
+    oid: row.oid,
+    qualified: `${quotePostgresIdentifier(row.schema)}.${quotePostgresIdentifier(row.name)}`,
+    schema: row.schema,
+  };
+}
+
+/**
  * Add only the missing columns of one table, with one pg_attribute read.
  * Returns the names actually added, so callers can gate one-time backfills
  * on a column having just appeared. `table` must be a bare table name (see
@@ -978,11 +1071,11 @@ export async function ensurePostgresColumns(
   table: string,
   columns: readonly PostgresColumnSpec[]
 ): Promise<string[]> {
-  assertBarePostgresTableName(table);
+  const resolved = await resolvePostgresTable(client, table);
   const existing = await client.query<{ attname: string }>(
     `SELECT attname FROM pg_attribute
-      WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped`,
-    [table]
+      WHERE attrelid = $1::oid AND attnum > 0 AND NOT attisdropped`,
+    [resolved.oid]
   );
   const present = new Set(existing.rows.map((row) => row.attname));
   const missing = columns.filter((column) => !present.has(column.name));
@@ -992,7 +1085,7 @@ export async function ensurePostgresColumns(
   const additions = missing
     .map((column) => `ADD COLUMN IF NOT EXISTS ${quotePostgresIdentifier(column.name)} ${column.definition}`)
     .join(", ");
-  await client.query(`ALTER TABLE ${quotePostgresIdentifier(table)} ${additions}`);
+  await client.query(`ALTER TABLE ${resolved.qualified} ${additions}`);
   return missing.map((column) => column.name);
 }
 
@@ -1013,14 +1106,14 @@ export async function ensurePostgresCheckConstraint(
   definition: string,
   rendered: string
 ): Promise<boolean> {
-  assertBarePostgresTableName(table);
+  const resolved = await resolvePostgresTable(client, table);
   const existing = await client.query<{ contype: string; convalidated: boolean; definition: string }>(
     `SELECT contype, convalidated, pg_get_constraintdef(oid) AS definition FROM pg_constraint
-      WHERE conrelid = $1::regclass AND conname = $2`,
-    [table, name]
+      WHERE conrelid = $1::oid AND conname = $2`,
+    [resolved.oid, name]
   );
   const row = existing.rows[0];
-  const target = quotePostgresIdentifier(table);
+  const target = resolved.qualified;
   const constraint = quotePostgresIdentifier(name);
   if (row === undefined) {
     await client.query(`ALTER TABLE ${target} ADD CONSTRAINT ${constraint} ${definition}`);
@@ -1052,11 +1145,11 @@ export async function ensurePostgresColumnNullability(
   column: string,
   notNull: boolean
 ): Promise<boolean> {
-  assertBarePostgresTableName(table);
+  const resolved = await resolvePostgresTable(client, table);
   const existing = await client.query<{ attnotnull: boolean }>(
     `SELECT attnotnull FROM pg_attribute
-      WHERE attrelid = $1::regclass AND attname = $2 AND NOT attisdropped`,
-    [table, column]
+      WHERE attrelid = $1::oid AND attname = $2 AND NOT attisdropped`,
+    [resolved.oid, column]
   );
   const current = existing.rows[0]?.attnotnull;
   if (current === undefined) {
@@ -1066,9 +1159,229 @@ export async function ensurePostgresColumnNullability(
     return false;
   }
   await client.query(
-    `ALTER TABLE ${quotePostgresIdentifier(table)} ALTER COLUMN ${quotePostgresIdentifier(column)} ${notNull ? "SET NOT NULL" : "DROP NOT NULL"}`
+    `ALTER TABLE ${resolved.qualified} ALTER COLUMN ${quotePostgresIdentifier(column)} ${notNull ? "SET NOT NULL" : "DROP NOT NULL"}`
   );
   return true;
+}
+
+export interface PostgresFunctionSpec {
+  argNames: readonly string[] | null;
+  body: string;
+  createSql: string;
+  identityArgs: string;
+  language: string;
+  name: string;
+  returnType: string;
+  strict: boolean;
+  volatility: "i" | "v";
+}
+
+/**
+ * Install a function only when pg_proc does not already hold exactly this
+ * definition: same name in current_schema() (where an unqualified CREATE
+ * FUNCTION lands), argument types and names, return type, language, body
+ * (prosrc, verbatim) and the attributes CREATE OR REPLACE would reset.
+ * A hand-altered body or a missing function is replaced; a current one
+ * issues no CREATE FUNCTION at startup. Extra overloads of the name also
+ * count as drift, so the replace runs and any resulting error surfaces.
+ */
+export async function ensurePostgresFunction(client: PoolClient, spec: PostgresFunctionSpec): Promise<boolean> {
+  const existing = await client.query<{
+    arg_names: string[] | null;
+    args: string;
+    body: string;
+    config: string[] | null;
+    cost: number;
+    kind: string;
+    language: string;
+    leakproof: boolean;
+    parallel: string;
+    return_matches: boolean;
+    security_definer: boolean;
+    strict: boolean;
+    volatility: string;
+  }>(
+    `SELECT p.prosrc AS body,
+            pg_catalog.oidvectortypes(p.proargtypes) AS args,
+            p.prorettype = to_regtype($2) AS return_matches,
+            l.lanname AS language,
+            p.provolatile AS volatility,
+            p.proisstrict AS strict,
+            p.proconfig AS config,
+            p.prosecdef AS security_definer,
+            p.proparallel AS parallel,
+            p.procost AS cost,
+            p.proleakproof AS leakproof,
+            p.proargnames AS arg_names,
+            p.prokind AS kind,
+            p.proretset AS returns_set,
+            p.proargmodes AS arg_modes,
+            p.proargdefaults AS arg_defaults,
+            p.pronargdefaults AS arg_default_count
+       FROM pg_proc p
+       JOIN pg_language l ON l.oid = p.prolang
+      WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = $1`,
+    [spec.name, spec.returnType]
+  );
+  const row = existing.rows[0] as
+    | (typeof existing.rows)[number] & {
+        arg_default_count: number;
+        arg_defaults: unknown;
+        arg_modes: string[] | null;
+        returns_set: boolean;
+      }
+    | undefined;
+  const current =
+    existing.rows.length === 1 &&
+    row !== undefined &&
+    row.body === spec.body &&
+    row.args === spec.identityArgs &&
+    row.return_matches &&
+    row.language === spec.language &&
+    row.volatility === spec.volatility &&
+    row.strict === spec.strict &&
+    row.config === null &&
+    !row.security_definer &&
+    row.parallel === "u" &&
+    row.cost === 100 &&
+    !row.leakproof &&
+    row.kind === "f" &&
+    !row.returns_set &&
+    row.arg_modes === null &&
+    row.arg_defaults === null &&
+    row.arg_default_count === 0 &&
+    JSON.stringify(row.arg_names) === JSON.stringify(spec.argNames);
+  if (current) {
+    return false;
+  }
+  await client.query(spec.createSql);
+  return true;
+}
+
+export interface PostgresTriggerSpec {
+  createSql: string;
+  functionName: string;
+  name: string;
+  table: string;
+  /** pg_trigger tgtype bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16, TRUNCATE=32. */
+  triggerType: number;
+  updateColumns?: readonly string[];
+}
+
+/**
+ * Install a trigger only when pg_trigger does not already hold exactly this
+ * definition on the resolved table: same name, timing/events (tgtype),
+ * UPDATE OF columns, function, enabled for ordinary sessions, and no WHEN
+ * clause, arguments, constraint or transition tables. A dropped or altered
+ * trigger is recreated; a current one issues no DROP/CREATE TRIGGER.
+ */
+export async function ensurePostgresTrigger(client: PoolClient, spec: PostgresTriggerSpec): Promise<boolean> {
+  const resolved = await resolvePostgresTable(client, spec.table);
+  const existing = await client.query<{
+    arg_count: number;
+    columns: string[];
+    constraint_oid: string;
+    enabled: string;
+    function_arg_count: number;
+    function_name: string;
+    new_table: string | null;
+    no_qual: boolean;
+    old_table: string | null;
+    trigger_type: number;
+  }>(
+    `SELECT t.tgenabled AS enabled,
+            t.tgtype AS trigger_type,
+            t.tgqual IS NULL AS no_qual,
+            t.tgnargs AS arg_count,
+            t.tgconstraint::text AS constraint_oid,
+            t.tgoldtable AS old_table,
+            t.tgnewtable AS new_table,
+            p.proname AS function_name,
+            p.pronargs AS function_arg_count,
+            ARRAY(
+              SELECT a.attname::text FROM pg_attribute a
+               WHERE a.attrelid = t.tgrelid AND a.attnum = ANY(t.tgattr::smallint[])
+               ORDER BY a.attname::text COLLATE "C"
+            ) AS columns
+       FROM pg_trigger t
+       JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgrelid = $1::oid AND t.tgname = $2 AND NOT t.tgisinternal`,
+    [resolved.oid, spec.name]
+  );
+  const row = existing.rows[0];
+  const expectedColumns = [...(spec.updateColumns ?? [])].sort();
+  const current =
+    row !== undefined &&
+    (row.enabled === "O" || row.enabled === "A") &&
+    row.trigger_type === spec.triggerType &&
+    row.no_qual &&
+    row.arg_count === 0 &&
+    row.constraint_oid === "0" &&
+    row.old_table === null &&
+    row.new_table === null &&
+    row.function_name === spec.functionName &&
+    row.function_arg_count === 0 &&
+    JSON.stringify(row.columns) === JSON.stringify(expectedColumns);
+  if (current) {
+    return false;
+  }
+  if (row !== undefined) {
+    await client.query(
+      `DROP TRIGGER IF EXISTS ${quotePostgresIdentifier(spec.name)} ON ${resolved.qualified}`
+    );
+  }
+  await client.query(spec.createSql);
+  return true;
+}
+
+/** Drop only the named columns that are actually present on the resolved table. */
+async function dropPostgresColumnsIfPresent(
+  client: PoolClient,
+  table: string,
+  columns: readonly string[]
+): Promise<void> {
+  const resolved = await resolvePostgresTable(client, table);
+  const existing = await client.query<{ attname: string }>(
+    `SELECT attname FROM pg_attribute
+      WHERE attrelid = $1::oid AND attname = ANY($2::text[]) AND attnum > 0 AND NOT attisdropped`,
+    [resolved.oid, [...columns]]
+  );
+  if (existing.rows.length === 0) {
+    return;
+  }
+  const drops = existing.rows.map((row) => `DROP COLUMN ${quotePostgresIdentifier(row.attname)}`).join(", ");
+  await client.query(`ALTER TABLE ${resolved.qualified} ${drops}`);
+}
+
+/** Drop only the named indexes that actually exist in the resolved table's schema. */
+async function dropPostgresIndexesIfPresent(
+  client: PoolClient,
+  table: string,
+  indexNames: readonly string[]
+): Promise<void> {
+  const resolved = await resolvePostgresTable(client, table);
+  const existing = await client.query<{ relname: string }>(
+    `SELECT idx.relname
+       FROM pg_class idx
+       JOIN pg_namespace ns ON ns.oid = idx.relnamespace
+      WHERE ns.nspname = $1 AND idx.relname = ANY($2::text[]) AND idx.relkind = 'i'`,
+    [resolved.schema, [...indexNames]]
+  );
+  for (const row of existing.rows) {
+    // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
+    await client.query(
+      `DROP INDEX ${quotePostgresIdentifier(resolved.schema)}.${quotePostgresIdentifier(row.relname)}`
+    );
+  }
+}
+
+/** Create an extension only when pg_extension does not already hold it. */
+async function ensurePostgresExtension(client: PoolClient, name: string): Promise<void> {
+  const existing = await client.query("SELECT 1 FROM pg_extension WHERE extname = $1", [name]);
+  if ((existing.rowCount ?? 0) > 0) {
+    return;
+  }
+  await client.query(`CREATE EXTENSION IF NOT EXISTS ${quotePostgresIdentifier(name)}`);
 }
 
 /**
@@ -1166,18 +1479,16 @@ async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client
 // with a bounded lock wait, like the run_history ALTER at boot: a contended table fails boot with a lock
 // timeout instead of stalling live traffic.
 async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): Promise<void> {
-  const present = await client.query(
-    `SELECT 1 FROM information_schema.columns
-     WHERE table_schema = current_schema() AND table_name = 'owner_device_auth' AND column_name = 'wrong_attempts'`
-  );
-  if (present.rowCount) {
+  if (await hasPostgresColumn(client, "owner_device_auth", "wrong_attempts")) {
     return;
   }
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL lock_timeout = '5s'");
     await client.query("SET LOCAL statement_timeout = '30s'");
-    await client.query("ALTER TABLE owner_device_auth ADD COLUMN IF NOT EXISTS wrong_attempts INTEGER NOT NULL DEFAULT 0");
+    await ensurePostgresColumns(client, "owner_device_auth", [
+      { definition: "INTEGER NOT NULL DEFAULT 0", name: "wrong_attempts" },
+    ]);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
@@ -1198,37 +1509,38 @@ export async function migratePostgresStreamEvidenceRunRegistry(client: PoolClien
 }
 
 async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolClient): Promise<void> {
-  const constraints = await client.query<ConstraintRow>(`
-    SELECT conname, pg_get_constraintdef(oid) AS definition
-    FROM pg_constraint
-    WHERE conrelid = 'browser_surface_leases'::regclass AND contype = 'c'
-      AND conname IN ('browser_surface_leases_status_check', 'browser_surface_leases_wait_reason_check')
-  `);
-  const byName = new Map(constraints.rows.map((constraint) => [constraint.conname, constraint.definition]));
-  const status = byName.get("browser_surface_leases_status_check");
-  const waitReason = byName.get("browser_surface_leases_wait_reason_check");
-  const needsStatus = status && !status.includes("'starting_surface'");
-  const needsWaitReason = waitReason && !waitReason.includes("'retained_capacity_reserved'");
-  if (!(needsStatus || needsWaitReason)) {
-    return;
-  }
+  // Exact-text checks: a widened, narrowed or dropped status/wait_reason
+  // CHECK is repaired, a current one issues no ALTER TABLE. Both repairs
+  // commit together, as the drop-and-re-add pair did before.
   await client.query("BEGIN");
   try {
-    if (needsStatus) {
-      await client.query("ALTER TABLE browser_surface_leases DROP CONSTRAINT browser_surface_leases_status_check");
-      await client.query(`ALTER TABLE browser_surface_leases ADD CONSTRAINT browser_surface_leases_status_check CHECK (status IN (
+    await ensurePostgresCheckConstraint(
+      client,
+      "browser_surface_leases",
+      "browser_surface_leases_status_check",
+      `CHECK (status IN (
         'waiting_for_browser_surface', 'starting_surface', 'leased', 'released',
         'expired', 'deferred', 'cancelled', 'surface_failed'
-      ))`);
-    }
-    if (needsWaitReason) {
-      await client.query("ALTER TABLE browser_surface_leases DROP CONSTRAINT browser_surface_leases_wait_reason_check");
-      await client.query(`ALTER TABLE browser_surface_leases ADD CONSTRAINT browser_surface_leases_wait_reason_check CHECK (wait_reason IS NULL OR wait_reason IN (
+      ))`,
+      "CHECK ((status = ANY (ARRAY['waiting_for_browser_surface'::text, 'starting_surface'::text, " +
+        "'leased'::text, 'released'::text, 'expired'::text, 'deferred'::text, 'cancelled'::text, " +
+        "'surface_failed'::text])))"
+    );
+    await ensurePostgresCheckConstraint(
+      client,
+      "browser_surface_leases",
+      "browser_surface_leases_wait_reason_check",
+      `CHECK (wait_reason IS NULL OR wait_reason IN (
         'capacity_full', 'surface_starting', 'surface_unhealthy', 'surface_start_failed',
         'surface_readiness_timeout', 'incompatible_static_profile',
         'launch_precondition_failed', 'lease_wait_timeout', 'retained_capacity_reserved'
-      ))`);
-    }
+      ))`,
+      "CHECK (((wait_reason IS NULL) OR (wait_reason = ANY (ARRAY['capacity_full'::text, " +
+        "'surface_starting'::text, 'surface_unhealthy'::text, 'surface_start_failed'::text, " +
+        "'surface_readiness_timeout'::text, 'incompatible_static_profile'::text, " +
+        "'launch_precondition_failed'::text, 'lease_wait_timeout'::text, " +
+        "'retained_capacity_reserved'::text]))))"
+    );
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
@@ -1249,25 +1561,15 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(
   client: PoolClient
 ): Promise<void> {
   requireSystemScope(scope);
-  const column = await client.query(`
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
-      AND column_name = 'surface_subject_id'
-  `);
-  if (column.rowCount === 0) {
-    await client.query("ALTER TABLE browser_surface_leases ADD COLUMN surface_subject_id TEXT");
-  }
-  const generationColumn = await client.query(`
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
-      AND column_name = 'schedule_generation'
-  `);
-  if (generationColumn.rowCount === 0) {
+  await ensurePostgresColumns(client, "browser_surface_leases", [{ definition: "TEXT", name: "surface_subject_id" }]);
+  if (!(await hasPostgresColumn(client, "browser_surface_leases", "schedule_generation"))) {
     // The column's presence is what tells a later boot the stamp is done, so the
     // column and the stamp commit together: a crash between them must leave no column.
     await client.query("BEGIN");
     try {
-      await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
+      await ensurePostgresColumns(client, "browser_surface_leases", [
+        { definition: "TEXT", name: "schedule_generation" },
+      ]);
       await client.query(
         `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
         [PRE_UPGRADE_SCHEDULE_GENERATION]
@@ -1280,7 +1582,9 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(
   }
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
-    WHERE schemaname = current_schema() AND tablename = 'browser_surface_leases'
+    WHERE schemaname = (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                         WHERE c.oid = to_regclass('browser_surface_leases'))
+      AND tablename = 'browser_surface_leases'
       AND indexname = 'idx_pg_browser_surface_leases_one_pending_connector_profile'
   `);
   if ((index.rowCount ?? 0) > 0 && index.rows[0]?.indexdef.includes("surface_subject_id")) {
@@ -1314,30 +1618,14 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(
  * safe to run against live data and needs no backfill.
  */
 async function migratePostgresConfigRevisionRejectedStatus(client: PoolClient): Promise<void> {
-  const constraints = await client.query<ConstraintRow>(`
-    SELECT conname, pg_get_constraintdef(oid) AS definition
-    FROM pg_constraint
-    WHERE conrelid = 'connector_instance_config_revisions'::regclass AND contype = 'c'
-      AND conname = 'connector_instance_config_revisions_status_check'
-  `);
-  const definition = constraints.rows[0]?.definition;
-  if (!definition || definition.includes("'rejected'")) {
-    return;
-  }
-  await client.query("BEGIN");
-  try {
-    await client.query(
-      "ALTER TABLE connector_instance_config_revisions DROP CONSTRAINT connector_instance_config_revisions_status_check"
-    );
-    await client.query(
-      `ALTER TABLE connector_instance_config_revisions ADD CONSTRAINT connector_instance_config_revisions_status_check
-       CHECK (status IN ('proposed', 'active', 'superseded', 'quarantined', 'rejected'))`
-    );
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  }
+  await ensurePostgresCheckConstraint(
+    client,
+    "connector_instance_config_revisions",
+    "connector_instance_config_revisions_status_check",
+    "CHECK (status IN ('proposed', 'active', 'superseded', 'quarantined', 'rejected'))",
+    "CHECK ((status = ANY (ARRAY['proposed'::text, 'active'::text, 'superseded'::text, " +
+      "'quarantined'::text, 'rejected'::text])))"
+  );
 }
 
 export async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
@@ -2272,7 +2560,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
   bootstrapLockTimeoutMs?: number;
 } = {}): Promise<void> {
   requireSystemScope(scope);
-  const client = await getPostgresPool().connect();
+  const connection = await getPostgresPool().connect();
+  const client = bootstrapClientSkippingExistingIndexes(connection);
   let bootstrapLockHeld = false;
   let baseSchemaTransactionOpen = false;
   try {
@@ -2294,12 +2583,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     // semantic fallback stores vectors as JSONB and computes distances after
     // grant-scoped candidate narrowing.
     try {
-      await client.query("CREATE EXTENSION IF NOT EXISTS vector");
+      await ensurePostgresExtension(client, "vector");
     } catch {
       // Optional extension installation is intentionally fail-open.
     }
     try {
-      await client.query("CREATE EXTENSION IF NOT EXISTS btree_gin");
+      await ensurePostgresExtension(client, "btree_gin");
     } catch {
       // Optional extension installation is intentionally fail-open.
     }
@@ -2714,11 +3003,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         name: "requested_connection_id",
       },
     ]);
+    await dropPostgresIndexesIfPresent(client, "manual_import_sets", [
+      "idx_manual_import_sets_active_hash",
+      "idx_manual_import_sets_new_source_hash",
+    ]);
     await client.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
         ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
-      DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
-      DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;
       CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
         ON manual_import_sets(connection_id);
 
@@ -4414,10 +4705,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "BIGINT", name: "verified_through_version" },
       { definition: "BIGINT", name: "verified_dirty_revision" },
     ]);
-    await client.query(`
-      -- Known canonical scope keys invalidate just their stream. Unknown or
-      -- malformed spellings invalidate the whole instance, as full proof does.
-      CREATE OR REPLACE FUNCTION pdpp_semantic_proof_scope_stream(raw_key text) RETURNS text AS $$
+    // Known canonical scope keys invalidate just their stream. Unknown or
+    // malformed spellings invalidate the whole instance, as full proof does.
+    // Catalog-first: a current function issues no CREATE FUNCTION at startup.
+    const semanticProofScopeBody = `
       DECLARE
         key_parts jsonb;
         stream_name text;
@@ -4437,9 +4728,19 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       EXCEPTION WHEN invalid_text_representation OR untranslatable_character THEN
         RETURN NULL;
       END;
-      $$ LANGUAGE plpgsql IMMUTABLE STRICT;
-
-      CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
+      `;
+    await ensurePostgresFunction(client, {
+      argNames: ["raw_key"],
+      body: semanticProofScopeBody,
+      createSql: `CREATE OR REPLACE FUNCTION pdpp_semantic_proof_scope_stream(raw_key text) RETURNS text AS $$${semanticProofScopeBody}$$ LANGUAGE plpgsql IMMUTABLE STRICT`,
+      identityArgs: "text",
+      language: "plpgsql",
+      name: "pdpp_semantic_proof_scope_stream",
+      returnType: "text",
+      strict: true,
+      volatility: "i",
+    });
+    const invalidateSemanticProofBody = `
       BEGIN
         IF TG_OP = 'INSERT' THEN
           UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
@@ -4461,11 +4762,23 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         END IF;
         RETURN NULL;
       END;
-      $$ LANGUAGE plpgsql;
-      -- The four semantic_proof_after_* triggers on semantic_search_blob are
-      -- installed by ensurePostgresSemanticProofTriggers after this batch:
-      -- dropping and re-creating them here took a SHARE ROW EXCLUSIVE lock
-      -- four times on every restart, stalling writes for no change.
+      `;
+    await ensurePostgresFunction(client, {
+      argNames: null,
+      body: invalidateSemanticProofBody,
+      createSql: `CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$${invalidateSemanticProofBody}$$ LANGUAGE plpgsql`,
+      identityArgs: "",
+      language: "plpgsql",
+      name: "pdpp_invalidate_semantic_proof",
+      returnType: "trigger",
+      strict: false,
+      volatility: "v",
+    });
+    // The four semantic_proof_after_* triggers on semantic_search_blob are
+    // installed by ensurePostgresSemanticProofTriggers after this batch:
+    // dropping and re-creating them here took a SHARE ROW EXCLUSIVE lock
+    // four times on every restart, stalling writes for no change.
+    await client.query(`
 
       -- One durable optional-maintenance job for the global and hot-source
       -- HNSW catalog indexes. The row is scheduling/diagnostic state only;
@@ -4847,17 +5160,16 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "BIGINT", name: "run_lifecycle_event_seq" },
       { definition: "TEXT", name: "list_summary_projection_reason_code" },
     ]);
-    await client.query(`
-      -- Drop the unreachable list-summary projection cache (2026-08-28): its
-      -- payload read was gated on list_summary_projection_state = 'current',
-      -- which no write ever produced. Bounded, idempotent DDL — it does not
-      -- scan or rewrite rows. See the matching SQLite migration in
-      -- server/db.ts.
-      ALTER TABLE connector_summary_evidence
-        DROP COLUMN IF EXISTS list_summary_projection_json,
-        DROP COLUMN IF EXISTS list_summary_projection_state,
-        DROP COLUMN IF EXISTS list_summary_projection_computed_at;
-    `);
+    // Drop the unreachable list-summary projection cache (2026-08-28): its
+    // payload read was gated on list_summary_projection_state = 'current',
+    // which no write ever produced. Bounded, idempotent DDL — it does not
+    // scan or rewrite rows. See the matching SQLite migration in
+    // server/db.ts. Catalog-first, so a current table issues no ALTER TABLE.
+    await dropPostgresColumnsIfPresent(client, "connector_summary_evidence", [
+      "list_summary_projection_json",
+      "list_summary_projection_state",
+      "list_summary_projection_computed_at",
+    ]);
     await ensurePostgresColumns(client, "connector_maintenance_cursor", [
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "generation" },
       { definition: "TEXT", name: "lease_token" },
@@ -4896,9 +5208,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "TEXT", name: "connector_instance_id" },
       { definition: "BIGINT", name: "manifest_generation" },
     ]);
-    await client.query(`
-      CREATE OR REPLACE FUNCTION stamp_terminal_manifest_generation()
-      RETURNS trigger AS $$
+    const stampTerminalManifestBody = `
       DECLARE terminal_instance_id TEXT;
       BEGIN
         IF NEW.manifest_generation IS NULL
@@ -4923,11 +5233,29 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         END IF;
         RETURN NEW;
       END;
-      $$ LANGUAGE plpgsql;
-      DROP TRIGGER IF EXISTS stamp_terminal_manifest_generation ON spine_events;
-      CREATE TRIGGER stamp_terminal_manifest_generation
+      `;
+    await ensurePostgresFunction(client, {
+      argNames: null,
+      body: stampTerminalManifestBody,
+      createSql: `CREATE OR REPLACE FUNCTION stamp_terminal_manifest_generation()
+      RETURNS trigger AS $$${stampTerminalManifestBody}$$ LANGUAGE plpgsql`,
+      identityArgs: "",
+      language: "plpgsql",
+      name: "stamp_terminal_manifest_generation",
+      returnType: "trigger",
+      strict: false,
+      volatility: "v",
+    });
+    await ensurePostgresTrigger(client, {
+      createSql: `CREATE TRIGGER stamp_terminal_manifest_generation
         BEFORE INSERT ON spine_events
-        FOR EACH ROW EXECUTE FUNCTION stamp_terminal_manifest_generation();
+        FOR EACH ROW EXECUTE FUNCTION stamp_terminal_manifest_generation()`,
+      functionName: "stamp_terminal_manifest_generation",
+      name: "stamp_terminal_manifest_generation",
+      table: "spine_events",
+      triggerType: 7,
+    });
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_spine_events_terminal_instance_seq
         ON spine_events(connector_instance_id, event_seq)
         WHERE event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled')
@@ -5162,7 +5490,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresColumns(client, "acquisition_batches", [
       { name: "superseded_by_batch_id", definition: "TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL" },
     ]);
-    const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
+    const batchIndex = await client.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes
+        WHERE schemaname = (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                             WHERE c.oid = to_regclass('acquisition_batches'))
+          AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'`
+    );
     if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {
       await client.query(`DROP INDEX IF EXISTS idx_pg_acquisition_batches_owner_connector_artifact;
         CREATE UNIQUE INDEX idx_pg_acquisition_batches_owner_connector_artifact
@@ -5221,7 +5554,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         await client.query("SELECT pg_advisory_unlock($1, $2)", POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK);
       }
     } finally {
-      client.release();
+      connection.release();
     }
   }
 }
@@ -5578,13 +5911,15 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
         retained_size_stream,
         manifest_write_violations
       IN ACCESS EXCLUSIVE MODE;
-
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS source_revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS source_revision BIGINT;
-      UPDATE connector_instances SET source_revision = 0 WHERE source_revision IS NULL;
     `);
+    // Catalog-first inside the locked block: only a missing column alters.
+    await ensurePostgresColumns(client, "connector_instances", [
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "source_revision" },
+    ]);
+    await ensurePostgresColumns(client, "connector_summary_evidence", [
+      { definition: "BIGINT", name: "source_revision" },
+    ]);
+    await client.query("UPDATE connector_instances SET source_revision = 0 WHERE source_revision IS NULL");
     const markerPath = process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH;
     if (markerPath) {
       writeFileSync(markerPath, `${process.pid}\n`, "utf8");
@@ -7089,7 +7424,7 @@ async function migratePostgresSemanticEmbeddingToVector(
     log(`[PDPP] Semantic index migration: converting semantic_search_blob.embedding JSONB → pgvector (${total} rows)`);
   }
 
-  await client.query("ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS embedding_vec vector");
+  await ensurePostgresColumns(client, "semantic_search_blob", [{ definition: "vector", name: "embedding_vec" }]);
 
   const batchSize = semanticVectorMigrationBatchSize();
   let migrated = 0;
@@ -7167,16 +7502,11 @@ async function hasPostgresColumnOnResolvedTable(
 }
 
 async function hasPostgresColumn(client: PoolClient, table: string, column: string): Promise<boolean> {
-  const result = await client.query(
-    `SELECT 1
-       FROM information_schema.columns
-      WHERE table_schema = current_schema()
-        AND table_name = $1
-        AND column_name = $2
-      LIMIT 1`,
-    [table, column]
-  );
-  return (result.rowCount ?? 0) > 0;
+  // Resolved-table lookup (see hasPostgresColumnOnResolvedTable): the table
+  // search_path resolves is the table every ALTER target names, in whatever
+  // schema it lives; information_schema + current_schema() disagreed with
+  // that whenever the table sat in a later search_path schema.
+  return hasPostgresColumnOnResolvedTable(client, table, column);
 }
 
 export async function migratePostgresClientEventSubscriptionAuthority(
@@ -7337,22 +7667,14 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
       );
     }
   }
-  if (!(await hasPostgresColumn(client, "connector_detail_gaps", "lease_run_id"))) {
-    await client.query("ALTER TABLE connector_detail_gaps ADD COLUMN lease_run_id TEXT");
-  }
-  if (!(await hasPostgresColumn(client, "connector_detail_gaps", "lease_id"))) {
-    await client.query("ALTER TABLE connector_detail_gaps ADD COLUMN lease_id TEXT");
-  }
-  if (!(await hasPostgresColumn(client, "connector_detail_gaps", "lease_attempted"))) {
-    await client.query("ALTER TABLE connector_detail_gaps ADD COLUMN lease_attempted INTEGER NOT NULL DEFAULT 0");
-  }
-  if (!(await hasPostgresColumn(client, "connector_detail_gaps", "lease_expires_at"))) {
-    await client.query("ALTER TABLE connector_detail_gaps ADD COLUMN lease_expires_at TEXT");
-  }
-  // Additive, nullable, never backfilled: NULL = legacy / unclassified keeps its old eligibility.
-  if (!(await hasPostgresColumn(client, "connector_detail_gaps", "retryable"))) {
-    await client.query("ALTER TABLE connector_detail_gaps ADD COLUMN retryable INTEGER");
-  }
+  await ensurePostgresColumns(client, "connector_detail_gaps", [
+    { definition: "TEXT", name: "lease_run_id" },
+    { definition: "TEXT", name: "lease_id" },
+    { definition: "INTEGER NOT NULL DEFAULT 0", name: "lease_attempted" },
+    { definition: "TEXT", name: "lease_expires_at" },
+    // Additive, nullable, never backfilled: NULL = legacy / unclassified keeps its old eligibility.
+    { definition: "INTEGER", name: "retryable" },
+  ]);
   await client.query(`
     UPDATE connector_detail_gaps
     SET status = 'pending', lease_attempted = 0
@@ -7361,7 +7683,9 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
   `);
   const hasInstance = await hasPostgresColumn(client, "connector_detail_gaps", "connector_instance_id");
   if (!hasInstance) {
-    await client.query("ALTER TABLE connector_detail_gaps ADD COLUMN connector_instance_id TEXT");
+    await ensurePostgresColumns(client, "connector_detail_gaps", [
+      { definition: "TEXT", name: "connector_instance_id" },
+    ]);
     const rows = await client.query("SELECT gap_id, connector_id FROM connector_detail_gaps ORDER BY gap_id");
     const instanceIds = new Map();
     const resolveInstanceId = async (connectorId: string): Promise<string> => {
@@ -7384,49 +7708,77 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
   // recreate it. Wrapped in a transaction so the dedupe and index recreation are
   // atomic. The new identity excludes the volatile locator when a record_key is
   // present, so pre-existing rows differing ONLY in detail_locator_json (the
-  // locator-schema-drift orphan class) now collide.
+  // locator-schema-drift orphan class) now collide. When both indexes already
+  // hold the current definitions the unique identity index itself proves no
+  // duplicates exist, so the drop/dedupe/recreate cycle is skipped entirely:
+  // a steady-state restart issues no DROP/CREATE INDEX here.
+  const gapIndexes = await client.query<{ definition: string; index_name: string; valid: boolean }>(
+    `SELECT idx.relname AS index_name, pg_get_indexdef(idx.oid) AS definition, ix.indisvalid AS valid
+       FROM pg_class idx
+       JOIN pg_namespace ns ON ns.oid = idx.relnamespace
+       JOIN pg_index ix ON ix.indexrelid = idx.oid
+       JOIN pg_class tbl ON tbl.oid = ix.indrelid
+      WHERE tbl.oid = to_regclass('connector_detail_gaps')
+        AND idx.relname IN ('uniq_pg_connector_detail_gaps_identity', 'idx_pg_connector_detail_gaps_pending')`
+  );
+  const gapIndexByName = new Map(gapIndexes.rows.map((row) => [row.index_name, row]));
+  const identityIndex = gapIndexByName.get("uniq_pg_connector_detail_gaps_identity");
+  const pendingIndex = gapIndexByName.get("idx_pg_connector_detail_gaps_pending");
+  const identityCurrent =
+    identityIndex?.valid === true &&
+    /create unique index/i.test(identityIndex.definition) &&
+    identityIndex.definition.includes("connector_instance_id") &&
+    identityIndex.definition.includes("COALESCE(grant_id") &&
+    identityIndex.definition.includes("NULLIF(record_key");
+  const pendingCurrent =
+    pendingIndex?.valid === true &&
+    pendingIndex.definition.includes("(connector_instance_id, grant_id, status, stream, next_attempt_after)");
   await client.query("BEGIN");
   try {
-    await client.query("DROP INDEX IF EXISTS uniq_pg_connector_detail_gaps_identity");
-    await client.query("DROP INDEX IF EXISTS idx_pg_connector_detail_gaps_pending");
-    // Reconcile pre-existing duplicate rows under the NEW identity: keep the most
-    // resolved sibling per identity group (terminal > recovered > in_progress >
-    // pending, then newest updated_at, then gap_id) and delete the rest. This
-    // closes the immortal orphan pending rows recovered/terminalized under a
-    // new-shape locator. NULL grant_id / parent_stream / record_key are
-    // COALESCE/NULLIF-normalized so NULLs are not a uniqueness loophole (Postgres
-    // treats bare NULLs as distinct in a UNIQUE index).
-    await client.query(`
-      DELETE FROM connector_detail_gaps
-      WHERE gap_id IN (
-        SELECT gap_id FROM (
-          SELECT gap_id,
-            ROW_NUMBER() OVER (
-              PARTITION BY connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''),
-                CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END
-              ORDER BY
-                CASE status
-                  WHEN 'terminal' THEN 0
-                  WHEN 'recovered' THEN 1
-                  WHEN 'in_progress' THEN 2
-                  ELSE 3
-                END,
-                updated_at DESC,
-                gap_id
-            ) AS rank
-          FROM connector_detail_gaps
-        ) ranked
-        WHERE rank > 1
-      )
-    `);
-    await client.query(`
-      CREATE UNIQUE INDEX IF NOT EXISTS uniq_pg_connector_detail_gaps_identity
-        ON connector_detail_gaps(connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''), (CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END))
-    `);
-    await client.query(`
-      CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_pending
-        ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after)
-    `);
+    if (!(identityCurrent && pendingCurrent)) {
+        await dropPostgresIndexesIfPresent(client, "connector_detail_gaps", [
+          "uniq_pg_connector_detail_gaps_identity",
+          "idx_pg_connector_detail_gaps_pending",
+        ]);
+      // Reconcile pre-existing duplicate rows under the NEW identity: keep the most
+      // resolved sibling per identity group (terminal > recovered > in_progress >
+      // pending, then newest updated_at, then gap_id) and delete the rest. This
+      // closes the immortal orphan pending rows recovered/terminalized under a
+      // new-shape locator. NULL grant_id / parent_stream / record_key are
+      // COALESCE/NULLIF-normalized so NULLs are not a uniqueness loophole (Postgres
+      // treats bare NULLs as distinct in a UNIQUE index).
+      await client.query(`
+        DELETE FROM connector_detail_gaps
+        WHERE gap_id IN (
+          SELECT gap_id FROM (
+            SELECT gap_id,
+              ROW_NUMBER() OVER (
+                PARTITION BY connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''),
+                  CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END
+                ORDER BY
+                  CASE status
+                    WHEN 'terminal' THEN 0
+                    WHEN 'recovered' THEN 1
+                    WHEN 'in_progress' THEN 2
+                    ELSE 3
+                  END,
+                  updated_at DESC,
+                  gap_id
+              ) AS rank
+            FROM connector_detail_gaps
+          ) ranked
+          WHERE rank > 1
+        )
+      `);
+      await client.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS uniq_pg_connector_detail_gaps_identity
+          ON connector_detail_gaps(connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''), (CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END))
+      `);
+      await client.query(`
+        CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_pending
+          ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after)
+      `);
+    }
     // Newest pending retryable gap per stream (latestPendingGapReasonsByStream).
     // The gap instants are text, and text-to-timestamptz is only STABLE, so an
     // index needs this IMMUTABLE parse. It is total: only strict ISO 8601
@@ -7436,9 +7788,7 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
     // can never stop start-up. NULL instants sort last (NULLS LAST in every
     // use), as SQLite's julianday NULL does under DESC. The exception block
     // costs a subtransaction per call, and makes the function parallel-unsafe.
-    await client.query(`
-      CREATE OR REPLACE FUNCTION pdpp_gap_instant(value TEXT) RETURNS TIMESTAMPTZ
-      LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+    const gapInstantBody = `
       BEGIN
         IF value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
           RETURN NULL;
@@ -7447,8 +7797,19 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
       EXCEPTION WHEN OTHERS THEN
         RETURN NULL;
       END
-      $$
-    `);
+      `;
+    await ensurePostgresFunction(client, {
+      argNames: ["value"],
+      body: gapInstantBody,
+      createSql: `CREATE OR REPLACE FUNCTION pdpp_gap_instant(value TEXT) RETURNS TIMESTAMPTZ
+      LANGUAGE plpgsql IMMUTABLE STRICT AS $$${gapInstantBody}$$`,
+      identityArgs: "text",
+      language: "plpgsql",
+      name: "pdpp_gap_instant",
+      returnType: "timestamp with time zone",
+      strict: true,
+      volatility: "i",
+    });
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_latest_pending
         ON connector_detail_gaps(connector_id, connector_instance_id, stream, (pdpp_gap_instant(COALESCE(last_attempt_at, updated_at))) DESC NULLS LAST, gap_id DESC)
@@ -8015,10 +8376,10 @@ async function ensurePostgresRecordsPlacementColumns(
   { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
 ): Promise<void> {
   const columns = [
-    { column: "semantic_time", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''" },
-    { column: "first_copied_at", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS first_copied_at TEXT" },
+    { column: "semantic_time", definition: "TEXT NOT NULL DEFAULT ''" },
+    { column: "first_copied_at", definition: "TEXT" },
   ] as const;
-  for (const { column, ddl } of columns) {
+  for (const { column, definition } of columns) {
     // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
     if (await hasPostgresColumn(client, "records", column)) {
       continue;
@@ -8030,7 +8391,7 @@ async function ensurePostgresRecordsPlacementColumns(
       log,
       () =>
         withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
-          await client.query(ddl);
+          await ensurePostgresColumns(client, "records", [{ definition, name: column }]);
         }),
       { data: "the records placement columns", tables: "records" }
     );
@@ -8048,8 +8409,11 @@ async function migratePostgresRunHistorySchedulerManagedDefault(
     () =>
       withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
         const result = await client.query<{ column_default: string | null }>(
-          `SELECT column_default FROM information_schema.columns
-             WHERE table_schema = current_schema() AND table_name = 'run_history' AND column_name = 'scheduler_managed'`
+          `SELECT pg_get_expr(d.adbin, d.adrelid) AS column_default
+             FROM pg_attribute a
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass('run_history') AND a.attname = 'scheduler_managed'
+              AND NOT a.attisdropped`
         );
         const columnDefault = result.rows[0]?.column_default;
         if (columnDefault === undefined || columnDefault === "false") {
@@ -8178,26 +8542,12 @@ async function migratePostgresRunHistoryDeviceRunProvenance(
 // auto-generated constraint name is stable but its definition is what
 // actually matters here).
 async function migratePostgresConnectorMaintenanceCursorNameCheck(client: PoolClient): Promise<void> {
-  const result = await client.query<{ conname: string; definition: string }>(
-    `SELECT conname, pg_get_constraintdef(oid) AS definition
-       FROM pg_constraint
-      WHERE conrelid = 'connector_maintenance_cursor'::regclass
-        AND contype = 'c'`
-  );
-  const alreadyWidened = result.rows.some((row) => row.definition.includes("run_history_backfill"));
-  if (alreadyWidened) {
-    return;
-  }
-  for (const row of result.rows) {
-    // biome-ignore lint/performance/noAwaitInLoops: one-time migration over a table CHECK constraint list of size 0 or 1; sequential DDL, not a hot path.
-    await client.query(
-      `ALTER TABLE connector_maintenance_cursor DROP CONSTRAINT ${quotePostgresIdentifier(row.conname)}`
-    );
-  }
-  await client.query(
-    `ALTER TABLE connector_maintenance_cursor
-       ADD CONSTRAINT connector_maintenance_cursor_name_check
-       CHECK (name IN ('connector_summary_evidence', 'run_history_backfill'))`
+  await ensurePostgresCheckConstraint(
+    client,
+    "connector_maintenance_cursor",
+    "connector_maintenance_cursor_name_check",
+    "CHECK (name IN ('connector_summary_evidence', 'run_history_backfill'))",
+    "CHECK ((name = ANY (ARRAY['connector_summary_evidence'::text, 'run_history_backfill'::text])))"
   );
 }
 
@@ -8231,9 +8581,9 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScop
       log,
       () =>
         withPostgresMigrationTimeouts(client, timeouts, async () => {
-          await client.query(
-            "ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS fields_fingerprint TEXT"
-          );
+          await ensurePostgresColumns(client, "semantic_search_backfill_progress", [
+            { definition: "TEXT", name: "fields_fingerprint" },
+          ]);
         }),
       { data: "the semantic search backfill fields_fingerprint column", tables: "semantic_search_backfill_progress", lockOnly: true }
     );
@@ -8549,8 +8899,9 @@ async function readPostgresIndexDefinition(
        FROM pg_class idx
        JOIN pg_namespace ns ON ns.oid = idx.relnamespace
        JOIN pg_index ix ON ix.indexrelid = idx.oid
-      WHERE ns.nspname = current_schema()
+      WHERE ns.nspname = ANY(current_schemas(false))
         AND idx.relname = $1
+      ORDER BY array_position(current_schemas(false), ns.nspname)
       LIMIT 1`,
     [indexName]
   );
@@ -10518,6 +10869,25 @@ async function migratePostgresLegacyConnectorInstancesToDefaultAccount(
   client: PoolClient
 ): Promise<void> {
   requireSystemScope(scope);
+  // Steady state: no legacy rows and the exact validated source_kind CHECK
+  // already installed (and no other source_kind check beside it) means the
+  // drop/re-add/validate cycle below would only take locks for no change.
+  const steady = await client.query<{ current: boolean }>(
+    `SELECT (
+       NOT EXISTS (SELECT 1 FROM connector_instances WHERE source_kind = 'legacy')
+       AND (SELECT count(*) FROM pg_constraint
+             WHERE conrelid = 'connector_instances'::regclass AND contype = 'c'
+               AND pg_get_constraintdef(oid) ILIKE '%source_kind%') = 1
+       AND EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conrelid = 'connector_instances'::regclass AND contype = 'c'
+                      AND conname = 'connector_instances_source_kind_check' AND convalidated
+                      AND pg_get_constraintdef(oid) =
+                        'CHECK ((source_kind = ANY (ARRAY[''account''::text, ''local_device''::text, ''browser_collector''::text, ''manual''::text])))')
+     ) AS current`
+  );
+  if (steady.rows[0]?.current === true) {
+    return;
+  }
   await client.query("BEGIN");
   try {
     // Relax/replace the source_kind CHECK constraint inside the same
@@ -10786,8 +11156,16 @@ async function migratePostgresSpineSourceColumns(client: PoolClient): Promise<vo
 async function migratePostgresBlobBindingsJsonPath(client: PoolClient): Promise<void> {
   const hasJsonPath = await hasPostgresColumn(client, "blob_bindings", "json_path");
   if (hasJsonPath) {
-    // Even if the column exists, make sure the sha256 unique index is in
-    // place (cheap idempotent step).
+    // Even if the column exists, repair a dropped/widened shape CHECK and
+    // make sure the sha256 unique index is in place. Both are catalog-first
+    // / IF NOT EXISTS, so a current catalog issues no DDL.
+    await ensurePostgresCheckConstraint(
+      client,
+      "blob_bindings",
+      "blob_bindings_json_path_shape",
+      "CHECK (json_path = '@record' OR json_path LIKE '/%')",
+      "CHECK (((json_path = '@record'::text) OR (json_path ~~ '/%'::text)))"
+    );
     await client.query("CREATE UNIQUE INDEX IF NOT EXISTS uniq_blobs_sha256 ON blobs(sha256)");
     return;
   }
@@ -10796,10 +11174,9 @@ async function migratePostgresBlobBindingsJsonPath(client: PoolClient): Promise<
   try {
     // 1) Add the column with a backfill default. NOT NULL is satisfied by
     //    the DEFAULT for every existing row.
-    await client.query(`
-      ALTER TABLE blob_bindings
-        ADD COLUMN IF NOT EXISTS json_path TEXT NOT NULL DEFAULT '@record'
-    `);
+    await ensurePostgresColumns(client, "blob_bindings", [
+      { definition: "TEXT NOT NULL DEFAULT '@record'", name: "json_path" },
+    ]);
 
     // 2) Replace the primary key. Postgres lets us drop + add the PK
     //    constraint without rebuilding the table.
@@ -10813,19 +11190,14 @@ async function migratePostgresBlobBindingsJsonPath(client: PoolClient): Promise<
         PRIMARY KEY (blob_id, connector_id, stream, record_key, json_path)
     `);
 
-    // 3) Install the CHECK constraint. Use a guard query so re-runs on a
-    //    DB where the constraint already exists no-op cleanly.
-    const existingCheck = await client.query(
-      `SELECT 1 FROM pg_constraint
-        WHERE conname = 'blob_bindings_json_path_shape'`
+    // 3) Install the CHECK constraint, exact-text guarded.
+    await ensurePostgresCheckConstraint(
+      client,
+      "blob_bindings",
+      "blob_bindings_json_path_shape",
+      "CHECK (json_path = '@record' OR json_path LIKE '/%')",
+      "CHECK (((json_path = '@record'::text) OR (json_path ~~ '/%'::text)))"
     );
-    if (existingCheck.rows.length === 0) {
-      await client.query(`
-        ALTER TABLE blob_bindings
-          ADD CONSTRAINT blob_bindings_json_path_shape
-          CHECK (json_path = '@record' OR json_path LIKE '/%')
-      `);
-    }
 
     // 4) Sha256 uniqueness — make the existing implicit guarantee explicit.
     await client.query("CREATE UNIQUE INDEX IF NOT EXISTS uniq_blobs_sha256 ON blobs(sha256)");
@@ -10917,11 +11289,8 @@ async function migratePostgresDeviceExporterColumns(scope: SystemScope, client: 
     { name: "semantic_capability_identity", definition: "TEXT NOT NULL DEFAULT ''" },
     { name: "accepted_at", definition: "TEXT" },
   ]);
-  await client.query(`
-    ALTER TABLE device_ingest_batch_outcomes
-      ALTER COLUMN http_status DROP NOT NULL,
-      ALTER COLUMN response_json DROP NOT NULL
-  `);
+  await ensurePostgresColumnNullability(client, "device_ingest_batch_outcomes", "http_status", false);
+  await ensurePostgresColumnNullability(client, "device_ingest_batch_outcomes", "response_json", false);
   await client.query(`
     UPDATE device_ingest_batch_outcomes
        SET status = 'accepted',
@@ -10941,29 +11310,48 @@ async function migratePostgresDeviceExporterColumns(scope: SystemScope, client: 
      WHERE status = 'accepted'
        AND accepted_at IS NULL
   `);
-  await client.query(`
-    DO $$
-    DECLARE constraint_row record;
-    BEGIN
-      FOR constraint_row IN
-        SELECT conname
-          FROM pg_constraint
-         WHERE conrelid = 'device_ingest_batch_outcomes'::regclass
-           AND contype = 'c'
-           AND (
-             pg_get_constraintdef(oid) LIKE '%status%'
-             OR pg_get_constraintdef(oid) LIKE '%durable_prefix_count%'
-           )
-      LOOP
-        EXECUTE format('ALTER TABLE device_ingest_batch_outcomes DROP CONSTRAINT %I', constraint_row.conname);
-      END LOOP;
-    END $$;
-    ALTER TABLE device_ingest_batch_outcomes
-      ADD CONSTRAINT device_ingest_batch_outcomes_state_check
-        CHECK (status IN ('processing', 'accepted')),
-      ADD CONSTRAINT device_ingest_batch_outcomes_prefix_check
-        CHECK (durable_prefix_count >= 0 AND durable_prefix_count <= record_count),
-      ADD CONSTRAINT device_ingest_batch_outcomes_accepted_complete_check
-        CHECK (status <> 'accepted' OR durable_prefix_count = record_count);
-  `);
+  // Drop only differently-named legacy status/durable checks (the unnamed
+  // fresh-table checks this migration replaces); the named checks below are
+  // exact-text ensured, so a current catalog issues no ALTER TABLE.
+  const legacyChecks = await client.query<{ conname: string }>(
+    `SELECT conname FROM pg_constraint
+      WHERE conrelid = 'device_ingest_batch_outcomes'::regclass
+        AND contype = 'c'
+        AND conname NOT IN (
+          'device_ingest_batch_outcomes_state_check',
+          'device_ingest_batch_outcomes_prefix_check',
+          'device_ingest_batch_outcomes_accepted_complete_check'
+        )
+        AND (
+          pg_get_constraintdef(oid) LIKE '%status%'
+          OR pg_get_constraintdef(oid) LIKE '%durable_prefix_count%'
+        )`
+  );
+  for (const row of legacyChecks.rows) {
+    // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client.
+    await client.query(
+      `ALTER TABLE device_ingest_batch_outcomes DROP CONSTRAINT ${quotePostgresIdentifier(row.conname)}`
+    );
+  }
+  await ensurePostgresCheckConstraint(
+    client,
+    "device_ingest_batch_outcomes",
+    "device_ingest_batch_outcomes_state_check",
+    "CHECK (status IN ('processing', 'accepted'))",
+    "CHECK ((status = ANY (ARRAY['processing'::text, 'accepted'::text])))"
+  );
+  await ensurePostgresCheckConstraint(
+    client,
+    "device_ingest_batch_outcomes",
+    "device_ingest_batch_outcomes_prefix_check",
+    "CHECK (durable_prefix_count >= 0 AND durable_prefix_count <= record_count)",
+    "CHECK (((durable_prefix_count >= 0) AND (durable_prefix_count <= record_count)))"
+  );
+  await ensurePostgresCheckConstraint(
+    client,
+    "device_ingest_batch_outcomes",
+    "device_ingest_batch_outcomes_accepted_complete_check",
+    "CHECK (status <> 'accepted' OR durable_prefix_count = record_count)",
+    "CHECK (((status <> 'accepted'::text) OR (durable_prefix_count = record_count)))"
+  );
 }

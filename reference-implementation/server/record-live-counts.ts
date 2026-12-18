@@ -336,8 +336,6 @@ async function installPostgresRecordLiveCountsInTransaction(
       seeded_at TEXT,
       generation BIGINT NOT NULL DEFAULT 0
     );
-    ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL;
-    ALTER TABLE record_live_count_seeds ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
     CREATE TABLE IF NOT EXISTS record_live_count_offsets (
       connector_instance_id TEXT NOT NULL,
       stream TEXT NOT NULL,
@@ -348,6 +346,21 @@ async function installPostgresRecordLiveCountsInTransaction(
     -- deletes the seed rows.
     CREATE SEQUENCE IF NOT EXISTS record_live_count_seed_generation;
   `);
+  // Catalog-first repair of the seeds table shape, on the resolved table:
+  // only a still-NOT-NULL seeded_at or a missing generation column alters.
+  const seedColumns = await client.query<{ attname: string; attnotnull: boolean }>(
+    `SELECT attname, attnotnull FROM pg_attribute
+      WHERE attrelid = to_regclass('record_live_count_seeds') AND attnum > 0 AND NOT attisdropped`
+  );
+  const seedColumnByName = new Map(seedColumns.rows.map((row) => [row.attname, row]));
+  if (seedColumnByName.get("seeded_at")?.attnotnull) {
+    await client.query("ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL");
+  }
+  if (!seedColumnByName.has("generation")) {
+    await client.query(
+      "ALTER TABLE record_live_count_seeds ADD COLUMN generation BIGINT NOT NULL DEFAULT 0"
+    );
+  }
   const before = await postgresTriggerFingerprint(client);
   await client.query(`
     DO $do$

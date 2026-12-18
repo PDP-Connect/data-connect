@@ -2,22 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Live-Postgres test for slices 1-2 of the steady-state bootstrap DDL work:
+ * Live-Postgres test for the steady-state bootstrap DDL work (slices 1-3):
  * the shared catalog-first helpers (ensurePostgresColumns,
- * ensurePostgresCheckConstraint, ensurePostgresColumnNullability) applied
- * to the named tables whose sites live outside the bootstrap blob
- * (record_rejections, retained_size_connection/_stream/_record_family/
- * _top_rows, stream_evidence_run_registry, client_event_subscriptions;
- * run_history actor_type and semantic_hnsw_index_build use the same helper
- * on paths this test does not drive directly).
- *
- * Scope note: this does NOT yet assert the full acceptance criterion
- * (zero ALTER TABLE / CREATE|DROP TRIGGER / CREATE|ALTER FUNCTION / LOCK
- * on a second full bootstrap). The blob's remaining ADD COLUMNs are
- * slice 2 and its functions/trigger/CHECKs are slice 3; when those land,
- * extend this file with a ddl_command_start capture over a second
- * initPostgresStorage. CREATE TABLE / CREATE INDEX IF NOT EXISTS still
- * run on every bootstrap and are not asserted here.
+ * ensurePostgresCheckConstraint, ensurePostgresColumnNullability,
+ * ensurePostgresFunction, ensurePostgresTrigger) and the full acceptance
+ * criterion: a second full bootstrap against a database that already
+ * matches the current schema issues zero DDL of any command tag, captured
+ * with a ddl_command_start event trigger, and a hand-altered catalog (a
+ * dropped column, a re-added NOT NULL, an altered function body, a dropped
+ * trigger, a widened or dropped CHECK, a dropped index) is repaired by
+ * the next bootstrap and steady again after it. The last test puts the
+ * tables in a non-public schema on search_path.
  *
  * Skips locally without a database; CI provides one through
  * configuredPostgresTestUrl, like the other *-live-postgres tests.
@@ -25,12 +20,13 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PoolClient } from "pg";
+import { Client, type PoolClient } from "pg";
 
 import { systemScope } from "../server/person-scope.ts";
 import {
   closePostgresStorage,
   ensurePostgresCheckConstraint,
+  ensurePostgresColumns,
   getPostgresPool,
   initPostgresStorage,
   migratePostgresClientEventSubscriptionAuthority,
@@ -108,6 +104,53 @@ async function columnExists(table: string, column: string): Promise<boolean> {
 async function constraintExists(table: string, name: string): Promise<boolean> {
   const result = await postgresQuery(
     `SELECT 1 FROM pg_constraint WHERE conrelid = $1::regclass AND conname = $2`,
+    [table, name]
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Second full bootstrap under a ddl_command_start capture; returns every DDL
+ * command it issued except CREATE TABLE IF NOT EXISTS on a table that exists.
+ * That statement only reads the catalog: it takes no lock on the table, so it
+ * cannot wait behind a sync's open write (the open-writes test below proves
+ * the whole restart finishes while syncs hold writes). Every other tag counts,
+ * including CREATE INDEX IF NOT EXISTS, which locks its table before it checks
+ * the name.
+ */
+async function captureBootstrapDdl(databaseUrl: string): Promise<string[]> {
+  await postgresQuery("CREATE TABLE IF NOT EXISTS ddl_capture (command_tag TEXT NOT NULL, query_text TEXT NOT NULL)");
+  await postgresQuery("DELETE FROM ddl_capture");
+  await postgresQuery(
+    `CREATE OR REPLACE FUNCTION capture_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ddl_capture VALUES (tg_tag, current_query()); END; $$`
+  );
+  await postgresQuery("CREATE EVENT TRIGGER capture_ddl_trigger ON ddl_command_start EXECUTE FUNCTION capture_ddl()");
+  try {
+    await initPostgresStorage({ backend: "postgres", databaseUrl });
+  } finally {
+    await postgresQuery("DROP EVENT TRIGGER capture_ddl_trigger");
+    await postgresQuery("DROP FUNCTION capture_ddl()");
+  }
+  const captured = await postgresQuery<{ command_tag: string; query_text: string }>(
+    "SELECT command_tag, query_text FROM ddl_capture"
+  );
+  return captured.rows
+    .filter((row) => row.command_tag !== "CREATE TABLE")
+    .map((row) => `${row.command_tag}: ${row.query_text}`);
+}
+
+async function functionBody(name: string): Promise<string | undefined> {
+  const result = await postgresQuery<{ prosrc: string }>(
+    `SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE p.proname = $1 AND n.nspname = ANY(current_schemas(false))`,
+    [name]
+  );
+  return result.rows[0]?.prosrc;
+}
+
+async function triggerExists(table: string, name: string): Promise<boolean> {
+  const result = await postgresQuery(
+    "SELECT 1 FROM pg_trigger WHERE tgrelid = $1::regclass AND tgname = $2 AND NOT tgisinternal",
     [table, name]
   );
   return (result.rowCount ?? 0) > 0;
@@ -387,45 +430,209 @@ if (POSTGRES_URL) {
     );
   });
 
-  test("slice 2 second full bootstrap issues no ADD COLUMN and restores a dropped blob column", async () => {
+  test("slice 3 second full bootstrap issues no table-locking DDL and repairs a hand-altered catalog", async () => {
     await withTemporaryPostgresDatabase(
       {
         connectionString: POSTGRES_URL,
-        databaseName: "boot_steady_slice2",
+        databaseName: "boot_steady_slice3",
         closeConnections: closePostgresStorage,
       },
       async (databaseUrl) => {
         await initPostgresStorage({ backend: "postgres", databaseUrl });
-        await postgresQuery("CREATE TABLE ddl_capture (command_tag TEXT NOT NULL, query_text TEXT NOT NULL)");
-        await postgresQuery(
-          `CREATE FUNCTION capture_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ddl_capture VALUES (tg_tag, current_query()); END; $$`
-        );
-        await postgresQuery(
-          "CREATE EVENT TRIGGER capture_ddl_trigger ON ddl_command_start EXECUTE FUNCTION capture_ddl()"
-        );
-        try {
-          await initPostgresStorage({ backend: "postgres", databaseUrl });
-        } finally {
-          await postgresQuery("DROP EVENT TRIGGER capture_ddl_trigger");
-          await postgresQuery("DROP FUNCTION capture_ddl()");
-        }
-        // A multi-statement query is captured whole, so filter on the command
-        // that fired: a CREATE TABLE IF NOT EXISTS in a query that also holds a
-        // guarded ADD COLUMN must not count.
-        const captured = await postgresQuery<{ query_text: string }>(
-          "SELECT query_text FROM ddl_capture WHERE command_tag = 'ALTER TABLE'"
-        );
-        const addColumns = captured.rows
-          .map((row) => row.query_text)
-          .filter((sql) => /\bALTER TABLE\b[\s\S]*\bADD COLUMN\b/i.test(sql));
-        assert.deepEqual(addColumns, [], `second bootstrap issued ADD COLUMN: ${addColumns.join(" | ")}`);
-        await postgresQuery("DROP TABLE ddl_capture");
 
+        const steady = await captureBootstrapDdl(databaseUrl);
+        assert.deepEqual(steady, [], `second bootstrap issued DDL: ${steady.join(" | ")}`);
+
+        // Repair: a dropped column (blob table and the lock-timeout site).
         await postgresQuery("ALTER TABLE connectors DROP COLUMN definition_incarnation");
-        assert.equal(await columnExists("connectors", "definition_incarnation"), false);
+        await postgresQuery("ALTER TABLE owner_device_auth DROP COLUMN wrong_attempts");
         await initPostgresStorage({ backend: "postgres", databaseUrl });
-        assert.equal(await columnExists("connectors", "definition_incarnation"), true);
+        assert.equal(await columnExists("connectors", "definition_incarnation"), true, "blob column restored");
+        assert.equal(await columnExists("owner_device_auth", "wrong_attempts"), true, "wrong_attempts restored");
+
+        // Repair: a re-added NOT NULL the nullability helper must drop again.
+        await postgresQuery("ALTER TABLE device_ingest_batch_outcomes ALTER COLUMN http_status SET NOT NULL");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(
+          await columnAttnotnull("device_ingest_batch_outcomes", "http_status"),
+          false,
+          "http_status NOT NULL dropped again"
+        );
+
+        // Repair: altered function bodies are replaced with the installed ones.
+        await postgresQuery(
+          "CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$ BEGIN RETURN NULL; END; $$ LANGUAGE plpgsql"
+        );
+        await postgresQuery(
+          "CREATE OR REPLACE FUNCTION stamp_terminal_manifest_generation() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql"
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.match(
+          (await functionBody("pdpp_invalidate_semantic_proof")) ?? "",
+          /semantic_search_meta/,
+          "semantic proof function body restored"
+        );
+        assert.match(
+          (await functionBody("stamp_terminal_manifest_generation")) ?? "",
+          /manifest_generation/,
+          "stamp function body restored"
+        );
+
+        // Repair: dropped triggers are recreated.
+        await postgresQuery("DROP TRIGGER stamp_terminal_manifest_generation ON spine_events");
+        await postgresQuery("DROP TRIGGER semantic_proof_after_insert ON semantic_search_blob");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(await triggerExists("spine_events", "stamp_terminal_manifest_generation"), true, "stamp trigger restored");
+        assert.equal(
+          await triggerExists("semantic_search_blob", "semantic_proof_after_insert"),
+          true,
+          "semantic proof trigger restored"
+        );
+
+        // Repair: a widened CHECK is replaced with the exact installed text,
+        // and a dropped CHECK is re-added.
+        await postgresQuery(
+          "ALTER TABLE device_ingest_batch_outcomes DROP CONSTRAINT device_ingest_batch_outcomes_state_check"
+        );
+        await postgresQuery(
+          `ALTER TABLE device_ingest_batch_outcomes ADD CONSTRAINT device_ingest_batch_outcomes_state_check
+             CHECK (status IN ('processing', 'accepted', 'extra'))`
+        );
+        await postgresQuery("ALTER TABLE blob_bindings DROP CONSTRAINT blob_bindings_json_path_shape");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(
+          await constraintDefinition("device_ingest_batch_outcomes", "device_ingest_batch_outcomes_state_check"),
+          "CHECK ((status = ANY (ARRAY['processing'::text, 'accepted'::text])))",
+          "widened check restored to exact text"
+        );
+        assert.equal(
+          await constraintExists("blob_bindings", "blob_bindings_json_path_shape"),
+          true,
+          "dropped check restored"
+        );
+
+        // Repair: a widened source_kind CHECK goes through the legacy gate.
+        await postgresQuery("ALTER TABLE connector_instances DROP CONSTRAINT connector_instances_source_kind_check");
+        await postgresQuery(
+          `ALTER TABLE connector_instances ADD CONSTRAINT connector_instances_source_kind_check
+             CHECK (source_kind IN ('account', 'local_device', 'browser_collector', 'manual', 'extra'))`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(
+          await constraintDefinition("connector_instances", "connector_instances_source_kind_check"),
+          "CHECK ((source_kind = ANY (ARRAY['account'::text, 'local_device'::text, 'browser_collector'::text, 'manual'::text])))",
+          "widened source_kind check restored"
+        );
+
+        // Repair: a dropped detail-gap identity index is recreated.
+        await postgresQuery("DROP INDEX uniq_pg_connector_detail_gaps_identity");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const identity = await postgresQuery(
+          "SELECT 1 FROM pg_class WHERE relname = 'uniq_pg_connector_detail_gaps_identity' AND relkind = 'i'"
+        );
+        assert.equal((identity.rowCount ?? 0) > 0, true, "detail-gap identity index restored");
+
+        // And the repaired catalog is steady-state again: zero DDL of any tag.
+        await postgresQuery("DROP TABLE ddl_capture");
+        const repaired = await captureBootstrapDdl(databaseUrl);
+        assert.deepEqual(repaired, [], `bootstrap after repairs issued DDL: ${repaired.join(" | ")}`);
+        await postgresQuery("DROP TABLE ddl_capture");
       }
     );
   });
+
+  test("a restart over a current database finishes while syncs hold open writes on every table", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        connectionString: POSTGRES_URL,
+        databaseName: "boot_steady_open_writes",
+        closeConnections: closePostgresStorage,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await closePostgresStorage();
+        // A second session takes ROW EXCLUSIVE on every table, the lock an
+        // INSERT, UPDATE or DELETE holds until its transaction ends. New
+        // sessions on this database give up on any lock after 2 s, so a
+        // restart statement that would wait fails the restart instead.
+        const sync = new Client({ connectionString: databaseUrl });
+        await sync.connect();
+        try {
+          const databaseName = new URL(databaseUrl).pathname.slice(1);
+          await sync.query(`ALTER DATABASE "${databaseName}" SET lock_timeout = '2s'`);
+          const tables = await sync.query<{ names: string }>(
+            `SELECT string_agg(quote_ident(relname), ', ') AS names
+               FROM pg_class WHERE relkind IN ('r', 'p') AND relnamespace = 'public'::regnamespace`
+          );
+          await sync.query("BEGIN");
+          await sync.query(`LOCK TABLE ${tables.rows[0]?.names ?? ""} IN ROW EXCLUSIVE MODE`);
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+        } finally {
+          await sync.query("ROLLBACK").catch(() => undefined);
+          await sync.end();
+        }
+      }
+    );
+  });
+
+  test("tables in a non-public schema on search_path bootstrap steady and resolve by identity", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        connectionString: POSTGRES_URL,
+        databaseName: "boot_steady_schema",
+        closeConnections: closePostgresStorage,
+      },
+      async (databaseUrl) => {
+        const setup = new Client({ connectionString: databaseUrl });
+        await setup.connect();
+        try {
+          await setup.query("CREATE SCHEMA app");
+          // The test-database guard refuses URLs with a query string, so the
+          // search_path goes on the database instead of in connection options.
+          const databaseName = new URL(databaseUrl).pathname.slice(1);
+          await setup.query(`ALTER DATABASE "${databaseName}" SET search_path = app, public`);
+        } finally {
+          await setup.end();
+        }
+        const appUrl = databaseUrl;
+        await initPostgresStorage({ backend: "postgres", databaseUrl: appUrl });
+        const inApp = await postgresQuery(
+          `SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app' AND c.relname = 'connectors'`
+        );
+        assert.equal((inApp.rowCount ?? 0) > 0, true, "connectors created in the app schema");
+
+        const steady = await captureBootstrapDdl(appUrl);
+        assert.deepEqual(steady, [], `second app-schema bootstrap issued DDL: ${steady.join(" | ")}`);
+        await postgresQuery("DROP TABLE ddl_capture");
+
+        // With public first on search_path, current_schema() is public but the
+        // resolved table is still app.connectors: the helper reads and alters
+        // that relation, and a present column adds nothing.
+        const client = await getPostgresPool().connect();
+        try {
+          await client.query("SET search_path = public, app");
+          const added = await ensurePostgresColumns(client, "connectors", [
+            { definition: "TEXT NOT NULL DEFAULT gen_random_uuid()::text", name: "definition_incarnation" },
+          ]);
+          assert.deepEqual(added, [], "present column on the resolved app table adds nothing");
+          const probe = await ensurePostgresColumns(client, "connectors", [
+            { definition: "TEXT", name: "steady_state_probe" },
+          ]);
+          assert.deepEqual(probe, ["steady_state_probe"]);
+        } finally {
+          client.release();
+        }
+        const probeInApp = await postgresQuery(
+          `SELECT 1 FROM pg_attribute a
+             JOIN pg_class c ON c.oid = a.attrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app' AND c.relname = 'connectors' AND a.attname = 'steady_state_probe'`
+        );
+        assert.equal((probeInApp.rowCount ?? 0) > 0, true, "probe column landed on app.connectors");
+        await postgresQuery("ALTER TABLE app.connectors DROP COLUMN steady_state_probe");
+      }
+    );
+  });
+
 }
