@@ -83,6 +83,7 @@ import {
   type ClientReadScope,
   clientListReadMap,
   clientReadScope,
+  holdsAnyStoredId,
   projectClientListEnvelope,
   projectClientPlainEnvelope,
   projectClientSchema,
@@ -873,23 +874,135 @@ function rejectSearchWithoutStreamsWhenCrossStreamDisabled(capabilities: unknown
 }
 
 /**
+ * The handles of the bindings that are usable on their own, for when the whole read scope cannot be built
+ * because another binding is missing or unusable. A binding is usable when it names an instance of a grant
+ * stream for the grant's source, carries no `grant_id`, and its handle neither is nor holds a stored id;
+ * bindings that conflict over a handle or a stored id are dropped rather than guessed between. This never
+ * widens what the caller may read: it only names, in a refusal, connections the grant already names, by the
+ * handle the app already holds for each.
+ */
+function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[]): ReadonlyMap<string, string> {
+  const byInternalId = new Map<string, string>();
+  const grant = tokenInfo.grant;
+  const sourceId = (grant?.source as { id?: unknown } | null | undefined)?.id;
+  if (
+    typeof tokenInfo.client_id !== "string" ||
+    !tokenInfo.client_id ||
+    typeof tokenInfo.subject_id !== "string" ||
+    !tokenInfo.subject_id ||
+    typeof sourceId !== "string" ||
+    !sourceId ||
+    !Array.isArray(grant?.streams)
+  ) {
+    return byInternalId;
+  }
+  const expected = new Set<string>();
+  for (const stream of grant.streams) {
+    if (!stream || typeof stream.name !== "string" || !stream.name || !Array.isArray(stream.instance_ids)) {
+      continue;
+    }
+    for (const id of stream.instance_ids) {
+      if (typeof id === "string" && id) {
+        expected.add(JSON.stringify([sourceId, stream.name, id]));
+      }
+    }
+  }
+  const bindings = tokenInfo.pdpp_instance_bindings;
+  if (!Array.isArray(bindings)) {
+    return byInternalId;
+  }
+  const byHandle = new Map<string, string>();
+  const conflicted = new Set<string>();
+  for (const candidate of bindings) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      continue;
+    }
+    const binding = candidate as Record<string, unknown>;
+    if (Object.hasOwn(binding, "grant_id")) {
+      continue;
+    }
+    const handle = binding.instance_id;
+    const stored = binding.rs_instance;
+    const bindingSource = binding.source_id;
+    const stream = binding.stream;
+    if (
+      typeof handle !== "string" ||
+      !handle ||
+      typeof stored !== "string" ||
+      !stored ||
+      typeof bindingSource !== "string" ||
+      !bindingSource ||
+      typeof stream !== "string" ||
+      !stream ||
+      !expected.has(JSON.stringify([bindingSource, stream, stored])) ||
+      handle === stored ||
+      holdsAnyStoredId(handle, storedIds) ||
+      /\bcin_[A-Za-z0-9_-]+/.test(handle)
+    ) {
+      continue;
+    }
+    const priorHandle = byInternalId.get(stored);
+    const priorStored = byHandle.get(handle);
+    if ((priorHandle && priorHandle !== handle) || (priorStored && priorStored !== stored)) {
+      conflicted.add(stored);
+      if (priorStored) {
+        conflicted.add(priorStored);
+      }
+      continue;
+    }
+    byInternalId.set(stored, handle);
+    byHandle.set(handle, stored);
+  }
+  for (const stored of conflicted) {
+    byInternalId.delete(stored);
+  }
+  return byInternalId;
+}
+
+/**
+ * Whether a display name holds a stored connection id, detected the way `sanitizeErrorBody` detects one in
+ * an error body: any of this grant's stored ids in plain or percent-encoded form, and any `cin_` id at all,
+ * plain or percent-encoded, not only this grant's. Dropping such a name here keeps the sanitizer from having
+ * to strip the whole refusal, handles included, over an owner-set label.
+ */
+function displayNameHoldsStoredId(displayName: string, storedIds: readonly string[]): boolean {
+  if (holdsAnyStoredId(displayName, storedIds)) {
+    return true;
+  }
+  let form = displayName;
+  for (let round = 0; round <= 5; round++) {
+    if (/\bcin_[A-Za-z0-9_-]+/.test(form)) {
+      return true;
+    }
+    const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+    if (next === form) {
+      return false;
+    }
+    form = next;
+  }
+  return true;
+}
+
+/**
  * `available_connections` as the caller may see it. An owner keeps the stored connection ids; a client (pairwise)
  * token gets its own handle for each connection, through the same by-stored-id map its other read replies use
  * (`clientReadScope(...).all.byInternalId`), so the stored internal id never reaches it on either the early or the
- * handler path. A source with no handle for this caller is named without a connection id rather than by its
- * stored id, and a display name that itself holds a stored id is dropped.
+ * handler path. When the whole scope cannot be built because one binding is unusable, every usable binding still
+ * contributes its handle, so the refusal the caller is told to retry with a connection id always names the
+ * handles it can retry with. A source with no usable binding for this caller is named without a connection id
+ * rather than by its stored id, and a display name that itself holds a stored id is dropped.
  */
 function projectAvailableConnectionsForCaller(tokenInfo: TokenInfo, sources: unknown[]): unknown[] {
   if (tokenInfo.pdpp_token_kind !== "client") {
     return sources;
   }
-  let byInternalId: ReadonlyMap<string, string> | null = null;
+  const storedIds = storedIdsOf(tokenInfo as never);
+  let byInternalId: ReadonlyMap<string, string>;
   try {
     byInternalId = clientReadScope(tokenInfo as never).all.byInternalId;
   } catch {
-    byInternalId = null;
+    byInternalId = usableClientHandles(tokenInfo, storedIds);
   }
-  const storedIds = storedIdsOf(tokenInfo as never);
   return sources.map((source) => {
     if (!source || typeof source !== "object" || Array.isArray(source)) {
       return source;
@@ -903,14 +1016,14 @@ function projectAvailableConnectionsForCaller(tokenInfo: TokenInfo, sources: unk
           : null;
     delete entry.connector_instance_id;
     if (stored) {
-      const handle = byInternalId?.get(stored);
+      const handle = byInternalId.get(stored);
       if (handle) {
         entry.connection_id = handle;
       } else {
         delete entry.connection_id;
       }
     }
-    if (typeof entry.display_name === "string" && storedIds.some((id) => (entry.display_name as string).includes(id))) {
+    if (typeof entry.display_name === "string" && displayNameHoldsStoredId(entry.display_name, storedIds)) {
       delete entry.display_name;
     }
     return entry;

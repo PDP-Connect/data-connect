@@ -230,11 +230,101 @@ test("ambiguous detail=full schema answers ambiguous_schema_detail for an unusab
 	for (const reply of [plain, refused]) {
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
+		// The refusal tells the caller to retry with a connection id, so on both paths it must name the
+		// app's own handles to retry with, not merely omit the stored ids.
+		assert.equal((reply.body.error as Record<string, unknown>)?.retry_with, "connection_id", reply.text);
+		const available = (reply.body.error as Record<string, unknown>)?.available_connections as
+			| { connection_id?: unknown }[]
+			| undefined;
+		assert.deepEqual(
+			available?.map((entry) => entry.connection_id).sort(),
+			[CLIENT_A, CLIENT_B].sort(),
+			reply.text,
+		);
 	}
 	// A caller who already sent connection_id keeps the selector denial, not "retry with connection_id".
 	const byConnection = await fx.client(`/v1/schema?stream=top_artists&detail=full&connection_id=cin_never_existed`);
 	assert.equal(byConnection.status, 403, byConnection.text);
 	assert.equal((byConnection.body.error as Record<string, unknown>)?.code, "grant_instance_not_allowed", byConnection.text);
+});
+test("ambiguous detail=full schema keeps the usable connection's handle when another binding is unusable", async (t) => {
+	const fx = await fixtureWithUnusableBinding(t);
+	// The grant names both connections again, but the bindings still cover A only: building the whole read
+	// scope throws over B, yet the refusal must still name A's handle to retry with. B, which has no usable
+	// binding, is named without a connection id rather than by its stored id.
+	const info = fx.introspection.get("pairwise-detail-client-token") as {
+		authorization_details?: { streams?: { instance_ids?: string[] }[] }[];
+	};
+	for (const detail of info.authorization_details ?? []) {
+		for (const stream of detail.streams ?? []) stream.instance_ids = [INTERNAL_A, INTERNAL_B];
+	}
+	const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
+	for (const reply of [plain, refused]) {
+		assert.equal((reply.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", reply.text);
+		assert.equal((reply.body.error as Record<string, unknown>)?.retry_with, "connection_id", reply.text);
+		const available = (reply.body.error as Record<string, unknown>)?.available_connections as
+			| { connection_id?: unknown }[]
+			| undefined;
+		assert.equal(available?.length, 2, reply.text);
+		assert.deepEqual(
+			available?.map((entry) => entry.connection_id).filter((id) => typeof id === "string"),
+			[CLIENT_A],
+			reply.text,
+		);
+		assert.equal(available?.filter((entry) => !("connection_id" in entry)).length, 1, reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(CLIENT_B), reply.text);
+	}
+	assert.deepEqual(errorWithoutRequestId(refused), errorWithoutRequestId(plain), `${refused.text} vs ${plain.text}`);
+});
+
+test("ambiguous detail=full schema drops display names holding stored ids instead of collapsing to a generic error", async (t) => {
+	const fx = await makeFixture(t);
+	const now = new Date().toISOString();
+	// Owner-set labels: one holds a cin_ id outside this grant, the other this grant's stored id
+	// percent-encoded. Neither may make the sanitizer strip the whole refusal, handles included.
+	for (const [connectorInstanceId, displayName] of [
+		[INTERNAL_A, "cin_not_in_this_grant"],
+		[INTERNAL_B, INTERNAL_B.replaceAll("_", "%5F")],
+	] as const) {
+		await fx.store.upsert({
+			connectorId: CONNECTOR_ID,
+			connectorInstanceId,
+			createdAt: now,
+			displayName,
+			ownerSubjectId: OWNER_SUBJECT,
+			sourceBinding: { fixture: connectorInstanceId },
+			sourceBindingKey: connectorInstanceId,
+			sourceKind: "account",
+			status: "active",
+			updatedAt: now,
+		});
+	}
+	const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
+	for (const reply of [plain, refused]) {
+		assert.equal((reply.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", reply.text);
+		assert.equal((reply.body.error as Record<string, unknown>)?.retry_with, "connection_id", reply.text);
+		const available = (reply.body.error as Record<string, unknown>)?.available_connections as
+			| { connection_id?: unknown; display_name?: unknown }[]
+			| undefined;
+		assert.deepEqual(
+			available?.map((entry) => entry.connection_id).sort(),
+			[CLIENT_A, CLIENT_B].sort(),
+			reply.text,
+		);
+		assert.ok(
+			available?.every((entry) => !("display_name" in entry)),
+			reply.text,
+		);
+		assert.doesNotMatch(reply.text, /cin_not_in_this_grant/, reply.text);
+		assert.doesNotMatch(reply.text, /%5F/, reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
+	}
+	assert.deepEqual(errorWithoutRequestId(refused), errorWithoutRequestId(plain), `${refused.text} vs ${plain.text}`);
 });
 
 test("ambiguous detail=full schema counts a revoked second connection the same with or without a refused selector", async (t) => {
