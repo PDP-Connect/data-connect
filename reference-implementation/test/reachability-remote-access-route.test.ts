@@ -1416,13 +1416,12 @@ test("a hanging stop of an epoch-mismatched handle is bounded, so a queued Turn 
   const world = await bootConflict(t);
   const start = world.library.forward.start;
   const hanging = deferred();
-  let stops = 0;
   let stopping: Promise<RouteSnapshot> | undefined;
   const disposing = deferred();
   world.library.forward.start = (request) => {
     const handle = start(request);
     stopping = world.route.stop();
-    handle.stop = async () => { stops++; disposing.resolve(); await hanging.promise; return handle.snapshot(); };
+    handle.stop = async () => { disposing.resolve(); await hanging.promise; return handle.snapshot(); };
     return handle;
   };
   try {
