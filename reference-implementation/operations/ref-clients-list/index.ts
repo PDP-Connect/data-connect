@@ -45,6 +45,8 @@ export interface RefClientsListClient {
   readonly client_name: string | null;
   readonly created_at: string;
   readonly full_access_tokens?: readonly { id: string; createdAt: string }[];
+  /** Live full-access keys whose client this person did not issue (legacy/pre-registered/no client). */
+  readonly full_access_only?: true;
 }
 
 export interface RefClientsListInput {

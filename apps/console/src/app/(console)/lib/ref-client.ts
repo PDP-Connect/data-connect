@@ -3457,6 +3457,8 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
 export interface OwnerIssuedClient {
   /** Live, subject-scoped owner bearers. The identifiers are public revoke handles. */
   full_access_tokens?: readonly { id: string; createdAt: string }[];
+  /** Live full-access keys whose client this person did not issue (legacy/pre-registered/no client). */
+  full_access_only?: true;
   active_token_count: number;
   client_id: string;
   client_name: string | null;

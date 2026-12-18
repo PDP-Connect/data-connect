@@ -31,7 +31,8 @@ export async function loadFullAccess(demo?: string) {
   const covered = new Set<string>();
   for (const client of clients?.data ?? []) {
     if (!client.full_access_tokens?.length) continue;
-    const tokens = client.full_access_tokens.map((token) => ({ ...token, issuedClientId: client.client_id }));
+    const tokens = client.full_access_tokens.map((token) =>
+      client.full_access_only ? { ...token } : { ...token, issuedClientId: client.client_id });
     for (const token of tokens) covered.add(token.id);
     apps.set(client.client_id, {
       id: client.client_id,
@@ -48,7 +49,9 @@ export async function loadFullAccess(demo?: string) {
   }
   return {
     apps: [...apps.values()],
-    incomplete: !clients || clients.has_more === true || !session || session.enabled === false ||
+    // The issued-clients read now carries every live full-access key recorded
+    // for this person, so a local-open server (sessions disabled) is complete.
+    incomplete: !clients || clients.has_more === true || !session ||
       clients.data.some((client) => client.active_token_count > 0 && client.full_access_tokens === undefined),
     isMember: session?.isAdmin !== true,
   };

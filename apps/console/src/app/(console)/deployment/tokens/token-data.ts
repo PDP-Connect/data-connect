@@ -7,7 +7,7 @@ import { tokenGroups } from "./token-model.ts";
 export async function loadTokenGroups() {
   const [clients, inventory] = await Promise.all([listOwnerIssuedClients(), loadOwnerSessionInventory()]);
   const fullAccessClients = clients.data.flatMap((client) =>
-    client.full_access_tokens?.length ? [{ ...client, active_token_count: client.full_access_tokens.length }] : []);
+    !client.full_access_only && client.full_access_tokens?.length ? [{ ...client, active_token_count: client.full_access_tokens.length }] : []);
   const details = Object.fromEntries(fullAccessClients.map((client) => [
     client.client_id,
     (client.full_access_tokens ?? []).map(({ id, createdAt }) => ({ token_id_public: id, created_at: createdAt })),

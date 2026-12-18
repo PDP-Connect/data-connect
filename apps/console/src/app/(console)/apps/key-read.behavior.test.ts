@@ -15,6 +15,7 @@ mock.module(new URL("./[grantId]/load-recent-reading.ts", import.meta.url).href,
   namedExports: { loadRecentReading: async () => undefined },
 });
 let admin = true;
+let sessionsEnabled = true;
 let failed = true;
 let more = false;
 let apps: import("./app-access.ts").AppAccess[] = [];
@@ -24,7 +25,7 @@ const tokens = [
   { client_id: "second", client_name: null, created_at: "2026-12-02T12:00:00Z", active_token_count: 1 },
 ];
 let data: import("../lib/ref-client.ts").OwnerIssuedClient[] = [];
-mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ isAdmin: admin, bearers }) } });
+mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ isAdmin: admin, bearers, enabled: sessionsEnabled }) } });
 mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps, approvals: [] }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
@@ -232,4 +233,30 @@ test("a member can see a legacy owner key whose provenance is unknown", async ()
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
   assert.match(html, /You \(owner key\)/);
   assert.match(html, /Can read everything/);
+});
+
+test("a local-open server shows every live full-access key, including legacy keys", async () => {
+  const { default: Page } = await import("./page.tsx");
+  memberWithApproval();
+  admin = true;
+  apps = [];
+  bearers = [];
+  sessionsEnabled = false;
+  data = [
+    { client_id: "issued-client", client_name: "Issued tool", created_at: "2026-12-01T12:00:00Z",
+      active_token_count: 1, full_access_tokens: [{ id: "issued-handle", createdAt: "2026-12-01T12:00:00Z" }] },
+    { client_id: "pdpp-polyfill-owner-bootstrap", client_name: "You (owner key)", created_at: "2026-12-01T12:00:00Z",
+      active_token_count: 1, full_access_only: true,
+      full_access_tokens: [{ id: "legacy-handle", createdAt: "2026-12-01T12:00:00Z" }] },
+  ];
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  try {
+    const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
+    assert.match(html, /Issued tool/);
+    assert.match(html, /You \(owner key\)/);
+    assert.equal([...html.matchAll(/Can read everything/g)].length, 2);
+    assert.doesNotMatch(html, /role="alert"|Couldn.t check all full-access apps/);
+  } finally {
+    sessionsEnabled = true;
+  }
 });

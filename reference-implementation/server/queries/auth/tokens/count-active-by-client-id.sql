@@ -6,4 +6,4 @@
 -- on the Tokens dashboard.
 SELECT COUNT(*) AS active_token_count
 FROM tokens
-WHERE client_id = ? AND revoked = 0
+WHERE client_id = ? AND subject_id = ? AND revoked = 0
