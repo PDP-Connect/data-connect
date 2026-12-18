@@ -20,7 +20,7 @@ import { publicOriginHeaders, simulatePublicPostOrigin } from "../public-origin.
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
 import { autoScript, seedScene, signIn } from "../seed.ts"
-import { closeSceneContexts, fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
+import { withSceneContextsTeardown, fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
 import { SceneError, startStack, teardownStack } from "../stack.ts"
 import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
@@ -76,7 +76,13 @@ try {
       const scene = findWorldScene()
       const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, dials: options.dials, launch, root, signal }, options.codeRoot)
       const contexts: BrowserContext[] = []
-      try {
+      // Beside teardownStack: a throw before or during `done` must
+      // not leak the contexts into the shared browser.
+      await withSceneContextsTeardown(
+        () => contexts,
+        () => teardownStack(stack),
+        (kind, error) => console.error(kind === "context" ? `scene context close failed: ${String(error)}` : `scene proxy teardown failed: ${String(error)}`),
+        async () => {
         const owner = await browser.newContext()
         contexts.push(owner)
         await signIn(owner, stack)
@@ -332,15 +338,8 @@ try {
         await done
         clearTimeout(timer)
         server.close()
-      } finally {
-        // In the finally, beside teardownStack: a throw before or
-        // during `done` must not leak the contexts into the shared
-        // browser.
-        for (const error of await closeSceneContexts(contexts))
-          console.error(`scene context close failed: ${String(error)}`)
-        for (const error of await teardownStack(stack))
-          console.error(`scene proxy teardown failed: ${String(error)}`)
-      }
+        }
+      )
       return 0
     },
     { timeoutMs: (options.minutes + 15) * 60_000 }

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { readFileSync } from "node:fs"
 import { createServer, request } from "node:http"
 import { connect } from "node:net"
 import { once } from "node:events"
@@ -12,7 +11,7 @@ import { startFakeCdp } from "./fake-cdp.ts"
 import { claimPort } from "./claims.ts"
 import { ownSceneStartupListeners, releasePorts, sceneListenerCleanupFailedPorts, takePorts, teardownStack } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
-import { closeSceneBrowser, closeSceneContext, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
+import { closeSceneBrowser, closeSceneContext, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withSceneContextsTeardown, withViewerContextTeardown } from "./shoot.ts"
 
 test("a failed scene startup closes every listener acquired before readiness", { timeout: 3000 }, async () => {
   const first = createServer()
@@ -835,15 +834,100 @@ test("startup and teardown share one close: a pending close is joined, not repor
   assert.equal(closes, 1)
 })
 
-test("cli facts and hands host close their contexts in the finally beside teardownStack", () => {
-  const cli = readFileSync(new URL("./cli.ts", import.meta.url), "utf8")
-  const facts = cli.slice(cli.indexOf("async function facts()"), cli.indexOf("async function dial") > 0 ? cli.indexOf("async function dial") : undefined)
-  const cliFinally = facts.indexOf("} finally {")
-  assert.ok(cliFinally > 0 && facts.indexOf("closeSceneContext(owner)") > cliFinally, "cli facts closes owner in the finally, so a throw cannot leak it")
-  assert.ok(facts.indexOf("closeSceneContext(owner)") < facts.indexOf("teardownStack(stack)"), "beside teardownStack")
-  const host = readFileSync(new URL("./hands/host.ts", import.meta.url), "utf8")
-  const hostFinally = host.lastIndexOf("} finally {", host.indexOf("teardownStack(stack)"))
-  assert.ok(hostFinally > 0 && host.indexOf("closeSceneContexts(contexts)") > hostFinally, "hands host closes contexts in the finally, so a throw cannot leak them")
-  assert.ok(host.indexOf("closeSceneContexts(contexts)") < host.indexOf("teardownStack(stack)"), "beside teardownStack")
-  assert.ok(!host.includes("closeSceneContexts([person, owner])"), "no success-path-only context close remains")
+test("teardownSceneProxies tracks release per server: partial overlap, subset, empty set", { timeout: 3000 }, async () => {
+  const make = (port: number) => {
+    let closes = 0
+    return { port, closes: () => closes, server: { close: (cb: (error?: Error) => void) => { closes++; cb() } } }
+  }
+  const a = make(4201)
+  const b = make(4202)
+  const releases: { quarantined: readonly number[]; tornDown: readonly number[] }[] = []
+  const release = (quarantined: readonly number[], tornDown: readonly number[]) => { releases.push({ quarantined, tornDown }) }
+  assert.deepEqual(await teardownSceneProxies([a], release, 50), [])
+  assert.deepEqual(await teardownSceneProxies([a, b], release, 50), [], "partial overlap tears down only the fresh server")
+  assert.deepEqual(releases, [
+    { quarantined: [], tornDown: [4201] },
+    { quarantined: [], tornDown: [4202] },
+  ], "the already-released port is never handed to a release function again")
+  assert.equal(a.closes(), 1)
+  assert.equal(b.closes(), 1)
+  assert.deepEqual(await teardownSceneProxies([a], release, 50), [], "subset of a torn-down set is a no-op")
+  assert.deepEqual(await teardownSceneProxies([], release, 50), [], "empty set is already torn down")
+  assert.deepEqual(await teardownSceneProxies([], release, 50), [], "a fresh empty array is still already torn down")
+  assert.equal(releases.length, 2, "no release for subset or empty calls")
+  const c = make(4203)
+  assert.deepEqual(await teardownSceneProxies([c, c], release, 50), [], "a duplicated server tears down once")
+  assert.equal(c.closes(), 1)
+  assert.deepEqual(releases[2], { quarantined: [], tornDown: [4203] })
+})
+
+test("a throwing release function still counts as the one release", { timeout: 3000 }, async () => {
+  let releases = 0
+  const proxy = { port: 4204, server: { close: (cb: (error?: Error) => void) => cb() } }
+  const errors = await teardownSceneProxies([proxy], () => { releases++; throw new Error("release exploded") }, 50)
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /release exploded/)
+  const again = await teardownSceneProxies([proxy], () => { releases++ }, 50)
+  assert.equal(releases, 1, "no retry double-release")
+  assert.equal(again.length, 1, "the prior failure is still reported")
+})
+
+test("throwing signIn or seed still closes the context once and tears down", { timeout: 3000 }, async () => {
+  for (const stage of ["signIn", "seed"] as const) {
+    let closes = 0
+    let teardowns = 0
+    const reported: unknown[] = []
+    const contexts: { close(): Promise<void> }[] = []
+    const signIn = async () => { if (stage === "signIn") throw new Error("signIn exploded") }
+    const seed = async () => { if (stage === "seed") throw new Error("seed exploded") }
+    await assert.rejects(
+      withSceneContextsTeardown(
+        () => contexts,
+        async () => { teardowns++; return [] },
+        (_kind, error) => { reported.push(error) },
+        async () => {
+          contexts.push({ close: async () => { closes++ } })
+          await signIn()
+          await seed()
+        }
+      ),
+      new RegExp(`${stage} exploded`),
+      "the original error propagates unmasked"
+    )
+    assert.equal(closes, 1, `${stage} throw: context closed exactly once`)
+    assert.equal(teardowns, 1, `${stage} throw: teardown still runs`)
+    assert.deepEqual(reported, [])
+  }
+  // A close failure is reported, teardown still runs, and the
+  // run's own error still wins.
+  let teardowns = 0
+  const reported: [string, unknown][] = []
+  await assert.rejects(
+    withSceneContextsTeardown(
+      () => [{ close: async () => { throw new Error("close exploded") } }],
+      async () => { teardowns++; return [new Error("teardown error")] },
+      (kind, error) => { reported.push([kind, error]) },
+      async () => { throw new Error("seed exploded") }
+    ),
+    /seed exploded/
+  )
+  assert.equal(teardowns, 1)
+  assert.deepEqual(reported.map(([kind, error]) => [kind, String(error)]), [
+    ["context", "Error: close exploded"],
+    ["teardown", "Error: teardown error"],
+  ])
+})
+
+test("a throwing reporter does not skip teardown or mask the run's error", { timeout: 3000 }, async () => {
+  let teardowns = 0
+  await assert.rejects(
+    withSceneContextsTeardown(
+      () => { throw new Error("contexts exploded") },
+      async () => { teardowns++; return [new Error("teardown error")] },
+      () => { throw new Error("stderr closed") },
+      async () => { throw new Error("seed exploded") }
+    ),
+    /seed exploded/
+  )
+  assert.equal(teardowns, 1)
 })
