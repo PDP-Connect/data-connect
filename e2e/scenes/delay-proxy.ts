@@ -8,7 +8,7 @@
  */
 
 import { createServer, request, type ClientRequest, type Server } from "node:http"
-import type { Socket } from "node:net"
+import { connect, type Socket } from "node:net"
 
 export interface DelayProxy {
   readonly server: Server
@@ -80,6 +80,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   }
   const inbound = new Set<Socket>()
   const outgoing = new Set<ClientRequest>()
+  const upgraded = new Set<Socket>()
   const delayed = new Set<ReturnType<typeof setTimeout>>()
   let closing = false
   let closed: Promise<Error | undefined> | undefined
@@ -101,12 +102,33 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
         for (const timer of delayed) clearTimeout(timer)
         delayed.clear()
         for (const upstreamRequest of outgoing) upstreamRequest.destroy()
+        for (const socket of upgraded) socket.destroy()
         for (const socket of inbound) socket.destroy()
       })
     }
     if (callback) void closed.then(callback)
     return proxy.server
   }) as Server["close"]
+  proxy.server.on("upgrade", (req, socket, head) => {
+    if (closing || proxy.unavailable) { socket.destroy(); return }
+    const upstreamSocket = connect(Number(upstream.port), upstream.hostname, () => {
+      const lines = [`${req.method ?? "GET"} ${req.url ?? "/"} HTTP/${req.httpVersion}`]
+      for (let index = 0; index < req.rawHeaders.length; index += 2) lines.push(`${req.rawHeaders[index]}: ${req.rawHeaders[index + 1]}`)
+      upstreamSocket.write(`${lines.join("\r\n")}\r\n\r\n`)
+      if (head.length) upstreamSocket.write(head)
+      socket.pipe(upstreamSocket)
+      upstreamSocket.pipe(socket)
+    })
+    upgraded.add(socket)
+    upgraded.add(upstreamSocket)
+    const abort = () => { socket.destroy(); upstreamSocket.destroy() }
+    socket.once("close", abort)
+    upstreamSocket.once("close", abort)
+    socket.on("error", abort)
+    upstreamSocket.on("error", abort)
+    socket.once("close", () => upgraded.delete(socket))
+    upstreamSocket.once("close", () => upgraded.delete(upstreamSocket))
+  })
   proxy.server.on("request", (req, res) => {
     const unavailableRead = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
     if (proxy.unavailable || unavailableRead) {
@@ -136,6 +158,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       )
       outgoing.add(out)
       out.once("close", () => outgoing.delete(out))
+      res.once("close", () => { if (!res.writableEnded) out.destroy() })
       out.on("error", () => {
         if (res.destroyed) return
         if (!res.headersSent) res.writeHead(502)
@@ -158,6 +181,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
     } else if (proxy.delayMs > 0 && (!proxy.delayRead || (req.method === "GET" && proxy.delayRead.test(req.url ?? "")))) {
       const timer = setTimeout(() => { delayed.delete(timer); if (!closing && !res.destroyed) forward() }, proxy.delayMs)
       delayed.add(timer)
+      res.once("close", () => { clearTimeout(timer); delayed.delete(timer) })
     } else forward()
   })
   await new Promise<void>((resolve, reject) => {

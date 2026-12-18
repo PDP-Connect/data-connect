@@ -9,6 +9,7 @@ import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
 import { ownSceneStartupListeners } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
+import { closeSceneBrowser } from "./shoot.ts"
 
 test("a failed scene startup closes every listener acquired before readiness", { timeout: 3000 }, async () => {
   const first = createServer()
@@ -90,3 +91,68 @@ test("a fake browser port that cannot be bound fails startup and closes the prox
 })
 
 type DelayProxyServer = Awaited<ReturnType<typeof startDelayProxy>>["server"]
+
+test("a downstream close aborts a pending upstream request without closing the proxy", { timeout: 4000 }, async () => {
+  const upstream = createServer()
+  upstream.listen(0, "127.0.0.1")
+  await once(upstream, "listening")
+  const addr = upstream.address()
+  assert.ok(addr && typeof addr === "object")
+  const proxy = await startDelayProxy(0, `http://127.0.0.1:${addr.port}`)
+  const local = proxy.server.address()
+  assert.ok(local && typeof local === "object")
+  const arrived = once(upstream, "request")
+  const client = request({ hostname: "127.0.0.1", port: local.port, path: "/fixture" })
+  client.on("error", () => {})
+  client.end()
+  try {
+    const [incoming] = await arrived
+    const upstreamClosed = once(incoming.socket, "close")
+    client.destroy()
+    await upstreamClosed
+    assert.equal(proxy.server.listening, true)
+  } finally {
+    client.destroy()
+    proxy.server.closeAllConnections()
+    upstream.closeAllConnections()
+    if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
+
+test("closing a scene proxy destroys upgraded sockets whose upstream never answers", { timeout: 4000 }, async () => {
+  const upstream = createServer()
+  const upstreamSockets: import("node:net").Socket[] = []
+  upstream.on("upgrade", (_request, socket) => { upstreamSockets.push(socket) })
+  upstream.listen(0, "127.0.0.1")
+  await once(upstream, "listening")
+  const addr = upstream.address()
+  assert.ok(addr && typeof addr === "object")
+  const proxy = await startDelayProxy(0, `http://127.0.0.1:${addr.port}`)
+  const local = proxy.server.address()
+  assert.ok(local && typeof local === "object")
+  const upgraded = once(upstream, "upgrade")
+  const client = request({ headers: { Connection: "Upgrade", Upgrade: "fixture" }, hostname: "127.0.0.1", port: local.port, path: "/fixture" })
+  client.on("error", () => {})
+  client.end()
+  try {
+    await upgraded
+    assert.equal(upstreamSockets.length, 1)
+    const upstreamClosed = once(upstreamSockets[0]!, "close")
+    await new Promise<void>((resolve, reject) => proxy.server.close(error => error ? reject(error) : resolve()))
+    await upstreamClosed
+    assert.equal(upstreamSockets[0]!.destroyed, true)
+  } finally {
+    client.destroy()
+    for (const socket of upstreamSockets) socket.destroy()
+    proxy.server.closeAllConnections()
+    upstream.closeAllConnections()
+    if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
+
+test("a browser release that never settles fails within its bound", { timeout: 3000 }, async () => {
+  await assert.rejects(closeSceneBrowser({ close: () => new Promise<void>(() => {}) }, 100), /scene browser close timed out/)
+  await closeSceneBrowser(undefined, 100)
+})

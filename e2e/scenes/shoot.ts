@@ -1099,3 +1099,31 @@ export function findChromium(): string | undefined {
   }
   return undefined
 }
+
+/** Fail fast instead of hanging a suite hook when browser launch or release never settles. */
+export async function withSceneDeadline<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function launchSceneBrowser(timeoutMs = 15_000): Promise<Browser> {
+  const launched = chromium.launch({ executablePath: findChromium(), timeout: timeoutMs })
+  try {
+    return await withSceneDeadline(launched, timeoutMs, "scene browser launch")
+  } catch (error) {
+    void launched.then(browser => closeSceneBrowser(browser)).catch(() => {})
+    throw error
+  }
+}
+
+export async function closeSceneBrowser(browser: { close(): Promise<void> } | undefined, timeoutMs = 5_000): Promise<void> {
+  if (!browser) return
+  await withSceneDeadline(browser.close(), timeoutMs, "scene browser close")
+}
