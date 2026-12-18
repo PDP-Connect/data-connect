@@ -141,7 +141,7 @@ if (POSTGRES_URL) {
       const liveCounts = (client: Parameters<typeof installPostgresRecordLiveCounts>[1]) =>
         installPostgresRecordLiveCounts(TEST_SCOPE, client);
       const withoutDDL = (statements: string[]) => {
-        assert.ok(!statements.some((sql) => /\b(?:LOCK TABLE|ALTER TABLE|CREATE OR REPLACE FUNCTION|CREATE TRIGGER|DROP TRIGGER)\b/.test(sql)),
+        assert.ok(!statements.some((sql) => /\b(?:LOCK TABLE|ALTER TABLE|CREATE OR REPLACE FUNCTION|CREATE TRIGGER|DROP TRIGGER|DROP FUNCTION|ALTER FUNCTION)\b/.test(sql)),
           `expected no catalog repair, got ${statements.join(" | ")}`);
       };
       withoutDDL(await recorded(sourceRevision));
@@ -154,40 +154,92 @@ if (POSTGRES_URL) {
       assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
       withoutDDL(await recorded(sourceRevision));
 
-      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
-        RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`);
-      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
-      withoutDDL(await recorded(liveCounts));
-
-      // Bodies that keep every old steady-state fragment but drop a guard are
-      // not current: the next boot must reinstall them exactly, and the boot
-      // after that must issue no DDL.
-      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_row()
-        RETURNS TRIGGER LANGUAGE plpgsql AS $function$
-        BEGIN
-          PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
-          PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
-          RETURN NULL;
-        END;
-        $function$`);
-      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      // Stale-body repair for every exact-prosrc boot-check function: the
+      // next boot must reinstall it under lock, and the boot after that
+      // must issue no DDL. Bodies that keep old fragments but drop a guard
+      // (row, advance) are not current either.
+      const staleTrigger = (name: string) =>
+        `CREATE OR REPLACE FUNCTION ${name}() RETURNS TRIGGER LANGUAGE plpgsql
+           AS $function$ BEGIN RETURN NULL; END; $function$`;
+      const staleCases: Array<{
+        name: string;
+        stale: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+      }> = [
+        {
+          name: "pdpp_record_live_count_apply",
+          stale: `CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
+            RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_row",
+          stale: `CREATE OR REPLACE FUNCTION pdpp_record_live_count_row()
+            RETURNS TRIGGER LANGUAGE plpgsql AS $function$
+            BEGIN
+              PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
+              PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
+              RETURN NULL;
+            END;
+            $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_truncate",
+          stale: staleTrigger("pdpp_record_live_count_truncate"),
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          stale: `CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+            RETURNS VOID LANGUAGE plpgsql AS $function$
+            BEGIN
+              UPDATE connector_instances SET source_revision = CASE
+                WHEN source_revision IS NULL THEN 0
+                ELSE source_revision + 1
+              END;
+            END;
+            $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_source_row",
+          stale: staleTrigger("pdpp_touch_connector_summary_source_row"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_instance",
+          stale: staleTrigger("pdpp_touch_connector_summary_instance"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_manifest",
+          stale: staleTrigger("pdpp_touch_connector_summary_manifest"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+      ];
+      for (const staleCase of staleCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: each repair must finish before the next stale install.
+        await postgresQuery(staleCase.stale);
+        assert.ok(
+          (await recorded(staleCase.boot)).some((sql) => sql.includes(staleCase.lock)),
+          `${staleCase.name}: stale body repaired under lock`
+        );
+        withoutDDL(await recorded(staleCase.boot));
+      }
       const rowBody = await postgresQuery<{ prosrc: string }>(
         "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_record_live_count_row' AND pronamespace = to_regnamespace(current_schema())"
       );
       assert.ok(rowBody.rows[0]?.prosrc.includes("TG_OP = 'UPDATE'"), "row guard reinstalled");
       assert.ok(rowBody.rows[0]?.prosrc.includes("NOT OLD.deleted"), "deleted guard reinstalled");
-      withoutDDL(await recorded(liveCounts));
-
-      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
-        RETURNS VOID LANGUAGE plpgsql AS $function$
-        BEGIN
-          UPDATE connector_instances SET source_revision = CASE
-            WHEN source_revision IS NULL THEN 0
-            ELSE source_revision + 1
-          END;
-        END;
-        $function$`);
-      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
       const advanceBody = await postgresQuery<{ prosrc: string }>(
         "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_advance_connector_summary_source_revision' AND pronamespace = to_regnamespace(current_schema())"
       );
@@ -195,7 +247,431 @@ if (POSTGRES_URL) {
         advanceBody.rows[0]?.prosrc.includes("WHERE connector_instance_id = target_id"),
         "source-revision WHERE reinstalled"
       );
+
+      // Attribute-only staleness (exact body, changed execution) and an
+      // extra overload are repaired for every one of the seven functions:
+      // repair under the lock, exactly one pg_proc row after, and a
+      // no-DDL boot after that.
+      const functionCases: Array<{
+        name: string;
+        alter: string;
+        overload: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+      }> = [
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          alter: "ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) STABLE",
+          overload: `CREATE FUNCTION pdpp_advance_connector_summary_source_revision(TEXT, INTEGER DEFAULT 0)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_source_row",
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_source_row() SET search_path = pg_catalog",
+          overload: `CREATE FUNCTION pdpp_touch_connector_summary_source_row(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_instance",
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_instance() SECURITY DEFINER",
+          overload: `CREATE FUNCTION pdpp_touch_connector_summary_instance(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_manifest",
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_manifest() PARALLEL SAFE COST 1",
+          overload: `CREATE FUNCTION pdpp_touch_connector_summary_manifest(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          alter: "ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) STRICT PARALLEL SAFE COST 1",
+          overload: `CREATE FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, INTEGER)
+            RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_row",
+          alter: "ALTER FUNCTION pdpp_record_live_count_row() SET search_path = pg_catalog",
+          overload: `CREATE FUNCTION pdpp_record_live_count_row(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_truncate",
+          alter: "ALTER FUNCTION pdpp_record_live_count_truncate() SECURITY DEFINER",
+          overload: `CREATE FUNCTION pdpp_record_live_count_truncate(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+      ];
+      const pgProcCount = async (name: string) => {
+        const remaining = await postgresQuery<{ count: string }>(
+          `SELECT count(*)::text AS count FROM pg_proc
+            WHERE proname = $1 AND pronamespace = to_regnamespace(current_schema())`,
+          [name]
+        );
+        return remaining.rows[0]?.count;
+      };
+      for (const functionCase of functionCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
+        await postgresQuery(functionCase.alter);
+        assert.ok(
+          (await recorded(functionCase.boot)).some((sql) => sql.includes(functionCase.lock)),
+          `${functionCase.alter}: repaired under lock`
+        );
+        assert.equal(await pgProcCount(functionCase.name), "1", `${functionCase.name}: one row after attribute repair`);
+        withoutDDL(await recorded(functionCase.boot));
+
+        await postgresQuery(functionCase.overload);
+        assert.ok(
+          (await recorded(functionCase.boot)).some((sql) => sql.includes(functionCase.lock)),
+          `${functionCase.name}: extra overload repaired under lock`
+        );
+        assert.equal(await pgProcCount(functionCase.name), "1", `${functionCase.name}: extra overload dropped`);
+        withoutDDL(await recorded(functionCase.boot));
+      }
+
+      // Expected-signature drift CREATE OR REPLACE cannot repair (argument
+      // names, a parameter default, return type, argument modes) is dropped
+      // and recreated fresh by the repair boot.
+      const signatureCases: Array<{
+        name: string;
+        drift: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+        triggers?: Array<readonly [string, string]>;
+      }> = [
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(other TEXT)
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT DEFAULT '')
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+              RETURNS TEXT LANGUAGE plpgsql AS $function$ BEGIN RETURN ''; END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(INOUT target_id TEXT)
+              LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          drift: `DROP FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT);
+            CREATE FUNCTION pdpp_record_live_count_apply(a TEXT, b TEXT, c BIGINT)
+              RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          drift: `DROP FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT);
+            CREATE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT DEFAULT 0)
+              RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          drift: `DROP FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT);
+            CREATE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
+              RETURNS BIGINT LANGUAGE sql AS $function$ SELECT 1::bigint $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          // A trigger function with a drifted return type: its install-owned
+          // trigger is dropped first and recreated by the same boot.
+          name: "pdpp_touch_connector_summary_instance",
+          drift: `DROP TRIGGER pdpp_source_revision_connector_instances_update ON connector_instances;
+            DROP FUNCTION pdpp_touch_connector_summary_instance();
+            CREATE FUNCTION pdpp_touch_connector_summary_instance()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+          triggers: [["connector_instances", "pdpp_source_revision_connector_instances_update"]],
+        },
+        {
+          name: "pdpp_record_live_count_row",
+          drift: `DROP TRIGGER pdpp_record_live_counts ON records;
+            DROP FUNCTION pdpp_record_live_count_row();
+            CREATE FUNCTION pdpp_record_live_count_row()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+          triggers: [["records", "pdpp_record_live_counts"]],
+        },
+        {
+          name: "pdpp_record_live_count_truncate",
+          drift: `DROP TRIGGER pdpp_record_live_counts_truncate ON records;
+            DROP FUNCTION pdpp_record_live_count_truncate();
+            CREATE FUNCTION pdpp_record_live_count_truncate()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+          triggers: [["records", "pdpp_record_live_counts_truncate"]],
+        },
+        {
+          name: "pdpp_touch_connector_summary_source_row",
+          drift: `DROP TRIGGER pdpp_source_revision_records ON records;
+            DROP TRIGGER pdpp_source_revision_version_counter ON version_counter;
+            DROP TRIGGER pdpp_source_revision_connector_schedules ON connector_schedules;
+            DROP TRIGGER pdpp_source_revision_controller_active_runs ON controller_active_runs;
+            DROP TRIGGER pdpp_source_revision_retained_size_connection ON retained_size_connection;
+            DROP TRIGGER pdpp_source_revision_retained_size_stream ON retained_size_stream;
+            DROP TRIGGER pdpp_source_revision_manifest_write_violations ON manifest_write_violations;
+            DROP TRIGGER pdpp_source_revision_spine_events ON spine_events;
+            DROP FUNCTION pdpp_touch_connector_summary_source_row();
+            CREATE FUNCTION pdpp_touch_connector_summary_source_row()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+          triggers: [
+            ["records", "pdpp_source_revision_records"],
+            ["version_counter", "pdpp_source_revision_version_counter"],
+            ["connector_schedules", "pdpp_source_revision_connector_schedules"],
+            ["controller_active_runs", "pdpp_source_revision_controller_active_runs"],
+            ["retained_size_connection", "pdpp_source_revision_retained_size_connection"],
+            ["retained_size_stream", "pdpp_source_revision_retained_size_stream"],
+            ["manifest_write_violations", "pdpp_source_revision_manifest_write_violations"],
+            ["spine_events", "pdpp_source_revision_spine_events"],
+          ],
+        },
+        {
+          name: "pdpp_touch_connector_summary_manifest",
+          drift: `DROP TRIGGER pdpp_source_revision_connectors_update ON connectors;
+            DROP TRIGGER pdpp_source_revision_connectors_insert ON connectors;
+            DROP TRIGGER pdpp_source_revision_connectors_delete ON connectors;
+            DROP FUNCTION pdpp_touch_connector_summary_manifest();
+            CREATE FUNCTION pdpp_touch_connector_summary_manifest()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+          triggers: [
+            ["connectors", "pdpp_source_revision_connectors_update"],
+            ["connectors", "pdpp_source_revision_connectors_insert"],
+            ["connectors", "pdpp_source_revision_connectors_delete"],
+          ],
+        },
+      ];
+      for (const signatureCase of signatureCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
+        await postgresQuery(signatureCase.drift);
+        assert.ok(
+          (await recorded(signatureCase.boot)).some((sql) => sql.includes(signatureCase.lock)),
+          `${signatureCase.name}: signature drift repaired under lock`
+        );
+        assert.equal(await pgProcCount(signatureCase.name), "1", `${signatureCase.name}: one row after signature repair`);
+        for (const [table, trigger] of signatureCase.triggers ?? []) {
+          // biome-ignore lint/performance/noAwaitInLoops: sequential catalog reads.
+          const found = await postgresQuery<{ count: string }>(
+            `SELECT count(*)::text AS count FROM pg_trigger t
+               JOIN pg_class c ON c.oid = t.tgrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = current_schema() AND c.relname = $1 AND t.tgname = $2
+                AND NOT t.tgisinternal AND t.tgenabled = 'O'`,
+            [table, trigger]
+          );
+          assert.equal(found.rows[0]?.count, "1", `${trigger} on ${table} recreated and enabled`);
+        }
+        withoutDDL(await recorded(signatureCase.boot));
+      }
+
+      // Same-name aggregate/procedure overloads are dropped with the
+      // matching DROP kind, not DROP FUNCTION.
+      await postgresQuery(
+        "CREATE AGGREGATE pdpp_record_live_count_apply(BIGINT) (SFUNC = int8pl, STYPE = BIGINT)"
+      );
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      assert.equal(await pgProcCount("pdpp_record_live_count_apply"), "1", "aggregate overload dropped");
+      withoutDDL(await recorded(liveCounts));
+      await postgresQuery(
+        `CREATE PROCEDURE pdpp_advance_connector_summary_source_revision(INTEGER)
+           LANGUAGE plpgsql AS $function$ BEGIN END; $function$`
+      );
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      assert.equal(
+        await pgProcCount("pdpp_advance_connector_summary_source_revision"),
+        "1",
+        "procedure overload dropped"
+      );
       withoutDDL(await recorded(sourceRevision));
+
+      // An extra overload with a dependent object is not silently cascaded:
+      // the boot fails naming the dependent, and repairs once it is gone.
+      await postgresQuery(
+        `CREATE FUNCTION pdpp_record_live_count_apply(TEXT)
+           RETURNS INTEGER LANGUAGE sql AS $function$ SELECT 1 $function$;
+         CREATE VIEW pdpp_test_dependent_view AS SELECT pdpp_record_live_count_apply('x') AS applied`
+      );
+      await assert.rejects(recorded(liveCounts), /pdpp_test_dependent_view/);
+      await postgresQuery("DROP VIEW pdpp_test_dependent_view");
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      assert.equal(await pgProcCount("pdpp_record_live_count_apply"), "1", "dependent overload dropped after view removal");
+      withoutDDL(await recorded(liveCounts));
+
+      // Aggregates whose DROP identity is not oidvectortypes: a zero-argument
+      // (*) aggregate and an ordered-set aggregate are dropped by their
+      // pg_get_function_identity_arguments identity, not name()/name(text, bigint).
+      // The zero-argument aggregate has the real trigger function's signature, so it replaces that function
+      // (and, by CASCADE, its triggers); the repair must drop the aggregate and restore both.
+      await postgresQuery(
+        `DROP FUNCTION pdpp_record_live_count_row() CASCADE;
+         CREATE AGGREGATE pdpp_record_live_count_row(*) (SFUNC = int8inc, STYPE = BIGINT, INITCOND = '0')`
+      );
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      assert.equal(await pgProcCount("pdpp_record_live_count_row"), "1", "zero-argument aggregate dropped");
+      withoutDDL(await recorded(liveCounts));
+      await postgresQuery(
+        "CREATE AGGREGATE pdpp_advance_connector_summary_source_revision(TEXT ORDER BY BIGINT) (SFUNC = int8pl, STYPE = BIGINT, INITCOND = '0')"
+      );
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      assert.equal(
+        await pgProcCount("pdpp_advance_connector_summary_source_revision"),
+        "1",
+        "ordered-set aggregate dropped"
+      );
+      withoutDDL(await recorded(sourceRevision));
+
+      // A same-named trigger on another table is not this install's own
+      // trigger: startup stops naming it and leaves it in place, for both
+      // installs, instead of dropping it or erroring on the wrong relation.
+      const otherTriggerCount = async (table: string, trigger: string) => {
+        const found = await postgresQuery<{ count: string }>(
+          `SELECT count(*)::text AS count FROM pg_trigger t
+             JOIN pg_class c ON c.oid = t.tgrelid
+            WHERE c.relname = $1 AND t.tgname = $2 AND NOT t.tgisinternal`,
+          [table, trigger]
+        );
+        return found.rows[0]?.count;
+      };
+      await postgresQuery(
+        `CREATE TABLE pdpp_test_other (id INTEGER);
+         CREATE FUNCTION pdpp_record_live_count_apply() RETURNS TRIGGER LANGUAGE plpgsql
+           AS $function$ BEGIN RETURN NULL; END; $function$;
+         CREATE TRIGGER pdpp_record_live_counts AFTER INSERT ON pdpp_test_other
+           FOR EACH ROW EXECUTE FUNCTION pdpp_record_live_count_apply()`
+      );
+      await assert.rejects(recorded(liveCounts), /pdpp_test_other/);
+      assert.equal(
+        await otherTriggerCount("pdpp_test_other", "pdpp_record_live_counts"),
+        "1",
+        "same-named trigger on another table left in place (live counts)"
+      );
+      await postgresQuery(
+        `DROP TRIGGER pdpp_record_live_counts ON pdpp_test_other;
+         DROP TABLE pdpp_test_other`
+      );
+      // The leftover zero-argument overload is no longer blocked, so the next boot drops it.
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      assert.equal(await pgProcCount("pdpp_record_live_count_apply"), "1");
+      withoutDDL(await recorded(liveCounts));
+      await postgresQuery(
+        `CREATE TABLE pdpp_test_other (id INTEGER);
+         CREATE FUNCTION pdpp_advance_connector_summary_source_revision() RETURNS TRIGGER LANGUAGE plpgsql
+           AS $function$ BEGIN RETURN NULL; END; $function$;
+         CREATE TRIGGER pdpp_source_revision_records AFTER INSERT ON pdpp_test_other
+           FOR EACH ROW EXECUTE FUNCTION pdpp_advance_connector_summary_source_revision()`
+      );
+      await assert.rejects(recorded(sourceRevision), /pdpp_test_other/);
+      assert.equal(
+        await otherTriggerCount("pdpp_test_other", "pdpp_source_revision_records"),
+        "1",
+        "same-named trigger on another table left in place (source revision)"
+      );
+      await postgresQuery(
+        `DROP TRIGGER pdpp_source_revision_records ON pdpp_test_other;
+         DROP TABLE pdpp_test_other`
+      );
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      assert.equal(await pgProcCount("pdpp_advance_connector_summary_source_revision"), "1");
+      withoutDDL(await recorded(sourceRevision));
+
+      // Evidence computed while the advance function was broken must not stay
+      // current after the repair boot: the reinstall advances every
+      // instance's source_revision in the same locked transaction, and a
+      // steady-state boot after it advances nothing.
+      await postgresQuery(
+        `INSERT INTO connectors (connector_id, manifest, created_at)
+           VALUES ('pdpp-test-connector', '{}', '2026-01-01T00:00:00Z');
+         INSERT INTO connector_instances
+           (connector_instance_id, owner_subject_id, connector_id, display_name,
+            source_kind, source_binding_key, created_at, updated_at)
+           VALUES ('pdpp-test-instance', 'owner', 'pdpp-test-connector', 'Test',
+                   'manual', 'pdpp-test', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+         INSERT INTO connector_summary_evidence (connector_instance_id, connector_id, source_revision)
+           VALUES ('pdpp-test-instance', 'pdpp-test-connector', 0)`
+      );
+      const revisions = async () => {
+        const found = await postgresQuery<{ instance_revision: string; evidence_revision: string }>(
+          `SELECT i.source_revision::text AS instance_revision,
+                  e.source_revision::text AS evidence_revision
+             FROM connector_instances i
+             JOIN connector_summary_evidence e
+               ON e.connector_instance_id = i.connector_instance_id
+            WHERE i.connector_instance_id = 'pdpp-test-instance'`
+        );
+        return found.rows[0];
+      };
+      await postgresQuery(
+        `CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+           RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`
+      );
+      await postgresQuery(
+        "UPDATE connector_instances SET display_name = 'Renamed' WHERE connector_instance_id = 'pdpp-test-instance'"
+      );
+      assert.deepEqual(
+        await revisions(),
+        { instance_revision: "0", evidence_revision: "0" },
+        "write under the broken advance function left evidence matching the revision"
+      );
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      assert.deepEqual(
+        await revisions(),
+        { instance_revision: "1", evidence_revision: "0" },
+        "repair boot advanced the instance so the stale evidence is no longer current"
+      );
+      withoutDDL(await recorded(sourceRevision));
+      assert.deepEqual(
+        await revisions(),
+        { instance_revision: "1", evidence_revision: "0" },
+        "steady-state boot advanced nothing"
+      );
+      await postgresQuery(
+        `DELETE FROM connector_summary_evidence WHERE connector_instance_id = 'pdpp-test-instance';
+         DELETE FROM connector_instances WHERE connector_instance_id = 'pdpp-test-instance';
+         DELETE FROM connectors WHERE connector_id = 'pdpp-test-connector'`
+      );
 
       await postgresQuery("ALTER TABLE records SET (autovacuum_analyze_threshold = 123)");
       const repairs = (await recorded(enforcePostgresBloatControlAutovacuumPolicy)).filter((sql) => sql.startsWith("ALTER TABLE"));
