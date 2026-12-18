@@ -210,26 +210,16 @@ pub fn get_active_connector_install(
         .and_then(|manifest| manifest.connectors.get(connector_id).cloned()))
 }
 
-fn update_active_connector_install(
-    install: ActiveConnectorInstall,
-    policy: ConnectorInstallUpdatePolicy,
-) -> Result<bool, String> {
+fn update_active_connector_install(install: ActiveConnectorInstall) -> Result<(), String> {
     let manifest_path =
         get_active_manifest_path().ok_or("Could not determine active manifest path")?;
-    update_active_connector_install_at(&manifest_path, install, policy)
-}
-
-#[derive(Debug, Clone, Copy)]
-enum ConnectorInstallUpdatePolicy {
-    ReplaceExisting,
-    RefreshBundledPathIfSameArtifact,
+    update_active_connector_install_at(&manifest_path, install)
 }
 
 fn update_active_connector_install_at(
     manifest_path: &std::path::Path,
     install: ActiveConnectorInstall,
-    policy: ConnectorInstallUpdatePolicy,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let _guard = ACTIVE_CONNECTOR_MANIFEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -265,85 +255,15 @@ fn update_active_connector_install_at(
         updated_at: chrono::Utc::now().to_rfc3339(),
         connectors: HashMap::new(),
     });
-    if let Some(existing) = manifest.connectors.get(&install.connector_id).cloned() {
-        match policy {
-            ConnectorInstallUpdatePolicy::ReplaceExisting => {}
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact => {
-                let existing_root_is_allowed =
-                    active_root_is_allowed(&existing.root_path, parent, &install);
-                if existing_root_is_allowed && existing.version != install.version {
-                    return Ok(false);
-                }
-                if existing_root_is_allowed && same_bundled_artifact(&existing, &install) {
-                    manifest
-                        .connectors
-                        .insert(install.connector_id.clone(), install);
-                    manifest.updated_at = chrono::Utc::now().to_rfc3339();
-                    write_active_connector_manifest_to(manifest_path, &manifest)?;
-                    return Ok(true);
-                }
-            }
-        }
-    }
     manifest.updated_at = chrono::Utc::now().to_rfc3339();
     manifest
         .connectors
         .insert(install.connector_id.clone(), install);
-    write_active_connector_manifest_to(manifest_path, &manifest)?;
-    Ok(true)
-}
-
-fn same_bundled_artifact(
-    existing: &ActiveConnectorInstall,
-    install: &ActiveConnectorInstall,
-) -> bool {
-    existing.connector_id == install.connector_id
-        && existing.company == install.company
-        && existing.version == install.version
-        && existing.artifact_kind == install.artifact_kind
-        && required_equal(&existing.artifact_digest, &install.artifact_digest)
-        && existing.manifest_path == install.manifest_path
-        && existing.entrypoint_path == install.entrypoint_path
-        && existing.provenance_path == install.provenance_path
-        && required_equal(&existing.manifest_sha256, &install.manifest_sha256)
-        && required_equal(&existing.entrypoint_sha256, &install.entrypoint_sha256)
-        && required_equal(&existing.provenance_sha256, &install.provenance_sha256)
-}
-
-fn active_root_is_allowed(
-    active_root: &str,
-    app_data_root: &std::path::Path,
-    bundled_install: &ActiveConnectorInstall,
-) -> bool {
-    let active_root = std::path::Path::new(active_root);
-    if !active_root.is_absolute() {
-        return false;
-    }
-
-    let connectors_store = app_data_root.join("connectors-store");
-    let bundled_resources = std::path::Path::new(&bundled_install.root_path)
-        .parent()
-        .and_then(std::path::Path::parent);
-
-    active_root.starts_with(app_data_root)
-        || active_root.starts_with(connectors_store)
-        || bundled_resources.is_some_and(|root| active_root.starts_with(root))
-}
-
-fn required_equal(existing: &Option<String>, install: &Option<String>) -> bool {
-    matches!((existing, install), (Some(existing), Some(install)) if existing == install)
+    write_active_connector_manifest_to(manifest_path, &manifest)
 }
 
 pub fn replace_active_connector_install(install: ActiveConnectorInstall) -> Result<(), String> {
-    update_active_connector_install(install, ConnectorInstallUpdatePolicy::ReplaceExisting)
-        .map(|_| ())
-}
-
-pub fn activate_bundled_connector_install(install: ActiveConnectorInstall) -> Result<bool, String> {
-    update_active_connector_install(
-        install,
-        ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-    )
+    update_active_connector_install(install)
 }
 
 #[cfg(test)]
@@ -352,7 +272,7 @@ mod tests {
         decode_active_connector_manifest, quarantine_active_connector_manifest,
         read_active_connector_manifest_from, update_active_connector_install_at,
         write_active_connector_manifest_to, ActiveConnectorInstall, ActiveConnectorManifest,
-        ConnectorInstallUpdatePolicy, ManifestReadError,
+        ManifestReadError,
     };
     use fs2::FileExt;
     use std::fs::OpenOptions;
@@ -399,7 +319,6 @@ mod tests {
         update_active_connector_install_at(
             &path,
             install("1.2.3", "/tmp/connector"),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
         )
         .unwrap();
         assert_eq!(selected(&path).version, "1.2.3");
@@ -429,7 +348,6 @@ mod tests {
         update_active_connector_install_at(
             &path,
             install("2.0.0", "/tmp/connector"),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
         )
         .unwrap();
         assert_eq!(selected(&path).version, "2.0.0");
@@ -471,7 +389,6 @@ mod tests {
             let error = update_active_connector_install_at(
                 &path,
                 install("2.0.0", &dir.path().to_string_lossy()),
-                ConnectorInstallUpdatePolicy::ReplaceExisting,
             )
             .unwrap_err();
             assert!(error.contains("Unsupported active connector manifest"));
@@ -497,252 +414,6 @@ mod tests {
     }
 
     #[test]
-    fn bundled_activation_cannot_replace_a_concurrent_user_selection() {
-        let temp = tempdir().expect("manifest tempdir");
-
-        for iteration in 0..32 {
-            let manifest_path = temp.path().join(format!("active-{iteration}.json"));
-            let barrier = Arc::new(Barrier::new(3));
-            let bundled_path = manifest_path.clone();
-            let bundled_barrier = Arc::clone(&barrier);
-            let bundled = std::thread::spawn(move || {
-                bundled_barrier.wait();
-                update_active_connector_install_at(
-                    &bundled_path,
-                    install(
-                        "0.1.0",
-                        &bundled_path
-                            .parent()
-                            .expect("manifest parent")
-                            .join("resources/connectors/collection-profiles/github-pdpp")
-                            .to_string_lossy(),
-                    ),
-                    ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-                )
-            });
-            let user_path = manifest_path.clone();
-            let user_barrier = Arc::clone(&barrier);
-            let user = std::thread::spawn(move || {
-                user_barrier.wait();
-                update_active_connector_install_at(
-                    &user_path,
-                    install(
-                        "9.9.9",
-                        &user_path
-                            .parent()
-                            .expect("manifest parent")
-                            .join("connectors-store/user/github-pdpp")
-                            .to_string_lossy(),
-                    ),
-                    ConnectorInstallUpdatePolicy::ReplaceExisting,
-                )
-            });
-
-            barrier.wait();
-            bundled
-                .join()
-                .expect("bundled thread")
-                .expect("bundled write");
-            user.join().expect("user thread").expect("user write");
-
-            let selected = selected(&manifest_path);
-            assert_eq!(selected.version, "9.9.9");
-            assert!(selected
-                .root_path
-                .ends_with("connectors-store/user/github-pdpp"));
-        }
-    }
-
-    #[test]
-    fn bundled_activation_refreshes_path_for_same_exact_artifact() {
-        let temp = tempdir().expect("manifest tempdir");
-        let manifest_path = temp.path().join("data/connectors-active.json");
-        let bundled_root = temp.path().join("resources/connectors/collection-profiles");
-        let mut stale = install(
-            "0.1.0",
-            &bundled_root.join("old/github-pdpp").to_string_lossy(),
-        );
-        stale.metadata_relative_path = "old-profile/collection-profile.json".to_string();
-        stale.script_relative_path = "old-dist/collection-profile.mjs".to_string();
-        update_active_connector_install_at(
-            &manifest_path,
-            stale,
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
-        )
-        .expect("stale bundled install");
-
-        let mut fresh = install(
-            "0.1.0",
-            &bundled_root.join("new/github-pdpp").to_string_lossy(),
-        );
-        fresh.metadata_relative_path = "profile/collection-profile.json".to_string();
-        fresh.script_relative_path = "dist/collection-profile.mjs".to_string();
-        let fresh_root = fresh.root_path.clone();
-        assert!(update_active_connector_install_at(
-            &manifest_path,
-            fresh,
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-        )
-        .expect("fresh bundled activation"));
-
-        let selected = selected(&manifest_path);
-        assert_eq!(selected.root_path, fresh_root);
-        assert_eq!(
-            selected.metadata_relative_path,
-            "profile/collection-profile.json"
-        );
-        assert_eq!(selected.script_relative_path, "dist/collection-profile.mjs");
-        assert_eq!(selected.version, "0.1.0");
-    }
-
-    #[test]
-    fn bundled_activation_preserves_distinct_user_install() {
-        let temp = tempdir().expect("manifest tempdir");
-        let manifest_path = temp.path().join("data/connectors-active.json");
-        let user_root = temp.path().join("data/connectors-store/user/github-pdpp");
-        update_active_connector_install_at(
-            &manifest_path,
-            install("9.9.9", &user_root.to_string_lossy()),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
-        )
-        .expect("user install");
-
-        assert!(!update_active_connector_install_at(
-            &manifest_path,
-            install(
-                "0.1.0",
-                &temp
-                    .path()
-                    .join("resources/connectors/collection-profiles/github-pdpp")
-                    .to_string_lossy(),
-            ),
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-        )
-        .expect("bundled activation"));
-
-        let selected = selected(&manifest_path);
-        assert_eq!(selected.version, "9.9.9");
-        assert_eq!(selected.root_path, user_root.to_string_lossy());
-    }
-
-    #[test]
-    fn bundled_activation_replaces_same_version_with_changed_or_missing_identity() {
-        let temp = tempdir().expect("manifest tempdir");
-        let changed_hash_path = temp.path().join("data/changed-hash.json");
-        let store_root = temp.path().join("data/connectors-store/github-pdpp");
-        update_active_connector_install_at(
-            &changed_hash_path,
-            install("0.1.0", &store_root.to_string_lossy()),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
-        )
-        .expect("user install");
-
-        let mut changed = install(
-            "0.1.0",
-            &temp
-                .path()
-                .join("resources/connectors/collection-profiles/github-pdpp")
-                .to_string_lossy(),
-        );
-        changed.manifest_sha256 = Some("sha256:changed".to_string());
-        let changed_root = changed.root_path.clone();
-        assert!(update_active_connector_install_at(
-            &changed_hash_path,
-            changed,
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-        )
-        .expect("changed hash bundled activation"));
-        assert_eq!(selected(&changed_hash_path).root_path, changed_root);
-
-        let changed_digest_path = temp.path().join("data/changed-digest.json");
-        update_active_connector_install_at(
-            &changed_digest_path,
-            install("0.1.0", &store_root.to_string_lossy()),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
-        )
-        .expect("user install with old digest");
-        let mut changed_digest = install(
-            "0.1.0",
-            &temp
-                .path()
-                .join("resources/connectors/collection-profiles/github-pdpp")
-                .to_string_lossy(),
-        );
-        changed_digest.artifact_digest = Some("sha256:changed-artifact".to_string());
-        let changed_digest_root = changed_digest.root_path.clone();
-        assert!(update_active_connector_install_at(
-            &changed_digest_path,
-            changed_digest,
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-        )
-        .expect("changed digest bundled activation"));
-        assert_eq!(
-            selected(&changed_digest_path).root_path,
-            changed_digest_root
-        );
-
-        let missing_hash_path = temp.path().join("data/missing-hash.json");
-        let mut missing = install("0.1.0", &store_root.to_string_lossy());
-        missing.entrypoint_sha256 = None;
-        update_active_connector_install_at(
-            &missing_hash_path,
-            missing,
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
-        )
-        .expect("user install without hash");
-
-        assert!(update_active_connector_install_at(
-            &missing_hash_path,
-            install(
-                "0.1.0",
-                &temp
-                    .path()
-                    .join("resources/connectors/collection-profiles/github-pdpp")
-                    .to_string_lossy(),
-            ),
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-        )
-        .expect("missing hash bundled activation"));
-        assert_eq!(
-            selected(&missing_hash_path).root_path,
-            temp.path()
-                .join("resources/connectors/collection-profiles/github-pdpp")
-                .to_string_lossy()
-        );
-    }
-
-    #[test]
-    fn bundled_activation_replaces_an_active_install_outside_allowed_roots() {
-        let temp = tempdir().expect("manifest tempdir");
-        let manifest_path = temp.path().join("data/connectors-active.json");
-        let foreign_root = temp
-            .path()
-            .parent()
-            .expect("temp parent")
-            .join("foreign-pdpp-install");
-        update_active_connector_install_at(
-            &manifest_path,
-            install("9.9.9", &foreign_root.to_string_lossy()),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
-        )
-        .expect("foreign install");
-
-        let bundled_root = temp
-            .path()
-            .join("resources/connectors/collection-profiles/github-pdpp");
-        assert!(update_active_connector_install_at(
-            &manifest_path,
-            install("9.9.9", &bundled_root.to_string_lossy()),
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
-        )
-        .expect("bundled activation"));
-        assert_eq!(
-            selected(&manifest_path).root_path,
-            bundled_root.to_string_lossy()
-        );
-    }
-
-    #[test]
     fn cross_process_manifest_update_helper() {
         let Some(manifest_path) = std::env::var_os("DATACONNECT_TEST_MANIFEST_PATH") else {
             return;
@@ -753,7 +424,6 @@ mod tests {
         update_active_connector_install_at(
             std::path::Path::new(&manifest_path),
             install("9.9.9", "/user/github-pdpp"),
-            ConnectorInstallUpdatePolicy::ReplaceExisting,
         )
         .expect("cross-process user update");
     }
@@ -765,9 +435,8 @@ mod tests {
         update_active_connector_install_at(
             &manifest_path,
             install("0.1.0", "/bundled/github-pdpp"),
-            ConnectorInstallUpdatePolicy::RefreshBundledPathIfSameArtifact,
         )
-        .expect("bundled install");
+        .expect("initial install");
 
         let lock_path = manifest_path.with_extension("json.lock");
         let lock_file = OpenOptions::new()

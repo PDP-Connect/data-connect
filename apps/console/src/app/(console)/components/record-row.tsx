@@ -8,7 +8,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
 import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-day.ts";
-import { exploreRecordRow, exploreRecordSecondParts, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
+import { ROW_TITLE_MAX_CHARS, exploreRecordRow, exploreRecordSecondParts, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
@@ -33,7 +33,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   sourceList?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
-  const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language);
+  const row = exploreRecordRow({ ...entry, displayAt, hideSource }, now, zone, language, ROW_TITLE_MAX_CHARS);
   const displayTime = readStoredTime(displayAt);
   const time = underDayHeading
     ? recordClockLabel(displayAt, zone, language)

@@ -253,3 +253,24 @@ test("record previews keep messages that mention tags or code in ordinary text",
     assert.deepEqual(preview?.fields?.map(field => field.value), [comment]);
   }
 });
+
+test("a preview carries exactly one longer title copy, for the winning field, and none when the compact text is whole", () => {
+  const long = Array.from({ length: 43 }, () => "garden").join(" ");
+  const preview = buildRecordPreview("generic", { title: long, subject: long, description: long });
+  const copies = [preview?.rowTitle, preview?.rowTitleFields, preview?.rowBodyFirstLine].filter(copy => copy !== undefined);
+  assert.equal(copies.length, 1, `expected one longer title copy, got ${copies.length}`);
+  assert.deepEqual(preview?.rowTitleFields, { title: long }, "the copy is for the field that names the row");
+  const whole = buildRecordPreview("generic", { title: "Short title", subject: "Also short" });
+  assert.equal(whole?.rowTitle, undefined);
+  assert.equal(whole?.rowTitleFields, undefined);
+  assert.equal(whole?.rowBodyFirstLine, undefined);
+});
+
+test("a rejected first title-like field does not block a longer second field", () => {
+  const subject = Array.from({ length: 43 }, () => "garden").join(" ");
+  assert.equal(subject.length, 300);
+  const preview = buildRecordPreview("generic", { title: "https://example.com/frost", subject });
+  assert.equal(preview?.rowTitle, undefined);
+  assert.equal(preview?.rowBodyFirstLine, undefined);
+  assert.equal(preview?.rowTitleFields?.subject, subject);
+});

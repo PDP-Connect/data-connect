@@ -5,6 +5,7 @@
 // They must say the same words, in the same order, over the same choices.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -263,4 +264,34 @@ test("both approval pages say nothing about types whose count could not be read"
       `${name}: the count is unchanged when counts are unread`,
     );
   }
+});
+
+// T5/T1: the scope fold draws the page chevron (not the native triangle, and
+// not an empty span), Technical details is the quiet grey underlined link on
+// every server page variant, and the console review branch names ticked
+// sources a search hides, with Show all, above the list.
+test("the scope fold draws the page chevron and Technical details is the quiet link on every server page", async () => {
+  const pages = await bothPages(accountsOf(2));
+  // This page's streams have no scope fold; the drawn chevron on "Everything · all dates" is pinned on rendered
+  // markup by reference-implementation/test/hosted-mcp-picker-scope-render.test.ts.
+  assert.doesNotMatch(
+    pages.markup.hosted,
+    /\[data-approval-foot="technical"\] > summary \{/,
+    "the Technical details rule no longer lives in the picker-only styles",
+  );
+  const shared = readFileSync(
+    new URL("../../../../../reference-implementation/server/hosted-ui.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(shared, /details\[open\] > summary \[data-approval-chevron\] \{\s*transform: rotate\(90deg\);/, "the chevron turns when the fold opens");
+  assert.match(
+    shared,
+    /\[data-approval-foot="technical"\] > summary,[\s\S]*?color: var\(--muted-foreground\);[\s\S]*?text-decoration: underline;/,
+    "the shared stylesheet greys and underlines the Technical details summary (picker and batch)",
+  );
+  assert.match(shared, /p\[data-approval-foot="technical"\] > a/, "the single-request Technical details link is styled too");
+  const client = readFileSync(new URL("./consent-screen-client.tsx", import.meta.url), "utf8");
+  const reviewBranch = client.slice(client.indexOf("review.facts.breadth"), client.indexOf("<ReviewSourceRow"));
+  assert.match(reviewBranch, /hiddenTickedSummary/, "the review branch names ticked sources the search hides");
+  assert.match(reviewBranch, /onClick=\{clearSearch\}>Show all</, "the review branch offers Show all above the list");
 });

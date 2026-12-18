@@ -258,7 +258,8 @@ const EXPECTED = {
   dateOffsetRangeFilter: ["2026-02-28"],
   oddGrant: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
   oddRangeFilter: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
-  oddUntilOnly: ["east14"],
+  // An all-digit string is an epoch, as coerceSemanticTimeValue reads it at ingest: "20260303" is 1970-08-23.
+  oddUntilOnly: ["basicForm", "east14"],
   dateLegacyInstants: ["2026-03-01", "2026-03-02"],
   dateOneDay: ["2026-03-02"],
   dateRangeFilter: ["2026-03-02", "2026-03-03"],

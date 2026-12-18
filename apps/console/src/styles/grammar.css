@@ -1205,14 +1205,19 @@ button.rr-g-chip:focus-visible {
 
 .rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
 
-.rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-g-record-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 600px) {
   .rr-g-record-name {
-    /* A record title wraps on a phone; it is never cut with an ellipsis. */
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    /* Keep the whole name in the DOM; ellipsize only at the final visible line. */
+    -webkit-line-clamp: 3;
   }
   .rr-g-row.rr-g-add-way[data-mark] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr) fit-content(45%);

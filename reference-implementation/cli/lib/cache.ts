@@ -136,10 +136,6 @@ export function writeAccess(cacheRoot: CacheRoot, data: AgentAccess): void {
   writeJson(accessFile(cacheRoot), { ...data, last_activity: new Date().toISOString() });
 }
 
-export function readClient(cacheRoot: CacheRoot, clientId: string): CachedClient | null {
-  return readJson<CachedClient>(clientFile(cacheRoot, clientId));
-}
-
 export function writeClient(cacheRoot: CacheRoot, clientId: string, data: CachedClient): void {
   writeJson(clientFile(cacheRoot, clientId), data);
 }
