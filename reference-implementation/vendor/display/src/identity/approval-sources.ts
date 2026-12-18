@@ -84,16 +84,27 @@ export function approvalSourceMatches(shown: number, offered: number, language =
   return countOfWords(shown, offered, approvalSourceMatchWords.forms, language, approvalSourceMatchWords.tail);
 }
 
+/** Say “more” only when the search still shows a ticked source. Used in the hosted picker script too. */
+export function approvalHiddenTickedSummary(hiddenCount: number, shownCount: number): string {
+  if (hiddenCount === 0) return "";
+  const more = shownCount > 0 ? " more" : "";
+  return `${hiddenCount}${more} ticked, not shown.`;
+}
+
 /**
  * The types a closed chooser row names, as a list of labels separated by " · " (not a sentence):
  * up to four, then "1 more" / "N more".
  * An opened row shows the count alone, because the types are listed beneath it, so
  * callers draw this only while the row is closed.
  */
-export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+export function approvalTypePreviewParts(labels: readonly string[], language = "en-US"): string[] {
   const named = labels.map(label => label.trim()).filter(Boolean);
-  if (named.length <= 4) return named.join("\u00a0· ");
-  return [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`].join("\u00a0· ");
+  const preview = named.length <= 4 ? named : [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`];
+  return preview.map((label, index) => index < preview.length - 1 ? `${label}\u00a0·` : label);
+}
+
+export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+  return approvalTypePreviewParts(labels, language).join(" ");
 }
 
 /** A chooser row uses its account label within a service group, where there is one. */

@@ -1,0 +1,32 @@
+{
+  "name": "pdpp-site",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "next build --webpack && node --import tsx scripts/mark-pinned-build.ts",
+    "types:check": "next typegen && tsc --noEmit",
+    "test": "node --import tsx --import ../../reference-implementation/vendor/operator-ui/css-stub-register.ts --test src/**/*.test.ts edge/*.test.ts",
+    "compare:example": "node scripts/compare-example-to-app.mjs",
+    "catalog:refresh": "node --import tsx scripts/refresh-catalog.ts",
+    "catalog:pin": "node --import tsx scripts/pin-catalog.ts"
+  },
+  "dependencies": {
+    "@pdpp/brand": "*",
+    "@pdpp/brand-react": "*",
+    "@pdpp/display": "*",
+    "@pdpp/operator-ui": "*",
+    "@tailwindcss/postcss": "^4.3.5",
+    "next": "16.4.6",
+    "pdpp-reference-implementation": "*",
+    "postcss": "^8.5.34",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  }
+}

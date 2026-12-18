@@ -170,3 +170,41 @@ test("a health request that never settles cannot overrun the readiness deadline"
     fetchHealth, readinessMs: 20, requestMs: 5, retryMs: 2,
   }), /exceeded its deadline/)
 })
+
+function fakeLauncher() {
+  const child = new EventEmitter()
+  child.stdin = new EventEmitter()
+  child.stdin.end = () => {}
+  child.stdin.destroy = () => {}
+  return child
+}
+
+test("accepts a clean exit after the old six-second deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const child = fakeLauncher()
+  const removed = []
+  const stopped = stopSmokeChild(child, observeChild(child), "scratch", {
+    remove: path => removed.push(path),
+    warn: () => {},
+  })
+  t.mock.timers.tick(6_001)
+  await Promise.resolve()
+  child.emit("exit", 0, null)
+  assert.equal(await stopped, true)
+  assert.deepEqual(removed, ["scratch"])
+})
+
+test("a child that never exits still fails and retains scratch", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const child = fakeLauncher()
+  const warnings = []
+  const stopped = stopSmokeChild(child, observeChild(child), "scratch", {
+    remove: () => assert.fail("unconfirmed shutdown must preserve scratch"),
+    warn: message => warnings.push(message),
+  })
+  t.mock.timers.tick(6_001)
+  assert.deepEqual(warnings, [])
+  t.mock.timers.tick(13_999)
+  assert.equal(await stopped, false)
+  assert.equal(warnings.length, 1)
+})

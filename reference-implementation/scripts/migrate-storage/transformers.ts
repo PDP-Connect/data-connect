@@ -116,15 +116,6 @@ export function setJsonbNulPolicy(policy: string): JsonbPolicy {
 }
 
 /**
- * Get the currently-active JSONB policy.
- *
- * @returns {string}
- */
-export function getJsonbNulPolicy(): JsonbPolicy {
-  return jsonbNulPolicy;
-}
-
-/**
  * Set the extraction sink. Called by cli.mjs with a function that
  * persists each extracted blob into the target DB and writes a ledger
  * line. Pass `null` to clear (e.g., in tests).
@@ -164,32 +155,6 @@ export function getMigrationStats(): {
   return {
     extractedLeaves: migrationStats.extractedLeaves,
     extractedRows: migrationStats.extractedRows,
-    strictFailures: migrationStats.strictFailures,
-    totalExtractedBytes: migrationStats.totalExtractedBytes,
-    uniqueBlobCount: migrationStats.uniqueBlobSha256s.size,
-  };
-}
-
-/**
- * Legacy-named accessor; many existing tests still call this. Returns
- * a superset of the new stats object so old assertions keep working.
- */
-export function getJsonbScrubStats(): {
-  extractedLeaves: number;
-  extractedRows: number;
-  uniqueBlobCount: number;
-  totalExtractedBytes: number;
-  scrubbedStringCount: number;
-  scrubbedRowCount: number;
-  strictFailures: number;
-} {
-  return {
-    // New fields:
-    extractedLeaves: migrationStats.extractedLeaves,
-    extractedRows: migrationStats.extractedRows,
-    scrubbedRowCount: migrationStats.extractedRows,
-    // Legacy fields (preserved for back-compat with older tests):
-    scrubbedStringCount: migrationStats.extractedLeaves,
     strictFailures: migrationStats.strictFailures,
     totalExtractedBytes: migrationStats.totalExtractedBytes,
     uniqueBlobCount: migrationStats.uniqueBlobSha256s.size,

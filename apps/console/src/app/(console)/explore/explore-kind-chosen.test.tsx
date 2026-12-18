@@ -205,3 +205,19 @@ test("the role filter still matches a self actor's original value while the row 
   assert.match(html, /Workshop hours/u);
   assert.match(html, />You/u);
 });
+
+test("Best match keeps the ranking that Newest first replaces with local day order", async () => {
+  const feed = [
+    { ...untitledRecord("strong", "2026-07-01T11:00:00Z"), preview: { kind: "generic" as const, title: "Strong match" } },
+    { ...untitledRecord("weak", "2026-07-02T11:00:00Z"), preview: { kind: "generic" as const, title: "Weak match" } },
+  ];
+  const search = { feed, fromSearch: true, query: "match" };
+  const best = await render(["messages"], { ...search, searchSort: "relevance" });
+  assert.ok(best.includes("Strong match") && best.includes("Weak match"));
+  assert.ok(best.indexOf("Strong match") < best.indexOf("Weak match"));
+  assert.doesNotMatch(best, /rr-x-day__label/);
+  const recent = await render(["messages"], { ...search, searchSort: "recent" });
+  assert.ok(recent.includes("Strong match") && recent.includes("Weak match"));
+  assert.ok(recent.indexOf("Weak match") < recent.indexOf("Strong match"));
+  assert.match(recent, /rr-x-day__label/);
+});

@@ -10,20 +10,20 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { after, before, test } from "node:test"
-import { type Browser, chromium } from "playwright"
+import type { Browser } from "playwright"
 import { approvalBarPinned, approvalDurationWords } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium, maskCapabilities, maskCapabilitiesInPage, ownerChecks, showApprovalStart } from "./shoot.ts"
+import { capturePageFailure, closeSceneBrowser, fillPath, launchSceneBrowser, maskCapabilities, maskCapabilitiesInPage, ownerChecks, showApprovalStart } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
-  browser = await chromium.launch({ executablePath: findChromium() })
+  browser = await launchSceneBrowser()
 })
-after(() => browser.close())
+after(() => closeSceneBrowser(browser))
 
 const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><svg width="20" height="20"></svg>DataConnect</a></header>
 <nav aria-label="Breadcrumb"><ol><li><a href="/data-sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>

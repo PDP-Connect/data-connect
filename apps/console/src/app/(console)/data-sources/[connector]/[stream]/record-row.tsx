@@ -3,7 +3,7 @@
 
 import type { RecordPlacement, RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
-import { exploreRecordRow, exploreRecordSecond, presentRecordRowDate, type RecordLead } from "../../../explore/explore-presentation.ts";
+import { ROW_TITLE_MAX_CHARS, exploreRecordRow, exploreRecordSecond, presentRecordRowDate, type RecordLead } from "../../../explore/explore-presentation.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
 
 /**
@@ -38,7 +38,7 @@ export function StreamRecordRow({
   stream: string;
   zone: PersonZone;
 }) {
-  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
+  const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language, ROW_TITLE_MAX_CHARS);
   const date = presentRecordRowDate({
     displayAt, placement, legacyEventAt: preview?.eventAt, fallbackLabel: row.time,
     language, now, zone, showInstant: true,

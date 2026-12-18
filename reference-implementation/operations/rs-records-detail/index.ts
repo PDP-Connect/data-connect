@@ -36,7 +36,7 @@
  *   - response writing.
  */
 
-import { normalizeProjectionFields, projectRecordEnvelope, withOwnerRequiredFields } from "../read-projection.ts";
+import { normalizeProjectionFields, projectRecordEnvelope, withRequiredFields } from "../read-projection.ts";
 
 export interface RecordDetailSourceDescriptor {
   id: string;
@@ -214,10 +214,11 @@ export async function executeRecordDetail(
 
   const record = projectRecordEnvelope(
     dependencies.decorateRecord(rawRecord),
-    withOwnerRequiredFields(
+    withRequiredFields(
       normalizeProjectionFields(expandOptions.fields),
       input.actor.kind,
-      manifestStream?.schema?.required
+      manifestStream?.schema?.required,
+      grant.streams.find((entry) => entry.name === input.streamName)
     )
   );
 

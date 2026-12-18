@@ -1273,6 +1273,25 @@ test("server picker keeps the checked choices when their accounts are closed and
       control.checked = true;
       p.fire(control, "change");
     };
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-summary]"), "the choice summary");
+    const hiddenLine = mustExist(p.form.querySelector("[data-approval-hidden-ticked]"), "the ticked-not-shown line above the list");
+    assert.equal(hiddenLine.hidden, false);
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\.Show all/);
+    assert.doesNotMatch(summary.textContent ?? "", /ticked, not shown/, "the foot line no longer carries it");
+    const sourceList = mustExist(p.form.querySelector(".hosted-ui-option-group"), "the source list");
+    assert.ok(hiddenLine.compareDocumentPosition(sourceList) & 4, "the ticked-not-shown line sits before the source list");
+    const searchClear = mustExist(p.form.querySelector("[data-hosted-mcp-filter-clear]"), "the search clear mark");
+    assert.equal(searchClear.hidden, false, "the clear mark shows while a search is typed");
+    assert.equal(searchClear.textContent, "×");
+    assert.equal(searchClear.getAttribute("aria-label"), "Clear search");
+    const shownSource = mustExist(p.sources().find(source => !source.hidden), "a source matching GitHub");
+    const shownStream = mustExist(p.streamsIn(shownSource)[0], "a selectable type in the matching source");
+    shownStream.checked = true;
+    p.fire(shownStream, "change");
+    assert.match(hiddenLine.textContent ?? "", /2 more ticked, not shown\./);
+    shownStream.checked = false;
+    p.fire(shownStream, "change");
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\./);
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
     const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason above Allow");
     assert.equal(reason.hidden, false);
@@ -1287,20 +1306,43 @@ test("server picker keeps the checked choices when their accounts are closed and
       assert.equal(element.closest("[hidden], details:not([open])"), null);
       return element.textContent ?? "";
     };
-    assert.match(before("[data-hosted-mcp-picker-summary]"), /2 more ticked, not shown/);
+    assert.match(before("[data-approval-hidden-ticked]"), /2 ticked, not shown\./);
     await p.awaitDecisionDigest();
     assert.equal(p.submit(), false, "Allow submits the reviewed choices");
     const window = p.dom.window as unknown as MinimalWindow;
     const sent = new URLSearchParams(Array.from(new window.FormData(p.form)));
     assert.deepEqual(sent.getAll("stream"), choices.map(choice => choice.value), "only the two disclosed choices are sent");
 
-    search.value = "";
-    p.fire(search, "input");
-    assert.doesNotMatch(before("[data-hosted-mcp-picker-summary]"), /more ticked, not shown/);
+    // "Show all" and the search clear mark both clear the search, as in the app.
+    p.click("[data-hosted-mcp-show-all]");
+    assert.equal(search.value, "", "Show all clears the search");
+    assert.equal(hiddenLine.hidden, true);
+    assert.ok(accounts.every(source => !source.hidden), "Show all shows every source again");
+    assert.equal(searchClear.hidden, true, "the clear mark hides with no search");
     search.value = "GitHub";
     p.fire(search, "input");
+    assert.equal(searchClear.hidden, false);
+    p.click("[data-hosted-mcp-filter-clear]");
+    assert.equal(search.value, "", "the clear mark clears the search");
+    assert.ok(accounts.every(source => !source.hidden));
+    search.value = "GitHub";
+    p.fire(search, "input");
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\./);
+    // "Clear shown" clears only what the search shows: the ticked accounts it
+    // hides stay ticked and are still named above the list.
+    const clear = mustExist(p.form.querySelector("[data-hosted-mcp-clear-sources]"), "Clear");
+    assert.equal(clear.textContent, "Clear shown");
     p.click("[data-hosted-mcp-clear-sources]");
-    assert.doesNotMatch(p.form.textContent ?? "", /more ticked, not shown/);
+    assert.ok(choices.every(choice => choice.checked), "Clear shown keeps the ticked accounts the search hides");
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\./);
+    search.value = "";
+    p.fire(search, "input");
+    assert.equal(clear.textContent, "Clear");
+    p.click("[data-hosted-mcp-clear-sources]");
+    assert.ok(choices.every(choice => !choice.checked), "with no search, Clear clears every account");
+    assert.doesNotMatch(p.form.textContent ?? "", /ticked, not shown/);
+    search.value = "GitHub";
+    p.fire(search, "input");
     for (const choice of choices) {
       choice.checked = true;
       p.fire(choice, "change");

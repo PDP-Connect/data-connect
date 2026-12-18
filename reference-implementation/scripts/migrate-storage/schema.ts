@@ -406,13 +406,6 @@ export const TABLES = (() => loadSchemaFromSource())();
 export const DERIVED_TABLES = DERIVED_TABLE_NAMES;
 
 /**
- * Map<tableName, Set<columnName>> of Postgres-only columns that `execute`
- * synthesizes per-row. Exported so the synthesize hooks in cli.mjs and the
- * `diff` classifier read from one source of truth.
- */
-export const SYNTHESIZED_COLUMNS = SYNTHESIZED_TARGET_COLUMNS;
-
-/**
  * Alias for convenience (same as DERIVED_TABLES for now)
  */
 export const SKIP_TABLES = DERIVED_TABLE_NAMES;

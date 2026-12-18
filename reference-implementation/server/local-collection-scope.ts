@@ -67,14 +67,6 @@ export function readMeasuredCollectionScope(
   return typeof entry === "string" && entry.trim() ? entry.trim() : null;
 }
 
-/** Build the durable envelope recording what a committed run actually measured. */
-export function buildMeasuredCollectionScope(
-  fingerprint: string,
-  measuredAt: string
-): { readonly fingerprint: string; readonly measured_at: string } {
-  return { fingerprint: fingerprint.trim() || "unscoped", measured_at: measuredAt };
-}
-
 /**
  * The stored scope envelope. `fingerprint` is stored alongside the bounds
  * rather than recomputed on read so a stored proof and the scope it was

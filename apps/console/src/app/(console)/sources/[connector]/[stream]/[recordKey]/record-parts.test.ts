@@ -133,7 +133,8 @@ test("the shared record row truncates names while the detail page folds fields u
 	assert.match(rows, /rr-g-record-name/);
 	assert.match(
 		css,
-		/\.rr-g-record-name\s*\{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/,
+		// Ruling T8: a title is cut by lines (one on a laptop, three on a phone), never by letters.
+		/\.rr-g-record-name\s*\{[^}]*-webkit-line-clamp: 1;[^}]*white-space: normal;/,
 	);
 	// The order itself (title, source and date, text, other details) is pinned by record-page.test.ts.
 	const content = source.slice(
@@ -143,7 +144,7 @@ test("the shared record row truncates names while the detail page folds fields u
 	assert.match(content, /foldFields=\{Boolean\(ownBody\) \|\| textPartCount > 0 \|\| Boolean\(reading\)\}/);
 });
 
-test("a long record name fits beside its time and actually paints an ellipsis", async () => {
+test("a long record name fits beside its time and is cut at the end of its one laptop line", async () => {
 	const React = await import("react");
 	Object.assign(globalThis, { React });
 	const { renderToStaticMarkup } = await import("react-dom/server");
@@ -169,7 +170,7 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 					preview: {
 						kind: "generic",
 						title:
-							"Meet at the bakery at noon. Bring your walking shoes for the park afterwards.",
+							"Meet at the bakery at noon. Bring your walking shoes for the park afterwards. ".repeat(3).trim(),
 					},
 				},
 			}),
@@ -184,14 +185,15 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 			return {
 				right: name.getBoundingClientRect().right,
 				timeLeft: time.getBoundingClientRect().left,
-				width: name.clientWidth,
-				scroll: name.scrollWidth,
-				overflow: getComputedStyle(name).textOverflow,
+				height: name.clientHeight,
+				scroll: name.scrollHeight,
+				clamp: getComputedStyle(name).getPropertyValue("-webkit-line-clamp"),
 			};
 		});
 		assert.ok(metrics.right <= metrics.timeLeft, JSON.stringify(metrics));
-		assert.ok(metrics.width < metrics.scroll);
-		assert.equal(metrics.overflow, "ellipsis");
+		assert.ok(metrics.height < metrics.scroll, JSON.stringify(metrics));
+		// A narrow column in a laptop window: still one line (ruling T8).
+		assert.equal(metrics.clamp, "1");
 	} finally {
 		await browser.close();
 	}

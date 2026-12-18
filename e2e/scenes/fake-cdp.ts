@@ -86,7 +86,24 @@ export async function startFakeCdp(port: number, worldDir?: string): Promise<Fak
       }, 500)
     : null
   watch?.unref()
-  await new Promise<void>(done => server.listen(port, "127.0.0.1", done))
+  // A port that cannot be bound rejects here, after releasing what this function set up, so a
+  // scene startup that owns the listeners opened before it can close them.
+  try {
+    await new Promise<void>((resolve, reject) => {
+      // The WebSocket server re-emits the HTTP server's errors; both must be heard while binding.
+      server.once("error", reject)
+      sockets.once("error", reject)
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", reject)
+        sockets.off("error", reject)
+        resolve()
+      })
+    })
+  } catch (error) {
+    if (watch) clearInterval(watch)
+    sockets.close()
+    throw error
+  }
   const close = server.close.bind(server)
   server.close = ((callback?: (error?: Error) => void) => {
     if (watch) clearInterval(watch)
