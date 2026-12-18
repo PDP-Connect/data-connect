@@ -8,7 +8,7 @@
  */
 
 import { createServer, request, type ClientRequest, type Server } from "node:http"
-import type { Socket } from "node:net"
+import { connect, type Socket } from "node:net"
 
 export interface DelayProxy {
   readonly server: Server
@@ -38,6 +38,11 @@ function isSummaryRead(method: string | undefined, url: string | undefined): boo
 
 export async function startDelayProxy(port: number, target: string): Promise<DelayProxy> {
   const upstream = new URL(target)
+  // Scenes only proxy plain http locally; speaking plaintext to a TLS port
+  // would fail every request, so reject https instead of pretending to.
+  if (upstream.protocol !== "http:")
+    throw new Error(`delay proxy target must be http (https is not supported), got ${upstream.protocol}`)
+  const upstreamPort = upstream.port ? Number(upstream.port) : 80
   let active: {
     enter(): boolean
     answer(status: number | null): void
@@ -80,6 +85,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   }
   const inbound = new Set<Socket>()
   const outgoing = new Set<ClientRequest>()
+  const upgraded = new Set<Socket>()
   const delayed = new Set<ReturnType<typeof setTimeout>>()
   let closing = false
   let closed: Promise<Error | undefined> | undefined
@@ -101,12 +107,63 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
         for (const timer of delayed) clearTimeout(timer)
         delayed.clear()
         for (const upstreamRequest of outgoing) upstreamRequest.destroy()
+        for (const socket of upgraded) socket.destroy()
         for (const socket of inbound) socket.destroy()
       })
     }
     if (callback) void closed.then(callback)
     return proxy.server
   }) as Server["close"]
+  proxy.server.on("upgrade", (req, socket, head) => {
+    // Upgrades get the same disposition as HTTP reads, so a loading or
+    // unavailable-read scene is not defeated by a live websocket.
+    const unavailableRead = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
+    if (closing || proxy.unavailable || unavailableRead) { socket.destroy(); return }
+    if (req.method === "GET" && proxy.failRead?.test(req.url ?? "")) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+      return
+    }
+    const forwardUpgrade = () => {
+    // Re-check every disposition when a delayed upgrade finally forwards:
+    // the scene may have turned failed/unavailable while it was held.
+    const unavailableNow = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
+    if (closing || socket.destroyed || proxy.unavailable || unavailableNow) { socket.destroy(); return }
+    if (req.method === "GET" && proxy.failRead?.test(req.url ?? "")) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+      return
+    }
+    const upstreamSocket = connect(upstreamPort, upstream.hostname, () => {
+      const lines = [`${req.method ?? "GET"} ${req.url ?? "/"} HTTP/${req.httpVersion}`]
+      let sawHost = false
+      for (let index = 0; index < req.rawHeaders.length; index += 2) {
+        const name = req.rawHeaders[index]!
+        // The upstream must see its own Host, not the proxy's, or vhost /
+        // origin validation on the handshake rejects the upgrade.
+        if (name.toLowerCase() === "host") { sawHost = true; lines.push(`Host: ${upstream.host}`) }
+        else lines.push(`${name}: ${req.rawHeaders[index + 1]}`)
+      }
+      if (!sawHost) lines.push(`Host: ${upstream.host}`)
+      upstreamSocket.write(`${lines.join("\r\n")}\r\n\r\n`)
+      if (head.length) upstreamSocket.write(head)
+      socket.pipe(upstreamSocket)
+      upstreamSocket.pipe(socket)
+    })
+    upgraded.add(socket)
+    upgraded.add(upstreamSocket)
+    const abort = () => { socket.destroy(); upstreamSocket.destroy() }
+    socket.once("close", abort)
+    upstreamSocket.once("close", abort)
+    socket.on("error", abort)
+    upstreamSocket.on("error", abort)
+    socket.once("close", () => upgraded.delete(socket))
+    upstreamSocket.once("close", () => upgraded.delete(upstreamSocket))
+    }
+    if (proxy.delayMs > 0 && (!proxy.delayRead || (req.method === "GET" && proxy.delayRead.test(req.url ?? "")))) {
+      const timer = setTimeout(() => { delayed.delete(timer); forwardUpgrade() }, proxy.delayMs)
+      delayed.add(timer)
+      socket.once("close", () => { clearTimeout(timer); delayed.delete(timer) })
+    } else forwardUpgrade()
+  })
   proxy.server.on("request", (req, res) => {
     const unavailableRead = req.method === "GET" && proxy.unavailableRead?.test(req.url ?? "")
     if (proxy.unavailable || unavailableRead) {
@@ -128,7 +185,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
         return
       }
       const out = request(
-        { headers: req.headers, hostname: upstream.hostname, method: req.method, path: req.url, port: upstream.port },
+        { headers: { ...req.headers, host: upstream.host }, hostname: upstream.hostname, method: req.method, path: req.url, port: upstreamPort },
         answer => {
           res.writeHead(answer.statusCode ?? 502, answer.headers)
           answer.pipe(res)
@@ -136,6 +193,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
       )
       outgoing.add(out)
       out.once("close", () => outgoing.delete(out))
+      res.once("close", () => { if (!res.writableEnded) out.destroy() })
       out.on("error", () => {
         if (res.destroyed) return
         if (!res.headersSent) res.writeHead(502)
@@ -158,6 +216,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
     } else if (proxy.delayMs > 0 && (!proxy.delayRead || (req.method === "GET" && proxy.delayRead.test(req.url ?? "")))) {
       const timer = setTimeout(() => { delayed.delete(timer); if (!closing && !res.destroyed) forward() }, proxy.delayMs)
       delayed.add(timer)
+      res.once("close", () => { clearTimeout(timer); delayed.delete(timer) })
     } else forward()
   })
   await new Promise<void>((resolve, reject) => {
