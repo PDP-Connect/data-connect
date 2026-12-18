@@ -17,7 +17,6 @@ export class ManifestReadAuthorityError extends Error {
 }
 
 type ManifestLike = { readonly streams?: readonly { readonly name?: unknown }[] } | null | undefined;
-type GrantLike = { readonly streams?: readonly { readonly name?: unknown }[] } | null | undefined;
 export type ManifestReadActor = "client" | "owner" | "internal";
 
 export interface ManifestReadAuthorityOptions {
@@ -46,15 +45,30 @@ export function assertManifestReadAuthority(
   }
 }
 
-export function assertGrantedManifestReadAuthority(
+/**
+ * The granted streams the current manifest still declares. A connector that stops declaring a stream does not take
+ * the rest of the grant down with it: the dropped stream is left out and stays unreadable, and the other streams
+ * keep working. A grant with no declared stream left, or a request that names a granted stream the manifest no
+ * longer declares, is still a closed rejection, never an empty list.
+ */
+export function declaredGrantedStreams<S extends { readonly name?: unknown }>(
   manifest: ManifestLike,
-  grant: GrantLike,
-  _requestedStreams: readonly string[] | null | undefined
-): void {
-  const streams = (grant?.streams ?? []).flatMap((entry) => (typeof entry?.name === "string" ? [entry.name] : []));
-  for (const stream of streams) {
-    assertManifestReadAuthority(manifest, stream, { actor: "client" });
+  grant: { readonly streams?: readonly S[] } | null | undefined,
+  requestedStreams: readonly string[] | null | undefined
+): S[] {
+  const declared = declaredNames(manifest);
+  const granted = grant?.streams ?? [];
+  const kept = granted.filter((entry) => typeof entry?.name === "string" && declared.has(entry.name));
+  for (const stream of requestedStreams ?? []) {
+    if (!declared.has(stream) && granted.some((entry) => entry?.name === stream)) {
+      throw new ManifestReadAuthorityError(stream);
+    }
   }
+  const firstDropped = granted.find((entry) => typeof entry?.name === "string" && !declared.has(entry.name));
+  if (kept.length === 0 && firstDropped) {
+    throw new ManifestReadAuthorityError(firstDropped.name as string);
+  }
+  return kept;
 }
 
 export function assertOwnerSearchFilterAuthority(
