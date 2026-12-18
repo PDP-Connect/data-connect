@@ -455,7 +455,7 @@ if (POSTGRES_URL) {
       // the boot fails naming the dependent, and repairs once it is gone.
       await postgresQuery(
         `CREATE FUNCTION pdpp_record_live_count_apply(TEXT)
-           RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$;
+           RETURNS INTEGER LANGUAGE sql AS $function$ SELECT 1 $function$;
          CREATE VIEW pdpp_test_dependent_view AS SELECT pdpp_record_live_count_apply('x') AS applied`
       );
       await assert.rejects(recorded(liveCounts), /pdpp_test_dependent_view/);
