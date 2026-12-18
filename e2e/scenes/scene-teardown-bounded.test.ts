@@ -917,3 +917,17 @@ test("throwing signIn or seed still closes the context once and tears down", { t
     ["teardown", "Error: teardown error"],
   ])
 })
+
+test("a throwing reporter does not skip teardown or mask the run's error", { timeout: 3000 }, async () => {
+  let teardowns = 0
+  await assert.rejects(
+    withSceneContextsTeardown(
+      () => { throw new Error("contexts exploded") },
+      async () => { teardowns++; return [new Error("teardown error")] },
+      () => { throw new Error("stderr closed") },
+      async () => { throw new Error("seed exploded") }
+    ),
+    /seed exploded/
+  )
+  assert.equal(teardowns, 1)
+})

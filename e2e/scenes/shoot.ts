@@ -1313,13 +1313,17 @@ export async function withSceneContextsTeardown<T>(
   try {
     return await run()
   } finally {
+    // A throwing reporter (e.g. a closed stderr) must not skip teardown or mask run's error.
+    const tell = (kind: "context" | "teardown", error: unknown) => {
+      try { report(kind, error) } catch { /* reporter failed: nothing safer to do */ }
+    }
     let opened: readonly { close(): Promise<void> }[] = []
-    try { opened = contexts() } catch (error) { report("context", error) }
-    for (const error of await closeSceneContexts(opened, timeoutMs)) report("context", error)
+    try { opened = contexts() } catch (error) { tell("context", error) }
+    for (const error of await closeSceneContexts(opened, timeoutMs)) tell("context", error)
     try {
-      for (const error of await teardown()) report("teardown", error)
+      for (const error of await teardown()) tell("teardown", error)
     } catch (error) {
-      report("teardown", error)
+      tell("teardown", error)
     }
   }
 }
