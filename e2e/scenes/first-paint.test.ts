@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
 import { after, before, test, type TestContext } from "node:test"
-import { chromium, type Browser } from "playwright"
+import type { Browser } from "playwright"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
-import { captureExpectation, findChromium } from "./shoot.ts"
+import { captureExpectation, closeSceneBrowser, launchSceneBrowser } from "./shoot.ts"
 
 const FORBIDDEN = "Set up DataConnect"
 const documentWith = (body: string) => `data:text/html,${encodeURIComponent(`<!doctype html><body>${body}</body>`)}`
 let browser: Browser
-before(async () => { browser = await chromium.launch({ executablePath: findChromium() }) })
-after(async () => { await browser?.close() })
+before(async () => { browser = await launchSceneBrowser() })
+after(() => closeSceneBrowser(browser))
 
 async function pageWatching(t: TestContext) {
   const page = await browser.newPage()
