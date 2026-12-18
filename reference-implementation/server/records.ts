@@ -6681,9 +6681,6 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
 export interface DeleteAllRecordsProgress {
   deletedCount: number;
   streams: string[];
-  /** Marker deletedCount already banked per instance, so a retry sharing
-   * this progress reports a banked marker count exactly once. */
-  bankedMarkerCounts?: Record<string, number>;
 }
 
 function recordDeleteProgress(
@@ -6942,15 +6939,11 @@ export async function deleteAllRecordsForConnector(
       if (!staleFence && !retireStale) {
         // Fenced chunks, purge and retirement settled with this teardown
         // still the marker's owner: bank the full marker total (including
-        // any count banked by an earlier crashed teardown) minus what
-        // this progress already banked for the instance, then reset the
-        // banked entry on retirement so a later teardown reusing this
-        // progress with a smaller marker total still reports its deletes.
-        const alreadyBanked = progress?.bankedMarkerCounts?.[connectorInstanceId] ?? 0;
-        const bankedContribution = Math.max(0, markerDeletedCount - alreadyBanked);
-        deletedCount += bankedContribution;
-        recordDeleteProgress(progress, bankedContribution, instanceStreams);
-        if (progress?.bankedMarkerCounts) delete progress.bankedMarkerCounts[connectorInstanceId];
+        // any count banked by an earlier crashed teardown). Exactly-once
+        // comes from banking only here, after retirement: a stale caller
+        // banks 0 and the marker's newer owner reports the total.
+        deletedCount += markerDeletedCount;
+        recordDeleteProgress(progress, markerDeletedCount, instanceStreams);
       }
     }, undefined, { purpose: "other" });
   }
@@ -7203,9 +7196,14 @@ async function postgresDeleteAllRecordsForConnector(
       // settled (see the SQLite arm): a stale fence means a newer owner
       // reports the marker count, so this caller reports 0.
       crashPoint("connector-teardown:after-durable-delete");
+      // Each blob transaction re-checks the fence: after a cross-process
+      // generation advance and a fresh ingest, an unfenced delete here
+      // would drop the newer run's blob_bindings and collect its blobs.
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
-        await withPostgresTransaction(
+        if (staleFence) return;
+        const blobStale = await withPostgresTransaction(
           async (client) => {
+            if (!(await fenceCurrent(client))) return true;
             const unbound = await client.query<{ blob_id: string }>(
               "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
               [connectorInstanceId, stream]
@@ -7233,9 +7231,14 @@ async function postgresDeleteAllRecordsForConnector(
                 unbound.rows.map((row) => row.blob_id)
               )
             );
+            return false;
           },
           { lockConnectorInstanceId: connectorInstanceId }
         );
+        if (blobStale) {
+          staleFence = true;
+          return;
+        }
         crashPoint("connector-teardown:after-blob-delete");
         await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
         crashPoint("connector-teardown:after-retained-dirty");
@@ -7336,15 +7339,10 @@ async function postgresDeleteAllRecordsForConnector(
         if (retiredStale) await rearmSearchDirty();
       }
       if (!staleFence && !retiredStale) {
-        // Bank the marker total exactly once (see the SQLite arm), then
-        // reset the banked entry on retirement so a later teardown
-        // reusing this progress with a smaller total still reports.
+        // Bank the marker total exactly once (see the SQLite arm).
         const bankedTotal = pendingMarker ? markerDeletedCount : instanceDeletedCount;
-        const alreadyBanked = progress?.bankedMarkerCounts?.[connectorInstanceId] ?? 0;
-        const bankedContribution = Math.max(0, bankedTotal - alreadyBanked);
-        deletedCount += bankedContribution;
-        recordDeleteProgress(progress, bankedContribution, instanceStreams);
-        if (progress?.bankedMarkerCounts) delete progress.bankedMarkerCounts[connectorInstanceId];
+        deletedCount += bankedTotal;
+        recordDeleteProgress(progress, bankedTotal, instanceStreams);
       }
     }, undefined, { purpose: "other" });
   }
@@ -7425,11 +7423,12 @@ export function __setPendingTeardownChunkHookForTest(
 function streamFromScopeKey(scopeKey: string): string | null {
   try {
     const parsed: unknown = JSON.parse(scopeKey);
-    // Accept only the exact shape the stream-delete prefix range
-    // (["<stream>", ...) actually covers: ["items"], ["items",123] and
-    // ["items","f","extra"] sort outside that range, so classifying
-    // them as a valid stream scope would leave them unpurged forever.
-    // An empty field string is still inside the prefix range.
+    // Accept only the [stream, field] shape the per-stream delete is
+    // meant to own. ["items"] sorts outside the stream-delete prefix
+    // range (["<stream>", ...), so classifying it as stream "items"
+    // left it unpurged forever. Other odd shapes such as ["items",123]
+    // sort inside the range and are deleted either way; treating them
+    // as malformed only routes them to the purge.
     if (
       Array.isArray(parsed) &&
       parsed.length === 2 &&

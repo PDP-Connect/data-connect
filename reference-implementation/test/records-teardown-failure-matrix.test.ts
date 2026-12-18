@@ -842,9 +842,10 @@ async function assertMalformedScopeShapesPurged(backend: Backend): Promise<void>
   });
 }
 
-// Removing the streamFromScopeKey shape check classifies ["items"] and
-// ["items",123] as stream "items"; the ["items", prefix delete never
-// matches them and the malformed purge skips them, so they survive.
+// Removing the streamFromScopeKey shape check classifies ["items"] as
+// stream "items"; the ["items", prefix delete never matches it and the
+// malformed purge skips it, so it survives. (["items",123] sorts inside
+// the prefix range and is deleted either way.)
 test("[sqlite] malformed scope_key shapes outside the delete range are purged", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-scope-shapes-"));
   try {
@@ -933,10 +934,8 @@ test("[sqlite] a stale fence mid-chunk does not double-count the marker total", 
   }
 });
 
-// Removing the bankedMarkerCounts reset on retirement leaves instance
-// A's first (larger) banked total in the shared progress, so the
-// smaller second teardown contributes max(0, 1 - 3) = 0 and its delete
-// is never reported.
+// A progress object reused for a second, smaller teardown of the same
+// instance still reports that teardown's delete on top of the first.
 test("[sqlite] reusing progress after retirement reports a smaller later teardown", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-progress-reuse-"));
   try {
@@ -947,11 +946,6 @@ test("[sqlite] reusing progress after retirement reports a smaller later teardow
       const progress: DeleteAllRecordsProgress = { deletedCount: 0, streams: [] };
       const first = await deleteAllRecordsForConnector(ids.connector, new Set([ids.instanceA]), progress);
       assert.equal(first.deletedCount, seededA);
-      assert.equal(
-        progress.bankedMarkerCounts?.[ids.instanceA],
-        undefined,
-        "the banked entry resets when the marker retires"
-      );
       await ingestRecord(
         { connector_id: ids.connector, connector_instance_id: ids.instanceA },
         {
