@@ -70,6 +70,31 @@ function assertNoAlterTable(statements: string[], label: string): void {
   );
 }
 
+function assertNoRetainedSizeInsert(statements: string[], label: string): void {
+  assert.ok(
+    !statements.some((sql) => /\bINSERT INTO retained_size_(stream|connection)\b/.test(sql)),
+    `${label}: expected no retained_size INSERT, got ${statements.join(" | ")}`
+  );
+}
+
+async function constraintDefinition(table: string, name: string): Promise<string | undefined> {
+  const result = await postgresQuery<{ definition: string }>(
+    `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = $1::regclass AND conname = $2`,
+    [table, name]
+  );
+  return result.rows[0]?.definition;
+}
+
+async function columnAttnotnull(table: string, column: string): Promise<boolean | undefined> {
+  const result = await postgresQuery<{ attnotnull: boolean }>(
+    `SELECT attnotnull FROM pg_attribute
+      WHERE attrelid = $1::regclass AND attname = $2 AND NOT attisdropped`,
+    [table, column]
+  );
+  return result.rows[0]?.attnotnull;
+}
+
 async function columnExists(table: string, column: string): Promise<boolean> {
   const result = await postgresQuery(
     `SELECT 1 FROM pg_attribute
@@ -108,10 +133,11 @@ if (POSTGRES_URL) {
           await recorded((client) => migratePostgresRetainedSizeStoredFigureColumns(client)),
           "retained_size stored-figure columns"
         );
-        assertNoAlterTable(
-          await recorded((client) => migratePostgresRetainedSizeRejectionColumns(TEST_SCOPE, client)),
-          "retained_size rejection columns"
+        const retainedCurrent = await recorded((client) =>
+          migratePostgresRetainedSizeRejectionColumns(TEST_SCOPE, client)
         );
+        assertNoAlterTable(retainedCurrent, "retained_size rejection columns");
+        assertNoRetainedSizeInsert(retainedCurrent, "retained_size rejection columns current catalog");
         assertNoAlterTable(
           await recorded((client) => migratePostgresRecordRejectionBytePayload(TEST_SCOPE, client)),
           "record_rejections"
@@ -121,6 +147,40 @@ if (POSTGRES_URL) {
           "client_event_subscriptions"
         );
 
+        const expectedKindCheck = await constraintDefinition(
+          "client_event_subscriptions",
+          "client_event_subscriptions_authority_kind_check"
+        );
+        const expectedGrantCheck = await constraintDefinition(
+          "client_event_subscriptions",
+          "client_event_subscriptions_authority_grant_check"
+        );
+        assert.ok(expectedKindCheck, "authority_kind check installed by bootstrap");
+        assert.ok(expectedGrantCheck, "authority_grant check installed by bootstrap");
+
+        // Seed one rejection so the first_run_id backfill and the
+        // retained-size dirty-marking backfill have a row to work on.
+        await postgresQuery(
+          "INSERT INTO connectors (connector_id, manifest) VALUES ('steady-connector', '{}'::jsonb)"
+        );
+        await postgresQuery(
+          `INSERT INTO connector_instances
+             (connector_instance_id, owner_subject_id, connector_id, display_name,
+              source_kind, source_binding_key, created_at, updated_at)
+           VALUES ('cin-steady', 'owner-steady', 'steady-connector', 'Steady',
+                   'account', 'steady-binding', '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')`
+        );
+        await postgresQuery("INSERT INTO record_rejection_quota (owner_subject_id) VALUES ('owner-steady')");
+        await postgresQuery(
+          `INSERT INTO record_rejections
+             (receipt_id, owner_subject_id, connector_instance_id, connector_id, stream, run_id,
+              first_input_index, latest_input_index, reason_code, payload, payload_sha256,
+              payload_bytes, replay_key, created_at, last_seen_at)
+           VALUES ('receipt-steady', 'owner-steady', 'cin-steady', 'steady-connector', 'steady-stream',
+                   'run-steady-1', 0, 0, 'steady_reason', '\\x00'::bytea, 'steady-sha', 1,
+                   'replay-steady', '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')`
+        );
+
         // An old-schema database gets the changes back: drop one column
         // and the CHECKs, then re-run the same migrations.
         await postgresQuery("ALTER TABLE stream_evidence_run_registry DROP COLUMN payload_digest");
@@ -128,8 +188,26 @@ if (POSTGRES_URL) {
         await postgresQuery("ALTER TABLE record_rejections DROP COLUMN first_run_id");
         await postgresQuery("ALTER TABLE record_rejections DROP CONSTRAINT record_rejections_status_check");
         await postgresQuery("ALTER TABLE record_rejections ALTER COLUMN payload DROP NOT NULL");
+        // A widened same-name CHECK and a regrouped same-name CHECK (same
+        // token sequence as the expected one, different grouping) must
+        // both be recognised as differing and restored, not skipped.
         await postgresQuery(
           "ALTER TABLE client_event_subscriptions DROP CONSTRAINT client_event_subscriptions_authority_kind_check"
+        );
+        await postgresQuery(
+          `ALTER TABLE client_event_subscriptions
+             ADD CONSTRAINT client_event_subscriptions_authority_kind_check
+             CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent', 'widened_kind'))`
+        );
+        await postgresQuery(
+          "ALTER TABLE client_event_subscriptions DROP CONSTRAINT client_event_subscriptions_authority_grant_check"
+        );
+        await postgresQuery(
+          `ALTER TABLE client_event_subscriptions
+             ADD CONSTRAINT client_event_subscriptions_authority_grant_check
+             CHECK (authority_kind = 'client_grant'
+                    AND (grant_id IS NOT NULL OR authority_kind = 'trusted_owner_agent')
+                    AND grant_id IS NULL)`
         );
 
         await recorded((client) => migratePostgresStreamEvidenceRunRegistry(client));
@@ -153,6 +231,84 @@ if (POSTGRES_URL) {
             WHERE attrelid = 'record_rejections'::regclass AND attname = 'payload'`
         );
         assert.equal(payload.rows[0]?.attnotnull, true, "payload NOT NULL restored");
+        assert.equal(
+          await constraintDefinition(
+            "client_event_subscriptions",
+            "client_event_subscriptions_authority_kind_check"
+          ),
+          expectedKindCheck,
+          "widened authority_kind check restored to expected definition"
+        );
+        assert.equal(
+          await constraintDefinition(
+            "client_event_subscriptions",
+            "client_event_subscriptions_authority_grant_check"
+          ),
+          expectedGrantCheck,
+          "regrouped authority_grant check restored to expected definition"
+        );
+        const boundsDirty = await postgresQuery<{ attnotnull: boolean; default_expr: string | null }>(
+          `SELECT a.attnotnull, pg_get_expr(d.adbin, d.adrelid) AS default_expr
+             FROM pg_attribute a
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = 'retained_size_stream'::regclass AND a.attname = 'bounds_dirty'`
+        );
+        assert.equal(boundsDirty.rows[0]?.attnotnull, true, "bounds_dirty NOT NULL restored");
+        assert.match(boundsDirty.rows[0]?.default_expr ?? "", /^1\b/, "bounds_dirty DEFAULT 1 restored");
+        const firstRun = await postgresQuery<{ first_run_id: string | null }>(
+          "SELECT first_run_id FROM record_rejections WHERE receipt_id = 'receipt-steady'"
+        );
+        assert.equal(firstRun.rows[0]?.first_run_id, "run-steady-1", "first_run_id backfilled from run_id");
+
+        // A dropped authority_grant check and grant_id set back to NOT NULL
+        // are both repaired.
+        await postgresQuery(
+          "ALTER TABLE client_event_subscriptions DROP CONSTRAINT client_event_subscriptions_authority_grant_check"
+        );
+        await postgresQuery("ALTER TABLE client_event_subscriptions ALTER COLUMN grant_id SET NOT NULL");
+        await recorded((client) => migratePostgresClientEventSubscriptionAuthority(TEST_SCOPE, client));
+        assert.equal(
+          await constraintDefinition(
+            "client_event_subscriptions",
+            "client_event_subscriptions_authority_grant_check"
+          ),
+          expectedGrantCheck,
+          "dropped authority_grant check restored"
+        );
+        assert.equal(
+          await columnAttnotnull("client_event_subscriptions", "grant_id"),
+          false,
+          "grant_id NOT NULL dropped again"
+        );
+
+        // Retained-size backfill: dropping record_rejection_payload_bytes
+        // from retained_size_connection and re-running inserts the dirty
+        // rows exactly once; a further current-catalog run inserts nothing.
+        await postgresQuery("DELETE FROM retained_size_stream WHERE connector_instance_id = 'cin-steady'");
+        await postgresQuery("DELETE FROM retained_size_connection WHERE connector_instance_id = 'cin-steady'");
+        await postgresQuery(
+          "ALTER TABLE retained_size_connection DROP COLUMN record_rejection_payload_bytes"
+        );
+        await recorded((client) => migratePostgresRetainedSizeRejectionColumns(TEST_SCOPE, client));
+        const dirtyStream = await postgresQuery<{ dirty: number }>(
+          "SELECT dirty FROM retained_size_stream WHERE connector_instance_id = 'cin-steady'"
+        );
+        assert.equal(dirtyStream.rows.length, 1, "one retained_size_stream dirty row inserted");
+        assert.equal(dirtyStream.rows[0]?.dirty, 1, "retained_size_stream row marked dirty");
+        const dirtyConnection = await postgresQuery<{ dirty: number }>(
+          "SELECT dirty FROM retained_size_connection WHERE connector_instance_id = 'cin-steady'"
+        );
+        assert.equal(dirtyConnection.rows.length, 1, "one retained_size_connection dirty row inserted");
+        assert.equal(dirtyConnection.rows[0]?.dirty, 1, "retained_size_connection row marked dirty");
+        const retainedAgain = await recorded((client) =>
+          migratePostgresRetainedSizeRejectionColumns(TEST_SCOPE, client)
+        );
+        assertNoAlterTable(retainedAgain, "retained_size rejection columns after backfill");
+        assertNoRetainedSizeInsert(retainedAgain, "retained_size backfill runs exactly once");
+        const dirtyStreamAgain = await postgresQuery(
+          "SELECT 1 FROM retained_size_stream WHERE connector_instance_id = 'cin-steady'"
+        );
+        assert.equal(dirtyStreamAgain.rows.length, 1, "still exactly one retained_size_stream dirty row");
 
         // And the repaired catalog is steady-state again.
         assertNoAlterTable(
