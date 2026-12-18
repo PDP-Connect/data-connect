@@ -77,6 +77,8 @@ export async function makeFixture(
 		withBlobStream?: boolean;
 		/** Adds a declared stream, `folders`, that no grant lists. */
 		withUngrantedStream?: boolean;
+		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
+		lexicalCrossStreamDisabled?: boolean;
 	} = {},
 ): Promise<Fixture> {
 	const connectorId = options.connectorKey ?? CONNECTOR_ID;
@@ -262,6 +264,7 @@ export async function makeFixture(
 		resolveIntrospectionIssuer: () => ISSUER,
 		rsIntrospectionEndpoint: `http://127.0.0.1:${introspectionPort}/introspect`,
 		rsPort: 0,
+		...(options.lexicalCrossStreamDisabled ? { lexicalRetrievalCapability: { cross_stream: false, default_limit: 25, endpoint: "/v1/search", max_limit: 100, snippets: true, supported: true } } : {}),
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;
