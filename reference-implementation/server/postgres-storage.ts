@@ -937,6 +937,127 @@ function quotePostgresIdentifier(identifier: string): string {
 }
 
 /**
+ * Shared catalog-first guards for steady-state bootstrap (slice 1: the named
+ * tables whose ADD COLUMN / CHECK / nullability sites live outside the
+ * bootstrap blob). A plain `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` still
+ * takes an ACCESS EXCLUSIVE lock and fires ddl_command_start on every boot
+ * even when the column already exists, so each helper reads the catalog
+ * first and issues DDL only when the catalog differs. Callers keep their
+ * existing lock_timeout/retry wrappers for the changed case. Remaining
+ * steady-state DDL after this slice: the blob's CREATE TABLE / CREATE INDEX
+ * IF NOT EXISTS statements and its not-yet-extracted ADD COLUMNs, plus
+ * CREATE INDEX IF NOT EXISTS at individual ensure sites.
+ */
+export interface PostgresColumnSpec {
+  /** Column definition after the name, e.g. "TEXT" or "BIGINT NOT NULL DEFAULT 0". */
+  definition: string;
+  name: string;
+}
+
+/**
+ * Add only the missing columns of one table, with one pg_attribute read.
+ * Returns the names actually added, so callers can gate one-time backfills
+ * on a column having just appeared.
+ */
+export async function ensurePostgresColumns(
+  client: PoolClient,
+  table: string,
+  columns: readonly PostgresColumnSpec[]
+): Promise<string[]> {
+  const existing = await client.query<{ attname: string }>(
+    `SELECT attname FROM pg_attribute
+      WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped`,
+    [table]
+  );
+  const present = new Set(existing.rows.map((row) => row.attname));
+  const missing = columns.filter((column) => !present.has(column.name));
+  if (missing.length === 0) {
+    return [];
+  }
+  const additions = missing
+    .map((column) => `ADD COLUMN IF NOT EXISTS ${quotePostgresIdentifier(column.name)} ${column.definition}`)
+    .join(", ");
+  await client.query(`ALTER TABLE ${quotePostgresIdentifier(table)} ${additions}`);
+  return missing.map((column) => column.name);
+}
+
+/**
+ * Normalize a CHECK definition for exact comparison against
+ * pg_get_constraintdef output: the server renders `x IN (...)` as
+ * `x = ANY (ARRAY[...])`, appends `::text` casts, and adds redundant
+ * parentheses. After those rendering differences are removed the remaining
+ * token sequence must match exactly, so a compound or widened check is
+ * never mistaken for the expected one.
+ */
+function normalizePostgresCheckDefinition(definition: string): string {
+  return definition
+    .replace(/::text\b/gi, "")
+    .replace(/\bIN\s*\(([^()]*)\)/gi, "= ANY (ARRAY[$1])")
+    .replace(/[()\s]/g, "");
+}
+
+/**
+ * Install a CHECK constraint only when the catalog definition differs from
+ * `definition` (a full `CHECK (...)` clause). Returns true when DDL ran.
+ */
+export async function ensurePostgresCheckConstraint(
+  client: PoolClient,
+  table: string,
+  name: string,
+  definition: string
+): Promise<boolean> {
+  const existing = await client.query<{ definition: string }>(
+    `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = $1::regclass AND conname = $2 AND contype = 'c'`,
+    [table, name]
+  );
+  const current = existing.rows[0]?.definition;
+  if (
+    current !== undefined &&
+    normalizePostgresCheckDefinition(current) === normalizePostgresCheckDefinition(definition)
+  ) {
+    return false;
+  }
+  if (current !== undefined) {
+    await client.query(
+      `ALTER TABLE ${quotePostgresIdentifier(table)} DROP CONSTRAINT ${quotePostgresIdentifier(name)}`
+    );
+  }
+  await client.query(
+    `ALTER TABLE ${quotePostgresIdentifier(table)} ADD CONSTRAINT ${quotePostgresIdentifier(name)} ${definition}`
+  );
+  return true;
+}
+
+/**
+ * Set or drop a column's NOT NULL only when pg_attribute.attnotnull differs.
+ * Returns true when DDL ran.
+ */
+export async function ensurePostgresColumnNullability(
+  client: PoolClient,
+  table: string,
+  column: string,
+  notNull: boolean
+): Promise<boolean> {
+  const existing = await client.query<{ attnotnull: boolean }>(
+    `SELECT attnotnull FROM pg_attribute
+      WHERE attrelid = $1::regclass AND attname = $2 AND NOT attisdropped`,
+    [table, column]
+  );
+  const current = existing.rows[0]?.attnotnull;
+  if (current === undefined) {
+    throw new Error(`ensurePostgresColumnNullability: ${table}.${column} does not exist`);
+  }
+  if (current === notNull) {
+    return false;
+  }
+  await client.query(
+    `ALTER TABLE ${quotePostgresIdentifier(table)} ALTER COLUMN ${quotePostgresIdentifier(column)} ${notNull ? "SET NOT NULL" : "DROP NOT NULL"}`
+  );
+  return true;
+}
+
+/**
  * Migrate only the known, direct priority enum check. Catalog discovery is
  * deliberately narrower than a text search: application-owned compound checks
  * remain untouched, and a current schema takes no priority DDL path at all.
@@ -1051,14 +1172,16 @@ async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): 
   }
 }
 
-async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
+export async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
   // Legacy claims remain spent. Nullable columns are deliberate: an old row
   // cannot be safely upgraded into terminal evidence, so the store rejects it
   // rather than inventing a replay payload.
-  await client.query("ALTER TABLE stream_evidence_run_registry ADD COLUMN IF NOT EXISTS payload_json TEXT");
-  await client.query("ALTER TABLE stream_evidence_run_registry ADD COLUMN IF NOT EXISTS replay_identity_json TEXT");
-  await client.query("ALTER TABLE stream_evidence_run_registry ADD COLUMN IF NOT EXISTS payload_digest TEXT");
-  await client.query("ALTER TABLE stream_evidence_run_registry ADD COLUMN IF NOT EXISTS event_id TEXT");
+  await ensurePostgresColumns(client, "stream_evidence_run_registry", [
+    { definition: "TEXT", name: "payload_json" },
+    { definition: "TEXT", name: "replay_identity_json" },
+    { definition: "TEXT", name: "payload_digest" },
+    { definition: "TEXT", name: "event_id" },
+  ]);
 }
 
 async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolClient): Promise<void> {
@@ -1204,32 +1327,32 @@ async function migratePostgresConfigRevisionRejectedStatus(client: PoolClient): 
   }
 }
 
-async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
-  await client.query(`
-    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
-    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
-    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_at TEXT;
-    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_bytes BIGINT;
-    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_generation BIGINT NOT NULL DEFAULT 0;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_record_time TEXT;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS consent_time_field TEXT;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS bounds_dirty INTEGER NOT NULL DEFAULT 1;
-    ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0
-  `);
+export async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient): Promise<void> {
+  await ensurePostgresColumns(client, "retained_size_connection", [
+    { definition: "BIGINT NOT NULL DEFAULT 0", name: "blob_owned_bytes" },
+    { definition: "BIGINT NOT NULL DEFAULT 0", name: "generation" },
+    { definition: "INTEGER NOT NULL DEFAULT 0", name: "initialised" },
+    { definition: "TEXT", name: "measured_at" },
+    { definition: "BIGINT", name: "measured_bytes" },
+    { definition: "BIGINT NOT NULL DEFAULT 0", name: "measured_generation" },
+  ]);
+  await ensurePostgresColumns(client, "retained_size_stream", [
+    { definition: "TEXT", name: "earliest_ingested_at" },
+    { definition: "TEXT", name: "latest_ingested_at" },
+    { definition: "TEXT", name: "earliest_record_time" },
+    { definition: "TEXT", name: "latest_record_time" },
+    { definition: "TEXT", name: "consent_time_field" },
+    { definition: "INTEGER NOT NULL DEFAULT 1", name: "bounds_dirty" },
+    { definition: "BIGINT NOT NULL DEFAULT 0", name: "generation" },
+  ]);
 }
 
-async function migratePostgresRetainedSizeRejectionColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+export async function migratePostgresRetainedSizeRejectionColumns(
+  scope: SystemScope,
+  client: PoolClient
+): Promise<void> {
   requireSystemScope(scope);
-  const existingColumn = await client.query(
-    `SELECT 1 FROM information_schema.columns
-      WHERE table_schema = current_schema()
-        AND table_name = 'retained_size_connection'
-        AND column_name = 'record_rejection_payload_bytes'`
-  );
+  let connectionColumnAdded = false;
   for (const table of [
     "retained_size_connection",
     "retained_size_stream",
@@ -1237,14 +1360,15 @@ async function migratePostgresRetainedSizeRejectionColumns(scope: SystemScope, c
     "retained_size_top_rows",
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: one PoolClient is already inside bootstrap transaction scope; pg warns on concurrent queries on the same client.
-    await client.query(
-      `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS record_rejection_payload_bytes BIGINT NOT NULL DEFAULT 0`
-    );
-    await client.query(
-      `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS record_rejection_count BIGINT NOT NULL DEFAULT 0`
-    );
+    const added = await ensurePostgresColumns(client, table, [
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "record_rejection_payload_bytes" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "record_rejection_count" },
+    ]);
+    if (table === "retained_size_connection") {
+      connectionColumnAdded = added.includes("record_rejection_payload_bytes");
+    }
   }
-  if ((existingColumn.rowCount ?? 0) > 0) {
+  if (!connectionColumnAdded) {
     return;
   }
   await client.query(`
@@ -1297,29 +1421,33 @@ export async function postgresQueryWithoutJit<Row extends QueryResultRow = Query
   }
 }
 
-async function migratePostgresRecordRejectionBytePayload(scope: SystemScope, client: PoolClient): Promise<void> {
+export async function migratePostgresRecordRejectionBytePayload(scope: SystemScope, client: PoolClient): Promise<void> {
   requireSystemScope(scope);
   await client.query("BEGIN");
   try {
-    await client.query(`
-    ALTER TABLE record_rejection_quota
-      ADD COLUMN IF NOT EXISTS pending_receipt_count BIGINT NOT NULL DEFAULT 0 CHECK (pending_receipt_count >= 0)
-  `);
-    await client.query("ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS payload BYTEA");
-    await client.query(
-      "ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS rejection_generation TEXT NOT NULL DEFAULT 'record-rejection-v1'"
-    );
-    await client.query("ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS first_run_id TEXT");
-    await client.query("ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS latest_run_id TEXT");
-    await client.query("ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS accepted_run_id TEXT");
-    await client.query("ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS accepted_record_key TEXT");
-    await client.query("ALTER TABLE record_rejections ADD COLUMN IF NOT EXISTS accepted_at TEXT");
+    await ensurePostgresColumns(client, "record_rejection_quota", [
+      {
+        definition: "BIGINT NOT NULL DEFAULT 0 CHECK (pending_receipt_count >= 0)",
+        name: "pending_receipt_count",
+      },
+    ]);
+    await ensurePostgresColumns(client, "record_rejections", [
+      { definition: "BYTEA", name: "payload" },
+      { definition: "TEXT NOT NULL DEFAULT 'record-rejection-v1'", name: "rejection_generation" },
+      { definition: "TEXT", name: "first_run_id" },
+      { definition: "TEXT", name: "latest_run_id" },
+      { definition: "TEXT", name: "accepted_run_id" },
+      { definition: "TEXT", name: "accepted_record_key" },
+      { definition: "TEXT", name: "accepted_at" },
+    ]);
     await client.query(
       "UPDATE record_rejections SET first_run_id = COALESCE(first_run_id, run_id), latest_run_id = COALESCE(latest_run_id, run_id)"
     );
-    await client.query("ALTER TABLE record_rejections DROP CONSTRAINT IF EXISTS record_rejections_status_check");
-    await client.query(
-      "ALTER TABLE record_rejections ADD CONSTRAINT record_rejections_status_check CHECK (status IN ('pending', 'stale_after_acceptance'))"
+    await ensurePostgresCheckConstraint(
+      client,
+      "record_rejections",
+      "record_rejections_status_check",
+      "CHECK (status IN ('pending', 'stale_after_acceptance'))"
     );
     const legacyTextColumn = await client.query(
       `SELECT 1 FROM information_schema.columns
@@ -1350,7 +1478,7 @@ async function migratePostgresRecordRejectionBytePayload(scope: SystemScope, cli
          OR record_rejection_quota.pending_receipt_count IS DISTINCT FROM counts.receipt_count
        )
   `);
-    await client.query("ALTER TABLE record_rejections ALTER COLUMN payload SET NOT NULL");
+    await ensurePostgresColumnNullability(client, "record_rejections", "payload", true);
     if ((legacyTextColumn.rowCount ?? 0) > 0) {
       await client.query("ALTER TABLE record_rejections DROP COLUMN payload_text");
     }
@@ -4973,15 +5101,17 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     // ACCESS EXCLUSIVE lock, so it gets the same bounded lock wait as the
     // scheduler_managed repairs, which run first so a contended run_history
     // fails boot through their own typed, resumable error paths.
-    await client.query("BEGIN");
-    try {
-      await client.query("SET LOCAL lock_timeout = '5s'");
-      await client.query("SET LOCAL statement_timeout = '30s'");
-      await client.query("ALTER TABLE run_history ADD COLUMN IF NOT EXISTS actor_type TEXT");
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
+    if (!(await hasPostgresColumn(client, "run_history", "actor_type"))) {
+      await client.query("BEGIN");
+      try {
+        await client.query("SET LOCAL lock_timeout = '5s'");
+        await client.query("SET LOCAL statement_timeout = '30s'");
+        await ensurePostgresColumns(client, "run_history", [{ definition: "TEXT", name: "actor_type" }]);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
     }
     await migratePostgresLegacyConnectorInstancesToDefaultAccount(scope, client);
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
@@ -6238,7 +6368,9 @@ export async function runPostgresSemanticHnswMaintenance({
     await client.query(`SET lock_timeout = ${POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS}`);
     const vectorTable = await client.query("SELECT to_regclass('semantic_search_blob') IS NOT NULL AS available");
     if (vectorTable.rows[0]?.available !== true) throw new Error("relation semantic_search_blob does not exist");
-    await client.query("ALTER TABLE semantic_hnsw_index_build ADD COLUMN IF NOT EXISTS build_rows_per_second DOUBLE PRECISION");
+    await ensurePostgresColumns(client, "semantic_hnsw_index_build", [
+      { definition: "DOUBLE PRECISION", name: "build_rows_per_second" },
+    ]);
     const measured = await client.query<{ build_rows_per_second: number | null }>("SELECT build_rows_per_second FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'");
     const rowsPerSecond = await ensureSemanticHotHnswIndexes(scope, client, log, timeoutMs, measured.rows[0]?.build_rows_per_second ?? null);
     await retireGlobalSemanticEmbeddingHnswIndex(client, log, timeoutMs, rowsPerSecond);
@@ -6946,35 +7078,31 @@ async function hasPostgresColumn(client: PoolClient, table: string, column: stri
   return (result.rowCount ?? 0) > 0;
 }
 
-async function migratePostgresClientEventSubscriptionAuthority(scope: SystemScope, client: PoolClient): Promise<void> {
+export async function migratePostgresClientEventSubscriptionAuthority(
+  scope: SystemScope,
+  client: PoolClient
+): Promise<void> {
   requireSystemScope(scope);
-  await client.query(
-    `ALTER TABLE client_event_subscriptions
-       ADD COLUMN IF NOT EXISTS authority_kind TEXT NOT NULL DEFAULT 'client_grant'`
-  );
+  await ensurePostgresColumns(client, "client_event_subscriptions", [
+    { definition: "TEXT NOT NULL DEFAULT 'client_grant'", name: "authority_kind" },
+  ]);
   await client.query(
     `UPDATE client_event_subscriptions
         SET authority_kind = 'client_grant'
       WHERE authority_kind IS NULL`
   );
-  await client.query("ALTER TABLE client_event_subscriptions ALTER COLUMN grant_id DROP NOT NULL");
-  await client.query(
-    `ALTER TABLE client_event_subscriptions
-       DROP CONSTRAINT IF EXISTS client_event_subscriptions_authority_kind_check`
+  await ensurePostgresColumnNullability(client, "client_event_subscriptions", "grant_id", false);
+  await ensurePostgresCheckConstraint(
+    client,
+    "client_event_subscriptions",
+    "client_event_subscriptions_authority_kind_check",
+    "CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent'))"
   );
-  await client.query(
-    `ALTER TABLE client_event_subscriptions
-       ADD CONSTRAINT client_event_subscriptions_authority_kind_check
-       CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent'))`
-  );
-  await client.query(
-    `ALTER TABLE client_event_subscriptions
-       DROP CONSTRAINT IF EXISTS client_event_subscriptions_authority_grant_check`
-  );
-  await client.query(
-    `ALTER TABLE client_event_subscriptions
-       ADD CONSTRAINT client_event_subscriptions_authority_grant_check
-       CHECK (
+  await ensurePostgresCheckConstraint(
+    client,
+    "client_event_subscriptions",
+    "client_event_subscriptions_authority_grant_check",
+    `CHECK (
          (authority_kind = 'client_grant' AND grant_id IS NOT NULL)
          OR (authority_kind = 'trusted_owner_agent' AND grant_id IS NULL)
        )`
@@ -7543,15 +7671,15 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
       } else {
         await client.query("DROP TABLE run_history");
         await client.query("ALTER TABLE scheduler_run_history RENAME TO run_history");
-        await client.query("ALTER TABLE run_history ADD COLUMN IF NOT EXISTS trigger_kind TEXT");
-        await client.query("ALTER TABLE run_history ADD COLUMN IF NOT EXISTS facts_json JSONB");
+        await ensurePostgresColumns(client, "run_history", [
+          { definition: "TEXT", name: "trigger_kind" },
+          { definition: "JSONB", name: "facts_json" },
+          { definition: "BOOLEAN NOT NULL DEFAULT true", name: "scheduler_managed" },
+        ]);
         // Every pre-existing row was written exclusively by the scheduler's
         // own appendRunHistory (the generalized writer did not exist yet)
         // — mark them scheduler_managed=true so cadence/backoff readers
         // keep seeing exactly the rows they saw before this migration.
-        await client.query(
-          "ALTER TABLE run_history ADD COLUMN IF NOT EXISTS scheduler_managed BOOLEAN NOT NULL DEFAULT true"
-        );
         await client.query("DROP INDEX IF EXISTS idx_pg_scheduler_run_history_connector_completed");
         await client.query(
           "CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed ON run_history(connector_id, completed_at, id)"
@@ -7559,11 +7687,11 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
       }
     } else {
       await client.query("ALTER TABLE scheduler_run_history RENAME TO run_history");
-      await client.query("ALTER TABLE run_history ADD COLUMN IF NOT EXISTS trigger_kind TEXT");
-      await client.query("ALTER TABLE run_history ADD COLUMN IF NOT EXISTS facts_json JSONB");
-      await client.query(
-        "ALTER TABLE run_history ADD COLUMN IF NOT EXISTS scheduler_managed BOOLEAN NOT NULL DEFAULT true"
-      );
+      await ensurePostgresColumns(client, "run_history", [
+        { definition: "TEXT", name: "trigger_kind" },
+        { definition: "JSONB", name: "facts_json" },
+        { definition: "BOOLEAN NOT NULL DEFAULT true", name: "scheduler_managed" },
+      ]);
       // completed_at nullability is repaired separately by
       // migratePostgresRunHistoryCompletedAtNullable, called
       // unconditionally (not gated on legacyExists) right after this
