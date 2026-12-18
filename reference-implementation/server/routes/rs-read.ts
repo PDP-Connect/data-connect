@@ -83,6 +83,8 @@ import {
   type ClientReadScope,
   clientListReadMap,
   clientReadScope,
+  holdsAnyStoredIdOrShape,
+  isSafeClientHandle,
   projectClientListEnvelope,
   projectClientPlainEnvelope,
   projectClientSchema,
@@ -873,47 +875,164 @@ function rejectSearchWithoutStreamsWhenCrossStreamDisabled(capabilities: unknown
 }
 
 /**
- * `available_connections` as the caller may see it. An owner keeps the stored connection ids; a client (pairwise)
- * token gets its own handle for each connection, through the same by-stored-id map its other read replies use
- * (`clientReadScope(...).all.byInternalId`), so the stored internal id never reaches it on either the early or the
- * handler path. A source with no handle for this caller is named without a connection id rather than by its
- * stored id, and a display name that itself holds a stored id is dropped.
+ * The handles of the bindings that are usable on their own, for when the whole read scope cannot be built
+ * because another binding is missing or unusable. A binding is usable when it names an instance of a grant
+ * stream for the grant's source, carries no `grant_id`, and its handle neither is nor holds a stored id;
+ * bindings that conflict over a handle or a stored id are dropped rather than guessed between. This never
+ * widens what the caller may read: it only names, in a refusal, connections the grant already names, by the
+ * handle the app already holds for each.
+ */
+function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[]): ReadonlyMap<string, string> {
+  const byInternalId = new Map<string, string>();
+  const grant = tokenInfo.grant;
+  const sourceId = (grant?.source as { id?: unknown } | null | undefined)?.id;
+  if (
+    typeof tokenInfo.client_id !== "string" ||
+    !tokenInfo.client_id ||
+    typeof tokenInfo.subject_id !== "string" ||
+    !tokenInfo.subject_id ||
+    typeof sourceId !== "string" ||
+    !sourceId ||
+    !Array.isArray(grant?.streams)
+  ) {
+    return byInternalId;
+  }
+  const expected = new Set<string>();
+  for (const stream of grant.streams) {
+    if (!stream || typeof stream.name !== "string" || !stream.name || !Array.isArray(stream.instance_ids)) {
+      continue;
+    }
+    for (const id of stream.instance_ids) {
+      if (typeof id === "string" && id) {
+        expected.add(JSON.stringify([sourceId, stream.name, id]));
+      }
+    }
+  }
+  const bindings = tokenInfo.pdpp_instance_bindings;
+  if (!Array.isArray(bindings)) {
+    return byInternalId;
+  }
+  // Collect every otherwise-usable binding first, then drop every stored id and every handle involved in
+  // any conflict. Recording conflicts as bindings are scanned is order-dependent: a skipped conflicting
+  // binding's handle would stay unrecorded, so a later binding could still claim that contested handle.
+  const usable: { stored: string; handle: string }[] = [];
+  for (const candidate of bindings) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      continue;
+    }
+    const binding = candidate as Record<string, unknown>;
+    if (Object.hasOwn(binding, "grant_id")) {
+      continue;
+    }
+    const handle = binding.instance_id;
+    const stored = binding.rs_instance;
+    const bindingSource = binding.source_id;
+    const stream = binding.stream;
+    if (
+      typeof handle !== "string" ||
+      !handle ||
+      typeof stored !== "string" ||
+      !stored ||
+      typeof bindingSource !== "string" ||
+      !bindingSource ||
+      typeof stream !== "string" ||
+      !stream ||
+      !expected.has(JSON.stringify([bindingSource, stream, stored])) ||
+      handle === stored ||
+      !isSafeClientHandle(handle, storedIds)
+    ) {
+      continue;
+    }
+    usable.push({ stored, handle });
+  }
+  const handlesByStored = new Map<string, Set<string>>();
+  const storedByHandle = new Map<string, Set<string>>();
+  for (const { stored, handle } of usable) {
+    if (!handlesByStored.has(stored)) handlesByStored.set(stored, new Set());
+    handlesByStored.get(stored)?.add(handle);
+    if (!storedByHandle.has(handle)) storedByHandle.set(handle, new Set());
+    storedByHandle.get(handle)?.add(stored);
+  }
+  for (const { stored, handle } of usable) {
+    if ((handlesByStored.get(stored)?.size ?? 0) === 1 && (storedByHandle.get(handle)?.size ?? 0) === 1) {
+      byInternalId.set(stored, handle);
+    }
+  }
+  return byInternalId;
+}
+
+/** Stored id -> this client's handle, for translating (not just filtering) error available_connections. */
+function clientHandleMap(tokenInfo: TokenInfo): ReadonlyMap<string, string> {
+  const storedIds = storedIdsOf(tokenInfo as never);
+  try {
+    return clientReadScope(tokenInfo as never).all.byInternalId;
+  } catch {
+    return usableClientHandles(tokenInfo, storedIds);
+  }
+}
+
+/**
+ * `available_connections` as the caller may see it, built from an allowlist. An owner keeps the stored
+ * connection ids; a client (pairwise) token gets its own handle for each connection, through the same
+ * by-stored-id map its other read replies use (`clientReadScope(...).all.byInternalId`), so the stored
+ * internal id never reaches it on either the early or the handler path. When the whole scope cannot be
+ * built because one binding is unusable, every usable binding still contributes its handle, so the
+ * refusal the caller is told to retry with a connection id always names the handles it can retry with.
+ * A source with no usable binding for this caller is named without a connection id rather than by its
+ * stored id. Only `connector_key`, `stream` and `display_name` ride along, only as strings holding no
+ * stored id (this grant's, any source's, or a real stored-id shape); every other member, and every
+ * non-string value, is dropped, so no member can collapse the whole refusal downstream. The same
+ * handle check applies on the scope and fallback paths alike.
  */
 function projectAvailableConnectionsForCaller(tokenInfo: TokenInfo, sources: unknown[]): unknown[] {
   if (tokenInfo.pdpp_token_kind !== "client") {
     return sources;
   }
-  let byInternalId: ReadonlyMap<string, string> | null = null;
+  const storedIds = new Set<string>(storedIdsOf(tokenInfo as never));
+  for (const source of sources) {
+    if (source && typeof source === "object" && !Array.isArray(source)) {
+      for (const key of ["connection_id", "connector_instance_id"] as const) {
+        const value = (source as Record<string, unknown>)[key];
+        if (typeof value === "string" && value) storedIds.add(value);
+      }
+    }
+  }
+  let byInternalId: ReadonlyMap<string, string>;
   try {
     byInternalId = clientReadScope(tokenInfo as never).all.byInternalId;
   } catch {
-    byInternalId = null;
+    byInternalId = usableClientHandles(tokenInfo, [...storedIds]);
   }
-  const storedIds = storedIdsOf(tokenInfo as never);
+  const knownHandles = new Set(byInternalId.values());
   return sources.map((source) => {
     if (!source || typeof source !== "object" || Array.isArray(source)) {
-      return source;
+      return {};
     }
-    const entry: Record<string, unknown> = { ...(source as Record<string, unknown>) };
+    const entry = source as Record<string, unknown>;
     const stored =
       typeof entry.connection_id === "string"
         ? entry.connection_id
         : typeof entry.connector_instance_id === "string"
           ? entry.connector_instance_id
           : null;
-    delete entry.connector_instance_id;
-    if (stored) {
-      const handle = byInternalId?.get(stored);
-      if (handle) {
-        entry.connection_id = handle;
-      } else {
-        delete entry.connection_id;
+    const out: Record<string, unknown> = {};
+    const handle = stored ? byInternalId.get(stored) : undefined;
+    if (handle && isSafeClientHandle(handle, [...storedIds])) {
+      out.connection_id = handle;
+    } else if (
+      typeof entry.instance_id === "string" &&
+      knownHandles.has(entry.instance_id) &&
+      isSafeClientHandle(entry.instance_id, [...storedIds])
+    ) {
+      out.instance_id = entry.instance_id;
+    }
+    for (const key of ["connector_key", "stream", "display_name"] as const) {
+      const value = entry[key];
+      if (typeof value === "string" && !holdsAnyStoredIdOrShape(value, [...storedIds])) {
+        out[key] = value;
       }
     }
-    if (typeof entry.display_name === "string" && storedIds.some((id) => (entry.display_name as string).includes(id))) {
-      delete entry.display_name;
-    }
-    return entry;
+    return out;
   });
 }
 
@@ -1030,17 +1149,24 @@ function clientProjected(
           refusal = syntaxError;
         }
         await ctx.emitQueryReceived(queryContext, incoming);
-        const sanitising = Object.create(res, {
-          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds) : body) },
+        const sanitising: RouteResponse = Object.create(res, {
+          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body) },
+          // pdppError replies via res.status(status).json(body) and transport status() returns the
+          // closure res, so every chainable method must return this wrapper or sanitising never runs.
+          status: { value: (code: number) => { (res as unknown as { status: (c: number) => unknown }).status(code); return sanitising; } },
+          header: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).header?.(...args); return sanitising; } },
+          setHeader: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).setHeader?.(...args); return sanitising; } },
+          type: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).type?.(...args); return sanitising; } },
+          send: { value: (body: unknown) => { res.send(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body); return sanitising; } },
         }) as RouteResponse;
-        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds));
+        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)));
       }
     }
-    const projecting = Object.create(res, {
+    const projecting: RouteResponse = Object.create(res, {
       json: {
         value: (body: unknown) => {
           if (body && typeof body === "object" && "error" in body) {
-            return res.json(sanitizeErrorBody(body, storedIds));
+            return res.json(sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)));
           }
           if (invalid) {
             throw invalid;
@@ -1048,6 +1174,11 @@ function clientProjected(
           return res.json(scope ? opts.project(body as Record<string, unknown>, scope) : body);
         },
       },
+      status: { value: (code: number) => { (res as unknown as { status: (c: number) => unknown }).status(code); return projecting; } },
+      header: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).header?.(...args); return projecting; } },
+      setHeader: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).setHeader?.(...args); return projecting; } },
+      type: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).type?.(...args); return projecting; } },
+      send: { value: (body: unknown) => { res.send(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body); return projecting; } },
     }) as RouteResponse;
     return handler(req, projecting);
   };
@@ -2306,7 +2437,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
             : streamsEnvelope
         );
       } catch (rawErr) {
-        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never)) : rawErr;
+        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -2904,7 +3035,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           clientRead ? projectClientListEnvelope(envelope, clientRead.readMap, clientRead.storedIds) : envelope
         );
       } catch (rawErr) {
-        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never)) : rawErr;
+        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -3898,7 +4029,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         const code = (err as { code?: string }).code;
         const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
         const answered = unreadable ? blobNotFound() : err;
-        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds) : answered);
+        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds, clientHandleMap(incoming.tokenInfo)) : answered);
       }
     }
   );

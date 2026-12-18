@@ -41,14 +41,180 @@ const MAX_DECODE_ROUNDS = 5;
 
 /** Whether `text`, or any percent-decoded form of it, holds one of the stored ids. Undecidable text counts as holding. */
 export function holdsAnyStoredId(text: string, storedIds: readonly string[]): boolean {
+	return holdsStoredId(text, storedIds, false);
+}
+
+/**
+ * The real stored-id shapes: `cin_` plus 24 lowercase hex characters, and the unattributed form
+ * `cin_unattributed_` plus 24 hex characters. Matched anywhere, with no word boundary, so an id embedded
+ * after a word character or underscore still counts, while an ordinary word that merely contains `cin_`
+ * (`marcin_kowalski`, `lucin_a`) does not.
+ */
+const STORED_ID_SHAPE = /cin_(?:unattributed_)?[0-9a-f]{24}/i;
+
+/**
+ * Whether `text`, or any percent-decoded form of it, holds one of the stored ids or a real stored-id
+ * shape, embedded after any character, plain or percent-encoded. Undecidable text (still decoding after
+ * the round cap) counts as holding, so callers fail closed. `allowedHandles` are the retry handles the
+ * server minted for this client: an exact occurrence is exempt from the shape test (a minted handle whose
+ * digest contains `cin_` is the app's own), but never from the exact stored-id test.
+ */
+export function holdsAnyStoredIdOrShape(
+	text: string,
+	storedIds: readonly string[],
+	allowedHandles: readonly string[] = [],
+): boolean {
+	return holdsStoredId(text, storedIds, true, allowedHandles);
+}
+
+function holdsStoredId(
+	text: string,
+	storedIds: readonly string[],
+	anyShape: boolean,
+	allowedHandles: readonly string[] = [],
+): boolean {
 	let form = text;
 	for (let round = 0; round <= MAX_DECODE_ROUNDS; round++) {
-		if (storedIds.some((id) => form.includes(id))) return true;
+		const lower = form.toLowerCase();
+		if (storedIds.some((id) => id && lower.includes(id.toLowerCase()))) return true;
+		// No allowed-handle exemption: a handle embedding a stored-id shape (e.g. inst_v1_cin_<24 hex>)
+		// is refused wherever it appears; a minted digest containing that shape is vanishingly unlikely.
+		void allowedHandles;
+		if (anyShape && STORED_ID_SHAPE.test(form)) return true;
 		const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
 		if (next === form) return false;
 		form = next;
 	}
 	return true;
+}
+
+/**
+ * Whether a handle may be named to this client: never a stored id (exact, plain or encoded), and a
+ * stored-id shape only inside a minted `inst_v1_` handle, which is exempt by exact match. A crafted
+ * handle embedding a foreign stored id (`xcin_<24 hex>`) is not minted-shaped and is refused.
+ */
+export function isSafeClientHandle(handle: string, storedIds: readonly string[]): boolean {
+	if (!handle || storedIds.includes(handle) || holdsAnyStoredId(handle, storedIds)) return false;
+	return !holdsAnyStoredIdOrShape(handle, storedIds);
+}
+
+const FIXED_ERROR_MESSAGE = "The request could not be completed";
+
+/** A typed error member (`code`, `type`, `param`, `retry_with`, `request_id`) the app may see, or undefined. */
+function safeErrorToken(
+	value: unknown,
+	shape: RegExp,
+	storedIds: readonly string[],
+	allowedHandles: readonly string[],
+): string | undefined {
+	return typeof value === "string" && shape.test(value) && !holdsAnyStoredIdOrShape(value, storedIds, allowedHandles)
+		? value
+		: undefined;
+}
+
+/**
+ * One `available_connections` entry built from an allowlist: a retry handle by exact match only, plus
+ * `connector_key`, `stream` and `display_name` when they are strings holding no stored id. Every other
+ * member, and every non-string value, is dropped.
+ */
+export type ClientHandles = readonly string[] | ReadonlyMap<string, string>;
+
+function normalizeHandles(handles: ClientHandles): { allowed: readonly string[]; byStoredId?: ReadonlyMap<string, string> } {
+	if (Array.isArray(handles)) return { allowed: handles };
+	const byStoredId = handles as ReadonlyMap<string, string>;
+	return { allowed: [...byStoredId.values()], byStoredId };
+}
+
+function projectAvailableConnectionEntry(
+	entry: unknown,
+	storedIds: readonly string[],
+	allowedHandles: readonly string[],
+	byStoredId?: ReadonlyMap<string, string>,
+): Record<string, unknown> | undefined {
+	if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined;
+	const source = entry as Record<string, unknown>;
+	const out: Record<string, unknown> = {};
+	let namedId = false;
+	for (const key of ["connection_id", "instance_id", "connector_instance_id"] as const) {
+		const value = source[key];
+		if (typeof value !== "string" || !value) continue;
+		namedId = true;
+		const handle = allowedHandles.includes(value) ? value : byStoredId?.get(value);
+		if (handle && allowedHandles.includes(handle) && isSafeClientHandle(handle, storedIds)) {
+			out[key === "instance_id" ? "instance_id" : "connection_id"] = handle;
+		}
+	}
+	// An entry naming an id this caller has no handle for is outside its grant: drop it entirely,
+	// descriptive fields and count included. An entry naming no id was already projected for this
+	// caller (grant-scoped ambiguous-schema source) and keeps its descriptive fields.
+	if (namedId && !("connection_id" in out) && !("instance_id" in out)) return undefined;
+	for (const key of ["connector_key", "stream", "display_name"] as const) {
+		const value = source[key];
+		if (typeof value === "string" && !holdsAnyStoredIdOrShape(value, storedIds, allowedHandles)) out[key] = value;
+	}
+	return out;
+}
+
+/**
+ * A client-visible error built only from fields the app may see: fixed-shape typed members, a message
+ * holding no stored id (fixed text otherwise), and allowlisted `available_connections` entries naming
+ * only this client's exact retry handles. Nothing else is copied through.
+ */
+function buildClientError(
+	source: Record<string, unknown>,
+	storedIds: readonly string[],
+	handles: ClientHandles,
+): Record<string, unknown> {
+	const { allowed: allowedHandles, byStoredId } = normalizeHandles(handles);
+	const message =
+		typeof source.message === "string" && !holdsAnyStoredIdOrShape(source.message, storedIds, allowedHandles)
+			? source.message
+			: FIXED_ERROR_MESSAGE;
+	const out: Record<string, unknown> = {
+		// Dotted codes (e.g. source.authorization_details_invalid) are real codes with their own status.
+		code: safeErrorToken(source.code, /^[A-Za-z0-9][A-Za-z0-9_]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_]{0,63}){0,3}$/, storedIds, allowedHandles) ?? "api_error",
+		message,
+	};
+	const type = safeErrorToken(source.type, /^[A-Za-z][A-Za-z0-9_]{0,63}$/, storedIds, allowedHandles);
+	if (type) out.type = type;
+	// Query parameter names: plain (`limit`, `content-type`) or bracketed (`streams[]`, `filter[amount][gte]`).
+	const param = safeErrorToken(source.param, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?:\[[A-Za-z0-9_.-]{0,64}\]){0,3}$/, storedIds, allowedHandles);
+	if (param) out.param = param;
+	const requestId = safeErrorToken(source.request_id, /^[A-Za-z0-9_-]{1,128}$/, storedIds, allowedHandles);
+	if (requestId) out.request_id = requestId;
+	const retryWith = safeErrorToken(source.retry_with, /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, storedIds, allowedHandles);
+	if (retryWith) out.retry_with = retryWith;
+	// Typed members pdppError/PdppErrorBody emit, each shape- and stored-id-checked.
+	const connectorId = safeErrorToken(source.connector_id ?? source.connectorId, /^[^\s]{1,512}$/, storedIds, allowedHandles);
+	if (connectorId) out.connector_id = connectorId;
+	for (const key of ["active_run_id", "trace_id"] as const) {
+		const value = safeErrorToken(source[key], /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, storedIds, allowedHandles);
+		if (value) out[key] = value;
+	}
+	// Recovery admission members arrive snake_case in a body and camelCase on a controller Error.
+	const recoveryReason = safeErrorToken(source.recovery_admission_reason ?? source.recoveryAdmissionReason, /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, storedIds, allowedHandles);
+	if (recoveryReason) out.recovery_admission_reason = recoveryReason;
+	const nextEligibleAt = safeErrorToken(source.next_eligible_at ?? source.nextEligibleAt, /^[0-9][0-9TZ:.+-]{0,63}$/, storedIds, allowedHandles);
+	if (nextEligibleAt) out.next_eligible_at = nextEligibleAt;
+	if (typeof source.next_step === "string" && source.next_step.length <= 512 && !holdsAnyStoredIdOrShape(source.next_step, storedIds, allowedHandles)) {
+		out.next_step = source.next_step;
+	}
+	if (typeof source.resource_metadata === "string" && source.resource_metadata.length <= 2048 && !holdsAnyStoredIdOrShape(source.resource_metadata, storedIds, allowedHandles)) {
+		try {
+			const url = new URL(source.resource_metadata);
+			if (url.protocol === "https:" || url.protocol === "http:") out.resource_metadata = source.resource_metadata;
+		} catch { /* not a URL: dropped */ }
+	}
+	const gapCount = source.pending_pressure_gap_count ?? source.pendingPressureGapCount;
+	if (typeof gapCount === "number" && Number.isFinite(gapCount) && gapCount >= 0) {
+		out.pending_pressure_gap_count = gapCount;
+	}
+	if (Array.isArray(source.available_connections)) {
+		out.available_connections = source.available_connections
+			.map((entry) => projectAvailableConnectionEntry(entry, storedIds, allowedHandles, byStoredId))
+			.filter((entry) => entry !== undefined);
+	}
+	return out;
 }
 
 /**
@@ -404,18 +570,61 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
  * An error that may name a stored id is replaced by one that cannot. A caller's own handle or ordinary text passes;
  * a connection that does not exist, or is outside the scope, is one answer for both.
  */
-export function safeClientListError(error: unknown, storedIds: readonly string[]): unknown {
-	const source = error as { code?: unknown; message?: unknown; param?: unknown } | null;
+export function safeClientListError(
+	error: unknown,
+	storedIds: readonly string[],
+	allowedHandles: ClientHandles = [],
+): unknown {
+	const source = error as Record<string, unknown> | null;
 	const code = typeof source?.code === "string" ? source.code : "";
 	const message = typeof source?.message === "string" ? source.message : "";
-	if ((code === "connection_not_found" || code === "connector_instance_not_found") && /\bcin_[A-Za-z0-9_-]+/.test(message)) {
+	if (
+		(code === "connection_not_found" || code === "connector_instance_not_found") &&
+		holdsAnyStoredIdOrShape(message, storedIds, normalizeHandles(allowedHandles).allowed)
+	) {
 		// Same code and kind as ever; only the text that named a stored id is replaced.
 		return Object.assign(new Error("No active connection is available under this grant."), { code });
 	}
-	const unsafe = holdsAnyStoredId(message, storedIds) || /\bcin_[A-Za-z0-9_-]+/.test(message);
-	if (!unsafe) return error;
-	return Object.assign(new Error(CODE_TEXT[code] ?? "The request could not be completed"), {
-		code: CODE_TEXT[code] ? code : "api_error",
+	// Always the rebuilt error: handleError serializes members beyond the checked fields
+	// (connectorId, active_run_id, recovery admission, trace_id), so the original is never returned.
+	const built = buildClientError(
+		{
+			code: source?.code,
+			message: source?.message,
+			type: source?.type,
+			param: source?.param,
+			request_id: source?.request_id,
+			retry_with: source?.retry_with,
+			available_connections: source?.available_connections,
+			connector_id: source?.connector_id,
+			connectorId: source?.connectorId,
+			active_run_id: source?.active_run_id,
+			recovery_admission_reason: source?.recovery_admission_reason ?? source?.recoveryAdmissionReason,
+			next_eligible_at: source?.next_eligible_at ?? source?.nextEligibleAt,
+			pending_pressure_gap_count: source?.pending_pressure_gap_count ?? source?.pendingPressureGapCount,
+			resource_metadata: source?.resource_metadata,
+			next_step: source?.next_step,
+			trace_id: source?.trace_id,
+		},
+		storedIds,
+		allowedHandles,
+	);
+	const status = typeof source?.status === "number" ? { status: source.status } : {};
+	const statusCode = typeof source?.statusCode === "number" ? { statusCode: source.statusCode } : {};
+	// The code's fixed text replaces a message only when that message named a stored id; ordinary text
+	// (e.g. "Unknown source: <provider>") stays as the route wrote it.
+	const fixedText = built.message !== message ? CODE_TEXT[code] : undefined;
+	return Object.assign(new Error(fixedText ?? (built.message as string)), {
+		...built,
+		...(typeof built.connector_id === "string" ? { connectorId: built.connector_id } : {}),
+		// The wire projector (recoveryAdmissionExtrasForWire) reads these camelCase off the Error.
+		...(typeof built.recovery_admission_reason === "string" ? { recoveryAdmissionReason: built.recovery_admission_reason } : {}),
+		...(typeof built.next_eligible_at === "string" ? { nextEligibleAt: built.next_eligible_at } : {}),
+		...(typeof built.pending_pressure_gap_count === "number" ? { pendingPressureGapCount: built.pending_pressure_gap_count } : {}),
+		code: fixedText ? code : built.code,
+		message: fixedText ?? built.message,
+		...status,
+		...statusCode,
 	});
 }
 
@@ -489,24 +698,27 @@ export function projectClientSearchHit(hit: unknown, scope: ClientReadScope): un
 	return out;
 }
 
-/** An error reply that holds a stored id is reduced to fixed text; any other reply is returned as it was. */
-export function sanitizeErrorBody(body: unknown, storedIds: readonly string[]): unknown {
+/**
+ * A client-visible error reply, built from an allowlist rather than scrubbed after the fact: only the
+ * `error` member survives, and inside it only typed members, an untainted message (fixed text
+ * otherwise) and allowlisted `available_connections` entries. A string error becomes fixed-shape
+ * typed members; top-level members other than `error` are dropped unscanned because they are never
+ * copied. A body with no `error` member is not an error reply and is returned as it was.
+ */
+export function sanitizeErrorBody(
+	body: unknown,
+	storedIds: readonly string[],
+	allowedHandles: ClientHandles = [],
+): unknown {
 	if (!body || typeof body !== "object" || Array.isArray(body)) return body;
 	const error = (body as Record<string, unknown>).error;
-	if (!error || typeof error !== "object") return body;
-	const text = JSON.stringify(error);
-	if (!holdsAnyStoredId(text, storedIds) && !/\bcin_[A-Za-z0-9_-]+/.test(text)) return body;
-	const source = error as Record<string, unknown>;
-	return {
-		...(body as Record<string, unknown>),
-		error: {
-			code: source.code,
-			message: "The request could not be completed",
-			type: source.type,
-			...(typeof source.param === "string" && /^[a-z_]{1,64}$/.test(source.param) ? { param: source.param } : {}),
-			...(typeof source.request_id === "string" ? { request_id: source.request_id } : {}),
-		},
-	};
+	if (typeof error === "string") {
+		return { error: buildClientError({ message: error }, storedIds, allowedHandles) };
+	}
+	if (!error || typeof error !== "object" || Array.isArray(error)) {
+		return { error: buildClientError({}, storedIds, allowedHandles) };
+	}
+	return { error: buildClientError(error as Record<string, unknown>, storedIds, allowedHandles) };
 }
 
 /**
