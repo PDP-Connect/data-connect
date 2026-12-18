@@ -355,3 +355,107 @@ test("ambiguous detail=full schema counts a revoked second connection the same w
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
 	}
 });
+test("ambiguous detail=full schema fallback drops bindings failing each usable-binding guard", async (t) => {
+	const fx = await makeFixture(t);
+	const info = fx.introspection.get("pairwise-detail-client-token") as { pdpp_instance_bindings?: unknown };
+	const original = info.pdpp_instance_bindings as Record<string, unknown>[];
+	const sourceId = original[0]?.source_id as string;
+	const binding = (instance_id: string, rs_instance: string, extra: Record<string, unknown> = {}) => ({
+		instance_id,
+		rs_instance,
+		source_id: sourceId,
+		stream: "top_artists",
+		...extra,
+	});
+	const altA = "inst_v1_pairwise_client_a_alt";
+	// Each case names the bindings (top_artists only, so the whole scope cannot be built and the fallback
+	// names what it can) and the only handles the refusal may carry, on plain and refused-selector alike.
+	const cases: { label: string; bindings: Record<string, unknown>[]; handles: string[]; absent?: string[] }[] = [
+		// Conflicts over a stored id, in both orders: A is contested, B keeps its uncontested handle.
+		{ label: "stored conflict", bindings: [binding(CLIENT_A, INTERNAL_A), binding(altA, INTERNAL_A), binding(CLIENT_B, INTERNAL_B)], handles: [CLIENT_B], absent: [CLIENT_A, altA] },
+		{ label: "stored conflict reversed", bindings: [binding(CLIENT_B, INTERNAL_B), binding(altA, INTERNAL_A), binding(CLIENT_A, INTERNAL_A)], handles: [CLIENT_B], absent: [CLIENT_A, altA] },
+		// Conflicts over a handle, in both orders: the handle is contested, so neither side is named by it.
+		{ label: "handle conflict", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_A, INTERNAL_B)], handles: [], absent: [CLIENT_A] },
+		{ label: "handle conflict reversed", bindings: [binding(CLIENT_A, INTERNAL_B), binding(CLIENT_A, INTERNAL_A)], handles: [], absent: [CLIENT_A] },
+		// A->h1, A->h2, B->h2 in both orders: h2 is claimed for A too, so B is not named by it either.
+		{ label: "skipped binding handle", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_A), binding(CLIENT_B, INTERNAL_B)], handles: [], absent: [CLIENT_A, CLIENT_B] },
+		{ label: "skipped binding handle reversed", bindings: [binding(CLIENT_B, INTERNAL_B), binding(CLIENT_B, INTERNAL_A), binding(CLIENT_A, INTERNAL_A)], handles: [], absent: [CLIENT_A, CLIENT_B] },
+		// A handle that is, encodes, or embeds a stored id (this grant's or a foreign one) is dropped.
+		{ label: "handle is stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding(INTERNAL_B, INTERNAL_B)], handles: [CLIENT_A] },
+		{ label: "handle encodes grant stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding(INTERNAL_B.replaceAll("_", "%5F"), INTERNAL_B)], handles: [CLIENT_A], absent: ["%5F"] },
+		{ label: "handle encodes foreign stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding("cin%5Fforeign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["cin%5Fforeign_x", "foreign_x"] },
+		{ label: "handle encodes cin prefix", bindings: [binding(CLIENT_A, INTERNAL_A), binding("%63in_foreign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["foreign_x"] },
+		{ label: "handle embeds foreign stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding("xcin_foreign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["foreign_x"] },
+		{ label: "handle embeds after underscore", bindings: [binding(CLIENT_A, INTERNAL_A), binding("_cin_foreign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["foreign_x"] },
+		// A binding carrying grant_id, or outside the grant, source or stream, is not usable for B.
+		{ label: "binding with grant_id", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_B, { grant_id: "grant_x" })], handles: [CLIENT_A], absent: [CLIENT_B] },
+		{ label: "binding outside grant", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, "cin_outside_this_grant")], handles: [CLIENT_A], absent: [CLIENT_B, "cin_outside_this_grant"] },
+		{ label: "binding outside source", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_B, { source_id: "other_source" })], handles: [CLIENT_A], absent: [CLIENT_B] },
+		{ label: "binding outside stream", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_B, { stream: "not_a_granted_stream" })], handles: [CLIENT_A], absent: [CLIENT_B] },
+	];
+	try {
+		for (const { label, bindings, handles, absent } of cases) {
+			info.pdpp_instance_bindings = bindings;
+			const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+			const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
+			for (const reply of [plain, refused]) {
+				assert.equal((reply.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", `${label}: ${reply.text}`);
+				assert.equal((reply.body.error as Record<string, unknown>)?.retry_with, "connection_id", `${label}: ${reply.text}`);
+				const available = (reply.body.error as Record<string, unknown>)?.available_connections as
+					| { connection_id?: unknown }[]
+					| undefined;
+				assert.equal(available?.length, 2, `${label}: ${reply.text}`);
+				assert.deepEqual(
+					available?.map((entry) => entry.connection_id).filter((id) => typeof id === "string").sort(),
+					[...handles].sort(),
+					`${label}: ${reply.text}`,
+				);
+				assert.equal(available?.filter((entry) => !("connection_id" in entry)).length, 2 - handles.length, `${label}: ${reply.text}`);
+				assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), `${label}: ${reply.text}`);
+				assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), `${label}: ${reply.text}`);
+				for (const gone of absent ?? []) assert.ok(!reply.text.includes(gone), `${label} leaked ${gone}: ${reply.text}`);
+			}
+			assert.deepEqual(errorWithoutRequestId(refused), errorWithoutRequestId(plain), `${label}: ${refused.text} vs ${plain.text}`);
+		}
+	} finally {
+		info.pdpp_instance_bindings = original;
+	}
+});
+
+test("ambiguous detail=full schema drops display names embedding a stored-id-shaped string", async (t) => {
+	const fx = await makeFixture(t);
+	const now = new Date().toISOString();
+	// Embedded after a word character or underscore: no word boundary before `cin_`, still dropped, and
+	// the refusal (handles included) is not collapsed to a generic error by the sanitizer.
+	for (const [connectorInstanceId, displayName] of [
+		[INTERNAL_A, "xcin_not_in_this_grant"],
+		[INTERNAL_B, "_cin_also_foreign"],
+	] as const) {
+		await fx.store.upsert({
+			connectorId: CONNECTOR_ID,
+			connectorInstanceId,
+			createdAt: now,
+			displayName,
+			ownerSubjectId: OWNER_SUBJECT,
+			sourceBinding: { fixture: connectorInstanceId },
+			sourceBindingKey: connectorInstanceId,
+			sourceKind: "account",
+			status: "active",
+			updatedAt: now,
+		});
+	}
+	const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
+	for (const reply of [plain, refused]) {
+		assert.equal((reply.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", reply.text);
+		const available = (reply.body.error as Record<string, unknown>)?.available_connections as
+			| { connection_id?: unknown; display_name?: unknown }[]
+			| undefined;
+		assert.deepEqual(available?.map((entry) => entry.connection_id).sort(), [CLIENT_A, CLIENT_B].sort(), reply.text);
+		assert.ok(available?.every((entry) => !("display_name" in entry)), reply.text);
+		assert.doesNotMatch(reply.text, /cin_not_in_this_grant|cin_also_foreign/, reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
+	}
+	assert.deepEqual(errorWithoutRequestId(refused), errorWithoutRequestId(plain), `${refused.text} vs ${plain.text}`);
+});

@@ -83,7 +83,7 @@ import {
   type ClientReadScope,
   clientListReadMap,
   clientReadScope,
-  holdsAnyStoredId,
+  holdsAnyStoredIdOrShape,
   projectClientListEnvelope,
   projectClientPlainEnvelope,
   projectClientSchema,
@@ -911,8 +911,10 @@ function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[])
   if (!Array.isArray(bindings)) {
     return byInternalId;
   }
-  const byHandle = new Map<string, string>();
-  const conflicted = new Set<string>();
+  // Collect every otherwise-usable binding first, then drop every stored id and every handle involved in
+  // any conflict. Recording conflicts as bindings are scanned is order-dependent: a skipped conflicting
+  // binding's handle would stay unrecorded, so a later binding could still claim that contested handle.
+  const usable: { stored: string; handle: string }[] = [];
   for (const candidate of bindings) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
       continue;
@@ -936,51 +938,36 @@ function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[])
       !stream ||
       !expected.has(JSON.stringify([bindingSource, stream, stored])) ||
       handle === stored ||
-      holdsAnyStoredId(handle, storedIds) ||
-      /\bcin_[A-Za-z0-9_-]+/.test(handle)
+      holdsAnyStoredIdOrShape(handle, storedIds)
     ) {
       continue;
     }
-    const priorHandle = byInternalId.get(stored);
-    const priorStored = byHandle.get(handle);
-    if ((priorHandle && priorHandle !== handle) || (priorStored && priorStored !== stored)) {
-      conflicted.add(stored);
-      if (priorStored) {
-        conflicted.add(priorStored);
-      }
-      continue;
-    }
-    byInternalId.set(stored, handle);
-    byHandle.set(handle, stored);
+    usable.push({ stored, handle });
   }
-  for (const stored of conflicted) {
-    byInternalId.delete(stored);
+  const handlesByStored = new Map<string, Set<string>>();
+  const storedByHandle = new Map<string, Set<string>>();
+  for (const { stored, handle } of usable) {
+    if (!handlesByStored.has(stored)) handlesByStored.set(stored, new Set());
+    handlesByStored.get(stored)?.add(handle);
+    if (!storedByHandle.has(handle)) storedByHandle.set(handle, new Set());
+    storedByHandle.get(handle)?.add(stored);
+  }
+  for (const { stored, handle } of usable) {
+    if ((handlesByStored.get(stored)?.size ?? 0) === 1 && (storedByHandle.get(handle)?.size ?? 0) === 1) {
+      byInternalId.set(stored, handle);
+    }
   }
   return byInternalId;
 }
 
 /**
- * Whether a display name holds a stored connection id, detected the way `sanitizeErrorBody` detects one in
- * an error body: any of this grant's stored ids in plain or percent-encoded form, and any `cin_` id at all,
- * plain or percent-encoded, not only this grant's. Dropping such a name here keeps the sanitizer from having
- * to strip the whole refusal, handles included, over an owner-set label.
+ * Whether a display name holds a stored connection id, by the same decode-then-check scrub handles and
+ * `sanitizeErrorBody` use: any of this grant's stored ids, and any `cin_` id at all (embedded after any
+ * character, plain or percent-encoded), not only this grant's. Dropping such a name here keeps the
+ * sanitizer from having to strip the whole refusal, handles included, over an owner-set label.
  */
 function displayNameHoldsStoredId(displayName: string, storedIds: readonly string[]): boolean {
-  if (holdsAnyStoredId(displayName, storedIds)) {
-    return true;
-  }
-  let form = displayName;
-  for (let round = 0; round <= 5; round++) {
-    if (/\bcin_[A-Za-z0-9_-]+/.test(form)) {
-      return true;
-    }
-    const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-    if (next === form) {
-      return false;
-    }
-    form = next;
-  }
-  return true;
+  return holdsAnyStoredIdOrShape(displayName, storedIds);
 }
 
 /**

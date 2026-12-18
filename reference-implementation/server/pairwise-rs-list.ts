@@ -41,9 +41,25 @@ const MAX_DECODE_ROUNDS = 5;
 
 /** Whether `text`, or any percent-decoded form of it, holds one of the stored ids. Undecidable text counts as holding. */
 export function holdsAnyStoredId(text: string, storedIds: readonly string[]): boolean {
+	return holdsStoredId(text, storedIds, false);
+}
+
+/**
+ * Whether `text`, or any percent-decoded form of it, holds one of the stored ids or any stored-id-shaped
+ * `cin_` string at all, embedded after any character (no word boundary required), plain or percent-encoded.
+ * Undecidable text (still decoding after the round cap) counts as holding, so callers fail closed. This is
+ * the one decode-then-check scrub shared by fallback handles, display names and error bodies: a benign
+ * label that merely contains the substring is dropped rather than risk naming a stored id outside the grant.
+ */
+export function holdsAnyStoredIdOrShape(text: string, storedIds: readonly string[]): boolean {
+	return holdsStoredId(text, storedIds, true);
+}
+
+function holdsStoredId(text: string, storedIds: readonly string[], anyShape: boolean): boolean {
 	let form = text;
 	for (let round = 0; round <= MAX_DECODE_ROUNDS; round++) {
 		if (storedIds.some((id) => form.includes(id))) return true;
+		if (anyShape && /cin_[A-Za-z0-9_-]+/.test(form)) return true;
 		const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
 		if (next === form) return false;
 		form = next;
@@ -495,7 +511,7 @@ export function sanitizeErrorBody(body: unknown, storedIds: readonly string[]): 
 	const error = (body as Record<string, unknown>).error;
 	if (!error || typeof error !== "object") return body;
 	const text = JSON.stringify(error);
-	if (!holdsAnyStoredId(text, storedIds) && !/\bcin_[A-Za-z0-9_-]+/.test(text)) return body;
+	if (!holdsAnyStoredIdOrShape(text, storedIds)) return body;
 	const source = error as Record<string, unknown>;
 	return {
 		...(body as Record<string, unknown>),
