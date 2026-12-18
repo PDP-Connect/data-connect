@@ -2663,9 +2663,12 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         // A selector the app cannot use is refused once the request's own syntax has passed, before anything is read.
         if (unselectedQuery) throw clientReadInvalid;
 
-        // A 0.2.0 grant binds its cursors to the filters that produced them.
-        const bindCursors = Boolean(frozenFilterStream(tokenInfo, req.params.stream as string));
-        const cursorContext = bindCursors
+        // Core "List records": a page cursor is bound to the query that issued it and reveals no position, so every
+        // client page cursor is held by the server and sealed to its grant, stream and query. A 0.2.0 grant also seals
+        // its sync tokens, which bind to the filters that produced them; other grants keep their sync token as issued.
+        const bindPageCursors = tokenInfo.pdpp_token_kind === "client";
+        const bindSyncTokens = Boolean(frozenFilterStream(tokenInfo, req.params.stream as string));
+        const cursorContext = bindPageCursors
           ? clientCursorContext(tokenInfo, req.params.stream as string, requestParams)
           : null;
         // A page cursor carries its change session inside the held token, and
@@ -2673,9 +2676,12 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         // changes_since would make the cursor unresumable alone, so issuing and
         // following use the same context: the grant, stream and query filters.
         let resumedKind: RsCursorKind | null = null;
-        if (bindCursors) {
+        if (bindPageCursors) {
           for (const param of ["cursor", "changes_since"] as const) {
             const token = requestParams[param];
+            if (param === "changes_since" && !bindSyncTokens) {
+              continue;
+            }
             if (typeof token === "string" && token !== "beginning") {
               // biome-ignore lint/performance/noAwaitInLoops: Preserve cursor-before-checkpoint error precedence.
               const resolved = await resolveRsCursor({
@@ -2753,10 +2759,13 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           traceId,
         });
 
-        if (bindCursors) {
+        if (bindPageCursors) {
           const pageKind = requestParams.changes_since || resumedKind === "changes_page" ? "changes_page" : "page";
           for (const key of ["next_cursor", "next_changes_since"] as const) {
             const internalCursor = result.result[key];
+            if (key === "next_changes_since" && !bindSyncTokens) {
+              continue;
+            }
             if (typeof internalCursor === "string") {
               // biome-ignore lint/performance/noAwaitInLoops: Registry writes share per-grant quota accounting.
               result.result[key] = await issueRsCursor({
