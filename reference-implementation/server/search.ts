@@ -21,6 +21,7 @@
  * triggers cannot see manifests.
  */
 
+import { requireSystemScope, systemScope, type SystemScope } from "./person-scope.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -200,11 +201,14 @@ interface LexicalSearchStore {
     recordKey: string;
     stream: string;
   }) => Promise<void> | void;
-  indexDeleteByStream: (args: {
-    connectorId: string;
-    connectorInstanceId: string;
-    stream: string;
-  }) => Promise<void> | void;
+  indexDeleteByStream: (
+    system: SystemScope,
+    args: {
+      connectorId: string;
+      connectorInstanceId: string;
+      stream: string;
+    }
+  ) => Promise<void> | void;
   loadSnapshotRow: (snapshotId: string) => Promise<LexicalSnapshotRow | null> | LexicalSnapshotRow | null;
   metaGetFingerprint: (args: {
     connectorInstanceId: string;
@@ -589,15 +593,18 @@ const postgresSearchIndexStore: LexicalSearchStore = {
     stream: string;
     recordKey: string;
   }) => postgresLexicalIndexDelete({ connectorId, connectorInstanceId, recordKey, stream }),
-  indexDeleteByStream: ({
-    connectorId,
-    connectorInstanceId,
-    stream,
-  }: {
-    connectorId: string;
-    connectorInstanceId: string;
-    stream: string;
-  }) => postgresLexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream }),
+  indexDeleteByStream: (
+    system: SystemScope,
+    {
+      connectorId,
+      connectorInstanceId,
+      stream,
+    }: {
+      connectorId: string;
+      connectorInstanceId: string;
+      stream: string;
+    }
+  ) => postgresLexicalIndexDeleteByConnectorStream(system, { connectorId, connectorInstanceId, stream }),
   async loadSnapshotRow(snapshotId: string): Promise<LexicalSnapshotRow | null> {
     const { rows } = await postgresQuery(
       `
@@ -671,7 +678,11 @@ const sqliteSearchIndexStore: LexicalSearchStore = {
   }) => {
     exec(referenceQueries.searchIndexDeleteByRecordKey, [connectorInstanceId, stream, recordKey]);
   },
-  indexDeleteByStream: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) => {
+  indexDeleteByStream: (
+    system: SystemScope,
+    { connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }
+  ) => {
+    requireSystemScope(system);
     exec(referenceQueries.searchIndexDeleteByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.searchMetaDeleteByStream, [connectorInstanceId, stream]);
   },
@@ -891,17 +902,21 @@ export function applyLexicalDeleteSync({
  * Delete all FTS rows for an entire (connector_id, stream). Called on
  * deleteAllRecords (the owner-authenticated reset path).
  */
-export async function lexicalIndexDeleteByConnectorStream({
-  connectorId,
-  connectorInstanceId,
-  stream,
-}: {
-  connectorId: string;
-  connectorInstanceId?: string | null;
-  stream: string;
-}): Promise<void> {
+export async function lexicalIndexDeleteByConnectorStream(
+  scope: SystemScope,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId?: string | null;
+    stream: string;
+  }
+): Promise<void> {
+  requireSystemScope(scope);
   const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
-  await getSearchIndexStore().indexDeleteByStream({
+  await getSearchIndexStore().indexDeleteByStream(scope, {
     connectorId,
     connectorInstanceId: resolvedConnectorInstanceId,
     stream,
@@ -913,15 +928,19 @@ export async function lexicalIndexDeleteByConnectorStream({
  * delete inside one write transaction (no await between check and delete,
  * so another process cannot advance the fence in between).
  */
-export function lexicalIndexDeleteByConnectorStreamSync({
-  connectorId,
-  connectorInstanceId,
-  stream,
-}: {
-  connectorId: string;
-  connectorInstanceId?: string | null;
-  stream: string;
-}): void {
+export function lexicalIndexDeleteByConnectorStreamSync(
+  scope: SystemScope,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId?: string | null;
+    stream: string;
+  }
+): void {
+  requireSystemScope(scope);
   const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
   exec(referenceQueries.searchIndexDeleteByStream, [resolvedConnectorInstanceId, stream]);
   exec(referenceQueries.searchMetaDeleteByStream, [resolvedConnectorInstanceId, stream]);
@@ -1611,6 +1630,7 @@ async function lexicalMetaGetFingerprint({
 }
 
 async function deleteLexicalBackfillStream(
+  system: SystemScope,
   connectorId: string,
   connectorInstanceId: string,
   generation: number,
@@ -1628,7 +1648,11 @@ async function deleteLexicalBackfillStream(
       exec(referenceQueries.searchMetaDeleteByStream, [connectorInstanceId, stream]);
     },
     (client) =>
-      postgresLexicalIndexDeleteByConnectorStreamWithClient(client, { connectorId, connectorInstanceId, stream })
+      postgresLexicalIndexDeleteByConnectorStreamWithClient(system, client, {
+        connectorId,
+        connectorInstanceId,
+        stream,
+      })
   );
 }
 
@@ -1841,6 +1865,7 @@ async function canonicalRowsMatchIndex({
 // progress. Early-returns (the former `continue`s) simply yield the job
 // unchanged for that stream.
 async function backfillLexicalStream({
+  system,
   connectorId,
   connectorInstanceId,
   generation,
@@ -1852,6 +1877,7 @@ async function backfillLexicalStream({
   verifyContent,
   needsFullCheck,
 }: {
+  system: SystemScope;
   verifyContent: boolean;
   needsFullCheck: boolean;
   connectorId: string;
@@ -1882,6 +1908,7 @@ async function backfillLexicalStream({
           "no longer declares lexical_fields — dropping stale index + meta"
       );
       await deleteLexicalBackfillStream(
+        system,
         connectorId,
         connectorInstanceId,
         generation,
@@ -2019,6 +2046,7 @@ async function backfillLexicalStream({
 // indexed streams no longer named by that manifest. The pass owns its complete
 // effectful lifecycle and returns the accumulated progress job to its caller.
 async function backfillLexicalConnectorInstance(
+  system: SystemScope,
   connectorId: string,
   connectorInstanceId: string,
   generation: number,
@@ -2047,6 +2075,7 @@ async function backfillLexicalConnectorInstance(
     visitedStreams.add(stream);
 
     currentProgressJob = await backfillLexicalStream({
+      system,
       connectorId,
       connectorInstanceId,
       generation,
@@ -2085,7 +2114,7 @@ async function backfillLexicalConnectorInstance(
       `[PDPP] Lexical index: stream='${row.stream}' connector='${connectorId}' ` +
         "no longer in manifest — dropping stale index + meta"
     );
-    await deleteLexicalBackfillStream(connectorId, connectorInstanceId, generation, row.stream, {
+    await deleteLexicalBackfillStream(system, connectorId, connectorInstanceId, generation, row.stream, {
       absentStream: row.stream,
     });
   });
@@ -2105,6 +2134,7 @@ export async function lexicalIndexBackfillForManifest({
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
     return;
   }
+  const system = systemScope("lexical index backfill");
   activeLexicalBackfillCount += 1;
   const participatingStreams = manifest.streams.filter((mStream) => {
     const declaredFields = (mStream as LexicalBackfillManifestStream).query?.search?.lexical_fields;
@@ -2147,6 +2177,7 @@ export async function lexicalIndexBackfillForManifest({
       // concurrent ingest also advances the dirty revision, so this pass
       // cannot acknowledge a newer generation it did not repair.
       progressJob = await backfillLexicalConnectorInstance(
+        system,
         connectorId,
         connectorInstanceId,
         generation,

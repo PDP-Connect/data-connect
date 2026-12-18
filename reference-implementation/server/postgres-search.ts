@@ -260,16 +260,22 @@ export async function postgresLexicalIndexDeleteWithClient(
   );
 }
 
-export async function postgresLexicalIndexDeleteByConnectorStream(scope: ConnectorStreamScope) {
-  await withPostgresTransaction((client) => postgresLexicalIndexDeleteByConnectorStreamWithClient(client, scope), {
-    lockConnectorInstanceId: scope.connectorInstanceId ?? defaultConnectorInstanceId(scope.connectorId),
-  });
+export async function postgresLexicalIndexDeleteByConnectorStream(system: SystemScope, target: ConnectorStreamScope) {
+  requireSystemScope(system);
+  await withPostgresTransaction(
+    (client) => postgresLexicalIndexDeleteByConnectorStreamWithClient(system, client, target),
+    {
+      lockConnectorInstanceId: target.connectorInstanceId ?? defaultConnectorInstanceId(target.connectorId),
+    }
+  );
 }
 
 export async function postgresLexicalIndexDeleteByConnectorStreamWithClient(
+  system: SystemScope,
   client: PostgresTransactionClient,
   { connectorId, connectorInstanceId = defaultConnectorInstanceId(connectorId), stream }: ConnectorStreamScope
 ): Promise<void> {
+  requireSystemScope(system);
   await client.query("DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -947,16 +953,22 @@ export async function postgresSemanticIndexDelete({
   );
 }
 
-export async function postgresSemanticIndexDeleteByConnectorStream(scope: ConnectorStreamScope) {
-  await withPostgresTransaction((client) => postgresSemanticIndexDeleteByConnectorStreamWithClient(client, scope), {
-    lockConnectorInstanceId: scope.connectorInstanceId ?? defaultConnectorInstanceId(scope.connectorId),
-  });
+export async function postgresSemanticIndexDeleteByConnectorStream(system: SystemScope, target: ConnectorStreamScope) {
+  requireSystemScope(system);
+  await withPostgresTransaction(
+    (client) => postgresSemanticIndexDeleteByConnectorStreamWithClient(system, client, target),
+    {
+      lockConnectorInstanceId: target.connectorInstanceId ?? defaultConnectorInstanceId(target.connectorId),
+    }
+  );
 }
 
 export async function postgresSemanticIndexDeleteByConnectorStreamWithClient(
+  system: SystemScope,
   client: PostgresTransactionClient,
   { connectorId, connectorInstanceId = defaultConnectorInstanceId(connectorId), stream }: ConnectorStreamScope
 ): Promise<void> {
+  requireSystemScope(system);
   await client.query(
     'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
     [connectorInstanceId, ...semanticScopeByteBounds(stream)]

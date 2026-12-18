@@ -28,7 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { requireSystemScope, systemScope, type SystemScope } from "./person-scope.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -2553,24 +2553,28 @@ export async function semanticIndexDelete({
   await index.deleteRecord({ connectorId, connectorInstanceId, recordKey, stream });
 }
 
-export async function semanticIndexDeleteByConnectorStream({
-  connectorId,
-  connectorInstanceId,
-  stream,
-}: {
-  connectorId: string;
-  connectorInstanceId: string;
-  stream: string;
-}): Promise<void> {
+export async function semanticIndexDeleteByConnectorStream(
+  scope: SystemScope,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId: string;
+    stream: string;
+  }
+): Promise<void> {
+  requireSystemScope(scope);
   // Unconditional purge, mirroring Postgres and the sync variant: with
   // no embedding backend configured, teardown must still clear persisted
   // meta/blob/rowid/backfill rows for deleted records, or stale meta can
   // suppress or misdirect a later backfill once a backend is enabled.
   if (isPostgresStorageBackend()) {
-    await postgresSemanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+    await postgresSemanticIndexDeleteByConnectorStream(scope, { connectorId, connectorInstanceId, stream });
     return;
   }
-  semanticIndexDeleteByConnectorStreamSync(systemScope("semantic teardown purge"), {
+  semanticIndexDeleteByConnectorStreamSync(scope, {
     connectorId,
     connectorInstanceId,
     stream,

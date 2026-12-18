@@ -719,11 +719,21 @@ test("[sqlite] index rows left by a failure after the durable delete are removed
   const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-index-"));
   try {
     const backend = sqliteBackend(dir);
-    await withScenario(backend, 0, async ({ ids }) => {
+    await withScenario(backend, 0, async ({ ids, seeded }) => {
+      const seededDeletedCount = Object.entries(seeded.pairs)
+        .filter(([pair]) => pair.startsWith("A/") || pair.startsWith("B/"))
+        .reduce((total, [, pair]) => total + pair.records, 0);
+      assert.ok(seededDeletedCount > 0, "fixture seeds records for both connections");
       assert.ok(await throwingAttempt(ids, "after-durable-delete", 1));
       const retry = await deleteAllRecordsForConnector(ids.connector);
       const afterRetry = await readTeardownState(backend.sql, ids);
-      assert.equal(retry.deletedCount, 0, "the retry finds no records left to delete");
+      assert.equal(
+        retry.deletedCount,
+        seededDeletedCount,
+        "the retry banks the crashed attempt's marker count plus its own deletes"
+      );
+      const again = await deleteAllRecordsForConnector(ids.connector);
+      assert.equal(again.deletedCount, 0, "the banked marker count is reported exactly once");
       assert.equal(
         afterRetry.pairs["A/items"]?.lexical ?? 0,
         0,
@@ -736,6 +746,51 @@ test("[sqlite] index rows left by a failure after the durable delete are removed
       const afterBackfill = await readTeardownState(backend.sql, ids);
       assert.equal(afterBackfill.pairs["A/items"]?.lexical, 0, "the startup backfill leaves them gone");
       assert.equal(afterBackfill.pairs["A/notes"]?.lexical, 0);
+    });
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+test("[sqlite] a malformed pending-teardown marker alone surfaces its instance and is cleared", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-malformed-marker-"));
+  try {
+    const backend = sqliteBackend(dir);
+    await withScenario(backend, 0, async ({ ids }) => {
+      await deleteAllRecordsForConnector(ids.connector);
+      await backend.sql.exec(
+        "UPDATE connector_instances SET record_identity_pending_teardown = $1 WHERE connector_instance_id = $2",
+        ["not-json", ids.instanceA]
+      );
+      await deleteAllRecordsForConnector(ids.connector);
+      const rows = await backend.sql.rows(
+        "SELECT record_identity_pending_teardown AS marker FROM connector_instances WHERE connector_instance_id = $1",
+        [ids.instanceA]
+      );
+      assert.equal(rows[0]?.marker ?? null, null, "the malformed marker is cleared, not left deferring publish");
+    });
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+test("[sqlite] a malformed scope_key semantic orphan is purged by instance", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-malformed-scope-"));
+  try {
+    const backend = sqliteBackend(dir);
+    await withScenario(backend, 0, async ({ ids }) => {
+      await deleteAllRecordsForConnector(ids.connector);
+      await backend.sql.exec(
+        `INSERT INTO semantic_search_blob(connector_id, connector_instance_id, scope_key, record_key, embedding)
+         VALUES($1, $2, $3, $4, $5)`,
+        [ids.connector, ids.instanceA, "not-json", "orphan", "[]"]
+      );
+      await deleteAllRecordsForConnector(ids.connector);
+      const rows = await backend.sql.rows(
+        "SELECT COUNT(*) AS n FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = $2",
+        [ids.instanceA, "not-json"]
+      );
+      assert.equal(Number(rows[0]?.n ?? 0), 0, "the malformed scope_key orphan does not survive teardown");
     });
   } finally {
     closeDb();
