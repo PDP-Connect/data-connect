@@ -33,6 +33,8 @@ const { getConnectorManifest } = await import("../../server/auth.ts");
 const { createConnectorInstallService, createConnectorInstallStore, inspectActiveConnector } =
 	await import("../../server/connector-install/index.ts");
 const { closePostgresStorage } = await import("../../server/postgres-storage.ts");
+const { configureSemanticBackend, getSemanticBackend, makeStubBackend } =
+	await import("../../server/search-semantic.ts");
 
 export const INTERNAL_A = "cin_pairwise_detail_a";
 export const INTERNAL_B = "cin_pairwise_detail_b";
@@ -79,6 +81,10 @@ export async function makeFixture(
 		withUngrantedStream?: boolean;
 		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
 		lexicalCrossStreamDisabled?: boolean;
+		/** Advertises semantic search with cross_stream disabled (stub backend), so streams[] is required. */
+		semanticCrossStreamDisabled?: boolean;
+		/** Advertises lexical cross_stream enabled, pinning the hybrid either-capability gate. */
+		lexicalCrossStreamEnabled?: boolean;
 	} = {},
 ): Promise<Fixture> {
 	const connectorId = options.connectorKey ?? CONNECTOR_ID;
@@ -246,6 +252,11 @@ export async function makeFixture(
 			new Promise<void>((resolve) => server!.rsServer.close(() => resolve())),
 		]);
 	});
+	if (options.semanticCrossStreamDisabled) {
+		const previousBackend = getSemanticBackend();
+		configureSemanticBackend(makeStubBackend());
+		t.after(() => configureSemanticBackend(previousBackend));
+	}
 	const startedServer = (await startServer({
 		asIssuer: ISSUER,
 		asPort: 0,
@@ -264,7 +275,8 @@ export async function makeFixture(
 		resolveIntrospectionIssuer: () => ISSUER,
 		rsIntrospectionEndpoint: `http://127.0.0.1:${introspectionPort}/introspect`,
 		rsPort: 0,
-		...(options.lexicalCrossStreamDisabled ? { lexicalRetrievalCapability: { cross_stream: false, default_limit: 25, endpoint: "/v1/search", max_limit: 100, snippets: true, supported: true } } : {}),
+		...(options.lexicalCrossStreamDisabled || options.lexicalCrossStreamEnabled ? { lexicalRetrievalCapability: { cross_stream: !options.lexicalCrossStreamDisabled, default_limit: 25, endpoint: "/v1/search", max_limit: 100, snippets: true, supported: true } } : {}),
+		...(options.semanticCrossStreamDisabled ? { semanticRetrievalCapability: { cross_stream: false, default_limit: 25, dimensions: 64, distance_metric: "cosine", endpoint: "/v1/search/semantic", index_state: "built", lexical_blending: false, max_limit: 100, model: "test-model", query_input: "text", snippets: true, stability: "experimental", supported: true } } : {}),
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;
