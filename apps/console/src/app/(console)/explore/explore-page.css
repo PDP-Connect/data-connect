@@ -469,6 +469,19 @@
   white-space: nowrap;
 }
 
+/* A touchscreen may be secondary to a mouse. Wrap source and account
+   names whenever a coarse pointer is available; mouse-only desktops keep
+   the one-line layout above. */
+@media (any-pointer: coarse) {
+  .explore-page .rr-x-facet__identity > span,
+  .explore-page .rr-x-facet__name--source > .rr-x-facet__label {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+}
+
 .explore-page .rr-x-facet__account {
   color: var(--muted-foreground);
   font-size: var(--text-small);
