@@ -605,6 +605,13 @@ export async function recordPairwiseAsInstanceAuthority(input: {
 	// bounded-heal check once against the fresh row and current row; a concurrent writer that healed to the
 	// same declared set is success, anything else is the existing conflict.
 	const healVersionRow = async (expected: VersionRow): Promise<void> => {
+		// A materialized guess always carries the current canonical id, so a differing canonical is
+		// not a guess: conflict on the first attempt too, not only on the lost-race retry below.
+		if (expected.canonical_source_id !== input.canonicalSourceId) {
+			throw new PairwiseIdentityContextError(
+				"Retained instance source authority conflicts with accepted declaration",
+			);
+		}
 		if (await rewriteVersionRowWithDeclaredAliases(expected)) {
 			return;
 		}
@@ -810,7 +817,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 			   accepted_legacy_source_aliases_json
 			 ) SELECT a.subject_id, a.internal_instance_id, a.canonical_source_id, a.declaration_version,
 			          COALESCE((SELECT jsonb_agg(DISTINCT alias ORDER BY alias)
-			                      FROM jsonb_array_elements(a.accepted_legacy_source_aliases_json) AS elem,
+			                      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.accepted_legacy_source_aliases_json) = 'array' THEN a.accepted_legacy_source_aliases_json ELSE '[]'::jsonb END) AS elem,
 			                           LATERAL (SELECT elem #>> '{}' AS alias) own
 			                     WHERE jsonb_typeof(elem) = 'string' AND own.alias <> ''
 			                       AND own.alias <> a.canonical_source_id
@@ -820,7 +827,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 			                                          AND v.declaration_version <> a.declaration_version
 			                                          AND (v.canonical_source_id = own.alias
 			                                               OR EXISTS (SELECT 1
-			                                                            FROM jsonb_array_elements(v.accepted_legacy_source_aliases_json) AS other_elem
+			                                                            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.accepted_legacy_source_aliases_json) = 'array' THEN v.accepted_legacy_source_aliases_json ELSE '[]'::jsonb END) AS other_elem
 			                                                           WHERE jsonb_typeof(other_elem) = 'string'
 			                                                             AND other_elem #>> '{}' <> ''
 			                                                             AND other_elem #>> '{}' = own.alias)))), '[]'::jsonb)
@@ -831,16 +838,25 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		// Filter malformed stored aliases (non-string, empty) out of the union and normalize inputs exactly as
 		// the materialize inserts do, so a numeric alias is never coerced to its string form and cemented as
 		// an accepted source id.
+		// Same pre-image discipline as the version normalize below: carry the current row's canonical
+		// id and alias JSON the merged set was computed from and predicate the UPDATE on both still
+		// matching, so a source move committing while the UPDATE waits on the row lock is not
+		// overwritten by the stale snapshot set. Rows skipped for a concurrent change are reported
+		// (updated = false) so the caller retries the union against the fresh row instead of leaving
+		// current-row readers rejecting a retained legacy id until the next align. A non-array stored
+		// alias value expands to no aliases (jsonb_typeof guard) rather than aborting the align.
 		const currentUnionQuery = `WITH merged AS (
 			   SELECT a.subject_id, a.internal_instance_id,
+					  a.canonical_source_id AS pre_canonical,
+					  a.accepted_legacy_source_aliases_json AS pre_aliases,
 					  (SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
 						 FROM (SELECT elem #>> '{}' AS alias
-								 FROM jsonb_array_elements(a.accepted_legacy_source_aliases_json) AS elem
+								 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.accepted_legacy_source_aliases_json) = 'array' THEN a.accepted_legacy_source_aliases_json ELSE '[]'::jsonb END) AS elem
 								WHERE jsonb_typeof(elem) = 'string' AND elem #>> '{}' <> ''
 								UNION ALL
 								SELECT elem #>> '{}' AS alias
 								  FROM pairwise_as_instance_authority_versions v,
-									   jsonb_array_elements(v.accepted_legacy_source_aliases_json) AS elem
+									   jsonb_array_elements(CASE WHEN jsonb_typeof(v.accepted_legacy_source_aliases_json) = 'array' THEN v.accepted_legacy_source_aliases_json ELSE '[]'::jsonb END) AS elem
 								 WHERE v.subject_id = a.subject_id
 								   AND v.internal_instance_id = a.internal_instance_id
 								   AND jsonb_typeof(elem) = 'string' AND elem #>> '{}' <> ''
@@ -850,18 +866,45 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 								 WHERE v.subject_id = a.subject_id
 								   AND v.internal_instance_id = a.internal_instance_id) s
 						WHERE alias <> a.canonical_source_id) AS aliases
-				 FROM pairwise_as_instance_authority a)
+				 FROM pairwise_as_instance_authority a),
+			 updated AS (
 			 UPDATE pairwise_as_instance_authority a
 				SET accepted_legacy_source_aliases_json = m.aliases
 			   FROM merged m
 			  WHERE m.subject_id = a.subject_id
 				AND m.internal_instance_id = a.internal_instance_id
+				AND a.canonical_source_id = m.pre_canonical
+				AND a.accepted_legacy_source_aliases_json IS NOT DISTINCT FROM m.pre_aliases
 				AND a.accepted_legacy_source_aliases_json IS DISTINCT FROM m.aliases
-			 RETURNING a.subject_id, a.internal_instance_id`;
-		const currentResult = await postgresQuery<{
-			internal_instance_id: string;
-			subject_id: string;
-		}>(currentUnionQuery);
+			 RETURNING a.subject_id, a.internal_instance_id)
+			 SELECT subject_id, internal_instance_id, true AS updated FROM updated
+			 UNION ALL
+			 SELECT m.subject_id, m.internal_instance_id, false AS updated FROM merged m
+			  WHERE m.pre_aliases IS DISTINCT FROM m.aliases
+				AND NOT EXISTS (SELECT 1 FROM updated u
+								 WHERE u.subject_id = m.subject_id
+								   AND u.internal_instance_id = m.internal_instance_id)`;
+		const runCurrentUnion = async (): Promise<Set<string>> => {
+			const changed = new Set<string>();
+			for (let attempt = 0; attempt < 10; attempt += 1) {
+				const unionResult = await postgresQuery<{
+					internal_instance_id: string;
+					subject_id: string;
+					updated: boolean;
+				}>(currentUnionQuery);
+				let skipped = false;
+				for (const row of unionResult.rows) {
+					if (row.updated) {
+						changed.add(`${row.subject_id}\0${row.internal_instance_id}`);
+					} else {
+						skipped = true;
+					}
+				}
+				if (!skipped) break;
+			}
+			return changed;
+		};
+		const currentChanged = await runCurrentUnion();
 		// Normalize only a row still matching the pre-image the merged set was computed from: if a
 		// concurrent heal committed while this update waited on the row lock, READ COMMITTED
 		// re-evaluates the WHERE against the healed row, the pre-image check fails, and the stale
@@ -874,7 +917,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 					  a.canonical_source_id AS canonical,
 					  (SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
 						 FROM (SELECT elem #>> '{}' AS alias
-								 FROM jsonb_array_elements(v.accepted_legacy_source_aliases_json) AS elem
+								 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.accepted_legacy_source_aliases_json) = 'array' THEN v.accepted_legacy_source_aliases_json ELSE '[]'::jsonb END) AS elem
 								WHERE jsonb_typeof(elem) = 'string' AND elem #>> '{}' <> ''
 								UNION ALL
 								SELECT v.canonical_source_id AS alias) s
@@ -899,15 +942,8 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		// align, even though this align already saw that row. Repeating the union is the smaller change
 		// than wrapping the repair in a transaction, because the record path takes no lock a transaction
 		// here could share, so a transaction alone would not exclude that concurrent record.
-		const reunitedResult = await postgresQuery<{
-			internal_instance_id: string;
-			subject_id: string;
-		}>(currentUnionQuery);
-		const changedCurrentRows = new Set(
-			[...currentResult.rows, ...reunitedResult.rows].map(
-				(row) => `${row.subject_id}\0${row.internal_instance_id}`,
-			),
-		);
+		const reunitedChanged = await runCurrentUnion();
+		const changedCurrentRows = new Set([...currentChanged, ...reunitedChanged]);
 		return (
 			(materializedResult.rowCount ?? 0) +
 			changedCurrentRows.size +
@@ -920,10 +956,12 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		  SELECT json_group_array(value) FROM (
 			SELECT DISTINCT value FROM (
 			  SELECT je.value FROM json_each(a.accepted_legacy_source_aliases_json) je
-			   WHERE je.type = 'text' AND je.value <> ''
+			   WHERE json_type(a.accepted_legacy_source_aliases_json) = 'array'
+			     AND je.type = 'text' AND je.value <> ''
 			  UNION ALL
 			  SELECT je.value FROM pairwise_as_instance_authority_versions v, json_each(v.accepted_legacy_source_aliases_json) je
 			   WHERE v.subject_id = a.subject_id AND v.internal_instance_id = a.internal_instance_id
+			     AND json_type(v.accepted_legacy_source_aliases_json) = 'array'
 			     AND je.type = 'text' AND je.value <> ''
 			  UNION ALL
 			  SELECT v.canonical_source_id AS value FROM pairwise_as_instance_authority_versions v
@@ -938,7 +976,8 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 			          COALESCE((SELECT json_group_array(alias) FROM (
 			                      SELECT DISTINCT own.value AS alias
 			                        FROM json_each(a.accepted_legacy_source_aliases_json) own
-			                       WHERE own.type = 'text' AND own.value <> ''
+			                       WHERE json_type(a.accepted_legacy_source_aliases_json) = 'array'
+			                         AND own.type = 'text' AND own.value <> ''
 			                         AND own.value <> a.canonical_source_id
 			                         AND NOT EXISTS (SELECT 1 FROM pairwise_as_instance_authority_versions v
 			                                          WHERE v.subject_id = a.subject_id
@@ -947,7 +986,8 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 			                                            AND (v.canonical_source_id = own.value
 			                                                 OR EXISTS (SELECT 1
 			                                                              FROM json_each(v.accepted_legacy_source_aliases_json) je
-			                                                             WHERE je.type = 'text' AND je.value <> ''
+			                                                             WHERE json_type(v.accepted_legacy_source_aliases_json) = 'array'
+			                                                               AND je.type = 'text' AND je.value <> ''
 			                                                             AND je.value = own.value)))
 			                       ORDER BY alias)), '[]')
 			     FROM pairwise_as_instance_authority a
@@ -965,7 +1005,8 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		  SELECT json_group_array(value) FROM (
 			SELECT DISTINCT value FROM (
 			  SELECT je.value FROM json_each(v.accepted_legacy_source_aliases_json) je
-			   WHERE je.type = 'text' AND je.value <> ''
+			   WHERE json_type(v.accepted_legacy_source_aliases_json) = 'array'
+			     AND je.type = 'text' AND je.value <> ''
 			  UNION ALL
 			  SELECT v.canonical_source_id AS value)
 			 WHERE value <> (${current})
