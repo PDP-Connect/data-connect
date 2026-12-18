@@ -961,17 +961,13 @@ function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[])
   return byInternalId;
 }
 
-/**
- * The retry handles this client may be told, by exact match: the whole read scope's handles, or every
- * usable binding's when the scope cannot be built. Error construction exempts these from the stored-id
- * shape test and names no other handle.
- */
-function allowedClientHandles(tokenInfo: TokenInfo): string[] {
+/** Stored id -> this client's handle, for translating (not just filtering) error available_connections. */
+function clientHandleMap(tokenInfo: TokenInfo): ReadonlyMap<string, string> {
   const storedIds = storedIdsOf(tokenInfo as never);
   try {
-    return [...clientReadScope(tokenInfo as never).all.byInternalId.values()];
+    return clientReadScope(tokenInfo as never).all.byInternalId;
   } catch {
-    return [...usableClientHandles(tokenInfo, storedIds).values()];
+    return usableClientHandles(tokenInfo, storedIds);
   }
 }
 
@@ -1153,17 +1149,24 @@ function clientProjected(
           refusal = syntaxError;
         }
         await ctx.emitQueryReceived(queryContext, incoming);
-        const sanitising = Object.create(res, {
-          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, allowedClientHandles(incoming.tokenInfo as TokenInfo)) : body) },
+        const sanitising: RouteResponse = Object.create(res, {
+          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body) },
+          // pdppError replies via res.status(status).json(body) and transport status() returns the
+          // closure res, so every chainable method must return this wrapper or sanitising never runs.
+          status: { value: (code: number) => { (res as unknown as { status: (c: number) => unknown }).status(code); return sanitising; } },
+          header: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).header?.(...args); return sanitising; } },
+          setHeader: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).setHeader?.(...args); return sanitising; } },
+          type: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).type?.(...args); return sanitising; } },
+          send: { value: (body: unknown) => { res.send(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body); return sanitising; } },
         }) as RouteResponse;
-        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds, allowedClientHandles(incoming.tokenInfo as TokenInfo)));
+        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)));
       }
     }
-    const projecting = Object.create(res, {
+    const projecting: RouteResponse = Object.create(res, {
       json: {
         value: (body: unknown) => {
           if (body && typeof body === "object" && "error" in body) {
-            return res.json(sanitizeErrorBody(body, storedIds, allowedClientHandles(incoming.tokenInfo as TokenInfo)));
+            return res.json(sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)));
           }
           if (invalid) {
             throw invalid;
@@ -1171,6 +1174,11 @@ function clientProjected(
           return res.json(scope ? opts.project(body as Record<string, unknown>, scope) : body);
         },
       },
+      status: { value: (code: number) => { (res as unknown as { status: (c: number) => unknown }).status(code); return projecting; } },
+      header: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).header?.(...args); return projecting; } },
+      setHeader: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).setHeader?.(...args); return projecting; } },
+      type: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).type?.(...args); return projecting; } },
+      send: { value: (body: unknown) => { res.send(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body); return projecting; } },
     }) as RouteResponse;
     return handler(req, projecting);
   };
@@ -2429,7 +2437,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
             : streamsEnvelope
         );
       } catch (rawErr) {
-        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), allowedClientHandles(incoming.tokenInfo)) : rawErr;
+        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -3027,7 +3035,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           clientRead ? projectClientListEnvelope(envelope, clientRead.readMap, clientRead.storedIds) : envelope
         );
       } catch (rawErr) {
-        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), allowedClientHandles(incoming.tokenInfo)) : rawErr;
+        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -4021,7 +4029,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         const code = (err as { code?: string }).code;
         const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
         const answered = unreadable ? blobNotFound() : err;
-        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds, allowedClientHandles(incoming.tokenInfo)) : answered);
+        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds, clientHandleMap(incoming.tokenInfo)) : answered);
       }
     }
   );

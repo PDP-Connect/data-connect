@@ -536,14 +536,18 @@ test("refusal construction keeps the app's handle, ordinary cin_ words and the r
 	assert.equal(out.error.code, "ambiguous_schema_detail");
 	assert.equal(out.error.retry_with, "connection_id");
 	assert.equal(out.error.request_id, "req_123");
+	// An entry naming a connection outside the app's handles is dropped whole, so neither its
+	// descriptive fields nor its place in the count reach the app.
 	assert.deepEqual(out.error.available_connections, [
 		{ connection_id: handle, connector_key: "spotify", stream: "top_artists", display_name: "marcin_kowalski" },
-		{},
 	]);
 	assert.ok(!JSON.stringify(out).includes(INTERNAL_A), JSON.stringify(out));
-	// A safe list error naming the app's own handle passes through untouched.
+	// A safe list error naming the app's own handle keeps its code and message. The error is
+	// always rebuilt from the allowlist, so unchecked members never ride along.
 	const safe = Object.assign(new Error(`no such connection ${handle}`), { code: "connection_not_found" });
-	assert.equal(safeClientListError(safe, [INTERNAL_A], [handle]), safe);
+	const rebuilt = safeClientListError(safe, [INTERNAL_A], [handle]) as Error & { code?: string };
+	assert.equal(rebuilt.code, "connection_not_found");
+	assert.equal(rebuilt.message, `no such connection ${handle}`);
 });
 
 test("ambiguous detail=full schema keeps an ordinary display name containing cin_", async (t) => {
