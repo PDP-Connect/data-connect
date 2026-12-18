@@ -83,6 +83,8 @@ import {
   type ClientReadScope,
   clientListReadMap,
   clientReadScope,
+  holdsAnyStoredIdOrShape,
+  isSafeClientHandle,
   projectClientListEnvelope,
   projectClientPlainEnvelope,
   projectClientSchema,
@@ -113,7 +115,7 @@ import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/ind
 import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
 import { parsePageOrder, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
-import { listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
+import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
 import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -850,6 +852,239 @@ function projectSearchEnvelope(body: Record<string, unknown>, scope: ClientReadS
   return projectClientPlainEnvelope(body, scope, (hit) => projectClientSearchHit(hit, scope));
 }
 
+/** The search operation's stream check: every named stream must be in the grant. */
+function rejectSearchStreamsOutsideGrant(tokenInfo: TokenInfo, query: Record<string, unknown>): void {
+  const raw = query.streams ?? query["streams[]"];
+  const named = (Array.isArray(raw) ? raw : [raw])
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => value.length > 0);
+  const granted = new Set((tokenInfo.grant?.streams ?? []).map((stream) => stream.name));
+  for (const name of named) {
+    if (!granted.has(name)) {
+      throw Object.assign(new Error(`Stream '${name}' not in grant`), { code: "grant_stream_not_allowed" });
+    }
+  }
+}
+
+/** The search operation's cross-stream advertisement gate, run early so a refused selector gets the same code. */
+function rejectSearchWithoutStreamsWhenCrossStreamDisabled(capabilities: unknown[], streams: string[] | null): void {
+  const disabled = capabilities.some((c) => c !== null && typeof c === "object" && (c as {cross_stream?: unknown}).cross_stream === false);
+  if (disabled && (streams === null || streams.length === 0)) {
+    throw Object.assign(new Error("streams[] is required when cross_stream search is disabled"), { code: "invalid_request", param: "streams" });
+  }
+}
+
+/**
+ * The handles of the bindings that are usable on their own, for when the whole read scope cannot be built
+ * because another binding is missing or unusable. A binding is usable when it names an instance of a grant
+ * stream for the grant's source, carries no `grant_id`, and its handle neither is nor holds a stored id;
+ * bindings that conflict over a handle or a stored id are dropped rather than guessed between. This never
+ * widens what the caller may read: it only names, in a refusal, connections the grant already names, by the
+ * handle the app already holds for each.
+ */
+function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[]): ReadonlyMap<string, string> {
+  const byInternalId = new Map<string, string>();
+  const grant = tokenInfo.grant;
+  const sourceId = (grant?.source as { id?: unknown } | null | undefined)?.id;
+  if (
+    typeof tokenInfo.client_id !== "string" ||
+    !tokenInfo.client_id ||
+    typeof tokenInfo.subject_id !== "string" ||
+    !tokenInfo.subject_id ||
+    typeof sourceId !== "string" ||
+    !sourceId ||
+    !Array.isArray(grant?.streams)
+  ) {
+    return byInternalId;
+  }
+  const expected = new Set<string>();
+  for (const stream of grant.streams) {
+    if (!stream || typeof stream.name !== "string" || !stream.name || !Array.isArray(stream.instance_ids)) {
+      continue;
+    }
+    for (const id of stream.instance_ids) {
+      if (typeof id === "string" && id) {
+        expected.add(JSON.stringify([sourceId, stream.name, id]));
+      }
+    }
+  }
+  const bindings = tokenInfo.pdpp_instance_bindings;
+  if (!Array.isArray(bindings)) {
+    return byInternalId;
+  }
+  // Collect every otherwise-usable binding first, then drop every stored id and every handle involved in
+  // any conflict. Recording conflicts as bindings are scanned is order-dependent: a skipped conflicting
+  // binding's handle would stay unrecorded, so a later binding could still claim that contested handle.
+  const usable: { stored: string; handle: string }[] = [];
+  for (const candidate of bindings) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      continue;
+    }
+    const binding = candidate as Record<string, unknown>;
+    if (Object.hasOwn(binding, "grant_id")) {
+      continue;
+    }
+    const handle = binding.instance_id;
+    const stored = binding.rs_instance;
+    const bindingSource = binding.source_id;
+    const stream = binding.stream;
+    if (
+      typeof handle !== "string" ||
+      !handle ||
+      typeof stored !== "string" ||
+      !stored ||
+      typeof bindingSource !== "string" ||
+      !bindingSource ||
+      typeof stream !== "string" ||
+      !stream ||
+      !expected.has(JSON.stringify([bindingSource, stream, stored])) ||
+      handle === stored ||
+      !isSafeClientHandle(handle, storedIds)
+    ) {
+      continue;
+    }
+    usable.push({ stored, handle });
+  }
+  const handlesByStored = new Map<string, Set<string>>();
+  const storedByHandle = new Map<string, Set<string>>();
+  for (const { stored, handle } of usable) {
+    if (!handlesByStored.has(stored)) handlesByStored.set(stored, new Set());
+    handlesByStored.get(stored)?.add(handle);
+    if (!storedByHandle.has(handle)) storedByHandle.set(handle, new Set());
+    storedByHandle.get(handle)?.add(stored);
+  }
+  for (const { stored, handle } of usable) {
+    if ((handlesByStored.get(stored)?.size ?? 0) === 1 && (storedByHandle.get(handle)?.size ?? 0) === 1) {
+      byInternalId.set(stored, handle);
+    }
+  }
+  return byInternalId;
+}
+
+/** Stored id -> this client's handle, for translating (not just filtering) error available_connections. */
+function clientHandleMap(tokenInfo: TokenInfo): ReadonlyMap<string, string> {
+  const storedIds = storedIdsOf(tokenInfo as never);
+  try {
+    return clientReadScope(tokenInfo as never).all.byInternalId;
+  } catch {
+    return usableClientHandles(tokenInfo, storedIds);
+  }
+}
+
+/**
+ * `available_connections` as the caller may see it, built from an allowlist. An owner keeps the stored
+ * connection ids; a client (pairwise) token gets its own handle for each connection, through the same
+ * by-stored-id map its other read replies use (`clientReadScope(...).all.byInternalId`), so the stored
+ * internal id never reaches it on either the early or the handler path. When the whole scope cannot be
+ * built because one binding is unusable, every usable binding still contributes its handle, so the
+ * refusal the caller is told to retry with a connection id always names the handles it can retry with.
+ * A source with no usable binding for this caller is named without a connection id rather than by its
+ * stored id. Only `connector_key`, `stream` and `display_name` ride along, only as strings holding no
+ * stored id (this grant's, any source's, or a real stored-id shape); every other member, and every
+ * non-string value, is dropped, so no member can collapse the whole refusal downstream. The same
+ * handle check applies on the scope and fallback paths alike.
+ */
+function projectAvailableConnectionsForCaller(tokenInfo: TokenInfo, sources: unknown[]): unknown[] {
+  if (tokenInfo.pdpp_token_kind !== "client") {
+    return sources;
+  }
+  const storedIds = new Set<string>(storedIdsOf(tokenInfo as never));
+  for (const source of sources) {
+    if (source && typeof source === "object" && !Array.isArray(source)) {
+      for (const key of ["connection_id", "connector_instance_id"] as const) {
+        const value = (source as Record<string, unknown>)[key];
+        if (typeof value === "string" && value) storedIds.add(value);
+      }
+    }
+  }
+  let byInternalId: ReadonlyMap<string, string>;
+  try {
+    byInternalId = clientReadScope(tokenInfo as never).all.byInternalId;
+  } catch {
+    byInternalId = usableClientHandles(tokenInfo, [...storedIds]);
+  }
+  const knownHandles = new Set(byInternalId.values());
+  return sources.map((source) => {
+    if (!source || typeof source !== "object" || Array.isArray(source)) {
+      return {};
+    }
+    const entry = source as Record<string, unknown>;
+    const stored =
+      typeof entry.connection_id === "string"
+        ? entry.connection_id
+        : typeof entry.connector_instance_id === "string"
+          ? entry.connector_instance_id
+          : null;
+    const out: Record<string, unknown> = {};
+    const handle = stored ? byInternalId.get(stored) : undefined;
+    if (handle && isSafeClientHandle(handle, [...storedIds])) {
+      out.connection_id = handle;
+    } else if (
+      typeof entry.instance_id === "string" &&
+      knownHandles.has(entry.instance_id) &&
+      isSafeClientHandle(entry.instance_id, [...storedIds])
+    ) {
+      out.instance_id = entry.instance_id;
+    }
+    for (const key of ["connector_key", "stream", "display_name"] as const) {
+      const value = entry[key];
+      if (typeof value === "string" && !holdsAnyStoredIdOrShape(value, [...storedIds])) {
+        out[key] = value;
+      }
+    }
+    return out;
+  });
+}
+
+/** The one ambiguous detail=full error, early and handler alike. `availableConnections` is the explicit policy both callers share: the handler and the early check pass their schema sources, projected for the caller by `projectAvailableConnectionsForCaller`, so a client token is offered its pairwise handles and stored ids never reach it on either path. */
+function buildAmbiguousSchemaDetailError(streamScope: string, sourceCount: number, availableConnections?: unknown[]): Error & {code?:string;param?:string;retry_with?:string;available_connections?:unknown[]} {
+  const err = new Error(`schema detail "full" for stream "${streamScope}" matches ${sourceCount} sources; retry with connection_id to fetch one source's exhaustive schema.`) as Error & {code?:string;param?:string;retry_with?:string;available_connections?:unknown[]};
+  err.code = "ambiguous_schema_detail"; err.param = "connection_id"; err.retry_with = "connection_id";
+  if (availableConnections !== undefined) err.available_connections = availableConnections;
+  return err;
+}
+
+/**
+ * Early ambiguous detail=full check, counted over the same source set the handler counts (declared stream of live
+ * granted connections, through schemaSourceOptions over the built item), but counted narrowly for the one stream:
+ * no schema item is built, so no stream summaries, record counts or freshness evidence are read and their failure
+ * or latency cannot change or delay the refusal. A granted instance that is retired, or whose stream the manifest
+ * no longer declares, contributes no source here exactly as in the handler, so a refused selector gets the
+ * no-selector answer. A caller who already sent connection_id keeps the selector denial instead of being told to
+ * retry with one.
+ */
+/** Whether the early detail=full check can answer this request at all (see `buildEarlyFullDetailConstraintError`). */
+function earlyFullDetailCheckApplies(query: Record<string, unknown>, sentSelectorKeys: readonly string[]): boolean {
+  return (
+    !sentSelectorKeys.includes("connection_id") &&
+    readSchemaView(query) !== "compact" &&
+    readSchemaDetail(query) === "full" &&
+    !readSchemaConnectionScope(query)
+  );
+}
+
+/**
+ * The person scope and the resolved grant are the route's own, passed in by `buildClientSchemaGetPlan` (the one
+ * place this route already makes its scope); this helper makes no new scope of its own.
+ */
+async function buildEarlyFullDetailConstraintError(tokenInfo: TokenInfo, query: Record<string, unknown>, sentSelectorKeys: readonly string[], person: PersonScope, grantResolved: ResolvedManifest): Promise<(Error & {code?:string;param?:string;retry_with?:string;available_connections?:unknown[]}) | null> {
+  if (!earlyFullDetailCheckApplies(query, sentSelectorKeys)) return null;
+  const streamScope = readSchemaStreamScope(query);
+  if (!streamScope) return buildFullDetailConstraintError(true, null, null, null);
+  const sources = await listLiveGrantedSchemaSources({
+    grant: (tokenInfo.grant ?? null) as Record<string, unknown> | null,
+    manifest: grantResolved.manifest as Record<string, unknown>,
+    person,
+    source: grantResolved.source as { kind?: string; id?: string },
+    storageBinding: grantResolved.storageBinding,
+    streamName: streamScope,
+  });
+  if (sources.length > 1) {
+    return buildAmbiguousSchemaDetailError(streamScope, sources.length, projectAvailableConnectionsForCaller(tokenInfo, sources));
+  }
+  return null;
+}
+
 /**
  * Run `handler` for a client token with its instance selector resolved against the app's own map, and every JSON
  * reply projected before it is sent: `project` rewrites the success body, and an error body that names a stored id
@@ -861,8 +1096,11 @@ function clientProjected(
   opts: {
     readonly project: (body: Record<string, unknown>, scope: ClientReadScope) => Record<string, unknown>;
     readonly stream?: boolean;
-    /** The route's own syntax check, run on the request as sent minus its selector before a selector is refused. */
-    readonly validateSyntax: (query: Record<string, unknown>) => void;
+    /** The route's own syntax, value and stream checks, run on the request as sent minus its selector before a selector is refused. */
+    readonly validateSyntax: (query: Record<string, unknown>, tokenInfo: TokenInfo, req: RouteRequest, sentSelectorKeys: readonly string[]) => void | Promise<void>;
+    /** The route's `query.received` data block, for a refusal sent before the handler runs. */
+    readonly queryData: (query: Record<string, unknown>) => Record<string, unknown>;
+    readonly streamId?: (req: RouteRequest) => string | null;
   },
   handler: RouteHandler
 ): RouteHandler {
@@ -885,20 +1123,50 @@ function clientProjected(
       scope = null;
       const unselected = sentQueryWithoutSelector(incoming, res);
       if (unselected) {
-        ctx.setReferenceTraceId(res, ctx.buildQueryActorContext(incoming.tokenInfo).traceId);
+        // The refusal is sent here, before the handler, so it writes the same
+        // query.received / query.rejected pair the handler's catch would: the
+        // trace id on the reply resolves to this refusal in the activity trace.
+        const { tokenInfo } = incoming;
+        const queryId = ctx.ensureRequestId(res);
+        const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
+        ctx.setReferenceTraceId(res, traceId);
+        const queryContext: QueryContext = {
+          actorId,
+          actorType,
+          queryData: opts.queryData(unselected),
+          queryId,
+          scenarioId,
+          sourceDescriptor: ctx.buildClientSourceDescriptor(tokenInfo),
+          streamId: opts.streamId ? opts.streamId(incoming) : null,
+          tokenInfo,
+          traceId,
+        };
+        let refusal: unknown = invalid;
         try {
-          opts.validateSyntax(unselected);
+          const sentQuery = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? incoming.query;
+          await opts.validateSyntax(unselected, tokenInfo, incoming, SELECTOR_QUERY_KEYS.filter((key) => Object.hasOwn(sentQuery, key)));
         } catch (syntaxError) {
-          return ctx.handleError(res, safeClientListError(syntaxError, storedIds));
+          refusal = syntaxError;
         }
-        return ctx.handleError(res, safeClientListError(invalid, storedIds));
+        await ctx.emitQueryReceived(queryContext, incoming);
+        const sanitising: RouteResponse = Object.create(res, {
+          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body) },
+          // pdppError replies via res.status(status).json(body) and transport status() returns the
+          // closure res, so every chainable method must return this wrapper or sanitising never runs.
+          status: { value: (code: number) => { (res as unknown as { status: (c: number) => unknown }).status(code); return sanitising; } },
+          header: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).header?.(...args); return sanitising; } },
+          setHeader: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).setHeader?.(...args); return sanitising; } },
+          type: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).type?.(...args); return sanitising; } },
+          send: { value: (body: unknown) => { res.send(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body); return sanitising; } },
+        }) as RouteResponse;
+        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)));
       }
     }
-    const projecting = Object.create(res, {
+    const projecting: RouteResponse = Object.create(res, {
       json: {
         value: (body: unknown) => {
           if (body && typeof body === "object" && "error" in body) {
-            return res.json(sanitizeErrorBody(body, storedIds));
+            return res.json(sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)));
           }
           if (invalid) {
             throw invalid;
@@ -906,6 +1174,11 @@ function clientProjected(
           return res.json(scope ? opts.project(body as Record<string, unknown>, scope) : body);
         },
       },
+      status: { value: (code: number) => { (res as unknown as { status: (c: number) => unknown }).status(code); return projecting; } },
+      header: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).header?.(...args); return projecting; } },
+      setHeader: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).setHeader?.(...args); return projecting; } },
+      type: { value: (...args: unknown[]) => { (res as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>).type?.(...args); return projecting; } },
+      send: { value: (body: unknown) => { res.send(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, clientHandleMap(incoming.tokenInfo as TokenInfo)) : body); return projecting; } },
     }) as RouteResponse;
     return handler(req, projecting);
   };
@@ -1467,6 +1740,8 @@ function readSchemaConnectionScope(query: Readonly<Record<string, unknown>>): st
 
 interface SchemaGetPlan {
   dependencies: Record<string, unknown>;
+  /** The early detail=full refusal, when the caller asked the plan to run that check (refused-selector path). */
+  fullDetailError?: (Error & { code?: string; param?: string; retry_with?: string; available_connections?: unknown[] }) | null;
   operationInput: Record<string, unknown>;
 }
 
@@ -1537,7 +1812,8 @@ async function buildClientSchemaGetPlan(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
   queryContext: QueryContext,
-  connectionId: string | null
+  connectionId: string | null,
+  earlyFullDetail?: { query: Record<string, unknown>; sentSelectorKeys: readonly string[] }
 ): Promise<SchemaGetPlan> {
   const operationInput = {
     actor: {
@@ -1552,6 +1828,11 @@ async function buildClientSchemaGetPlan(
   const source = grantResolved.source;
   queryContext.sourceDescriptor = source;
   const person = personScopeFromBearer(tokenInfo);
+  // The refused-selector path runs its early detail=full check here, with this route's own person scope and
+  // resolved grant, instead of making a second scope in the early helper.
+  const fullDetailError = earlyFullDetail
+    ? await buildEarlyFullDetailConstraintError(tokenInfo, earlyFullDetail.query, earlyFullDetail.sentSelectorKeys, person, grantResolved)
+    : null;
   return {
     dependencies: {
       getSourceDescriptor: () => source,
@@ -1566,6 +1847,7 @@ async function buildClientSchemaGetPlan(
         }),
       ],
     },
+    ...(fullDetailError ? { fullDetailError } : {}),
     operationInput,
   };
 }
@@ -1607,7 +1889,8 @@ function buildFullDetailConstraintError(
   explicitFullDetail: boolean,
   streamScope: string | null,
   connectionScope: string | null,
-  schemaResponse: unknown
+  schemaResponse: unknown,
+  tokenInfo?: TokenInfo
 ): (Error & { code?: string; param?: string; retry_with?: string; available_connections?: unknown[] }) | null {
   if (!explicitFullDetail) {
     return null;
@@ -1625,19 +1908,11 @@ function buildFullDetailConstraintError(
       stream: streamScope,
     });
     if (sources.length > 1) {
-      const err = new Error(
-        `schema detail "full" for stream "${streamScope}" matches ${sources.length} sources; retry with connection_id to fetch one source's exhaustive schema.`
-      ) as Error & {
-        code?: string;
-        param?: string;
-        retry_with?: string;
-        available_connections?: unknown[];
-      };
-      err.code = "ambiguous_schema_detail";
-      err.param = "connection_id";
-      err.retry_with = "connection_id";
-      err.available_connections = sources;
-      return err;
+      return buildAmbiguousSchemaDetailError(
+        streamScope,
+        sources.length,
+        tokenInfo ? projectAvailableConnectionsForCaller(tokenInfo, sources) : sources
+      );
     }
   }
   return null;
@@ -1667,7 +1942,7 @@ function buildSchemaQueryData(selectors: SchemaRequestSelectors): Record<string,
 
 // GET /v1/schema — one-shot capability/schema discovery for the bearer
 export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
-  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, validateSyntax: (query) => validateReadQueryKeys("schema", query) }, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, queryData: (query) => buildSchemaQueryData({ compactView: readSchemaView(query) === "compact", connectionScope: null, explicitFullDetail: readSchemaView(query) !== "compact" && readSchemaDetail(query) === "full", streamScope: readSchemaStreamScope(query) }), validateSyntax: async (query, tokenInfo, _req, sentSelectorKeys) => { validateReadQueryKeys("schema", query); if (!earlyFullDetailCheckApplies(query, sentSelectorKeys)) return; if (!readSchemaStreamScope(query)) throw buildFullDetailConstraintError(true, null, null, null); const plan = await buildClientSchemaGetPlan(ctx, tokenInfo, { queryData: {}, sourceDescriptor: null }, null, { query, sentSelectorKeys }); if (plan.fullDetailError) throw plan.fullDetailError; } }, async (req: RouteRequest, res: RouteResponse) => {
     let queryContext: QueryContext | null = null;
     try {
       const { tokenInfo } = req;
@@ -1718,7 +1993,8 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
         explicitFullDetail,
         streamScope,
         connectionScope,
-        result.response
+        result.response,
+        tokenInfo
       );
       if (fullDetailErr) {
         await ctx.emitQueryReceived(queryContext, req);
@@ -2161,7 +2437,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
             : streamsEnvelope
         );
       } catch (rawErr) {
-        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never)) : rawErr;
+        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -2183,7 +2459,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
     settleListSelector(ctx),
-    clientProjected(ctx, { project: projectClientStreamMetadata, stream: true, validateSyntax: (query) => validateReadQueryKeys("stream", query) }, async (req: RouteRequest, res: RouteResponse) => {
+    clientProjected(ctx, { project: projectClientStreamMetadata, queryData: () => ({ query_shape: "stream_metadata" }), stream: true, streamId: (req) => req.params.stream as string, validateSyntax: (query) => validateReadQueryKeys("stream", query) }, async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
@@ -2366,7 +2642,7 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected(ctx, { project: (body, scope) => projectClientPlainEnvelope(body, scope), stream: true, validateSyntax: (query) => validateReadQueryKeys("aggregate", query) }, async (req: RouteRequest, res: RouteResponse) => {
+    clientProjected(ctx, { project: (body, scope) => projectClientPlainEnvelope(body, scope), queryData: (query) => buildAggregateQueryEventData(query), stream: true, streamId: (req) => req.params.stream as string, validateSyntax: (query, tokenInfo, req) => { validateReadQueryKeys("aggregate", query); validateClientListFilters(tokenInfo, req.params.stream as string, { ...query }); } }, async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
@@ -2560,6 +2836,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
       let req = incoming;
       let clientRead: ClientListScope | null = null;
       let clientReadInvalid: unknown = null;
+      let selectorInvalid: unknown = null;
       let unselectedQuery: Record<string, unknown> | null = null;
       try {
         // A token whose bindings cannot be read is refused when a reply would be sent, not before: the request's
@@ -2572,7 +2849,16 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           req = withoutSentSelector(incoming, res);
         }
         if (clientRead) {
-          req = withClientSelector(incoming, res, clientRead.readMap);
+          try {
+            req = withClientSelector(incoming, res, clientRead.readMap);
+          } catch (invalid) {
+            // A selector naming a connection the app cannot read is refused
+            // before the other parameters are read, as before; it is sent
+            // below, once the trace and query context exist, so the refusal
+            // is findable in the activity trace like every other rejection.
+            selectorInvalid = invalid;
+            req = withoutSentSelector(incoming, res);
+          }
         }
         const { tokenInfo } = req;
         const queryId = ctx.ensureRequestId(res);
@@ -2606,6 +2892,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           tokenInfo,
           traceId,
         };
+
+        if (selectorInvalid) throw selectorInvalid;
 
         validateReadQueryKeys("records", req.query);
 
@@ -2747,7 +3035,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           clientRead ? projectClientListEnvelope(envelope, clientRead.readMap, clientRead.storedIds) : envelope
         );
       } catch (rawErr) {
-        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never)) : rawErr;
+        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -3252,7 +3540,7 @@ export function mountRsSearchLexical(app: AppLike, ctx: MountRsReadContext): voi
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected(ctx, { project: projectSearchEnvelope, validateSyntax: (query) => { rejectUnsupportedClientQuery("client", query); parseSearchLexicalParams(query); } }, (req: RouteRequest, res: RouteResponse) =>
+    clientProjected(ctx, { project: projectSearchEnvelope, queryData: () => ({ query_shape: "search" }), streamId: () => null, validateSyntax: (query, tokenInfo) => { rejectUnsupportedClientQuery("client", query); rejectSearchWithoutStreamsWhenCrossStreamDisabled([ctx.opts.lexicalRetrievalCapability], parseSearchLexicalParams(query).streams); rejectSearchStreamsOutsideGrant(tokenInfo, query); } }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search",
         runSearch: (args) => ctx.runLexicalSearch(args),
@@ -3280,7 +3568,7 @@ export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): vo
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected(ctx, { project: projectSearchEnvelope, validateSyntax: (query) => { rejectUnsupportedClientQuery("client", query); parseSearchSemanticParams(query); } }, (req: RouteRequest, res: RouteResponse) =>
+    clientProjected(ctx, { project: projectSearchEnvelope, queryData: () => ({ query_shape: "search_semantic" }), streamId: () => null, validateSyntax: (query, tokenInfo) => { rejectUnsupportedClientQuery("client", query); rejectSearchWithoutStreamsWhenCrossStreamDisabled([ctx.opts.semanticRetrievalCapability], parseSearchSemanticParams(query).streams); rejectSearchStreamsOutsideGrant(tokenInfo, query); } }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_semantic",
         runSearch: (args) => ctx.runSemanticSearch(args),
@@ -3310,7 +3598,7 @@ export function mountRsSearchHybrid(app: AppLike, ctx: MountRsReadContext): void
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected(ctx, { project: projectSearchEnvelope, validateSyntax: (query) => { rejectUnsupportedClientQuery("client", query); parseSearchHybridParams(query); } }, (req: RouteRequest, res: RouteResponse) =>
+    clientProjected(ctx, { project: projectSearchEnvelope, queryData: () => ({ query_shape: "search_hybrid" }), streamId: () => null, validateSyntax: (query, tokenInfo) => { rejectUnsupportedClientQuery("client", query); rejectSearchWithoutStreamsWhenCrossStreamDisabled([ctx.opts.lexicalRetrievalCapability, ctx.opts.semanticRetrievalCapability], parseSearchHybridParams(query).streams); rejectSearchStreamsOutsideGrant(tokenInfo, query); } }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_hybrid",
         runSearch: (args) => ctx.runHybridSearch(args),
@@ -3741,7 +4029,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         const code = (err as { code?: string }).code;
         const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
         const answered = unreadable ? blobNotFound() : err;
-        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds) : answered);
+        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds, clientHandleMap(incoming.tokenInfo)) : answered);
       }
     }
   );
