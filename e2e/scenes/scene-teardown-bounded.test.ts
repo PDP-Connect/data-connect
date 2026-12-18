@@ -9,7 +9,7 @@ import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
 import { ownSceneStartupListeners } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
-import { closeSceneBrowser, closeSceneContexts, launchSceneBrowser } from "./shoot.ts"
+import { closeSceneBrowser, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
 
 test("a failed scene startup closes every listener acquired before readiness", { timeout: 3000 }, async () => {
   const first = createServer()
@@ -169,27 +169,41 @@ test("a browser release that never settles fails within its bound", { timeout: 3
   const benign = { close: () => Promise.reject(new Error("browser already closed")), process: hung.process }
   await assert.rejects(closeSceneBrowser(benign, 100), /browser already closed/)
   assert.equal(killSignal, undefined, "a benign close rejection does not kill the process")
+  // A non-deadline, non-benign rejection (protocol/transport error while
+  // the process is still alive and wedged) must still kill it.
+  const wedged = { close: () => Promise.reject(new Error("Protocol error (Browser.close): Connection reset")), process: hung.process }
+  await assert.rejects(closeSceneBrowser(wedged, 100), /Protocol error/)
+  assert.equal(killSignal, "SIGKILL", "a wedged close rejection kills the browser process")
 })
 
-test("closing viewer contexts attempts every context and returns the first error", { timeout: 3000 }, async () => {
+test("closing viewer contexts attempts every context and returns every error", { timeout: 3000 }, async () => {
   const closed: number[] = []
-  const error = await closeSceneContexts([
+  const errors = await closeSceneContexts([
     { close: () => new Promise<void>(() => {}) },
     { close: async () => { closed.push(2) } },
     { close: async () => { closed.push(3) } },
+    { close: () => Promise.reject(new Error("second cause")) },
+    { close: () => Promise.reject(undefined) },
   ], 50)
-  assert.match(String(error), /scene browser context close timed out/)
+  assert.equal(errors.length, 3, "every close failure is returned, including a reasonless rejection")
+  assert.match(String(errors[0]), /scene browser context close timed out/)
+  assert.match(String(errors[1]), /second cause/)
+  assert.match(String(errors[2]), /without a reason/)
   assert.deepEqual(closed, [2, 3], "later contexts still close after the first hangs")
-  assert.equal(await closeSceneContexts([{ close: async () => {} }], 50), undefined)
+  assert.deepEqual(await closeSceneContexts([{ close: async () => {} }], 50), [])
 })
 
 async function upgradeFixture(proxySetup: (proxy: Awaited<ReturnType<typeof startDelayProxy>>) => void) {
   const upstream = createServer()
   const received: string[] = []
   const hosts: (string | undefined)[] = []
+  const origins: (string | undefined)[] = []
+  const referers: (string | undefined)[] = []
   const sockets = new Set<import("node:net").Socket>()
   upstream.on("upgrade", (request, socket) => {
     hosts.push(request.headers.host)
+    origins.push(request.headers.origin)
+    referers.push(request.headers.referer)
     sockets.add(socket)
     socket.once("close", () => sockets.delete(socket))
     socket.on("end", () => socket.end())
@@ -213,12 +227,12 @@ async function upgradeFixture(proxySetup: (proxy: Awaited<ReturnType<typeof star
     if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
-  return { proxy, received, hosts, upstreamHost: `127.0.0.1:${addr.port}`, port: local.port, close }
+  return { proxy, received, hosts, origins, referers, upstreamHost: `127.0.0.1:${addr.port}`, port: local.port, close }
 }
 
 test("an upgrade through the scene proxy completes 101 and echoes bytes both ways", { timeout: 4000 }, async () => {
-  const { received, hosts, upstreamHost, port, close } = await upgradeFixture(() => {})
-  const client = request({ headers: { Connection: "Upgrade", Upgrade: "fixture" }, hostname: "127.0.0.1", port, path: "/fixture" })
+  const { received, hosts, origins, referers, upstreamHost, port, close } = await upgradeFixture(() => {})
+  const client = request({ headers: { Connection: "Upgrade", Origin: `http://127.0.0.1:${port}`, Referer: `http://127.0.0.1:${port}/page`, Upgrade: "fixture", "X-Forwarded-Host": `127.0.0.1:${port}` }, hostname: "127.0.0.1", port, path: "/fixture" })
   client.on("error", () => {})
   try {
     const upgraded = once(client, "upgrade")
@@ -231,6 +245,8 @@ test("an upgrade through the scene proxy completes 101 and echoes bytes both way
     assert.equal(chunk.toString(), "echo:ping")
     assert.deepEqual(received, ["ping"])
     assert.deepEqual(hosts, [upstreamHost], "the forwarded upgrade carries the upstream Host, not the proxy's")
+    assert.deepEqual(origins, [`http://${upstreamHost}`], "a proxy-named Origin is rewritten to the upstream authority")
+    assert.deepEqual(referers, [`http://${upstreamHost}/page`], "a proxy-named Referer is rewritten to the upstream authority")
     socket.destroy()
   } finally {
     client.destroy()
@@ -339,4 +355,82 @@ test("a failRead scene proxy answers upgrades 503, including after a delay", { t
     client.destroy()
     await dropped.close()
   }
+  // Same for unavailableRead set during the delay.
+  const droppedRead = await upgradeFixture(proxy => { proxy.delayMs = 250; proxy.delayRead = /\/fixture/ })
+  const readClient = request({ headers: { Connection: "Upgrade", Upgrade: "fixture" }, hostname: "127.0.0.1", port: droppedRead.port, path: "/fixture" })
+  readClient.on("error", () => {})
+  try {
+    const arrived = once(droppedRead.proxy.server, "upgrade")
+    const closed = new Promise<void>(resolve => readClient.once("close", () => resolve()))
+    readClient.end()
+    await arrived
+    droppedRead.proxy.unavailableRead = /\/fixture/
+    await closed
+    assert.deepEqual(droppedRead.hosts, [], "the delayed upgrade never reached upstream after unavailableRead was set")
+  } finally {
+    readClient.destroy()
+    await droppedRead.close()
+  }
+})
+
+test("viewer contexts close on the capture throw path without masking it", { timeout: 3000 }, async () => {
+  const failures: Parameters<typeof withViewerContextTeardown>[1] = []
+  const closed: string[] = []
+  const viewer = (name: string, fail = false) => ({
+    context: { close: async () => { closed.push(name); if (fail) throw new Error(`${name} close failed`) } },
+    forwarding: { closing: false },
+  })
+  const viewers = [viewer("a"), viewer("b", true)]
+  await assert.rejects(
+    withViewerContextTeardown(() => viewers, failures, "scene-1", async () => { throw new Error("capture exploded") }),
+    /capture exploded/,
+    "the original capture error propagates unmasked"
+  )
+  assert.deepEqual(closed, ["a", "b"], "every viewer context closes even when capture throws")
+  assert.ok(viewers.every(v => v.forwarding.closing), "forwarding is marked closing before contexts close")
+  assert.equal(failures.length, 1)
+  assert.match(failures[0]!.message, /b close failed/)
+  assert.equal(failures[0]!.scene, "scene-1")
+})
+
+test("proxy teardown bounds a hung proxy, attempts the rest, and always releases ports", { timeout: 3000 }, async () => {
+  const closed: string[] = []
+  let released = 0
+  const proxy = (name: string, close: (cb: (error?: Error) => void) => void) => ({ server: { close: (cb: (error?: Error) => void) => { closed.push(name); close(cb) } } })
+  const errors = await teardownSceneProxies([
+    proxy("hung", () => {}),
+    proxy("throws", () => { throw new Error("close threw") }),
+    proxy("errors", cb => cb(new Error("close errored"))),
+    proxy("good", cb => cb()),
+  ], () => { released++ }, 50)
+  assert.deepEqual(closed, ["hung", "throws", "errors", "good"], "every proxy close is attempted")
+  assert.equal(released, 1, "ports are released despite hung/throwing proxy closes")
+  assert.equal(errors.length, 3)
+  assert.match(String(errors[0]), /scene proxy close timed out/)
+  assert.match(String(errors[1]), /close threw/)
+  assert.match(String(errors[2]), /close errored/)
+})
+
+test("a browser-close failure refreshes outputs even after an output error, at run level", { timeout: 3000 }, async () => {
+  const failures: Parameters<typeof finishSceneOutputs>[2] = []
+  const writes: number[] = []
+  await assert.rejects(
+    finishSceneOutputs(
+      async () => { writes.push(failures.length); throw new Error("disk full") },
+      async () => { throw new Error("browser wedged") },
+      failures
+    ),
+    /disk full/,
+    "the original output error still throws"
+  )
+  assert.deepEqual(writes, [0, 1], "outputs are refreshed after the close failure so it reaches the manifest")
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0]!.scene, "(run)", "teardown failure is run-level, not the first scene")
+  assert.match(failures[0]!.message, /browser wedged/)
+  // Clean close: no refresh, no failure.
+  const cleanFailures: Parameters<typeof finishSceneOutputs>[2] = []
+  let cleanWrites = 0
+  await finishSceneOutputs(async () => { cleanWrites++ }, async () => {}, cleanFailures)
+  assert.equal(cleanWrites, 1)
+  assert.deepEqual(cleanFailures, [])
 })
