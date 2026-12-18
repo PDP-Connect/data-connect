@@ -190,7 +190,7 @@ function buildClientError(
 		const value = safeErrorToken(source[key], /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, storedIds, allowedHandles);
 		if (value) out[key] = value;
 	}
-	const nextEligibleAt = safeErrorToken(source.next_eligible_at, /^[0-9][0-9TZ:.+\-]{0,63}$/, storedIds, allowedHandles);
+	const nextEligibleAt = safeErrorToken(source.next_eligible_at, /^[0-9][0-9TZ:.+-]{0,63}$/, storedIds, allowedHandles);
 	if (nextEligibleAt) out.next_eligible_at = nextEligibleAt;
 	if (typeof source.next_step === "string" && source.next_step.length <= 512 && !holdsAnyStoredIdOrShape(source.next_step, storedIds, allowedHandles)) {
 		out.next_step = source.next_step;
