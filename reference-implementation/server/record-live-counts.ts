@@ -366,6 +366,7 @@ async function installPostgresRecordLiveCountsInTransaction(
       FOR extra IN
         SELECT p.oid, p.proname, p.prokind,
                pg_catalog.oidvectortypes(p.proargtypes) AS args,
+               pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
                (pg_catalog.oidvectortypes(p.proargtypes) = expected.args) AS is_expected_signature,
                (p.prokind <> 'f'
                 OR p.prorettype <> to_regtype(expected.return_type)
@@ -390,16 +391,27 @@ async function installPostgresRecordLiveCountsInTransaction(
                 OR p.proargdefaults IS NOT NULL
                 OR p.pronargdefaults <> 0)
       LOOP
-        SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
-          INTO dependent
-          FROM pg_depend d
-         WHERE d.refclassid = 'pg_proc'::regclass
-           AND d.refobjid = extra.oid
-           AND d.deptype = 'n'
-           AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
-           AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
-             SELECT 1 FROM pg_trigger t
-              WHERE t.oid = d.objid AND t.tgname IN ('${POSTGRES_TRIGGER}', '${POSTGRES_TRUNCATE_TRIGGER}')))
+        SELECT found.dependent INTO dependent FROM (
+          SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
+            FROM pg_depend d
+           WHERE d.refclassid = 'pg_proc'::regclass
+             AND d.refobjid = extra.oid
+             AND d.deptype IN ('n', 'e', 'a')
+             AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
+             AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
+               SELECT 1 FROM pg_trigger t
+                 JOIN pg_class c ON c.oid = t.tgrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE t.oid = d.objid AND n.nspname = current_schema()
+                  AND (c.relname, t.tgname) IN (('records', '${POSTGRES_TRIGGER}'),
+                                                ('records', '${POSTGRES_TRUNCATE_TRIGGER}'))))
+          UNION ALL
+          SELECT 'extension ' || e.extname
+            FROM pg_depend d
+            JOIN pg_extension e ON e.oid = d.refobjid
+           WHERE d.classid = 'pg_proc'::regclass AND d.objid = extra.oid
+             AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+        ) found
          LIMIT 1;
         IF dependent IS NOT NULL THEN
           RAISE EXCEPTION 'cannot repair drifted function %(%) in schema %: dependent object % must be removed first',
@@ -410,12 +422,16 @@ async function installPostgresRecordLiveCountsInTransaction(
           -- they are recreated below in this same transaction.
           BEGIN
             FOR trig IN
-              SELECT t.tgname, c.relname
-                FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+              SELECT t.tgname, c.relname, n.nspname AS schema_name
+                FROM pg_trigger t
+                JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
-                 AND t.tgname IN ('${POSTGRES_TRIGGER}', '${POSTGRES_TRUNCATE_TRIGGER}')
+                 AND n.nspname = current_schema()
+                 AND (c.relname, t.tgname) IN (('records', '${POSTGRES_TRIGGER}'),
+                                               ('records', '${POSTGRES_TRUNCATE_TRIGGER}'))
             LOOP
-              EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, current_schema(), trig.relname);
+              EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, trig.schema_name, trig.relname);
             END LOOP;
           END;
         END IF;
@@ -424,7 +440,7 @@ async function installPostgresRecordLiveCountsInTransaction(
           WHEN 'p' THEN 'PROCEDURE'
           ELSE 'FUNCTION'
         END;
-        EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname, extra.args);
+        EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname, extra.identity_args);
       END LOOP;
     END
     $do$;
@@ -473,7 +489,9 @@ async function installPostgresRecordLiveCountsInTransaction(
  * Catalog-only steady-state check: true only when every object install would
  * create already exists in its current shape, both triggers are enabled and
  * bound to the expected functions, and every function body is exactly the
- * body this release installs. Any doubt -> false,
+ * body this release installs. Function ACL, owner and support function
+ * (proacl/proowner/prosupport) are intentionally out of scope for this
+ * check and for install. Any doubt -> false,
  * and the caller falls through to the locked install + fingerprint reset.
  */
 async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: RecordLiveCountsPostgres): Promise<boolean> {

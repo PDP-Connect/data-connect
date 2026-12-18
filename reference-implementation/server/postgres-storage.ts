@@ -5241,6 +5241,8 @@ const SOURCE_REVISION_MANIFEST_BODY = `
 
 /**
  * Catalog-only steady-state check by exact function and trigger identity, definition and schema.
+ * Function ACL, owner and support function (proacl/proowner/prosupport) are
+ * intentionally out of scope for this check and for install.
  * Trigger flags are PostgreSQL pg_trigger bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
  * Any doubt -> false, and the caller falls through to the locked install.
  */
@@ -5393,6 +5395,7 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
         FOR extra IN
           SELECT p.oid, p.proname, p.prokind,
                  pg_catalog.oidvectortypes(p.proargtypes) AS args,
+                 pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
                  (pg_catalog.oidvectortypes(p.proargtypes) = expected.args) AS is_expected_signature,
                  (p.prokind <> 'f'
                   OR p.prorettype <> to_regtype(expected.return_type)
@@ -5418,16 +5421,37 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
                   OR p.proargdefaults IS NOT NULL
                   OR p.pronargdefaults <> 0)
         LOOP
-          SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
-            INTO dependent
-            FROM pg_depend d
-           WHERE d.refclassid = 'pg_proc'::regclass
-             AND d.refobjid = extra.oid
-             AND d.deptype = 'n'
-             AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
-             AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
-               SELECT 1 FROM pg_trigger t
-                WHERE t.oid = d.objid AND t.tgname IN ('pdpp_source_revision_connector_instances_update', 'pdpp_source_revision_connectors_update', 'pdpp_source_revision_connectors_insert', 'pdpp_source_revision_connectors_delete', 'pdpp_source_revision_records', 'pdpp_source_revision_version_counter', 'pdpp_source_revision_connector_schedules', 'pdpp_source_revision_controller_active_runs', 'pdpp_source_revision_retained_size_connection', 'pdpp_source_revision_retained_size_stream', 'pdpp_source_revision_manifest_write_violations', 'pdpp_source_revision_spine_events')))
+          SELECT found.dependent INTO dependent FROM (
+            SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
+              FROM pg_depend d
+             WHERE d.refclassid = 'pg_proc'::regclass
+               AND d.refobjid = extra.oid
+               AND d.deptype IN ('n', 'e', 'a')
+               AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
+               AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
+                 SELECT 1 FROM pg_trigger t
+                   JOIN pg_class c ON c.oid = t.tgrelid
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE t.oid = d.objid AND n.nspname = current_schema()
+                    AND (c.relname, t.tgname) IN (('connector_instances', 'pdpp_source_revision_connector_instances_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_insert'),
+                                                ('connectors', 'pdpp_source_revision_connectors_delete'),
+                                                ('records', 'pdpp_source_revision_records'),
+                                                ('version_counter', 'pdpp_source_revision_version_counter'),
+                                                ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
+                                                ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
+                                                ('retained_size_connection', 'pdpp_source_revision_retained_size_connection'),
+                                                ('retained_size_stream', 'pdpp_source_revision_retained_size_stream'),
+                                                ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations'),
+                                                ('spine_events', 'pdpp_source_revision_spine_events'))))
+            UNION ALL
+            SELECT 'extension ' || e.extname
+              FROM pg_depend d
+              JOIN pg_extension e ON e.oid = d.refobjid
+             WHERE d.classid = 'pg_proc'::regclass AND d.objid = extra.oid
+               AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+          ) found
            LIMIT 1;
           IF dependent IS NOT NULL THEN
             RAISE EXCEPTION 'cannot repair drifted function %(%) in schema %: dependent object % must be removed first',
@@ -5438,12 +5462,26 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
             -- they are recreated below in this same transaction.
             BEGIN
               FOR trig IN
-                SELECT t.tgname, c.relname
-                  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                SELECT t.tgname, c.relname, n.nspname AS schema_name
+                  FROM pg_trigger t
+                  JOIN pg_class c ON c.oid = t.tgrelid
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
-                   AND t.tgname IN ('pdpp_source_revision_connector_instances_update', 'pdpp_source_revision_connectors_update', 'pdpp_source_revision_connectors_insert', 'pdpp_source_revision_connectors_delete', 'pdpp_source_revision_records', 'pdpp_source_revision_version_counter', 'pdpp_source_revision_connector_schedules', 'pdpp_source_revision_controller_active_runs', 'pdpp_source_revision_retained_size_connection', 'pdpp_source_revision_retained_size_stream', 'pdpp_source_revision_manifest_write_violations', 'pdpp_source_revision_spine_events')
+                   AND n.nspname = current_schema()
+                   AND (c.relname, t.tgname) IN (('connector_instances', 'pdpp_source_revision_connector_instances_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_insert'),
+                                                ('connectors', 'pdpp_source_revision_connectors_delete'),
+                                                ('records', 'pdpp_source_revision_records'),
+                                                ('version_counter', 'pdpp_source_revision_version_counter'),
+                                                ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
+                                                ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
+                                                ('retained_size_connection', 'pdpp_source_revision_retained_size_connection'),
+                                                ('retained_size_stream', 'pdpp_source_revision_retained_size_stream'),
+                                                ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations'),
+                                                ('spine_events', 'pdpp_source_revision_spine_events'))
               LOOP
-                EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, current_schema(), trig.relname);
+                EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, trig.schema_name, trig.relname);
               END LOOP;
             END;
           END IF;
@@ -5452,7 +5490,7 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
             WHEN 'p' THEN 'PROCEDURE'
             ELSE 'FUNCTION'
           END;
-          EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname, extra.args);
+          EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname, extra.identity_args);
         END LOOP;
       END
       $do$;
@@ -5534,6 +5572,20 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
     // A complete reinstall is itself a knowledge boundary. Existing evidence
     // must be rebuilt after the last trigger is present; otherwise a writer
     // could have landed in an installation gap and left a clean-looking row.
+    // This install only runs when the steady-state check found drift, so
+    // advancing every instance here (saturating like the advance function)
+    // invalidates evidence computed while a touch/advance function or
+    // trigger was broken, without touching revisions on a steady-state boot.
+    // source_revision is excluded from the instance trigger's column list,
+    // so this update does not re-enter the touch function.
+    await client.query(`
+      UPDATE connector_instances
+         SET source_revision = CASE
+           WHEN source_revision IS NULL THEN 0
+           WHEN source_revision < 9223372036854775807::bigint THEN source_revision + 1
+           ELSE 9223372036854775807::bigint
+         END
+    `);
     await client.query("COMMIT");
   } catch (error) {
     try {
