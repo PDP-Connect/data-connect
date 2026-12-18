@@ -1868,6 +1868,149 @@ test("an rm stalled past the bound cannot delete a way saved after it", { timeou
     "the file ends as the newest operation left it, held included");
 });
 
+test("a repair whose own publish stalls terminates with the newest saved way", { timeout: 10_000 }, async (t) => {
+  // Mutation: letting the repair fence the stalled newest save (and become the newest
+  // operation) makes that save's late landing queue another repair, so renames keep
+  // coming and the rename count below exceeds three instead of settling.
+  const world = routeOver(t);
+  await world.route.boot();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const gates = [deferred(), deferred(), deferred()];
+  const entered = [deferred(), deferred(), deferred()];
+  const internals = world.route as unknown as {
+    queueSave: (chosen: { way: string; need: "internet" }) => Promise<void>;
+    renameFile: (from: string, to: string) => Promise<void>;
+  };
+  const realRename = internals.renameFile;
+  let renames = 0;
+  internals.renameFile = async (from, to) => {
+    const index = renames++;
+    entered[index]?.resolve();
+    if (gates[index]) await gates[index].promise;
+    await realRename(from, to);
+  };
+  const older = internals.queueSave({ way: "older:session", need: "internet" });
+  await entered[0]!.promise;
+  const newest = internals.queueSave({ way: "newest:session", need: "internet" });
+  // The newest save fences the older inside rename, then stalls in its own rename.
+  t.mock.timers.tick(1_000);
+  await entered[1]!.promise;
+  gates[0]!.resolve();
+  await older;
+  // The older landing queues exactly one repair; past the chain bound it still waits
+  // for the newest save instead of fencing it, so no third rename starts meanwhile.
+  t.mock.timers.tick(5_000);
+  await turn();
+  assert.equal(renames, 2, "the repair does not fence the save it repairs");
+  gates[1]!.resolve();
+  await newest;
+  // The repair's own publish stalls too; releasing it ends the chain for good.
+  await entered[2]!.promise;
+  t.mock.timers.tick(5_000);
+  await turn();
+  assert.equal(renames, 3, "a repair stalled past the bound queues no further repair");
+  gates[2]!.resolve();
+  await savesSettled(world.route);
+  await turn();
+  assert.equal(renames, 3, "one repair, then the chain stops however slow the renames were");
+  assert.equal((JSON.parse(readFileSync(world.file, "utf8")) as { way?: string }).way, "newest:session",
+    "the file ends as the newest operation left it");
+});
+
+test("Turn off resolves only once a late rename's repair has removed the file", { timeout: 10_000 }, async (t) => {
+  // Mutation: returning as soon as the removal lands (not waiting for in-flight fenced
+  // publishes and their repair) settles stop() before the repair-remove below starts,
+  // so the not-settled assertion fails and the file can be back when stop() returns.
+  const world = routeOver(t);
+  await world.route.boot();
+  const renameGate = deferred();
+  const renameEntered = deferred();
+  const repairEntered = deferred();
+  const repairGate = deferred();
+  const removalLanded = deferred();
+  const internals = world.route as unknown as {
+    queueSave: (chosen: { way: string; need: "internet" }) => Promise<void>;
+    renameFile: (from: string, to: string) => Promise<void>;
+    removeFile: (path: string, options: { force: boolean }) => Promise<void>;
+  };
+  const realRename = internals.renameFile;
+  const realRemove = internals.removeFile;
+  let renames = 0;
+  internals.renameFile = async (from, to) => {
+    if (++renames === 1) {
+      renameEntered.resolve();
+      await renameGate.promise;
+    }
+    await realRename(from, to);
+  };
+  let removes = 0;
+  internals.removeFile = async (path, options) => {
+    const index = ++removes;
+    if (index === 2) {
+      repairEntered.resolve();
+      await repairGate.promise;
+    }
+    await realRemove(path, options);
+    if (index === 1) removalLanded.resolve();
+  };
+  const hung = internals.queueSave({ way: "hung:session", need: "internet" });
+  await renameEntered.promise;
+  let stopped = false;
+  const stopping = world.route.stop().then((snapshot) => {
+    stopped = true;
+    return snapshot;
+  });
+  // Turn off's removal fences the stalled rename and lands; the rename then lands late,
+  // resurrecting the file and queueing the repair-remove, which stalls in rm.
+  await removalLanded.promise;
+  renameGate.resolve();
+  await hung;
+  await repairEntered.promise;
+  await turn();
+  assert.equal(stopped, false, "Turn off waits for the repair, not only for its removal");
+  repairGate.resolve();
+  await stopping;
+  assert.equal(existsSync(world.file), false,
+    "the turned-off way is already gone from disk when stop() resolves");
+});
+
+test("a gated newest save is restored by repair after its epoch is cancelled", { timeout: 10_000 }, async (t) => {
+  // Mutation: re-running the newest save's beforePublish on the repair makes it throw
+  // once the epoch is cancelled, the repair is swallowed, and the file stays deleted.
+  const world = routeOver(t);
+  await world.route.boot();
+  const gate = deferred();
+  const entered = deferred();
+  const internals = world.route as unknown as {
+    queueSave: (chosen: { way: string; need: "internet" }, beforePublish?: () => void) => Promise<void>;
+    queueRemove: () => Promise<void>;
+    removeFile: (path: string, options: { force: boolean }) => Promise<void>;
+  };
+  const realRemove = internals.removeFile;
+  let stalled = false;
+  internals.removeFile = async (path, options) => {
+    if (!stalled) {
+      stalled = true;
+      entered.resolve();
+      await gate.promise;
+    }
+    await realRemove(path, options);
+  };
+  const hung = internals.queueRemove();
+  await entered.promise;
+  let epochCancelled = false;
+  await internals.queueSave({ way: "newer:session", need: "internet" }, () => {
+    if (epochCancelled) throw new ReachabilityError("busy");
+  });
+  assert.equal(existsSync(world.file), true, "the gated save published while the rm was stalled");
+  epochCancelled = true;
+  gate.resolve();
+  await hung;
+  await savesSettled(world.route);
+  assert.equal((JSON.parse(readFileSync(world.file, "utf8")) as { way?: string }).way, "newer:session",
+    "the repair re-applies the already-published save without its opening gate");
+});
+
 test("release joins a late confirmation within a fresh bound and never releases twice", { timeout: 10_000 }, async (t) => {
   // Mutations: freshAfterExpiry=false makes the joining release return instantly
   // unconfirmed; dropping the late-confirmation recording makes the third release start

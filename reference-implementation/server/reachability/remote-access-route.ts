@@ -67,8 +67,8 @@ type ChosenWay = { way: string; need: WayReach; address?: string | null; held?: 
 /** The disk effect one queued save/removal must leave behind, kept for the newest operation so a
  * fenced publish that lands late can be repaired by re-applying exactly this effect. */
 type SaveEffect =
-  | { kind: "save"; chosen: ChosenWay; beforePublish?: (() => void) | undefined }
-  | { kind: "remove" };
+  | { kind: "save"; chosen: ChosenWay; beforePublish?: (() => void) | undefined; repairFor?: number | undefined }
+  | { kind: "remove"; repairFor?: number | undefined };
 /** Why a restart did not bring the route back, as the owner reads it: off since then, for that reason. */
 type Held = { since: string; cause: string; oldAddress: string | null };
 
@@ -150,6 +150,14 @@ export class RemoteAccessRoute {
   private savingTailSettled = true;
   /** Newest queued save/removal's effect, by sequence: the state the file must end in. */
   private newestSave: (SaveEffect & { seq: number }) | null = null;
+  /** Every queued save/removal not yet settled, fenced predecessors included: Turn off and
+   * release wait on these (bounded), not only on the chain tail, because a fenced publish
+   * landing after the tail settles is what queues a repair. */
+  private saveOpsInFlight = new Set<Promise<void>>();
+  /** Newest-operation sequences with a repair already queued or running (coalescing), and
+   * those a further fenced landing marked as needing one more repair once it settles. */
+  private repairInFlightFor = new Set<number>();
+  private repairAgainFor = new Set<number>();
   /** The publish steps themselves, as a seam so tests can stall rename/rm past the chain
    * bound (the beforePublish fence cannot stop a publish already inside rename/rm). */
   private renameFile = rename;
@@ -981,6 +989,10 @@ export class RemoteAccessRoute {
     this.held = null;
     try {
       await this.queueRemove();
+      // A fenced rename landing after the removal resurrects the file and only then queues
+      // its repair-remove: Turn off returns only once that repair has landed too, or the
+      // per-step bound passed on a disk that never answers.
+      await this.waitForSavesBounded(() => SAVE_CHAIN_BOUND_MS);
     } catch (error) {
       this.chosen = priorChosen;
       this.held = priorHeld;
@@ -1093,7 +1105,7 @@ export class RemoteAccessRoute {
     await bounded(drain, () => undefined);
     const route = this.route;
     if (!route) {
-      await bounded(this.saving, () => undefined);
+      await this.waitForSavesBounded(remaining);
       return this.settled;
     }
     if (route === routeBeforeDrain && disposalBeforeDrain && !this.disposing.has(route)) {
@@ -1103,7 +1115,7 @@ export class RemoteAccessRoute {
       this.releasedHandle = route;
       this.releasedSnapshot = route.snapshot();
       if (this.route === route) this.route = null;
-      await bounded(this.saving, () => undefined);
+      await this.waitForSavesBounded(remaining);
       return this.releasedSnapshot;
     }
     try {
@@ -1128,7 +1140,7 @@ export class RemoteAccessRoute {
     } finally {
       this.unfollow?.();
       this.unfollow = null;
-      await bounded(this.saving, () => undefined);
+      await this.waitForSavesBounded(remaining);
     }
   }
 
@@ -1222,22 +1234,22 @@ export class RemoteAccessRoute {
    * a direct write beside a queued one could rename over it out of order and leave the disk
    * saying held (or an old address) that memory no longer says, or the reverse.
    */
-  private queueSave(chosen: ChosenWay, beforePublish?: () => void): Promise<void> {
-    return this.enqueueSaveOp({ kind: "save", chosen: { ...chosen }, beforePublish }, async (seq) => {
+  private queueSave(chosen: ChosenWay, beforePublish?: () => void, repairFor?: number): Promise<void> {
+    return this.enqueueSaveOp({ kind: "save", chosen: { ...chosen }, beforePublish, repairFor }, async (seq) => {
       await this.writeChosen(chosen, () => {
         if (this.fencedSaves.has(seq)) throw new ReachabilityError("busy");
         beforePublish?.();
       }, seq);
       // writeChosen only resolves once the rename has landed, so a fenced save reaching
       // here really did publish over whatever the newer operation left on disk.
-      this.repairIfFenced(seq);
+      this.repairIfFenced(seq, repairFor);
     });
   }
 
   /** Removing the saved way is queued behind its saves, so it cannot land before a save it
    * must forget, and a save queued after it is a new choice, not a resurrection. */
-  private queueRemove(): Promise<void> {
-    return this.enqueueSaveOp({ kind: "remove" }, async (seq) => {
+  private queueRemove(repairFor?: number): Promise<void> {
+    return this.enqueueSaveOp({ kind: "remove", repairFor }, async (seq) => {
       if (this.fencedSaves.has(seq)) return;
       await this.removeFile(this.options.wayFile, { force: true });
       if (!this.fencedSaves.has(seq)) {
@@ -1245,7 +1257,7 @@ export class RemoteAccessRoute {
         this.heldClearQueued = false;
       } else {
         // The rm landed after a newer save published: it deleted that save's file.
-        this.repairIfFenced(seq);
+        this.repairIfFenced(seq, repairFor);
       }
     });
   }
@@ -1256,23 +1268,56 @@ export class RemoteAccessRoute {
    * (save) or deleting (removal) the newer operation's file while diskHeld keeps the newer
    * value. So when a fenced operation's publish lands, re-apply the newest operation's
    * effect through the same chain: re-remove after a resurrecting rename, re-save the same
-   * chosen way (with its beforePublish) after a deleting rm. The repair becomes the newest
-   * descriptor with the same effect, so it is idempotent; if the repair itself is fenced by
-   * a still newer operation and lands late, its completion repairs to that operation instead.
-   * Only finitely many hung publishes can land, so repairs terminate with the file (and, via
-   * the repair's own diskHeld update, memory) matching the newest queued operation.
+   * chosen way after a deleting rm, without the newest save's beforePublish gate (it
+   * already published once; a retry epoch cancelled since must not stop the restore).
+   *
+   * Repairs terminate under any number of slow renames: a repair is tied to the newest
+   * owner operation's sequence, never becomes the newest operation itself, never fences
+   * its predecessor, and is coalesced while one for that sequence is queued or running
+   * (a further fenced landing meanwhile only marks one more repair for when it settles).
+   * So a repair publish stalling past the bound cannot fence the operation it repairs or
+   * be fenced by another repair; each repair is queued by a fenced owner-operation
+   * landing (or by a repair fenced by a still newer owner operation), and owner
+   * operations are finite unless the owner keeps acting. The file therefore ends as the
+   * newest owner operation left it, however slow every rename is.
    */
-  private repairIfFenced(seq: number): void {
+  private repairIfFenced(seq: number, repairFor?: number): void {
     if (!this.fencedSaves.has(seq)) return;
     const newest = this.newestSave;
-    if (!newest || newest.seq === seq) return;
+    if (!newest || newest.seq === seq || repairFor === newest.seq) return;
+    this.queueRepair(newest);
+  }
+
+  private queueRepair(newest: SaveEffect & { seq: number }): void {
+    if (this.repairInFlightFor.has(newest.seq)) {
+      // The running repair may already have published before this landing overwrote it:
+      // one more repair runs when it settles (see enqueueSaveOp), still tied to this seq.
+      this.repairAgainFor.add(newest.seq);
+      return;
+    }
+    this.repairInFlightFor.add(newest.seq);
     const repair = newest.kind === "remove"
-      ? this.queueRemove()
-      : this.queueSave({ ...newest.chosen }, newest.beforePublish);
+      ? this.queueRemove(newest.seq)
+      : this.queueSave({ ...newest.chosen }, undefined, newest.seq);
     // The chain tail (whenSavesSettled) already tracks the repair; its failure is the
     // disk's, already visible as the file not matching, and must not reject the fenced
     // operation that merely triggered it.
     void repair.catch(() => undefined);
+  }
+
+  /** Wait until every queued save/removal (fenced predecessors and repairs included) has
+   * settled, re-checking as repairs queue, but never past one bound per step: a disk that
+   * never answers must not wedge Turn off or shutdown. */
+  private async waitForSavesBounded(boundMs: () => number): Promise<void> {
+    while (this.saveOpsInFlight.size > 0) {
+      const bound = boundMs();
+      if (bound <= 0) return;
+      const settled = await Promise.race([
+        Promise.allSettled([...this.saveOpsInFlight]).then(() => true),
+        pause(bound).then(() => false),
+      ]);
+      if (!settled) return;
+    }
   }
 
   /** The one saving chain, timeout-aware: an operation waits only SAVE_CHAIN_BOUND_MS for
@@ -1282,12 +1327,17 @@ export class RemoteAccessRoute {
    * this, a disk stalling mid-save wedges every later save/removal, including Turn off's. */
   private enqueueSaveOp(effect: SaveEffect, op: (seq: number) => Promise<void>): Promise<void> {
     const seq = ++this.savingSeq;
-    this.newestSave = { ...effect, seq };
+    // A repair re-applies the newest owner operation; it is not itself a newer choice.
+    if (effect.repairFor === undefined) this.newestSave = { ...effect, seq };
     const prior = this.saving;
     const priorSeq = this.savingTailSeq;
     const priorSettled = this.savingTailSettled;
     const run = (async () => {
-      if (priorSeq && !priorSettled) {
+      if (priorSeq && !priorSettled && effect.repairFor !== undefined) {
+        // Repairs never fence their predecessor (see repairIfFenced): they wait for it, so
+        // a stalled repair cannot start a fence/repair cycle with the operation it repairs.
+        await prior;
+      } else if (priorSeq && !priorSettled) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const bound = new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(false), SAVE_CHAIN_BOUND_MS);
@@ -1301,8 +1351,16 @@ export class RemoteAccessRoute {
         await op(seq);
       } finally {
         this.fencedSaves.delete(seq);
+        if (effect.repairFor !== undefined) {
+          this.repairInFlightFor.delete(effect.repairFor);
+          if (this.repairAgainFor.delete(effect.repairFor) && this.newestSave?.seq === effect.repairFor) {
+            this.queueRepair(this.newestSave);
+          }
+        }
       }
     })();
+    this.saveOpsInFlight.add(run);
+    void run.then(() => this.saveOpsInFlight.delete(run), () => this.saveOpsInFlight.delete(run));
     this.saving = run.catch(() => undefined);
     this.savingTailSeq = seq;
     this.savingTailSettled = false;
