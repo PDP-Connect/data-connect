@@ -75,8 +75,10 @@ try {
     async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
       const scene = findWorldScene()
       const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, dials: options.dials, launch, root, signal }, options.codeRoot)
+      const contexts: BrowserContext[] = []
       try {
         const owner = await browser.newContext()
+        contexts.push(owner)
         await signIn(owner, stack)
         const seeded = await seedScene(scene, stack, owner)
         // From here a person uses the world: a sync nobody scripted repeats the last plain one (scene-connector.mjs).
@@ -93,6 +95,7 @@ try {
           viewport,
           ...(options.signedOut ? {} : { storageState: await owner.storageState() }),
         })
+        contexts.push(person)
         await simulatePublicPostOrigin(person, stack.baseUrl, scene.publicOrigin)
         const page: Page = await person.newPage()
         let dialog: Dialog | null = null
@@ -329,9 +332,12 @@ try {
         await done
         clearTimeout(timer)
         server.close()
-        for (const error of await closeSceneContexts([person, owner]))
-          console.error(`scene context close failed: ${String(error)}`)
       } finally {
+        // In the finally, beside teardownStack: a throw before or
+        // during `done` must not leak the contexts into the shared
+        // browser.
+        for (const error of await closeSceneContexts(contexts))
+          console.error(`scene context close failed: ${String(error)}`)
         for (const error of await teardownStack(stack))
           console.error(`scene proxy teardown failed: ${String(error)}`)
       }

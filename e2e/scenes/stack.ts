@@ -121,45 +121,87 @@ function recordStartupFailure(error: unknown, failedPorts: number[]): object {
   return key
 }
 
-/** Each listener is closed at most once; the verdict is memoized. */
-const proxyCloses = new WeakMap<object, Promise<void>>()
-function closeProxyOnce(server: { close(callback: (error?: Error) => void): unknown }): Promise<void> {
-  const existing = proxyCloses.get(server)
+/**
+ * Each listener is closed at most once, through one map shared by the
+ * startup and teardown paths, and the verdict is memoized. There is
+ * no `!listening` shortcut: a listener whose close was initiated
+ * elsewhere already reports `listening === false` while its callback
+ * is still pending, and reporting it settled would release a
+ * still-bound port. Calling `close` joins that pending close (Node
+ * queues the callback until the close completes, then reports
+ * ERR_SERVER_NOT_RUNNING), and on a never-listening listener the same
+ * error proves it was never running. A clean NOT_RUNNING verdict is
+ * not kept memoized, so a listener that later starts listening can
+ * still be closed for real; while a close is in flight the entry
+ * stays, so concurrent callers join it instead of recording a
+ * not-listening verdict of their own.
+ */
+type SceneServer = {
+  close(callback: (error?: Error) => void): unknown
+  listening?: boolean
+  closeAllConnections?: () => void
+}
+const sceneCloses = new WeakMap<object, Promise<void>>()
+function closeSceneServerOnce(server: SceneServer): Promise<void> {
+  const existing = sceneCloses.get(server)
   if (existing) return existing
+  let notRunning = false
   const closing = new Promise<void>((resolve, reject) => {
     server.close(error => {
-      // NOT_RUNNING on the first (only) close means it was never
-      // running: settled cleanly. A second close can never reach
-      // the server, so it can never mask a pending first close.
-      if (!error || (error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") resolve()
-      else reject(error)
+      if (!error) resolve()
+      else if ((error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") {
+        notRunning = true
+        resolve()
+      } else reject(error)
     })
   })
-  proxyCloses.set(server, closing)
+  sceneCloses.set(server, closing)
+  void closing.then(
+    () => { if (notRunning && sceneCloses.get(server) === closing) sceneCloses.delete(server) },
+    () => undefined
+  )
   return closing
 }
 
-export async function teardownSceneProxies(
+/**
+ * Memoized by the proxies array and by its server set: a repeat call
+ * (same array, or a fresh array over the same servers) returns the
+ * first teardown instead of re-running the release, which would
+ * release port claims a later scene has since re-claimed.
+ */
+const proxyTeardowns = new WeakMap<object, Promise<unknown[]>>()
+export function teardownSceneProxies(
   proxies: readonly { port: number; server: { close(callback: (error?: Error) => void): unknown } }[],
   releasePortsFn: (quarantinedPorts: readonly number[]) => void,
   timeoutMs = 3_000
 ): Promise<unknown[]> {
-  const settledCleanly = proxies.map(() => false)
-  const results = await Promise.allSettled(proxies.map((proxy, index) => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    return Promise.race([
-      closeProxyOnce(proxy.server).then(() => { settledCleanly[index] = true }),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(Object.assign(new Error(`scene proxy close timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
-      }),
-    ]).finally(() => clearTimeout(timer))
-  }))
-  const errors: unknown[] = results
-    .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-    .map(result => result.reason ?? new Error("scene proxy close rejected without a reason"))
-  const quarantined = proxies.flatMap((proxy, index) => settledCleanly[index] ? [] : [proxy.port])
-  try { releasePortsFn(quarantined) } catch (error) { errors.push(error) }
-  return errors
+  const existing = proxyTeardowns.get(proxies)
+  if (existing) return existing
+  if (proxies.length) {
+    const byServer = proxyTeardowns.get(proxies[0]!.server)
+    if (byServer && proxies.every(proxy => proxyTeardowns.get(proxy.server) === byServer)) return byServer
+  }
+  const teardown = (async (): Promise<unknown[]> => {
+    const settledCleanly = proxies.map(() => false)
+    const results = await Promise.allSettled(proxies.map((proxy, index) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      return Promise.race([
+        closeSceneServerOnce(proxy.server).then(() => { settledCleanly[index] = true }),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(Object.assign(new Error(`scene proxy close timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
+        }),
+      ]).finally(() => clearTimeout(timer))
+    }))
+    const errors: unknown[] = results
+      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+      .map(result => result.reason ?? new Error("scene proxy close rejected without a reason"))
+    const quarantined = proxies.flatMap((proxy, index) => settledCleanly[index] ? [] : [proxy.port])
+    try { releasePortsFn(quarantined) } catch (error) { errors.push(error) }
+    return errors
+  })()
+  proxyTeardowns.set(proxies, teardown)
+  for (const proxy of proxies) proxyTeardowns.set(proxy.server, teardown)
+  return teardown
 }
 
 /**
@@ -179,8 +221,18 @@ export async function teardownStack(
   const teardown = (async (): Promise<unknown[]> => {
     if (stack.proxies.length > stack.ports.length - 3) {
       // Mapping is broken: an extra proxy's port is unknown, so no
-      // port can be proven safe to release. Quarantine them all.
-      return [new Error(`teardownStack: ${stack.proxies.length} proxies for ${stack.ports.length} ports; ports quarantined`)]
+      // port can be proven safe to release. Quarantine them all --
+      // but still close every proxy, or they keep listening for the
+      // life of the process. The release function releases nothing;
+      // proxies past the known ports get a placeholder port that is
+      // never released.
+      const mappingError = new Error(`teardownStack: ${stack.proxies.length} proxies for ${stack.ports.length} ports; ports quarantined`)
+      const closeErrors = await teardownSceneProxies(
+        stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] ?? -1 - index })),
+        () => undefined,
+        timeoutMs
+      )
+      return [...closeErrors, mappingError]
     }
     return teardownSceneProxies(
       stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] as number })),
@@ -217,23 +269,20 @@ export function consoleBuildId(codeRoot: string): string | null {
 type StackOptions = { advertisedOrigin?: string; root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; catalogueWithdrawn?: readonly string[]; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
 type SceneListener = { server: import("node:http").Server }
-const listenerCloses = new WeakMap<SceneListener["server"], Promise<void>>()
 
 function closeSceneListener(server: SceneListener["server"]): Promise<void> {
-  const existing = listenerCloses.get(server)
-  if (existing) return existing
-  if (!server.listening) return Promise.resolve()
-  const closing = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("scene listener close timed out")), 2000)
-    server.close(error => {
-      clearTimeout(timer)
-      if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error)
-      else resolve()
-    })
-    server.closeAllConnections()
-  })
-  listenerCloses.set(server, closing)
-  return closing
+  // The shared close-once verdict, bounded for the startup path.
+  // The bound is a race, not part of the memoized verdict: a close
+  // that settles cleanly after it is still clean for teardown.
+  const closing = closeSceneServerOnce(server)
+  server.closeAllConnections()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    closing,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("scene listener close timed out")), 2000)
+    }),
+  ]).finally(() => clearTimeout(timer))
 }
 
 /** Own each listener synchronously, before any later readiness step can fail. */
@@ -248,7 +297,7 @@ export async function ownSceneStartupListeners<T>(
   signal.addEventListener("abort", onAbort, { once: true })
   try {
     signal.throwIfAborted()
-    return await start((listener, port) => {
+    const started = await start((listener, port) => {
       // Register the server and its port together, before the abort
       // check: an abort landing here must not leave a started
       // listener owned for cleanup but missing from the quarantine
@@ -259,6 +308,13 @@ export async function ownSceneStartupListeners<T>(
       signal.throwIfAborted()
       return listener
     })
+    // An abort after the final own(), while start() was still
+    // awaiting, already closed the owned listeners via onAbort.
+    // Fail here, inside the try, so the catch path joins those
+    // closes and records the failed ports, instead of removing the
+    // abort hook and handing out a stack whose listeners are gone.
+    signal.throwIfAborted()
+    return started
   } catch (error) {
     const serversList = [...servers]
     const results = await Promise.allSettled(serversList.map(closeSceneListener))
