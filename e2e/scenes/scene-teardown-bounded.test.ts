@@ -9,7 +9,7 @@ import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
 import { ownSceneStartupListeners } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
-import { closeSceneBrowser, launchSceneBrowser } from "./shoot.ts"
+import { closeSceneBrowser, closeSceneContexts, launchSceneBrowser } from "./shoot.ts"
 
 test("a failed scene startup closes every listener acquired before readiness", { timeout: 3000 }, async () => {
   const first = createServer()
@@ -159,15 +159,37 @@ test("closing a scene proxy destroys upgraded sockets whose upstream never answe
 })
 
 test("a browser release that never settles fails within its bound", { timeout: 3000 }, async () => {
-  await assert.rejects(closeSceneBrowser({ close: () => new Promise<void>(() => {}) }, 100), /scene browser close timed out/)
+  let killSignal: string | undefined
+  const hung = { close: () => new Promise<void>(() => {}), process: () => ({ kill: (signal?: string) => { killSignal = signal; return true } }) }
+  await assert.rejects(closeSceneBrowser(hung, 100), /scene browser close timed out/)
+  assert.equal(killSignal, "SIGKILL", "a hung close kills the browser process")
   await closeSceneBrowser(undefined, 100)
+  // A close that rejects at once (already closed) must not earn a kill.
+  killSignal = undefined
+  const benign = { close: () => Promise.reject(new Error("browser already closed")), process: hung.process }
+  await assert.rejects(closeSceneBrowser(benign, 100), /browser already closed/)
+  assert.equal(killSignal, undefined, "a benign close rejection does not kill the process")
+})
+
+test("closing viewer contexts attempts every context and returns the first error", { timeout: 3000 }, async () => {
+  const closed: number[] = []
+  const error = await closeSceneContexts([
+    { close: () => new Promise<void>(() => {}) },
+    { close: async () => { closed.push(2) } },
+    { close: async () => { closed.push(3) } },
+  ], 50)
+  assert.match(String(error), /scene browser context close timed out/)
+  assert.deepEqual(closed, [2, 3], "later contexts still close after the first hangs")
+  assert.equal(await closeSceneContexts([{ close: async () => {} }], 50), undefined)
 })
 
 async function upgradeFixture(proxySetup: (proxy: Awaited<ReturnType<typeof startDelayProxy>>) => void) {
   const upstream = createServer()
   const received: string[] = []
+  const hosts: (string | undefined)[] = []
   const sockets = new Set<import("node:net").Socket>()
-  upstream.on("upgrade", (_request, socket) => {
+  upstream.on("upgrade", (request, socket) => {
+    hosts.push(request.headers.host)
     sockets.add(socket)
     socket.once("close", () => sockets.delete(socket))
     socket.on("end", () => socket.end())
@@ -191,11 +213,11 @@ async function upgradeFixture(proxySetup: (proxy: Awaited<ReturnType<typeof star
     if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
-  return { proxy, received, port: local.port, close }
+  return { proxy, received, hosts, upstreamHost: `127.0.0.1:${addr.port}`, port: local.port, close }
 }
 
 test("an upgrade through the scene proxy completes 101 and echoes bytes both ways", { timeout: 4000 }, async () => {
-  const { received, port, close } = await upgradeFixture(() => {})
+  const { received, hosts, upstreamHost, port, close } = await upgradeFixture(() => {})
   const client = request({ headers: { Connection: "Upgrade", Upgrade: "fixture" }, hostname: "127.0.0.1", port, path: "/fixture" })
   client.on("error", () => {})
   try {
@@ -208,6 +230,7 @@ test("an upgrade through the scene proxy completes 101 and echoes bytes both way
     const [chunk] = await echoed
     assert.equal(chunk.toString(), "echo:ping")
     assert.deepEqual(received, ["ping"])
+    assert.deepEqual(hosts, [upstreamHost], "the forwarded upgrade carries the upstream Host, not the proxy's")
     socket.destroy()
   } finally {
     client.destroy()
@@ -258,10 +281,62 @@ test("a launch that resolves after its deadline is cleaned up before the helper 
   await assert.rejects(
     launchSceneBrowser(100, {
       closeTimeoutMs: 50,
+      // Injectable bounds with wide margins: the stub resolves at 500ms,
+      // far inside the cleanup bound, however loaded the machine is.
+      graceMs: 250,
+      cleanupTimeoutMs: 5_000,
       launch: () => new Promise(resolve => setTimeout(() => resolve(stub as never), 500)),
     }),
     /scene browser launch timed out/
   )
   assert.equal(closeCalled, true, "late browser close was awaited before rejecting")
   assert.equal(killSignal, "SIGKILL", "hung late close killed the browser process")
+})
+
+test("a failRead scene proxy answers upgrades 503, including after a delay", { timeout: 4000 }, async () => {
+  const upgradeStatus = (port: number) => new Promise<number>((resolve, reject) => {
+    const client = request({ headers: { Connection: "Upgrade", Upgrade: "fixture" }, hostname: "127.0.0.1", port, path: "/fixture" })
+    client.on("error", reject)
+    client.on("response", response => { response.resume(); response.on("end", () => resolve(response.statusCode ?? 0)) })
+    client.on("upgrade", (_response, socket) => { socket.destroy(); reject(new Error("upgrade unexpectedly completed")) })
+    client.end()
+  })
+  // failRead already set when the upgrade arrives.
+  const failed = await upgradeFixture(proxy => { proxy.failRead = /\/fixture/ })
+  try {
+    assert.equal(await upgradeStatus(failed.port), 503)
+    assert.deepEqual(failed.received, [])
+    assert.deepEqual(failed.hosts, [], "the failed upgrade never reached upstream")
+  } finally {
+    await failed.close()
+  }
+  // The scene turns failed while the upgrade is held by the delay: the
+  // disposition is re-checked when the timer fires, not only on arrival.
+  const held = await upgradeFixture(proxy => { proxy.delayMs = 250; proxy.delayRead = /\/fixture/ })
+  try {
+    const arrived = once(held.proxy.server, "upgrade")
+    const status = upgradeStatus(held.port)
+    await arrived
+    held.proxy.failRead = /\/fixture/
+    assert.equal(await status, 503)
+    assert.deepEqual(held.hosts, [], "the delayed upgrade never reached upstream after failRead was set")
+  } finally {
+    await held.close()
+  }
+  // Same for unavailable set during the delay: the socket is dropped.
+  const dropped = await upgradeFixture(proxy => { proxy.delayMs = 250; proxy.delayRead = /\/fixture/ })
+  const client = request({ headers: { Connection: "Upgrade", Upgrade: "fixture" }, hostname: "127.0.0.1", port: dropped.port, path: "/fixture" })
+  client.on("error", () => {})
+  try {
+    const arrived = once(dropped.proxy.server, "upgrade")
+    const closed = new Promise<void>(resolve => client.once("close", () => resolve()))
+    client.end()
+    await arrived
+    dropped.proxy.unavailable = true
+    await closed
+    assert.deepEqual(dropped.hosts, [], "the delayed upgrade never reached upstream after unavailable was set")
+  } finally {
+    client.destroy()
+    await dropped.close()
+  }
 })
