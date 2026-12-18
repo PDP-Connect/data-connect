@@ -133,6 +133,10 @@ function recordStartupFailure(error: unknown, failedPorts: number[]): object {
  * error proves it was never running. A clean NOT_RUNNING verdict is
  * not kept memoized, so a listener that later starts listening can
  * still be closed for real; while a close is in flight the entry
+ * Servers are single-lifecycle: after a real close, never re-listen
+ * the same server object (its close verdict stays memoized); create
+ * a new server object for a new lifecycle. NOT_RUNNING is the one
+ * exception above, because no lifecycle had started yet.
  * stays, so concurrent callers join it instead of recording a
  * not-listening verdict of their own.
  */
@@ -164,44 +168,68 @@ function closeSceneServerOnce(server: SceneServer): Promise<void> {
 }
 
 /**
- * Memoized by the proxies array and by its server set: a repeat call
- * (same array, or a fresh array over the same servers) returns the
- * first teardown instead of re-running the release, which would
- * release port claims a later scene has since re-claimed.
+ * Release is tracked per server, not per set. Each server is closed
+ * and its port handed to a release function exactly once, however
+ * calls overlap: a partial overlap ([A] then [A,B]) tears down only
+ * the fresh servers, an all-seen or empty set is already torn down
+ * and calls no release function at all, and a repeat never releases
+ * port claims a later scene has since re-claimed. `releasePortsFn`
+ * runs once per call that has fresh servers, with the quarantined
+ * ports among those fresh servers and the fresh ports themselves
+ * (`tornDownPorts`); it must not release ports outside that fresh
+ * set. Servers are marked before any await, so concurrent
+ * overlapping calls partition correctly, and a throwing release
+ * function still counts as the one release (its error is returned,
+ * never retried). Errors from already-torn-down servers are
+ * returned again so repeat callers see prior failures.
  */
 const proxyTeardowns = new WeakMap<object, Promise<unknown[]>>()
 export function teardownSceneProxies(
   proxies: readonly { port: number; server: { close(callback: (error?: Error) => void): unknown } }[],
-  releasePortsFn: (quarantinedPorts: readonly number[]) => void,
+  releasePortsFn: (quarantinedPorts: readonly number[], tornDownPorts: readonly number[]) => void,
   timeoutMs = 3_000
 ): Promise<unknown[]> {
-  const existing = proxyTeardowns.get(proxies)
-  if (existing) return existing
-  if (proxies.length) {
-    const byServer = proxyTeardowns.get(proxies[0]!.server)
-    if (byServer && proxies.every(proxy => proxyTeardowns.get(proxy.server) === byServer)) return byServer
+  const unique = [...new Map(proxies.map(proxy => [proxy.server, proxy])).values()]
+  const seen: Promise<unknown[]>[] = []
+  const fresh: typeof unique = []
+  const settle = new Map<object, (errors: unknown[]) => void>()
+  for (const proxy of unique) {
+    const existing = proxyTeardowns.get(proxy.server)
+    if (existing) seen.push(existing)
+    else {
+      fresh.push(proxy)
+      proxyTeardowns.set(proxy.server, new Promise<unknown[]>(resolve => settle.set(proxy.server, resolve)))
+    }
   }
-  const teardown = (async (): Promise<unknown[]> => {
-    const settledCleanly = proxies.map(() => false)
-    const results = await Promise.allSettled(proxies.map((proxy, index) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      return Promise.race([
-        closeSceneServerOnce(proxy.server).then(() => { settledCleanly[index] = true }),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(Object.assign(new Error(`scene proxy close timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
-        }),
-      ]).finally(() => clearTimeout(timer))
-    }))
-    const errors: unknown[] = results
-      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-      .map(result => result.reason ?? new Error("scene proxy close rejected without a reason"))
-    const quarantined = proxies.flatMap((proxy, index) => settledCleanly[index] ? [] : [proxy.port])
-    try { releasePortsFn(quarantined) } catch (error) { errors.push(error) }
-    return errors
+  return (async (): Promise<unknown[]> => {
+    const errors: unknown[] = []
+    if (fresh.length) {
+      const settledCleanly = fresh.map(() => false)
+      const results = await Promise.allSettled(fresh.map((proxy, index) => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        return Promise.race([
+          closeSceneServerOnce(proxy.server).then(() => { settledCleanly[index] = true }),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(Object.assign(new Error(`scene proxy close timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
+          }),
+        ]).finally(() => clearTimeout(timer))
+      }))
+      const quarantined = fresh.flatMap((proxy, index) => settledCleanly[index] ? [] : [proxy.port])
+      let releaseError: unknown
+      let releaseThrew = false
+      try { releasePortsFn(quarantined, fresh.map(proxy => proxy.port)) } catch (error) { releaseThrew = true; releaseError = error }
+      fresh.forEach((proxy, index) => {
+        const own: unknown[] = []
+        const result = results[index]!
+        if (result.status === "rejected") own.push(result.reason ?? new Error("scene proxy close rejected without a reason"))
+        if (releaseThrew) own.push(releaseError)
+        settle.get(proxy.server)!(own)
+        errors.push(...own)
+      })
+    }
+    for (const prior of await Promise.all(seen)) errors.push(...prior)
+    return [...new Set(errors)]
   })()
-  proxyTeardowns.set(proxies, teardown)
-  for (const proxy of proxies) proxyTeardowns.set(proxy.server, teardown)
-  return teardown
 }
 
 /**
@@ -234,11 +262,25 @@ export async function teardownStack(
       )
       return [...closeErrors, mappingError]
     }
-    return teardownSceneProxies(
+    // Release here, not inside teardownSceneProxies: with no proxies
+    // (or all already torn down) it calls no release function, yet
+    // the non-proxy ports are still this stack's to release once
+    // (the stack memo above), and a partial overlap must not
+    // re-release an already-torn-down proxy's port.
+    let quarantined: readonly number[] = []
+    let tornDown: readonly number[] = []
+    const errors = await teardownSceneProxies(
       stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] as number })),
-      quarantined => releasePorts(stack.ports.filter(port => !quarantined.includes(port))),
+      (quarantinedFresh, tornDownFresh) => { quarantined = quarantinedFresh; tornDown = tornDownFresh },
       timeoutMs
     )
+    const nonProxyPorts = stack.ports.filter((_port, index) => index < 3 || index >= 3 + stack.proxies.length)
+    try {
+      releasePorts([...nonProxyPorts, ...tornDown.filter(port => !quarantined.includes(port))])
+    } catch (error) {
+      errors.push(error)
+    }
+    return errors
   })()
   stackTeardowns.set(stack, teardown)
   return teardown

@@ -1294,6 +1294,36 @@ export async function closeSceneContexts(
     .map(result => result.reason ?? new Error("scene browser context close rejected without a reason"))
 }
 
+/**
+ * Run `run` (sign-in, seeding, the scene itself), then close every
+ * context it opened and run `teardown` -- on the throw path too, so
+ * a throwing signIn/seed cannot leak a context into the shared
+ * browser. `contexts` is read at teardown time so contexts opened
+ * during `run` are included. Close/teardown errors go to `report`
+ * (kind "context" or "teardown") and never mask `run`'s own error;
+ * teardown runs even if listing or closing contexts fails.
+ */
+export async function withSceneContextsTeardown<T>(
+  contexts: () => readonly { close(): Promise<void> }[],
+  teardown: () => Promise<unknown[]>,
+  report: (kind: "context" | "teardown", error: unknown) => void,
+  run: () => Promise<T>,
+  timeoutMs = 5_000
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    let opened: readonly { close(): Promise<void> }[] = []
+    try { opened = contexts() } catch (error) { report("context", error) }
+    for (const error of await closeSceneContexts(opened, timeoutMs)) report("context", error)
+    try {
+      for (const error of await teardown()) report("teardown", error)
+    } catch (error) {
+      report("teardown", error)
+    }
+  }
+}
+
 export interface SceneViewerLike {
   context: { close(): Promise<void> }
   forwarding: { closing: boolean }
