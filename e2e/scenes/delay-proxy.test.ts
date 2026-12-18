@@ -175,3 +175,90 @@ test("forwarded HTTP requests carry the upstream Host, not the proxy's", async (
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
 })
+
+test("a held HTTP read is dropped, never forwarded, when the scene turns unavailable during the hold", { timeout: 5_000 }, async () => {
+  const forwarded: string[] = []
+  const upstream = createServer((request, response) => {
+    forwarded.push(`${request.method} ${request.url}`)
+    response.end("available")
+  })
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve))
+  const proxy = await startDelayProxy(0, url(upstream))
+  const origin = url(proxy.server)
+  const arrived = () => new Promise<void>(resolve => proxy.server.once("request", () => resolve()))
+  try {
+    // unavailable set while a plain GET is held by the delay.
+    proxy.delayMs = 250
+    proxy.delayRead = /^\/held$/
+    let seen = arrived()
+    const dropped = assert.rejects(fetch(`${origin}/held`, { signal: AbortSignal.timeout(3_000) }), TypeError)
+    await seen
+    proxy.unavailable = true
+    await dropped
+    proxy.unavailable = false
+    assert.deepEqual(forwarded, [], "the held read never reached upstream after unavailable was set")
+
+    // Same for unavailableRead matching the held read.
+    seen = arrived()
+    const droppedRead = assert.rejects(fetch(`${origin}/held`, { signal: AbortSignal.timeout(3_000) }), TypeError)
+    await seen
+    proxy.unavailableRead = /^\/held$/
+    await droppedRead
+    proxy.unavailableRead = undefined
+    assert.deepEqual(forwarded, [], "the held read never reached upstream after unavailableRead was set")
+
+    // And for a summary read released from its hold after unavailable.
+    proxy.delayMs = 0
+    proxy.delayRead = undefined
+    const hold = proxy.holdSummaryRead()
+    const summaryDropped = assert.rejects(fetch(`${origin}/_ref/dataset/summary`, { signal: AbortSignal.timeout(3_000) }), TypeError)
+    await hold.entered
+    proxy.unavailable = true
+    hold.release()
+    await summaryDropped
+    hold.clear()
+    assert.deepEqual(forwarded, [], "the released summary read never reached upstream after unavailable was set")
+  } finally {
+    await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
+
+test("forwarded HTTP requests rewrite a proxy-named Origin/Referer/X-Forwarded-Host to the upstream", async () => {
+  const seen: Record<string, string | undefined>[] = []
+  const upstream = createServer((request, response) => {
+    seen.push({ host: request.headers.host, origin: request.headers.origin, referer: request.headers.referer, xfh: request.headers["x-forwarded-host"] })
+    response.end("available")
+  })
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve))
+  try {
+    const proxy = await startDelayProxy(0, url(upstream))
+    try {
+      const proxyOrigin = url(proxy.server)
+      const { request } = await import("node:http")
+      const send = (headers: Record<string, string>) => new Promise<void>((resolve, reject) => {
+        const address = proxy.server.address()
+        assert.ok(address && typeof address !== "string")
+        const client = request({ headers, hostname: "127.0.0.1", port: address.port, path: "/fixture" }, response => {
+          response.resume()
+          response.on("end", () => resolve())
+        })
+        client.on("error", reject)
+        client.end()
+      })
+      await send({ Origin: proxyOrigin, Referer: `${proxyOrigin}/page`, "X-Forwarded-Host": new URL(proxyOrigin).host })
+      await send({ Origin: "http://foreign.example:1234" })
+      const address = upstream.address()
+      assert.ok(address && typeof address !== "string")
+      const upstreamHost = `127.0.0.1:${address.port}`
+      assert.deepEqual(seen, [
+        { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://${upstreamHost}/page`, xfh: upstreamHost },
+        { host: upstreamHost, origin: "http://foreign.example:1234", referer: undefined, xfh: undefined },
+      ])
+    } finally {
+      await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    }
+  } finally {
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
