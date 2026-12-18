@@ -523,7 +523,14 @@ export class RemoteAccessRoute {
     await Promise.race([this.retryDisposals().catch(() => undefined), pause(SUPERSEDED_DISPOSAL_BOUND_MS)]);
     if (this.disposing.size > 0) throw new ReachabilityError("route_conflict");
     this.refuseOpening(retryEpoch);
-    await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
+    // A retry reopens the way that is already saved: writing it again puts a file sync and rename
+    // between the retry firing and the new handle starting, for no change on disk. Only a choice
+    // that differs from the one already kept is written before the handle starts.
+    const unchanged = this.chosen !== null && this.chosen.way === chosen.way && this.chosen.need === chosen.need &&
+      (this.chosen.address ?? null) === (chosen.address ?? null) && !chosen.held;
+    if (!unchanged) {
+      await this.saveChosen(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
+    }
     this.refuseOpening(retryEpoch);
     this.chosen = chosen;
     this.acknowledged.clear();
@@ -586,6 +593,14 @@ export class RemoteAccessRoute {
         this.suppliedOrigin = url.origin;
         this.acknowledged.add(url.host);
         if (pending.proof) this.originProof = pending.proof;
+        // The address the owner just gave is theirs from this moment, including after a restart:
+        // keep it with the saved way now, not whenever the route next reports itself on.
+        if (this.chosen && this.chosen.address !== url.origin) {
+          this.chosen = { ...this.chosen, address: url.origin };
+          const chosen = this.chosen;
+          this.saving = this.saving.then(() => this.saveChosen(chosen)).catch(() => undefined);
+          await this.saving;
+        }
         return answer;
       } finally {
         // A rejected answer must not leave its provisional proof or its host authorized.
