@@ -48,17 +48,56 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   // would reject a handshake that previously matched. Rewrite those
   // authorities (and X-Forwarded-Host) to the upstream when they name the
   // proxy host the client used; leave foreign origins untouched.
+  // Authorities compare by host plus effective port (explicit port,
+  // else the scheme default; Host/X-Forwarded-Host are plain http, so
+  // their default is 80). Stripping a default port to a bare host
+  // conflates distinct authorities: with Host "localhost:80" (proxy
+  // effective port 80), a foreign Origin "https://localhost:443"
+  // (effective port 443) never named this proxy and must not be
+  // rewritten, while "https://localhost:80" does name it by
+  // effective port and must be. URL parsing drops the scheme's
+  // default port from .host/.port, so Origin/Referer effective ports
+  // come from the scheme when .port is empty.
+  const authorityKey = (authority: string, scheme: "http" | "https"): string => {
+    // Canonicalise through URL on both sides: "[0:0::1]:p" and
+    // "[::ffff:127.0.0.1]:p" must key the same as the URL-normalised
+    // "[::1]:p" / "[::ffff:7f00:1]:p" an Origin carries.
+    try {
+      const raw = authority.trim()
+      // Read an explicit port from the raw text: URL drops ":80" under
+      // http:, so "https://host:80" would otherwise key as host:443.
+      const explicit = /^(?:\[[^\]]*\]|[^:]*):(\d+)$/.exec(raw)?.[1]
+      const parsed = new URL(`http://${raw}`)
+      const port = explicit ? Number(explicit) : scheme === "https" ? 443 : 80
+      return `${parsed.hostname.toLowerCase()}:${port}`
+    } catch {
+      return authority.trim().toLowerCase()
+    }
+  }
   const rewriteAuthority = (name: string, value: string, proxyHost: string | undefined): string => {
     const lower = name.toLowerCase()
     if (!proxyHost) return value
-    if (lower === "x-forwarded-host") return value === proxyHost ? upstream.host : value
+    const proxy = authorityKey(proxyHost, "http")
+    if (lower === "x-forwarded-host")
+      return value.split(",").map(entry => authorityKey(entry, "http") === proxy ? upstream.host : entry.trim()).join(", ")
     if (lower !== "origin" && lower !== "referer") return value
-    try {
-      const parsed = new URL(value)
-      if (parsed.host !== proxyHost) return value
-      parsed.host = upstream.host
-      return lower === "origin" ? parsed.origin : parsed.href
-    } catch { return value }
+    // Duplicate headers arrive comma-joined on the HTTP path; rewrite each
+    // proxy-named entry. Split only before a scheme so a comma inside a
+    // Referer path is not mistaken for a list separator.
+    return value.split(/,\s*(?=https?:\/\/)/i).map(entry => {
+      try {
+        const parsed = new URL(entry.trim())
+        // Only http/https entries name a web origin; a foreign scheme
+        // (ftp://localhost:80) is left untouched, never coerced.
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return entry.trim()
+        const scheme = parsed.protocol === "https:" ? "https" : "http"
+        const effective = authorityKey(parsed.host, scheme)
+        if (effective !== proxy) return entry.trim()
+        parsed.protocol = upstream.protocol
+        parsed.host = upstream.host
+        return lower === "origin" ? parsed.origin : parsed.href
+      } catch { return entry.trim() }
+    }).join(", ")
   }
   let active: {
     enter(): boolean

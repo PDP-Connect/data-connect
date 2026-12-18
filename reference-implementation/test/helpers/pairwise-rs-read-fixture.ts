@@ -68,6 +68,8 @@ export type Fixture = {
 	registerSource: (connectorId: string, sourceId: string) => Promise<void>;
 	introspection: Map<string, Record<string, unknown>>;
 	store: ReturnType<typeof createRequestConnectorInstanceStore>;
+	/** Restore the process-global semantic backend this fixture stubbed; idempotent, safe per case. */
+	restoreSemanticBackend: () => void;
 };
 
 export async function makeFixture(
@@ -252,10 +254,20 @@ export async function makeFixture(
 			new Promise<void>((resolve) => server!.rsServer.close(() => resolve())),
 		]);
 	});
+	// The stub is process-global: expose an idempotent restore so a test creating several fixtures
+	// restores per case (finally) instead of stacking t.after hooks whose captures are already the stub.
+	// t.after remains only as a safety net for callers that never restore.
+	let restoreSemanticBackend = () => {};
 	if (options.semanticCrossStreamDisabled) {
 		const previousBackend = getSemanticBackend();
 		configureSemanticBackend(makeStubBackend());
-		t.after(() => configureSemanticBackend(previousBackend));
+		let restored = false;
+		restoreSemanticBackend = () => {
+			if (restored) return;
+			restored = true;
+			configureSemanticBackend(previousBackend);
+		};
+		t.after(restoreSemanticBackend);
 	}
 	const startedServer = (await startServer({
 		asIssuer: ISSUER,
@@ -532,6 +544,7 @@ export async function makeFixture(
 		},
 		introspection,
 		store,
+		restoreSemanticBackend,
 	};
 }
 
