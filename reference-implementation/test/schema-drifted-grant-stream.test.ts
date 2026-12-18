@@ -96,5 +96,7 @@ test("a granted stream the manifest dropped is left out; a grant with none left 
 		/coverage_diagnostics/
 	);
 	assert.throws(() => declaredGrantedStreams(null, grant, null), /current manifest is required/);
+	assert.deepEqual(declaredGrantedStreams(null, { streams: [] }, null), []);
+	assert.deepEqual(declaredGrantedStreams(undefined, null, ["top_artists"]), []);
 	assert.deepEqual(declaredGrantedStreams(manifest, grant, ["unrelated"]), [{ name: "top_artists" }]);
 });
