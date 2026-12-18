@@ -5,7 +5,7 @@
 // sets: the gates in front of it, what a restart brings back, which addresses other programs are given, and
 // the one stay-on status every page reads.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -1666,4 +1666,106 @@ test("a held-clear save that keeps failing is retried bounded, stays held in mem
   } finally {
     await world.route.release(100);
   }
+});
+
+test("Turn off is not blocked behind a hanging currentTarget in a retry attempt", async (t) => {
+  const gate = deferred();
+  let targets = 0;
+  const world = await bootConflict(t, {
+    // Boot asks twice (waitForTarget, then open); the retry attempt's ask is the one that hangs.
+    currentTarget: async () => { if (++targets === 3) await gate.promise; return "127.0.0.1:8765"; },
+  });
+  try {
+    t.mock.timers.tick(250);
+    await flush();
+    assert.equal(targets, 3, "the retry attempt is pending in currentTarget");
+    let offSettled = false;
+    const stopping = world.route.stop().then((snapshot) => { offSettled = true; return snapshot; });
+    t.mock.timers.tick(250);
+    await flush();
+    assert.equal(offSettled, true, "the bounded currentTarget ends the attempt so Turn off runs");
+    assert.equal((await stopping).intent, "off");
+    assert.equal(existsSync(world.file), false);
+    assert.equal(world.routes.length, 1, "the cancelled attempt opened nothing");
+  } finally {
+    gate.resolve();
+    await world.route.release(100);
+  }
+});
+
+test("shutdown while start or answer waits in prepare stops, forgets and answers nothing", async (t) => {
+  const gate = deferred();
+  let prepares = 0;
+  const world = routeOver(t, {}, {
+    prepare: async () => { if (++prepares === 2) await gate.promise; },
+  });
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const starting = world.route.start({ need: "lan", way: "other:session" }).then(() => null, (error: unknown) => error);
+  await turn();
+  await world.route.release(50);
+  gate.resolve();
+  assert.ok((await starting) instanceof ReachabilityError, "the queued start opens nothing after shutdown");
+  assert.equal(world.routes.length, 1, "no replacement opened");
+  assert.equal(existsSync(world.file), true, "the saved way is kept for the next start");
+
+  const answerGate = deferred();
+  let answerPrepares = 0;
+  const answering = routeOver(t, {}, {
+    prepare: async () => { if (++answerPrepares === 2) await answerGate.promise; },
+  });
+  await answering.route.boot();
+  await answering.route.start({ need: "internet", way: WAY });
+  const answer = answering.route.answer({ approve: true, generation: 1, stepId: "s", stepRevision: "r" })
+    .then(() => null, (error: unknown) => error);
+  await turn();
+  await answering.route.release(50);
+  answerGate.resolve();
+  assert.ok((await answer) instanceof ReachabilityError, "the queued answer does not proceed after shutdown");
+  assert.deepEqual(answering.last()!.answers, [], "nothing was answered");
+});
+
+test("shutdown waits for a boot still settling, and that boot then turns nothing off", async (t) => {
+  const gate = deferred();
+  const world = routeOver(t, {
+    settle: async () => { await gate.promise; return snapshotOf({ intent: "on", exposure: "unknown" }); },
+  });
+  const booting = world.route.boot();
+  await turn();
+  let released = false;
+  const releasing = world.route.release(1_000).then(() => { released = true; });
+  await turn();
+  assert.equal(released, false, "release drains the in-flight boot within its deadline");
+  gate.resolve();
+  await releasing;
+  await booting;
+  assert.equal(world.routes.length, 0, "nothing starts after shutdown");
+  assert.equal(world.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off"), false,
+    "the fenced boot does not settle the route off");
+});
+
+test("release is idempotent for a handle already let go", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const handle = world.last()!;
+  const release = handle.route.release.bind(handle.route);
+  let releases = 0;
+  handle.route.release = async (...args: Parameters<typeof release>) => { releases++; return release(...args); };
+  const first = await world.route.release(1_000);
+  const second = await world.route.release(1_000);
+  assert.equal(releases, 1, "the underlying handle is released exactly once");
+  assert.deepEqual(second, first, "a retried shutdown returns the same snapshot");
+});
+
+test("a save that fails before the rename leaves no pending file behind", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  // The way file is a non-empty folder, so publishing the pending file by rename fails.
+  mkdirSync(world.file, { recursive: true });
+  writeFileSync(join(world.file, "occupant"), "x");
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }));
+  assert.deepEqual(readdirSync(join(world.file, "..")).filter((name) => name.endsWith(".pending")), [],
+    "the failed save cleaned up its pending file");
+  await world.route.release(100);
 });

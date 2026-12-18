@@ -157,6 +157,9 @@ export class RemoteAccessRoute {
   /** The saved way on disk may still carry `held`, whatever memory says: the next save must not be skipped. */
   private diskHeld = false;
   private heldClearQueued = false;
+  /** A handle whose release disposal was confirmed, and its snapshot: release() is idempotent for it. */
+  private releasedHandle: ManagedRoute | null = null;
+  private releasedSnapshot: RouteSnapshot | null = null;
 
   private readonly library: ManagedRouteLibrary;
   private readonly options: RemoteAccessRouteOptions;
@@ -201,6 +204,8 @@ export class RemoteAccessRoute {
     this.exposureAtBoot = this.settled.exposure;
     if (this.released || this.offAsked) return this.snapshot();
     const saved = await this.readChosen();
+    // Shutdown/Turn off while the saved way was being read decides: keep it for the next start.
+    if (this.released || this.offAsked) return this.snapshot();
     this.memory.lastOn = saved?.address ?? null;
     // A route an earlier start held off comes back as one the owner left on.
     if (this.settled.intent !== "on" && !saved?.held) return this.snapshot();
@@ -593,16 +598,22 @@ export class RemoteAccessRoute {
    * (into hold at the deadline, or silently when the owner cancelled it).
    */
   private async prepareForRetry(epoch: number): Promise<void> {
-    const outcome = this.options.gate.prepare().then(
-      () => null,
-      (error: unknown) => error,
+    return this.boundForRetry(epoch, this.options.gate.prepare());
+  }
+
+  /** Any wait inside a retry attempt, bounded the same way as prepare (see above). The
+   * underlying work may still settle later; its effects stay fenced (a queued save's
+   * beforePublish refuses to rename once the epoch/deadline has passed). */
+  private async boundForRetry<T>(epoch: number, work: Promise<T>): Promise<T> {
+    const outcome = work.then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
     );
-    const pending = Symbol("prepare-pending");
     for (;;) {
-      const result = await Promise.race([outcome, pause(250).then(() => pending)]);
-      if (result !== pending) {
-        if (result !== null) throw result;
-        return;
+      const result = await Promise.race([outcome, pause(250).then(() => null)]);
+      if (result !== null) {
+        if (!result.ok) throw result.error;
+        return result.value;
       }
       if (epoch !== this.conflictEpoch || this.released || this.offAsked ||
         (this.conflictRetryDeadline !== null && Date.now() >= this.conflictRetryDeadline)) {
@@ -720,6 +731,8 @@ export class RemoteAccessRoute {
     if (!this.booted) throw new ReachabilityError("busy");
     return this.exclusive(async () => {
       await this.options.gate.prepare();
+      // Shutdown while prepare hung: nothing is stopped, forgotten or reopened.
+      if (this.released) throw new ReachabilityError("host_runtime_unavailable");
       const current = this.route?.snapshot();
       if (current?.intent === "on" && this.chosen?.way === way && current.status !== "off") {
         // A no-op start (already on through this way) disarms nothing.
@@ -743,6 +756,7 @@ export class RemoteAccessRoute {
     if (!this.booted) throw new ReachabilityError("busy");
     return this.exclusive(async () => {
       await this.options.gate.prepare();
+      if (this.released) throw new ReachabilityError("host_runtime_unavailable");
       const current = this.route?.snapshot();
       const chosen = this.chosen;
       if (!current || !chosen) throw new ReachabilityError("route_not_found");
@@ -754,6 +768,7 @@ export class RemoteAccessRoute {
   }
 
   private async reopen(chosen: ChosenWay): Promise<RouteSnapshot> {
+    if (this.released) throw new ReachabilityError("host_runtime_unavailable");
     await this.stopRoute();
     return this.open(chosen);
   }
@@ -769,7 +784,9 @@ export class RemoteAccessRoute {
     const unchanged = this.chosen !== null && this.chosen.way === chosen.way && this.chosen.need === chosen.need &&
       (this.chosen.address ?? null) === (chosen.address ?? null) && !chosen.held && !this.diskHeld;
     if (!unchanged) {
-      await this.queueSave(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
+      const saving = this.queueSave(chosen, retryEpoch === undefined ? undefined : () => this.refuseOpening(retryEpoch));
+      // In a retry, a hanging save chain must not hold the owner queue past the deadline.
+      await (retryEpoch === undefined ? saving : this.boundForRetry(retryEpoch, saving));
     }
     this.refuseOpening(retryEpoch);
     this.chosen = chosen;
@@ -782,7 +799,8 @@ export class RemoteAccessRoute {
     const saved = httpsOrigin(chosen.address);
     this.suppliedOrigin = saved?.origin ?? null;
     if (saved) this.acknowledged.add(saved.host);
-    const port = portOf(await this.options.gate.currentTarget());
+    const target = this.options.gate.currentTarget();
+    const port = portOf(await (retryEpoch === undefined ? target : this.boundForRetry(retryEpoch, target)));
     this.refuseOpening(retryEpoch);
     this.routeTarget = `127.0.0.1:${port}`;
     if (superseded) {
@@ -836,10 +854,13 @@ export class RemoteAccessRoute {
   /** The owner's answer to the step shown now. The gates are checked again first. */
   async answer(input: Record<string, unknown>): Promise<RouteSnapshot> {
     return this.exclusive(async () => {
+      if (this.released) throw new ReachabilityError("host_runtime_unavailable");
       const route = this.route;
       if (!route) throw new ReachabilityError("route_not_found");
       await this.options.gate.prepare();
+      if (this.released) throw new ReachabilityError("host_runtime_unavailable");
       await this.options.gate.currentTarget();
+      if (this.released) throw new ReachabilityError("host_runtime_unavailable");
       const step = route.snapshot().step;
       const url =
         step?.kind === "value" && step.format === "https-origin" && step.id === input.stepId &&
@@ -979,6 +1000,10 @@ export class RemoteAccessRoute {
 
   /** The app is shutting down: the route and its intent stay for the next start. Snapshot listeners end with it. */
   async release(deadlineMs: number): Promise<RouteSnapshot | null> {
+    // Idempotent for a handle already let go: never a second disposal of it.
+    if (this.releasedSnapshot && (this.route === null || this.route === this.releasedHandle)) {
+      return this.releasedSnapshot;
+    }
     this.released = true;
     this.cancelConflictRetry();
     // One absolute deadline covers the retry/disposal drain, the route release and saving, so the
@@ -1002,6 +1027,8 @@ export class RemoteAccessRoute {
       // An owner action already running (its disposal bound, its save) is shutdown's to wait
       // for within the same deadline, not to return beside while it may still open or forget.
       this.queue,
+      // A boot still reading the saved way must settle (fenced by `released`) before shutdown returns.
+      this.booting ?? Promise.resolve(),
       this.inFlightRetry ?? Promise.resolve(),
       this.retryDisposals(),
       // An attempt already bounded once is not waited on past that bound again: a hanging
@@ -1020,16 +1047,27 @@ export class RemoteAccessRoute {
       // The drain confirmed this handle's disposal: releasing it again would be a second disposal.
       this.unfollow?.();
       this.unfollow = null;
+      this.releasedHandle = route;
+      this.releasedSnapshot = route.snapshot();
+      if (this.route === route) this.route = null;
       await bounded(this.saving, () => undefined);
-      return route.snapshot();
+      return this.releasedSnapshot;
     }
     try {
       // One disposal per handle: if a stop/release attempt for the current handle is already
       // owned in `disposing` (including one the drain just timed out on), join that attempt
       // within the remaining budget instead of starting a second release beside it. A fresh
       // release is tracked in `disposing` too, so its rejection is retained, not dropped.
-      await this.boundedDispose(route, () => route.release({ deadlineMs: remaining() }), remaining());
-      return route.snapshot();
+      const disposed = await this.boundedDispose(route, () => route.release({ deadlineMs: remaining() }), remaining());
+      const snapshot = route.snapshot();
+      if (disposed) {
+        // Confirmed let go: a retried shutdown returns this instead of releasing again.
+        // Unconfirmed stays unmarked, so a second release joins the owned attempt.
+        this.releasedHandle = route;
+        this.releasedSnapshot = snapshot;
+        if (this.route === route) this.route = null;
+      }
+      return snapshot;
     } finally {
       this.unfollow?.();
       this.unfollow = null;
@@ -1156,18 +1194,19 @@ export class RemoteAccessRoute {
     const folder = dirname(this.options.wayFile);
     await mkdir(folder, { mode: 0o700, recursive: true });
     const pending = `${this.options.wayFile}.${randomUUID()}.pending`;
-    const file = await open(pending, "w", 0o600);
     try {
-      await file.writeFile(`${JSON.stringify(chosen)}\n`);
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    try {
+      const file = await open(pending, "w", 0o600);
+      try {
+        await file.writeFile(`${JSON.stringify(chosen)}\n`);
+        await file.sync();
+      } finally {
+        await file.close();
+      }
       beforePublish?.();
       await rename(pending, this.options.wayFile);
     } catch (error) {
-      if (beforePublish) await rm(pending, { force: true });
+      // Any failure before the rename published nothing: leave no pending file behind.
+      await rm(pending, { force: true }).catch(() => undefined);
       throw error;
     }
     // The renamed file is what a reader (or the next boot) sees from here, so diskHeld
@@ -1175,11 +1214,15 @@ export class RemoteAccessRoute {
     // saying the opposite of the file that is already in place.
     this.diskHeld = chosen.held === true;
     if (!this.diskHeld) this.heldClearQueued = false;
-    const directory = await open(folder, "r");
+    // Published: a directory sync failure after the rename must not report the landed
+    // save as failed (callers would treat disk and memory as disagreeing).
     try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+      const directory = await open(folder, "r");
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+    } catch { /* the renamed file is already what a reader sees */ }
   }
 }
