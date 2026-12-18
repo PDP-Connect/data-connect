@@ -174,6 +174,11 @@ test("a browser release that never settles fails within its bound", { timeout: 3
   const wedged = { close: () => Promise.reject(new Error("Protocol error (Browser.close): Connection reset")), process: hung.process }
   await assert.rejects(closeSceneBrowser(wedged, 100), /Protocol error/)
   assert.equal(killSignal, "SIGKILL", "a wedged close rejection kills the browser process")
+  // A "Target closed" protocol error does not prove the process is gone.
+  killSignal = undefined
+  const targetClosed = { close: () => Promise.reject(new Error("Protocol error (Browser.close): Target closed")), process: hung.process }
+  await assert.rejects(closeSceneBrowser(targetClosed, 100), /Target closed/)
+  assert.equal(killSignal, "SIGKILL", "a Target closed protocol error still kills the browser process")
 })
 
 test("closing viewer contexts attempts every context and returns every error", { timeout: 3000 }, async () => {
@@ -199,11 +204,13 @@ async function upgradeFixture(proxySetup: (proxy: Awaited<ReturnType<typeof star
   const hosts: (string | undefined)[] = []
   const origins: (string | undefined)[] = []
   const referers: (string | undefined)[] = []
+  const forwardedHosts: (string | undefined)[] = []
   const sockets = new Set<import("node:net").Socket>()
   upstream.on("upgrade", (request, socket) => {
     hosts.push(request.headers.host)
     origins.push(request.headers.origin)
     referers.push(request.headers.referer)
+    forwardedHosts.push(request.headers["x-forwarded-host"])
     sockets.add(socket)
     socket.once("close", () => sockets.delete(socket))
     socket.on("end", () => socket.end())
@@ -227,12 +234,12 @@ async function upgradeFixture(proxySetup: (proxy: Awaited<ReturnType<typeof star
     if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
-  return { proxy, received, hosts, origins, referers, upstreamHost: `127.0.0.1:${addr.port}`, port: local.port, close }
+  return { proxy, received, hosts, origins, referers, forwardedHosts, upstreamHost: `127.0.0.1:${addr.port}`, port: local.port, close }
 }
 
 test("an upgrade through the scene proxy completes 101 and echoes bytes both ways", { timeout: 4000 }, async () => {
-  const { received, hosts, origins, referers, upstreamHost, port, close } = await upgradeFixture(() => {})
-  const client = request({ headers: { Connection: "Upgrade", Origin: `http://127.0.0.1:${port}`, Referer: `http://127.0.0.1:${port}/page`, Upgrade: "fixture", "X-Forwarded-Host": `127.0.0.1:${port}` }, hostname: "127.0.0.1", port, path: "/fixture" })
+  const { received, hosts, origins, referers, forwardedHosts, upstreamHost, port, close } = await upgradeFixture(() => {})
+  const client = request({ headers: { Connection: "Upgrade", Origin: `http://127.0.0.1:${port}`, Referer: `http://127.0.0.1:${port}/page`, Upgrade: "fixture", "X-Forwarded-Host": `127.0.0.1:${port}, other.example` }, hostname: "127.0.0.1", port, path: "/fixture" })
   client.on("error", () => {})
   try {
     const upgraded = once(client, "upgrade")
@@ -247,6 +254,7 @@ test("an upgrade through the scene proxy completes 101 and echoes bytes both way
     assert.deepEqual(hosts, [upstreamHost], "the forwarded upgrade carries the upstream Host, not the proxy's")
     assert.deepEqual(origins, [`http://${upstreamHost}`], "a proxy-named Origin is rewritten to the upstream authority")
     assert.deepEqual(referers, [`http://${upstreamHost}/page`], "a proxy-named Referer is rewritten to the upstream authority")
+    assert.deepEqual(forwardedHosts, [`${upstreamHost}, other.example`], "only the proxy-named X-Forwarded-Host list entry is rewritten")
     socket.destroy()
   } finally {
     client.destroy()
@@ -391,24 +399,40 @@ test("viewer contexts close on the capture throw path without masking it", { tim
   assert.equal(failures.length, 1)
   assert.match(failures[0]!.message, /b close failed/)
   assert.equal(failures[0]!.scene, "scene-1")
+  // viewers() itself throwing in teardown must not mask the capture error.
+  const guardFailures: Parameters<typeof withViewerContextTeardown>[1] = []
+  await assert.rejects(
+    withViewerContextTeardown(() => { throw new Error("viewer list exploded") }, guardFailures, "scene-2", async () => { throw new Error("capture exploded") }),
+    /capture exploded/
+  )
+  assert.equal(guardFailures.length, 1)
+  assert.match(guardFailures[0]!.message, /viewer list exploded/)
 })
 
-test("proxy teardown bounds a hung proxy, attempts the rest, and always releases ports", { timeout: 3000 }, async () => {
+test("proxy teardown bounds a hung proxy, attempts the rest, and quarantines unsettled ports", { timeout: 3000 }, async () => {
   const closed: string[] = []
-  let released = 0
-  const proxy = (name: string, close: (cb: (error?: Error) => void) => void) => ({ server: { close: (cb: (error?: Error) => void) => { closed.push(name); close(cb) } } })
+  let quarantined: readonly number[] | undefined
+  const proxy = (name: string, port: number, close: (cb: (error?: Error) => void) => void) =>
+    ({ port, server: { close: (cb: (error?: Error) => void) => { closed.push(name); close(cb) } } })
   const errors = await teardownSceneProxies([
-    proxy("hung", () => {}),
-    proxy("throws", () => { throw new Error("close threw") }),
-    proxy("errors", cb => cb(new Error("close errored"))),
-    proxy("good", cb => cb()),
-  ], () => { released++ }, 50)
+    proxy("hung", 4101, () => {}),
+    proxy("throws", 4102, () => { throw new Error("close threw") }),
+    proxy("errors", 4103, cb => cb(new Error("close errored"))),
+    proxy("good", 4104, cb => cb()),
+  ], ports => { quarantined = ports }, 50)
   assert.deepEqual(closed, ["hung", "throws", "errors", "good"], "every proxy close is attempted")
-  assert.equal(released, 1, "ports are released despite hung/throwing proxy closes")
+  assert.deepEqual(quarantined, [4101, 4102], "ports whose close never settled are quarantined, settled ports are releasable")
   assert.equal(errors.length, 3)
   assert.match(String(errors[0]), /scene proxy close timed out/)
   assert.match(String(errors[1]), /close threw/)
   assert.match(String(errors[2]), /close errored/)
+  // A throwing release callback is recorded, not masking the close errors.
+  const releaseErrors = await teardownSceneProxies(
+    [proxy("good2", 4105, cb => cb(new Error("close errored")))],
+    () => { throw new Error("release exploded") }, 50)
+  assert.equal(releaseErrors.length, 2)
+  assert.match(String(releaseErrors[0]), /close errored/)
+  assert.match(String(releaseErrors[1]), /release exploded/)
 })
 
 test("a browser-close failure refreshes outputs even after an output error, at run level", { timeout: 3000 }, async () => {
@@ -433,4 +457,42 @@ test("a browser-close failure refreshes outputs even after an output error, at r
   await finishSceneOutputs(async () => { cleanWrites++ }, async () => {}, cleanFailures)
   assert.equal(cleanWrites, 1)
   assert.deepEqual(cleanFailures, [])
+})
+
+test("proxy rewrites https/default-port/duplicate/list authorities to the upstream scheme and host", { timeout: 4000 }, async () => {
+  const seen: Record<string, string | undefined>[] = []
+  const upstream = createServer((req, res) => { seen.push(req.headers); res.end("ok") })
+  upstream.listen(0, "127.0.0.1")
+  await once(upstream, "listening")
+  const addr = upstream.address()
+  assert.ok(addr && typeof addr === "object")
+  const upstreamHost = `127.0.0.1:${addr.port}`
+  const proxy = await startDelayProxy(0, `http://${upstreamHost}`)
+  const local = proxy.server.address()
+  assert.ok(local && typeof local === "object")
+  const get = (headers: Record<string, string | string[]>) => new Promise<void>((resolve, reject) => {
+    const client = request({ headers, hostname: "127.0.0.1", port: local.port, path: "/", setHost: false }, res => {
+      res.resume(); res.once("end", resolve)
+    })
+    client.once("error", reject)
+    client.end()
+  })
+  try {
+    // https Origin naming the proxy becomes the upstream http origin;
+    // duplicate Origin headers arrive comma-joined and each is rewritten.
+    await get({ Host: `127.0.0.1:${local.port}`, Origin: [`https://127.0.0.1:${local.port}`, `https://127.0.0.1:${local.port}`],
+      Referer: `https://127.0.0.1:${local.port}/page`, "X-Forwarded-Host": `127.0.0.1:${local.port}, other.example` })
+    assert.equal(seen[0]!.origin, `http://${upstreamHost}, http://${upstreamHost}`)
+    assert.equal(seen[0]!.referer, `http://${upstreamHost}/page`)
+    assert.equal(seen[0]!["x-forwarded-host"], `${upstreamHost}, other.example`)
+    // Default-port/case forms: Host carries :80, Origin omits it.
+    await get({ Host: "LOCALHOST:80", Origin: "http://localhost", "X-Forwarded-Host": "LocalHost:80, other.example" })
+    assert.equal(seen[1]!.origin, `http://${upstreamHost}`)
+    assert.equal(seen[1]!["x-forwarded-host"], `${upstreamHost}, other.example`)
+  } finally {
+    proxy.server.closeAllConnections()
+    upstream.closeAllConnections()
+    if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
 })

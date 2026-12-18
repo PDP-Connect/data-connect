@@ -48,17 +48,30 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   // would reject a handshake that previously matched. Rewrite those
   // authorities (and X-Forwarded-Host) to the upstream when they name the
   // proxy host the client used; leave foreign origins untouched.
+  // Authorities compare normalised: case-insensitive, default ports
+  // stripped (URL parsing already drops :80/:443 from Origin/Referer, so
+  // a raw Host of "127.0.0.1:80" must normalise the same way).
+  const normaliseAuthority = (authority: string): string =>
+    authority.trim().toLowerCase().replace(/:(?:80|443)$/, "")
   const rewriteAuthority = (name: string, value: string, proxyHost: string | undefined): string => {
     const lower = name.toLowerCase()
     if (!proxyHost) return value
-    if (lower === "x-forwarded-host") return value === proxyHost ? upstream.host : value
+    const proxy = normaliseAuthority(proxyHost)
+    if (lower === "x-forwarded-host")
+      return value.split(",").map(entry => normaliseAuthority(entry) === proxy ? upstream.host : entry.trim()).join(", ")
     if (lower !== "origin" && lower !== "referer") return value
-    try {
-      const parsed = new URL(value)
-      if (parsed.host !== proxyHost) return value
-      parsed.host = upstream.host
-      return lower === "origin" ? parsed.origin : parsed.href
-    } catch { return value }
+    // Duplicate headers arrive comma-joined on the HTTP path; rewrite each
+    // proxy-named entry. Split only before a scheme so a comma inside a
+    // Referer path is not mistaken for a list separator.
+    return value.split(/,\s*(?=https?:\/\/)/i).map(entry => {
+      try {
+        const parsed = new URL(entry.trim())
+        if (normaliseAuthority(parsed.host) !== proxy) return entry.trim()
+        parsed.protocol = upstream.protocol
+        parsed.host = upstream.host
+        return lower === "origin" ? parsed.origin : parsed.href
+      } catch { return entry.trim() }
+    }).join(", ")
   }
   let active: {
     enter(): boolean
