@@ -2011,6 +2011,40 @@ test("a gated newest save is restored by repair after its epoch is cancelled", {
     "the repair re-applies the already-published save without its opening gate");
 });
 
+test("Turn off settles off within the bound when its own removal never answers", { timeout: 10_000 }, async (t) => {
+  // Mutation: awaiting queueRemove() without the bound leaves stop() pending for as long as
+  // the disk does not answer; the gate opens only in `finally`, so the test times out.
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const gate = deferred();
+  const entered = deferred();
+  const internals = world.route as unknown as {
+    removeFile: (path: string, options: { force: boolean }) => Promise<void>;
+  };
+  const realRemove = internals.removeFile;
+  let stalled = false;
+  internals.removeFile = async (path, options) => {
+    if (!stalled) {
+      stalled = true;
+      entered.resolve();
+      await gate.promise;
+    }
+    await realRemove(path, options);
+  };
+  try {
+    const stopping = world.route.stop();
+    await entered.promise;
+    const off = await stopping;
+    assert.equal(off.intent, "off", "Turn off settled off while its removal was still stalled");
+    assert.equal(stalled && existsSync(world.file), true, "the saved way was not yet removed when Turn off returned");
+  } finally {
+    gate.resolve();
+    await savesSettled(world.route);
+  }
+  assert.equal(existsSync(world.file), false, "the stalled removal lands later and the way stays forgotten");
+});
+
 test("release joins a late confirmation within a fresh bound and never releases twice", { timeout: 10_000 }, async (t) => {
   // Mutations: freshAfterExpiry=false makes the joining release return instantly
   // unconfirmed; dropping the late-confirmation recording makes the third release start

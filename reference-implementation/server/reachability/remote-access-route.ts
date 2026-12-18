@@ -988,11 +988,22 @@ export class RemoteAccessRoute {
     this.chosen = null;
     this.held = null;
     try {
-      await this.queueRemove();
-      // A fenced rename landing after the removal resurrects the file and only then queues
-      // its repair-remove: Turn off returns only once that repair has landed too, or the
-      // per-step bound passed on a disk that never answers.
-      await this.waitForSavesBounded(() => SAVE_CHAIN_BOUND_MS);
+      // Bounded: a disk that never answers inside this removal's own rm must not wedge Turn
+      // off or the owner queue behind it. Past the bound the removal stays owned by the
+      // chain and lands (or is repaired) in the background; the choice stays forgotten.
+      const removing = this.queueRemove();
+      const removed = await Promise.race([
+        removing.then(() => true),
+        pause(SAVE_CHAIN_BOUND_MS).then(() => false),
+      ]);
+      if (removed) {
+        // A fenced rename landing after the removal resurrects the file and only then queues
+        // its repair-remove: Turn off returns only once that repair has landed too, or the
+        // per-step bound passed on a disk that never answers.
+        await this.waitForSavesBounded(() => SAVE_CHAIN_BOUND_MS);
+      } else {
+        void removing.catch(() => undefined);
+      }
     } catch (error) {
       this.chosen = priorChosen;
       this.held = priorHeld;
