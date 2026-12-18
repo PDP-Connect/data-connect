@@ -390,6 +390,29 @@ function lifecycleRow(
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
   }
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: `Disconnected. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`, slot: null }, problem: false };
+  const runEvents = [source.last_run?.last_at, source.last_run?.started_at]
+    .map((at) => Date.parse(at ?? ""))
+    .filter(Number.isFinite);
+  const runEventAge = options.now.getTime() - Math.max(...runEvents);
+  // Allow small clock skew while requiring recent evidence of progress.
+  const reinstallSyncIsRecent = runEventAge >= -5 * 60_000 && runEventAge <= 15 * 60_000;
+  // A source that was just reinstalled and is already syncing normally needs
+  // nothing from the person, even while its summary still says not installed:
+  // the running sync is the truer fact, so it reads as syncing, not as a
+  // reinstall need on Home or in the reinstall group total.
+  if (
+    !projection.paused &&
+    source.connector_implementation?.state === "not_installed" &&
+    source.last_run &&
+    isActiveRunStatus(source.last_run.status) &&
+    source.last_run.status !== "pending" &&
+    reinstallSyncIsRecent &&
+    source.owner_state?.resolver === "collecting" &&
+    !("needs_input" in source.last_run && source.last_run.needs_input === true) &&
+    !source.rendered_verdict?.required_actions.some(required => required.audience === "owner")
+  ) {
+    return syncingStatus(source.last_run.started_at ?? null, options, Boolean(source.last_run.waiting_for_save));
+  }
   if (isConnectorNotInstalled(source)) {
     const state = source.connector_implementation?.state;
     if (state === "restoring") {

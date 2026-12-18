@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, createElement } from "react";
-import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "./needs-you.tsx";
+import { readFileSync } from "node:fs";
+import { NeedActionLink, NeedListRow, NeedsYou, OpenNeedOnArrival, type NeedEntry } from "./needs-you.tsx";
 
 test("Review opens one need group at a time and its source actions remain outlined", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "https://console.example" });
@@ -77,6 +78,51 @@ test("a group names its data sources as links and the box has one filled action"
     assert.ok(review);
     await act(async () => review.click());
     assert.equal(filled(), 1, "still one filled action with a group open");
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
+});
+
+test("opening a group on arrival does not remount a sibling filter beside NeedsYou", async () => {
+  const page = readFileSync(new URL("../data-sources/page.tsx", import.meta.url), "utf8");
+  assert.ok(!page.includes("key={openNeed"), "the page must not remount the list when the opened group changes");
+  const dom = new JSDOM("<div id='root'></div>", { url: "https://console.example" });
+  Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const { useState } = React;
+  function Filter() {
+    const [query, setQuery] = useState("");
+    return createElement("input", { "aria-label": "Filter", onChange: (event: { target: { value: string } }) => setQuery(event.target.value), value: query });
+  }
+  const entries: NeedEntry[] = [{
+    id: "install", kind: "install", name: "2 data sources need installing again.", names: "Orders and Photos",
+    items: [
+      { id: "orders", row: createElement(NeedListRow, { children: "Orders" }) },
+      { id: "photos", row: createElement(NeedListRow, { children: "Photos" }) },
+    ],
+  }];
+  const view = (kind: "install" | null) => createElement(OpenNeedOnArrival, {
+    kind,
+    children: [createElement(Filter, { key: "filter" }),
+      createElement(NeedsYou, { key: "needs", entries, label: "Needs you" })],
+  });
+  try {
+    await act(async () => root.render(view(null)));
+    const input = container.querySelector<HTMLInputElement>("input")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "ord");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(input.value, "ord");
+    assert.equal(container.querySelector("button")?.getAttribute("aria-expanded"), "false");
+    // Arriving from Home with ?need=install re-renders with the group named; a sibling filter is not remounted.
+    await act(async () => root.render(view("install")));
+    assert.equal(container.querySelector<HTMLInputElement>("input")?.value, "ord", "the sibling filter is not remounted");
+    assert.equal(container.querySelector("button")?.getAttribute("aria-expanded"), "true", "the install group opens");
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

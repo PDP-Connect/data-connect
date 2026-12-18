@@ -1746,6 +1746,35 @@ test("older reinstall needs link to the Data sources group and count recent memb
   assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
 });
 
+test("a just-reinstalled source that is syncing normally is not in Needs you or the reinstall total", () => {
+  const lastRun = {
+    event_count: 4, failure_reason: null, finished_at: null, first_at: ago(0.01), last_at: ago(0.01),
+    needs_input: false, object: "run_summary" as const, provider_id: null,
+    run_id: "run-library-reinstall", started_at: ago(0.01), status: "started" as const,
+  };
+  const syncing = needSince(ago(0.01), "Library", {
+    last_run: lastRun,
+    owner_state: { ...HEALTHY_STATE, evidence_as_of: ago(0.01), posture: "observed", resolver: "collecting" },
+  });
+  const home = homeOf([syncing, needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
+  assert.deepEqual(home.needs.map((need) => need.name), [], "a syncing source needs nothing from the person");
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." }]);
+  assert.ok(home.dataSources.some((row) => row.name === "Library"), "the syncing source is listed with the data sources");
+});
+
+test("a reinstall run does not hide a live owner-input or pending requirement", () => {
+  const at = ago(0.005);
+  const fixture = needSince(at, "Library");
+  const run = { ...fixture.last_run!, started_at: at, finished_at: null, status: "started" as const };
+  for (const source of [
+    { ...fixture, last_run: { ...run, needs_input: false }, owner_state: { ...HEALTHY_STATE, resolver: "needs_owner" as const } },
+    { ...fixture, last_run: { ...run, needs_input: true }, owner_state: { ...HEALTHY_STATE, resolver: "collecting" as const } },
+    { ...fixture, last_run: { ...run, status: "pending" as const, needs_input: false }, owner_state: { ...HEALTHY_STATE, resolver: "collecting" as const } },
+  ]) {
+    assert.ok(homeOf([source]).needingSources.some(row => row.name === "Library"));
+  }
+});
+
 test("the reinstall heading counts only sources that belong to the destination group", () => {
   const active = [needSince(ago(20), "Orders"), needSince(ago(95), "Photos")];
   const unfinished = needSince(ago(25), "Library", { total_records: 0, total_records_state: "known_zero" });
@@ -1908,6 +1937,7 @@ test("phone order: subtitle, recent needs, new records, apps, the quiet line, th
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
+  assert.match(html, /href="[^"]*\?need=install#older-source-needs"/, "the static Home link renders without an App Router provider");
   assert.ok(!html.includes(">Orders<"), "the 40-day-old need is not a row on Home");
 });
 
