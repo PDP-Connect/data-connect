@@ -14,6 +14,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   __setPendingTeardownPauseHookForTest,
+  drainConnectorInstanceIndexWorkForTests,
   ingestRecord as ingestRecordUntyped,
   listRecordIdentityGenerationsByConnector,
   reconcileInstanceRecordIdentity,
@@ -25,10 +26,16 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const registerConnector = registerConnectorUntyped as (manifest: never) => Promise<unknown>;
-const ingestRecord = ingestRecordUntyped as (
+const ingestRecordNow = ingestRecordUntyped as (
   target: { connector_id: string; connector_instance_id: string },
   record: { stream: string; key: string; data: Record<string, unknown>; emitted_at: string }
 ) => Promise<unknown>;
+// Search indexing runs after the ingest returns. Wait for it, so a teardown
+// under test never races the seed record's own search rows.
+async function ingestRecord(...args: Parameters<typeof ingestRecordNow>): Promise<void> {
+  await ingestRecordNow(...args);
+  await drainConnectorInstanceIndexWorkForTests();
+}
 
 if (POSTGRES_URL) {
   const databaseUrl: string = POSTGRES_URL;
@@ -137,7 +144,14 @@ if (POSTGRES_URL) {
       });
       const stale = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
       assert.equal(stale.deletedCount, 0, "stale teardown reports deletedCount 0 so reconcile counting stays right");
-      assert.equal(await projectionCount("items"), 2, "newer generation's lexical+semantic rows survive the stale teardown");
+      const newer = (await postgresQuery<{ lexical: string; semantic: string }>(
+        `SELECT (SELECT COUNT(*) FROM lexical_search_index
+                  WHERE connector_instance_id=$1 AND stream='items' AND record_key='new:0')::text AS lexical,
+                (SELECT COUNT(*) FROM semantic_search_meta
+                  WHERE connector_instance_id=$1 AND stream='items')::text AS semantic`,
+        [INSTANCE]
+      )).rows[0];
+      assert.deepEqual(newer, { lexical: "1", semantic: "1" }, "newer generation's lexical+semantic rows survive the stale teardown");
       const survivingMarker = await marker();
       assert.notEqual(survivingMarker, null, "newer generation's marker is not cleared by the stale teardown");
       assert.deepEqual(

@@ -6693,7 +6693,7 @@ export async function deleteAllRecordsForConnector(
   }
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
-    return postgresDeleteAllRecordsForConnector(storageConnectorId, instanceIdFilter, progress);
+    return postgresDeleteAllRecordsForConnector(RECORD_MAINTENANCE_SCOPE, storageConnectorId, instanceIdFilter, progress);
   }
   // Take exactly one instance fence at a time in stable id order.  The former
   // connector-wide transaction bypassed sibling instance coordination; this
@@ -6783,10 +6783,12 @@ export async function deleteAllRecordsForConnector(
 // separately, mirroring the SQLite per-connector path's extra fourth delete
 // vs. the per-stream owner-reset path.
 async function postgresDeleteAllRecordsForConnector(
+  system: SystemScope,
   connectorId: string,
   instanceIdFilter?: ReadonlySet<string>,
   progress?: DeleteAllRecordsProgress
 ) {
+  requireSystemScope(system);
   // Union of (instance, stream) pairs across `records`, `record_changes`,
   // `blob_bindings`, AND `version_counter` so a stream that has only
   // history rows, only surviving blob bindings (records already pruned), or
@@ -7244,10 +7246,10 @@ async function reconcileRecordIdentityUnderScope(
       sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
         writeTransaction(() => {
           if (!sqliteFenceCurrent()) return true;
-          const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
-          lexicalSync(scope);
+          const target = { connectorId: storageConnectorId, connectorInstanceId, stream };
+          lexicalSync(target);
           crashPoint("connector-teardown:after-lexical-delete");
-          semanticSync(scope);
+          semanticSync(scope, target);
           crashPoint("connector-teardown:after-semantic-delete");
           return false;
         }), undefined, { purpose: "other" });

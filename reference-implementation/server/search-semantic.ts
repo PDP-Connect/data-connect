@@ -28,6 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -2586,15 +2587,19 @@ export async function semanticIndexDeleteByConnectorStream({
  * already synchronous; this variant drops the awaits so a caller can run
  * it inside a single write transaction with its fence check.
  */
-export function semanticIndexDeleteByConnectorStreamSync({
-  connectorId,
-  connectorInstanceId,
-  stream,
-}: {
-  connectorId: string;
-  connectorInstanceId: string;
-  stream: string;
-}): void {
+export function semanticIndexDeleteByConnectorStreamSync(
+  scope: SystemScope,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId: string;
+    stream: string;
+  }
+): void {
+  requireSystemScope(scope);
   if (!backend) {
     return;
   }

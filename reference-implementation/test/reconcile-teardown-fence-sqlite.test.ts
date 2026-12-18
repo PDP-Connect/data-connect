@@ -14,6 +14,7 @@ import { registerConnector as registerConnectorUntyped } from "../server/auth.ts
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   __setPendingTeardownPauseHookForTest,
+  drainConnectorInstanceIndexWorkForTests,
   ingestRecord as ingestRecordUntyped,
   reconcileInstanceRecordIdentity,
 } from "../server/records.ts";
@@ -23,10 +24,16 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 const CONNECTOR_ID = "teardown-fence-sqlite";
 const INSTANCE = "cin_teardown_fence_sqlite";
 const registerConnector = registerConnectorUntyped as (manifest: never) => Promise<unknown>;
-const ingestRecord = ingestRecordUntyped as (
+const ingestRecordNow = ingestRecordUntyped as (
   target: { connector_id: string; connector_instance_id: string },
   record: { stream: string; key: string; data: Record<string, unknown>; emitted_at: string }
 ) => Promise<unknown>;
+// Search indexing runs after the ingest returns. Wait for it, so a teardown
+// under test never races the seed record's own search rows.
+async function ingestRecord(...args: Parameters<typeof ingestRecordNow>): Promise<void> {
+  await ingestRecordNow(...args);
+  await drainConnectorInstanceIndexWorkForTests();
+}
 
 function withFixture(fn: () => Promise<void>): () => Promise<void> {
   return async () => {
@@ -79,23 +86,19 @@ function withFixture(fn: () => Promise<void>): () => Promise<void> {
 function seedProjection(stream: string, key: string): void {
   getDb()
     .prepare(
-      "INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value) VALUES (?, ?, ?, ?, 'content', 'newer') ON CONFLICT DO NOTHING"
+      `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, text)
+       SELECT ?, ?, ?, ?, 'content', 'newer'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM lexical_search_index
+         WHERE connector_instance_id = ? AND stream = ? AND record_key = ? AND field = 'content'
+       )`
     )
-    .run(CONNECTOR_ID, INSTANCE, stream, key);
+    .run(CONNECTOR_ID, INSTANCE, stream, key, INSTANCE, stream, key);
   getDb()
     .prepare(
       "INSERT INTO semantic_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at) VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z') ON CONFLICT DO NOTHING"
     )
     .run(CONNECTOR_ID, INSTANCE, stream);
-}
-
-function projectionCount(stream: string): number {
-  const row = getDb()
-    .prepare(
-      "SELECT (SELECT COUNT(*) FROM lexical_search_index WHERE connector_instance_id = ? AND stream = ?) + (SELECT COUNT(*) FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?) AS n"
-    )
-    .get(INSTANCE, stream, INSTANCE, stream) as { n: number };
-  return row.n;
 }
 
 function marker(): string | null {
@@ -128,7 +131,18 @@ test(
     });
     const stale = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
     assert.equal(stale.deletedCount, 0, "stale teardown reports deletedCount 0 so reconcile counting stays right");
-    assert.equal(projectionCount("items"), 2, "newer generation's lexical+semantic rows survive the stale teardown");
+    assert.deepEqual(
+      getDb()
+        .prepare(
+          `SELECT (SELECT COUNT(*) FROM lexical_search_index
+                    WHERE connector_instance_id = ? AND stream = 'items' AND record_key = 'new:0') AS lexical,
+                  (SELECT COUNT(*) FROM semantic_search_meta
+                    WHERE connector_instance_id = ? AND stream = 'items') AS semantic`
+        )
+        .get(INSTANCE, INSTANCE),
+      { lexical: 1, semantic: 1 },
+      "newer generation's lexical+semantic rows survive the stale teardown"
+    );
     const surviving = marker();
     assert.notEqual(surviving, null, "newer generation's marker is not cleared by the stale teardown");
     assert.deepEqual((JSON.parse(surviving as string) as { streams: string[] }).streams, ["items"]);

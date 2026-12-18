@@ -1507,18 +1507,19 @@ test(
       connector_id: GENERATION_STORAGE_CONNECTOR_ID,
       connector_instance_id: "cin_gen_unchanged_busy",
     });
-    // A second process holding the SQLite write lock: the unchanged
+    // A second connection holding the SQLite write lock, opened through the
+    // same driver package so the two actually contend: the unchanged
     // path's marking write meets SQLITE_BUSY and must retry, not fail
     // the pass before generation reconcile runs.
-    const Database = (await import("better-sqlite3")).default;
+    const { SqliteDriver: Database } = await import("../server/sqlite-driver.ts");
     const sibling = new Database(join(dir, "pdpp.sqlite"), { timeout: 0 });
     try {
       sibling.pragma("busy_timeout = 0");
-      sibling.prepare("BEGIN IMMEDIATE").run();
+      sibling.exec("BEGIN IMMEDIATE");
       getDb().pragma("busy_timeout = 0");
       setTimeout(() => {
         try {
-          sibling.prepare("ROLLBACK").run();
+          sibling.exec("ROLLBACK");
         } catch {
           // Already rolled back.
         }
