@@ -248,81 +248,221 @@ if (POSTGRES_URL) {
         "source-revision WHERE reinstalled"
       );
 
-      // Attribute-only staleness (exact body, changed execution) is repaired.
-      const attributeCases: Array<{
-        alter: string;
-        boot: (client: PoolClient) => Promise<void>;
-        lock: string;
-      }> = [
-        {
-          alter: "ALTER FUNCTION pdpp_touch_connector_summary_source_row() SET search_path = pg_catalog",
-          boot: sourceRevision as (client: PoolClient) => Promise<void>,
-          lock: "LOCK TABLE",
-        },
-        {
-          alter: "ALTER FUNCTION pdpp_touch_connector_summary_manifest() SECURITY DEFINER",
-          boot: sourceRevision as (client: PoolClient) => Promise<void>,
-          lock: "LOCK TABLE",
-        },
-        {
-          alter: "ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) STABLE",
-          boot: sourceRevision as (client: PoolClient) => Promise<void>,
-          lock: "LOCK TABLE",
-        },
-        {
-          alter: "ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) STRICT",
-          boot: liveCounts as (client: PoolClient) => Promise<void>,
-          lock: "LOCK TABLE records",
-        },
-      ];
-      for (const attributeCase of attributeCases) {
-        // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
-        await postgresQuery(attributeCase.alter);
-        assert.ok(
-          (await recorded(attributeCase.boot)).some((sql) => sql.includes(attributeCase.lock)),
-          `${attributeCase.alter}: repaired under lock`
-        );
-        withoutDDL(await recorded(attributeCase.boot));
-      }
-
-      // An extra overload of an expected name is dropped by the repair boot,
-      // not merely re-detected: exactly one pg_proc row remains per name.
-      const overloadCases: Array<{
+      // Attribute-only staleness (exact body, changed execution) and an
+      // extra overload are repaired for every one of the seven functions:
+      // repair under the lock, exactly one pg_proc row after, and a
+      // no-DDL boot after that.
+      const functionCases: Array<{
         name: string;
-        create: string;
+        alter: string;
+        overload: string;
         boot: (client: PoolClient) => Promise<void>;
         lock: string;
       }> = [
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          alter: "ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) STABLE",
+          overload: `CREATE FUNCTION pdpp_advance_connector_summary_source_revision(TEXT, INTEGER DEFAULT 0)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_source_row",
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_source_row() SET search_path = pg_catalog",
+          overload: `CREATE FUNCTION pdpp_touch_connector_summary_source_row(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_instance",
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_instance() SECURITY DEFINER",
+          overload: `CREATE FUNCTION pdpp_touch_connector_summary_instance(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_manifest",
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_manifest() PARALLEL SAFE COST 1",
+          overload: `CREATE FUNCTION pdpp_touch_connector_summary_manifest(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
         {
           name: "pdpp_record_live_count_apply",
-          create: `CREATE FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, INTEGER)
+          alter: "ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) STRICT PARALLEL SAFE COST 1",
+          overload: `CREATE FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, INTEGER)
             RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
           boot: liveCounts as (client: PoolClient) => Promise<void>,
           lock: "LOCK TABLE records",
         },
         {
-          name: "pdpp_advance_connector_summary_source_revision",
-          create: `CREATE FUNCTION pdpp_advance_connector_summary_source_revision(TEXT, INTEGER DEFAULT 0)
+          name: "pdpp_record_live_count_row",
+          alter: "ALTER FUNCTION pdpp_record_live_count_row() SET search_path = pg_catalog",
+          overload: `CREATE FUNCTION pdpp_record_live_count_row(INTEGER)
             RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_truncate",
+          alter: "ALTER FUNCTION pdpp_record_live_count_truncate() SECURITY DEFINER",
+          overload: `CREATE FUNCTION pdpp_record_live_count_truncate(INTEGER)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+      ];
+      const pgProcCount = async (name: string) => {
+        const remaining = await postgresQuery<{ count: string }>(
+          `SELECT count(*)::text AS count FROM pg_proc
+            WHERE proname = $1 AND pronamespace = to_regnamespace(current_schema())`,
+          [name]
+        );
+        return remaining.rows[0]?.count;
+      };
+      for (const functionCase of functionCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
+        await postgresQuery(functionCase.alter);
+        assert.ok(
+          (await recorded(functionCase.boot)).some((sql) => sql.includes(functionCase.lock)),
+          `${functionCase.alter}: repaired under lock`
+        );
+        assert.equal(await pgProcCount(functionCase.name), "1", `${functionCase.name}: one row after attribute repair`);
+        withoutDDL(await recorded(functionCase.boot));
+
+        await postgresQuery(functionCase.overload);
+        assert.ok(
+          (await recorded(functionCase.boot)).some((sql) => sql.includes(functionCase.lock)),
+          `${functionCase.name}: extra overload repaired under lock`
+        );
+        assert.equal(await pgProcCount(functionCase.name), "1", `${functionCase.name}: extra overload dropped`);
+        withoutDDL(await recorded(functionCase.boot));
+      }
+
+      // Expected-signature drift CREATE OR REPLACE cannot repair (argument
+      // names, a parameter default, return type, argument modes) is dropped
+      // and recreated fresh by the repair boot.
+      const signatureCases: Array<{
+        name: string;
+        drift: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+      }> = [
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(other TEXT)
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT DEFAULT '')
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+              RETURNS TEXT LANGUAGE plpgsql AS $function$ BEGIN RETURN ''; END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          drift: `DROP FUNCTION pdpp_advance_connector_summary_source_revision(TEXT);
+            CREATE FUNCTION pdpp_advance_connector_summary_source_revision(INOUT target_id TEXT)
+              LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          drift: `DROP FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT);
+            CREATE FUNCTION pdpp_record_live_count_apply(a TEXT, b TEXT, c BIGINT)
+              RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          drift: `DROP FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT);
+            CREATE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT DEFAULT 0)
+              RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_apply",
+          drift: `DROP FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT);
+            CREATE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
+              RETURNS BIGINT LANGUAGE sql AS $function$ SELECT 1::bigint $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          // A trigger function with a drifted return type: its install-owned
+          // trigger is dropped first and recreated by the same boot.
+          name: "pdpp_touch_connector_summary_instance",
+          drift: `DROP TRIGGER pdpp_source_revision_connector_instances_update ON connector_instances;
+            DROP FUNCTION pdpp_touch_connector_summary_instance();
+            CREATE FUNCTION pdpp_touch_connector_summary_instance()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
           boot: sourceRevision as (client: PoolClient) => Promise<void>,
           lock: "LOCK TABLE",
         },
       ];
-      for (const overloadCase of overloadCases) {
+      for (const signatureCase of signatureCases) {
         // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
-        await postgresQuery(overloadCase.create);
+        await postgresQuery(signatureCase.drift);
         assert.ok(
-          (await recorded(overloadCase.boot)).some((sql) => sql.includes(overloadCase.lock)),
-          `${overloadCase.name}: extra overload repaired under lock`
+          (await recorded(signatureCase.boot)).some((sql) => sql.includes(signatureCase.lock)),
+          `${signatureCase.name}: signature drift repaired under lock`
         );
-        const remaining = await postgresQuery<{ count: string }>(
-          `SELECT count(*)::text AS count FROM pg_proc
-            WHERE proname = $1 AND pronamespace = to_regnamespace(current_schema())`,
-          [overloadCase.name]
-        );
-        assert.equal(remaining.rows[0]?.count, "1", `${overloadCase.name}: extra overload dropped`);
-        withoutDDL(await recorded(overloadCase.boot));
+        assert.equal(await pgProcCount(signatureCase.name), "1", `${signatureCase.name}: one row after signature repair`);
+        withoutDDL(await recorded(signatureCase.boot));
       }
+
+      // Same-name aggregate/procedure overloads are dropped with the
+      // matching DROP kind, not DROP FUNCTION.
+      await postgresQuery(
+        "CREATE AGGREGATE pdpp_record_live_count_apply(BIGINT) (SFUNC = int8pl, STYPE = BIGINT)"
+      );
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      assert.equal(await pgProcCount("pdpp_record_live_count_apply"), "1", "aggregate overload dropped");
+      withoutDDL(await recorded(liveCounts));
+      await postgresQuery(
+        `CREATE PROCEDURE pdpp_advance_connector_summary_source_revision(INTEGER)
+           LANGUAGE plpgsql AS $function$ BEGIN END; $function$`
+      );
+      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
+      assert.equal(
+        await pgProcCount("pdpp_advance_connector_summary_source_revision"),
+        "1",
+        "procedure overload dropped"
+      );
+      withoutDDL(await recorded(sourceRevision));
+
+      // An extra overload with a dependent object is not silently cascaded:
+      // the boot fails naming the dependent, and repairs once it is gone.
+      await postgresQuery(
+        `CREATE FUNCTION pdpp_record_live_count_apply(TEXT)
+           RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$;
+         CREATE VIEW pdpp_test_dependent_view AS SELECT pdpp_record_live_count_apply('x') AS applied`
+      );
+      await assert.rejects(recorded(liveCounts), /pdpp_test_dependent_view/);
+      await postgresQuery("DROP VIEW pdpp_test_dependent_view");
+      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      assert.equal(await pgProcCount("pdpp_record_live_count_apply"), "1", "dependent overload dropped after view removal");
+      withoutDDL(await recorded(liveCounts));
 
       await postgresQuery("ALTER TABLE records SET (autovacuum_analyze_threshold = 123)");
       const repairs = (await recorded(enforcePostgresBloatControlAutovacuumPolicy)).filter((sql) => sql.startsWith("ALTER TABLE"));

@@ -5278,7 +5278,8 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
             AND p.proconfig IS NULL AND NOT p.prosecdef AND p.provolatile = 'v' AND NOT p.proisstrict
             AND p.proargnames IS NOT DISTINCT FROM expected.arg_names
             AND p.proargdefaults IS NULL AND p.pronargdefaults = 0
-            AND p.prokind = 'f' AND NOT p.proretset
+            AND p.prokind = 'f' AND NOT p.proretset AND p.proargmodes IS NULL
+            AND p.proparallel = 'u' AND p.procost = 100 AND p.prorows = 0 AND NOT p.proleakproof
         )
       )
       AND NOT EXISTS (
@@ -5377,21 +5378,81 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
 
     await client.query(`
       DO $do$
-      DECLARE extra record;
+      DECLARE
+        extra record;
+        dependent text;
+        drop_kind text;
+        trig record;
       BEGIN
+        -- Repair every pg_proc row carrying an expected name. Extra overloads
+        -- are dropped by prokind; an expected-signature row whose argument
+        -- names/defaults/modes or return type drifted cannot be repaired by
+        -- CREATE OR REPLACE, so it is dropped (after this install's own
+        -- dependent triggers, recreated below) and created fresh. No CASCADE:
+        -- any other dependent object fails the install naming that object.
         FOR extra IN
-          SELECT p.proname, pg_catalog.oidvectortypes(p.proargtypes) AS args
+          SELECT p.oid, p.proname, p.prokind,
+                 pg_catalog.oidvectortypes(p.proargtypes) AS args,
+                 (pg_catalog.oidvectortypes(p.proargtypes) = expected.args) AS is_expected_signature,
+                 (p.prokind <> 'f'
+                  OR p.prorettype <> to_regtype(expected.return_type)
+                  OR p.proretset
+                  OR p.proargnames IS DISTINCT FROM expected.arg_names
+                  OR p.proargmodes IS NOT NULL
+                  OR p.proargdefaults IS NOT NULL
+                  OR p.pronargdefaults <> 0) AS signature_drifted
             FROM pg_proc p
             JOIN (VALUES
-              ('pdpp_advance_connector_summary_source_revision', 'text'),
-              ('pdpp_touch_connector_summary_source_row', ''),
-              ('pdpp_touch_connector_summary_instance', ''),
-              ('pdpp_touch_connector_summary_manifest', '')
-            ) AS expected(name, args) ON expected.name = p.proname
+              ('pdpp_advance_connector_summary_source_revision', 'text', 'void', ARRAY['target_id']::text[]),
+              ('pdpp_touch_connector_summary_source_row', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_instance', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_manifest', '', 'trigger', NULL::text[])
+            ) AS expected(name, args, return_type, arg_names) ON expected.name = p.proname
            WHERE p.pronamespace = to_regnamespace(current_schema())
-             AND pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+             AND (pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+                  OR p.prokind <> 'f'
+                  OR p.prorettype <> to_regtype(expected.return_type)
+                  OR p.proretset
+                  OR p.proargnames IS DISTINCT FROM expected.arg_names
+                  OR p.proargmodes IS NOT NULL
+                  OR p.proargdefaults IS NOT NULL
+                  OR p.pronargdefaults <> 0)
         LOOP
-          EXECUTE format('DROP FUNCTION %I.%I(%s)', current_schema(), extra.proname, extra.args);
+          SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
+            INTO dependent
+            FROM pg_depend d
+           WHERE d.refclassid = 'pg_proc'::regclass
+             AND d.refobjid = extra.oid
+             AND d.deptype = 'n'
+             AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
+             AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
+               SELECT 1 FROM pg_trigger t
+                WHERE t.oid = d.objid AND t.tgname IN ('pdpp_source_revision_connector_instances_update', 'pdpp_source_revision_connectors_update', 'pdpp_source_revision_connectors_insert', 'pdpp_source_revision_connectors_delete', 'pdpp_source_revision_records', 'pdpp_source_revision_version_counter', 'pdpp_source_revision_connector_schedules', 'pdpp_source_revision_controller_active_runs', 'pdpp_source_revision_retained_size_connection', 'pdpp_source_revision_retained_size_stream', 'pdpp_source_revision_manifest_write_violations', 'pdpp_source_revision_spine_events')))
+           LIMIT 1;
+          IF dependent IS NOT NULL THEN
+            RAISE EXCEPTION 'cannot repair drifted function %(%) in schema %: dependent object % must be removed first',
+              extra.proname, extra.args, current_schema(), dependent;
+          END IF;
+          IF extra.is_expected_signature AND extra.signature_drifted THEN
+            -- Drop only this install's own triggers on the drifted function;
+            -- they are recreated below in this same transaction.
+            BEGIN
+              FOR trig IN
+                SELECT t.tgname, c.relname
+                  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                 WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
+                   AND t.tgname IN ('pdpp_source_revision_connector_instances_update', 'pdpp_source_revision_connectors_update', 'pdpp_source_revision_connectors_insert', 'pdpp_source_revision_connectors_delete', 'pdpp_source_revision_records', 'pdpp_source_revision_version_counter', 'pdpp_source_revision_connector_schedules', 'pdpp_source_revision_controller_active_runs', 'pdpp_source_revision_retained_size_connection', 'pdpp_source_revision_retained_size_stream', 'pdpp_source_revision_manifest_write_violations', 'pdpp_source_revision_spine_events')
+              LOOP
+                EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, current_schema(), trig.relname);
+              END LOOP;
+            END;
+          END IF;
+          drop_kind := CASE extra.prokind
+            WHEN 'a' THEN 'AGGREGATE'
+            WHEN 'p' THEN 'PROCEDURE'
+            ELSE 'FUNCTION'
+          END;
+          EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname, extra.args);
         END LOOP;
       END
       $do$;
@@ -5416,13 +5477,13 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
       LANGUAGE plpgsql
       AS $function$${SOURCE_REVISION_MANIFEST_BODY}$function$;
 
-      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
       ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) RESET ALL;
-      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
       ALTER FUNCTION pdpp_touch_connector_summary_source_row() RESET ALL;
-      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
       ALTER FUNCTION pdpp_touch_connector_summary_instance() RESET ALL;
-      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
       ALTER FUNCTION pdpp_touch_connector_summary_manifest() RESET ALL;
     `);
 
