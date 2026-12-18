@@ -58,6 +58,32 @@ test("schema lists a connection whose grant names a stream the manifest no longe
 	const searchB = await fx.client("/v1/search?q=artist&streams=coverage_diagnostics");
 	assert.equal(searchB.status, 404, searchB.text);
 	assert.match(searchB.text, /stream_not_declared/);
+
+	const semanticB = await fx.client("/v1/search/semantic?q=artist&streams=coverage_diagnostics");
+	assert.equal(semanticB.status, 404, semanticB.text);
+	assert.match(semanticB.text, /stream_not_declared/);
+});
+
+// A grant whose only granted stream the manifest dropped keeps the closed refusal on every surface: an empty
+// connection would read as "no data" rather than "this grant no longer matches the connector".
+test("a grant with no declared stream left is refused, not shown empty", async (t) => {
+	const fx = await makeFixture(t);
+	const info = fx.introspection.get("pairwise-detail-client-token") as {
+		authorization_details?: { streams?: Record<string, unknown>[] }[];
+		pdpp_instance_bindings?: Record<string, unknown>[];
+	};
+	for (const detail of info.authorization_details ?? []) {
+		detail.streams = [{ fields: ["id"], instance_ids: [INTERNAL_A], name: "coverage_diagnostics" }];
+	}
+	info.pdpp_instance_bindings = (info.pdpp_instance_bindings ?? [])
+		.filter((binding) => binding.stream === "top_artists" && binding.rs_instance === INTERNAL_A)
+		.map((binding) => ({ ...binding, stream: "coverage_diagnostics" }));
+	for (const path of [`/v1/schema?connection_id=${CLIENT_A}`, "/v1/streams", "/v1/search?q=artist"]) {
+		// biome-ignore lint/performance/noAwaitInLoops: one request per surface, in order.
+		const response = await fx.client(path);
+		assert.equal(response.status, 404, `${path}: ${response.text}`);
+		assert.match(response.text, /stream_not_declared/, path);
+	}
 });
 
 test("a granted stream the manifest dropped is left out; a grant with none left is still refused", () => {
