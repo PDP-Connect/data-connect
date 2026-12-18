@@ -48,6 +48,7 @@ const JSON_EXTENSION_RE = /\.json$/;
 // migration slice. Until then we narrow the surface used here.
 import { getConnectorManifest, normalizeConnectorManifestForStorage, registerConnector } from "./auth.ts";
 import { markShippedConnectorDefinitionIfEqual } from "./connector-definition-store.ts";
+import { canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
@@ -55,7 +56,7 @@ import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 import {
   deleteAllRecordsForConnector,
   listRecordIdentityGenerationsByConnector,
-  setRecordIdentityGeneration,
+  reconcileInstanceRecordIdentity,
 } from "./records.ts";
 
 // Auth.js wires these as untyped JS functions; until that file
@@ -68,7 +69,8 @@ type RegisterConnector = (
 ) => Promise<unknown>;
 type DeleteAllRecordsForConnector = (
   connectorId: string,
-  instanceIdFilter?: ReadonlySet<string>
+  instanceIdFilter?: ReadonlySet<string>,
+  progress?: { deletedCount: number; streams: string[] }
 ) => Promise<{ deletedCount: number; streams: string[] }>;
 
 const getConnectorManifestTyped: GetConnectorManifest = getConnectorManifest as GetConnectorManifest;
@@ -308,13 +310,109 @@ async function loadShippedManifest(
   }
 }
 
+/**
+ * Two processes reconciling the same connector/instance at once contend on
+ * the per-instance Postgres advisory lock, which each sub-transaction waits
+ * on for only `connectorInstanceLockWaitMs()` (default 2s) before failing
+ * with 55P03, surfaced as `connector_instance_busy`/`storage_lock_timeout`.
+ * The delete phase spans several transactions, so under load a peer can
+ * legitimately exhaust that wait even though the holder is making progress
+ * and will finish. Every step wrapped below is idempotent (delete of an
+ * already-deleted set, checkpoint advance to a fixed generation, manifest
+ * re-registration), so a bounded retry on contention codes converges
+ * instead of reporting errors:1 for a healthy concurrent reconcile.
+ * Deadlock (40P01) and serialization failure (40001) are likewise safe to
+ * retry: the failed transaction rolled back in full.
+ */
+const CONTENTION_CODES = new Set([
+  "connector_instance_busy",
+  "storage_lock_timeout",
+  "55P03",
+  "40P01",
+  "40001",
+]);
+const CONTENTION_MAX_ATTEMPTS = 8;
+
+function isContentionError(err: unknown, extraRetryable?: (err: unknown) => boolean): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return (
+    (typeof code === "string" &&
+      (CONTENTION_CODES.has(code) || code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"))) ||
+    (extraRetryable?.(err) ?? false)
+  );
+}
+
+/**
+ * The one unique violation a concurrent registration can legitimately
+ * lose: two processes inserting/updating the same connector's registry
+ * rows (the connector row itself, its accepted-declaration row, or its
+ * definition-origin row). Any other 23505 — e.g. a source-declaration
+ * constraint — is a real failure and must surface immediately, not after
+ * eight retries. Identified by the Postgres error's constraint/table
+ * fields, falling back to the constraint name in the message.
+ */
+const REGISTRATION_RACE_TABLES = new Set([
+  "connectors",
+  "connector_accepted_declarations",
+  "connector_definition_origins",
+]);
+export function isConcurrentRegistrationUniqueViolation(err: unknown): boolean {
+  const { code, constraint, table, message } = (err ?? {}) as {
+    code?: unknown;
+    constraint?: unknown;
+    message?: unknown;
+    table?: unknown;
+  };
+  if (code !== "23505") return false;
+  if (typeof table === "string" && REGISTRATION_RACE_TABLES.has(table)) return true;
+  const named = typeof constraint === "string" ? constraint : typeof message === "string" ? message : "";
+  return [...REGISTRATION_RACE_TABLES].some(
+    (name) => named.includes(`${name}_pkey`) || named.includes(`"${name}"`)
+  );
+}
+
+async function withContentionRetry<T>(
+  step: () => Promise<T>,
+  log: ReconcileLog,
+  what: string,
+  extraRetryable?: (err: unknown) => boolean
+): Promise<T> {
+  const deadline = Date.now() + 15_000;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Retry attempts are intentionally sequential.
+      return await step();
+    } catch (err) {
+      if (attempt >= CONTENTION_MAX_ATTEMPTS || !isContentionError(err, extraRetryable)) {
+        throw err;
+      }
+      const delayMs = Math.min(100 * 2 ** (attempt - 1), 2000) + Math.floor(Math.random() * 100);
+      if (Date.now() + delayMs > deadline) throw err;
+      log(
+        `[manifest-reconcile] ${what} hit concurrent-writer contention (${errorMessage(err)}); retrying in ${delayMs}ms (attempt ${attempt + 1}/${CONTENTION_MAX_ATTEMPTS})`
+      );
+      // biome-ignore lint/performance/noAwaitInLoops: Backoff between retry attempts is intentionally sequential.
+      await new Promise((done) => setTimeout(done, delayMs));
+    }
+  }
+}
+
 async function invalidatePriorRecords(
   connectorId: string,
   log: ReconcileLog,
   instanceIdFilter?: ReadonlySet<string>
 ): Promise<{ ok: true; invalidatedConnectors: number; invalidatedRecords: number } | { ok: false }> {
   try {
-    const invalidation = await deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter);
+    // One progress object across attempts: deletes committed by an
+    // attempt that then hit contention are banked there, so the final
+    // count is cumulative and cannot underreport (or flip
+    // invalidatedConnectors to 0) when the retry deletes nothing.
+    const progress = { deletedCount: 0, streams: [] as string[] };
+    const invalidation = await withContentionRetry(
+      () => deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter, progress),
+      log,
+      `record invalidation for ${connectorId}`
+    );
     if (invalidation.deletedCount > 0) {
       log(
         `[manifest-reconcile] invalidated ${connectorId}: ${invalidation.deletedCount} record(s) across streams [${invalidation.streams.join(", ")}] before applying new manifest`
@@ -335,7 +433,18 @@ async function applyShippedManifest(
   log: ReconcileLog
 ): Promise<{ ok: boolean }> {
   try {
-    await registerConnectorTyped(shipped, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true });
+    // Register the normalized form: connector_id/connector_key are the one
+    // canonical id, and a differing legacy/registry spelling survives only
+    // as manifest_uri provenance (raw shipped would be rejected for
+    // connector_id != connector_key after generation reconcile already ran).
+    const { storedManifest } = normalizeConnectorManifestForStorage(shipped);
+    await withContentionRetry(
+      () =>
+        registerConnectorTyped(storedManifest, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }),
+      log,
+      `registration for ${connectorId}`,
+      isConcurrentRegistrationUniqueViolation
+    );
     log(`[manifest-reconcile] updated ${connectorId} from ${entryName}`);
     return { ok: true };
   } catch (err) {
@@ -453,12 +562,13 @@ async function reconcileRecordIdentityGeneration(
   shippedGeneration: number,
   log: ReconcileLog
 ): Promise<{ ok: boolean; invalidatedConnectors: number; invalidatedRecords: number }> {
-  if (shippedGeneration <= 0) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
-  }
-  let instances: Array<{ connectorInstanceId: string; generation: number }>;
+  let instances: Array<{ connectorInstanceId: string; generation: number; pendingTeardown?: boolean }>;
   try {
-    instances = await listRecordIdentityGenerationsByConnector(connectorId);
+    instances = await withContentionRetry(
+      () => listRecordIdentityGenerationsByConnector(connectorId),
+      log,
+      `record-identity-generation lookup for ${connectorId}`
+    );
   } catch (err) {
     log(`[manifest-reconcile] record-identity-generation lookup failed for ${connectorId}: ${errorMessage(err)}`);
     return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: false };
@@ -466,38 +576,63 @@ async function reconcileRecordIdentityGeneration(
   await testOnlyRecordIdentityReconcileDelay();
   const behindInstanceIds = new Set(
     instances
-      .filter((instance) => instance.generation < shippedGeneration)
+      .filter((instance) => (shippedGeneration > 0 && instance.generation < shippedGeneration) || instance.pendingTeardown)
       .map((instance) => instance.connectorInstanceId)
   );
   if (behindInstanceIds.size === 0) {
     return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
   }
-  const invalidation = await invalidatePriorRecords(connectorId, log, behindInstanceIds);
-  if (!invalidation.ok) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: false };
-  }
-  for (const connectorInstanceId of behindInstanceIds) {
+  let invalidatedRecords = 0;
+  let ok = true;
+  for (const connectorInstanceId of [...behindInstanceIds].sort()) {
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: Sequential to keep each instance's checkpoint write clearly attributable if one fails.
-      await setRecordIdentityGeneration(connectorInstanceId, shippedGeneration);
-    } catch (err) {
-      log(
-        `[manifest-reconcile] failed to advance record_identity_generation for instance ${connectorInstanceId}: ${errorMessage(err)}`
+      // biome-ignore lint/performance/noAwaitInLoops: Each attempt owns exactly one instance fence.
+      const step = await withContentionRetry(
+        () => reconcileInstanceRecordIdentity(connectorId, connectorInstanceId, shippedGeneration),
+        log,
+        `record identity generation for instance ${connectorInstanceId}`
       );
-      return {
-        invalidatedConnectors: invalidation.invalidatedConnectors,
-        invalidatedRecords: invalidation.invalidatedRecords,
-        ok: false,
-      };
+      if (!step.instanceFound) {
+        throw new Error("The selected instance no longer belongs to this connector");
+      }
+      // A completed pending-teardown redo also counts: its deletedCount is
+      // the durable count from the interrupted advance (a stale redo that
+      // skipped under the fence reports 0, so this cannot double-count it).
+      invalidatedRecords += step.deletedCount;
+      if (step.deletedCount > 0) {
+        log(`[manifest-reconcile] invalidated ${connectorId}: ${step.deletedCount} record(s) across streams [${step.streams.join(", ")}] before applying new manifest`);
+      }
+      log(step.advanced
+        ? `[manifest-reconcile] advanced record_identity_generation to ${shippedGeneration} for ${connectorInstanceId}`
+        : `[manifest-reconcile] ${connectorInstanceId} is already reconciled`);
+    } catch (err) {
+      log(`[manifest-reconcile] failed to reconcile record_identity_generation for ${connectorInstanceId}: ${errorMessage(err)}`);
+      ok = false;
     }
   }
-  log(
-    `[manifest-reconcile] advanced record_identity_generation to ${shippedGeneration} for ${behindInstanceIds.size} instance(s) of ${connectorId}`
-  );
+  return { invalidatedConnectors: Number(invalidatedRecords > 0), invalidatedRecords, ok };
+}
+
+async function runGenerationReconcile(
+  shipped: PolyfillManifest,
+  connectorId: string,
+  log: ReconcileLog
+): Promise<EntryDelta> {
+  const generation = declaredRecordIdentityGeneration(shipped);
+  const result = await reconcileRecordIdentityGeneration(connectorId, generation, log);
   return {
-    invalidatedConnectors: invalidation.invalidatedConnectors,
-    invalidatedRecords: invalidation.invalidatedRecords,
-    ok: true,
+    errors: result.ok ? 0 : 1,
+    invalidatedConnectors: result.invalidatedConnectors,
+    invalidatedRecords: result.invalidatedRecords,
+  };
+}
+
+function mergeDelta(base: EntryDelta, extra: EntryDelta): EntryDelta {
+  return {
+    ...base,
+    errors: (base.errors ?? 0) + (extra.errors ?? 0),
+    invalidatedConnectors: (base.invalidatedConnectors ?? 0) + (extra.invalidatedConnectors ?? 0),
+    invalidatedRecords: (base.invalidatedRecords ?? 0) + (extra.invalidatedRecords ?? 0),
   };
 }
 
@@ -559,15 +694,31 @@ type ManifestEntryBranch =
   | { kind: "invalid"; delta: EntryDelta }
   | { kind: "valid"; shipped: PolyfillManifest; connectorId: string };
 
-function validateOrReconcileInvalidManifestEntry(shipped: PolyfillManifest | null): ManifestEntryBranch {
+function validateOrReconcileInvalidManifestEntry(
+  shipped: PolyfillManifest | null,
+  log: ReconcileLog
+): ManifestEntryBranch {
   if (!shipped) {
     return { delta: { errors: 1 }, kind: "invalid" };
   }
-  const connectorIdRaw = shipped.connector_id;
-  if (typeof connectorIdRaw !== "string" || connectorIdRaw.length === 0) {
+  const connectorId = canonicalConnectorKeyFromManifest(shipped);
+  if (!connectorId) {
     return { delta: { skipped: 1 }, kind: "invalid" };
   }
-  return { connectorId: connectorIdRaw, kind: "valid", shipped };
+  let storageId: string;
+  try {
+    storageId = normalizeConnectorManifestForStorage(shipped).connectorId;
+  } catch (err) {
+    log(`[manifest-reconcile] shipped manifest for ${connectorId} cannot be stored: ${errorMessage(err)}`);
+    return { delta: { errors: 1 }, kind: "invalid" };
+  }
+  if (storageId !== connectorId) {
+    log(
+      `[manifest-reconcile] canonical connector id ${connectorId} disagrees with storage id ${storageId}; refusing to reconcile under either spelling`
+    );
+    return { delta: { errors: 1 }, kind: "invalid" };
+  }
+  return { connectorId, kind: "valid", shipped };
 }
 
 async function reconcileInvalidPersistedManifestEntry(
@@ -577,10 +728,8 @@ async function reconcileInvalidPersistedManifestEntry(
   log: ReconcileLog
 ): Promise<EntryDelta> {
   const registration = await applyShippedManifest(shipped, connectorId, entryName, log);
-  return {
-    errors: registration.ok ? 0 : 1,
-    updated: registration.ok ? 1 : 0,
-  };
+  if (!registration.ok) return { errors: 1 };
+  return mergeDelta({ updated: 1 }, await runGenerationReconcile(shipped, connectorId, log));
 }
 
 async function reconcileMissingManifestEntry(
@@ -601,7 +750,7 @@ async function reconcileMissingManifestEntry(
   ctx.log(
     `[manifest-reconcile] registered ${isListed ? "listed" : "UAT"} first-party manifest ${connectorId} from ${entryName}`
   );
-  return { registered: 1 };
+  return mergeDelta({ registered: 1 }, await runGenerationReconcile(shipped, connectorId, ctx.log));
 }
 
 async function reconcileChangedManifestEntry(
@@ -629,25 +778,16 @@ async function reconcileChangedManifestEntry(
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     invalidatedRecords = invalidation.invalidatedRecords;
   }
-  // Generic, connector-agnostic record-identity-generation reconcile: runs
-  // independently of the fixture-transition check above (both can fire on
-  // the same pass; `deleteAllRecordsForConnector`'s per-instance fencing
-  // makes a second, instance-filtered invalidation call safe even if the
-  // fixture-transition branch above already touched this connector type).
-  const shippedGeneration = declaredRecordIdentityGeneration(shipped);
-  const generationReconcile = await reconcileRecordIdentityGeneration(connectorId, shippedGeneration, ctx.log);
-  if (!generationReconcile.ok) {
+  const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
+  if (!registration.ok) {
     return { errors: 1, invalidatedConnectors, invalidatedRecords };
   }
-  invalidatedConnectors += generationReconcile.invalidatedConnectors;
-  invalidatedRecords += generationReconcile.invalidatedRecords;
-  const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
-  return {
-    errors: registration.ok ? 0 : 1,
-    invalidatedConnectors,
-    invalidatedRecords,
-    updated: registration.ok ? 1 : 0,
-  };
+  // The accepted manifest can now request a generation reset. If work fails
+  // after registration, the unchanged path will retry the checkpoint/marker.
+  return mergeDelta(
+    { invalidatedConnectors, invalidatedRecords, updated: 1 },
+    await runGenerationReconcile(shipped, connectorId, ctx.log)
+  );
 }
 
 /**
@@ -657,14 +797,14 @@ async function reconcileChangedManifestEntry(
  * uploads are validated against.
  */
 function pinnedOverLoaded(loaded: PolyfillManifest | null): PolyfillManifest | null {
-  const connectorId = loaded?.connector_id;
-  return (typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null) ?? loaded;
+  const connectorId = loaded ? canonicalConnectorKeyFromManifest(loaded) : null;
+  return (connectorId ? pinnedLocalCollectorManifest(connectorId) : null) ?? loaded;
 }
 
 async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext): Promise<EntryDelta> {
   const { entryName } = source;
   const shipped = pinnedOverLoaded(await source.load());
-  const loadedEntry = validateOrReconcileInvalidManifestEntry(shipped);
+  const loadedEntry = validateOrReconcileInvalidManifestEntry(shipped, ctx.log);
   if (loadedEntry.kind === "invalid") {
     return loadedEntry.delta;
   }
@@ -705,11 +845,20 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
   if (manifestsEqual(storedManifest, persisted)) {
     // Do not restamp a racing replacement, or re-register/repair unchanged data.
     try {
-      return await markShippedConnectorDefinitionIfEqual(storageId, storedManifest) ? { unchanged: 1 } : { skipped: 1 };
+      const marked = await withContentionRetry(
+        () => markShippedConnectorDefinitionIfEqual(storageId, storedManifest),
+        ctx.log,
+        `shipped-origin marking for ${connectorId}`
+      );
+      if (!marked) return { skipped: 1 };
     } catch (error) {
       ctx.log(`[manifest-reconcile] could not record shipped origin for ${connectorId}: ${errorMessage(error)}`);
       return { errors: 1 };
     }
+    return mergeDelta(
+      { unchanged: 1 },
+      await runGenerationReconcile(loadedEntry.shipped, connectorId, ctx.log)
+    );
   }
   // Default path: the manifest changed shape but the diff is ordinary
   // catalog evolution (description, semantic_fields, schema additions,

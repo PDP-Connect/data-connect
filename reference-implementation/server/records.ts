@@ -93,6 +93,7 @@ import { type PersonScope, requirePersonScope, requireSystemScope, type SystemSc
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
+  deletePostgresRecordsWithinInstanceTransaction,
   postgresDeleteRecord,
   postgresGetDatasetBlobBytes,
   postgresGetDatasetRecordChangesBytes,
@@ -187,7 +188,11 @@ import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
-import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
+import {
+  markSearchIndexDirtyPostgres,
+  markSearchIndexDirtySqlite,
+  recordSearchIndexDirtyEvidence,
+} from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
 
@@ -202,12 +207,20 @@ interface RecordIndexStreamIdentity {
   stream: string;
 }
 
-async function lexicalIndexDeleteByConnectorStream(args: RecordIndexStreamIdentity): Promise<void> {
-  await (await import(LEXICAL_INDEX_MODULE)).lexicalIndexDeleteByConnectorStream(args);
+async function lexicalIndexDeleteByConnectorStream(
+  scope: SystemScope,
+  args: RecordIndexStreamIdentity
+): Promise<void> {
+  requireSystemScope(scope);
+  await (await import(LEXICAL_INDEX_MODULE)).lexicalIndexDeleteByConnectorStream(scope, args);
 }
 
-async function semanticIndexDeleteByConnectorStream(args: RecordIndexStreamIdentity): Promise<void> {
-  await (await import(SEMANTIC_INDEX_MODULE)).semanticIndexDeleteByConnectorStream(args);
+async function semanticIndexDeleteByConnectorStream(
+  scope: SystemScope,
+  args: RecordIndexStreamIdentity
+): Promise<void> {
+  requireSystemScope(scope);
+  await (await import(SEMANTIC_INDEX_MODULE)).semanticIndexDeleteByConnectorStream(scope, args);
 }
 
 type HookContext = Record<string, unknown>;
@@ -1842,8 +1855,8 @@ export async function ingestRecords(
   }
 }
 
-// Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
-const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+// Record maintenance acts on an already authorized connection, not on behalf of a signed-in person.
+const RECORD_MAINTENANCE_SCOPE = systemScope("maintain record generations and derived search rows under a connection fence");
 
 /**
  * Runs each changed record's derived index maintenance. A failure is
@@ -1909,7 +1922,7 @@ async function runDeferredRecordIndexes(
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
       await withIndexWork(async () => {
         if (unit.length === 1) {
-          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+          return maintainRecordIndexesWithinPermit(RECORD_MAINTENANCE_SCOPE, storageTarget, record, version, {}, scheduledGeneration);
         }
         const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
         const candidates = unit.map(({ record: item, version: plannedVersion }) => {
@@ -1926,7 +1939,7 @@ async function runDeferredRecordIndexes(
         return withPostgresTransaction(async (client) => {
           assertCurrentStorageGeneration(scheduledGeneration);
           await lockConnectorManifestPublication(client, connectorId);
-          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
+          await postgresDeleteCurrentDerivedRows(RECORD_MAINTENANCE_SCOPE, client, connectorInstanceId, stream, candidates);
         }, { lockConnectorInstanceId: connectorInstanceId });
       }, scheduledGeneration);
     } catch (err) {
@@ -2613,7 +2626,7 @@ export async function maintainRecordIndexes(
   generation: number = currentStorageGeneration()
 ): Promise<void> {
   return await withIndexWork(
-    () => maintainRecordIndexesWithinPermit(storageTarget, record, expectedVersion, options, generation),
+    () => maintainRecordIndexesWithinPermit(RECORD_MAINTENANCE_SCOPE, storageTarget, record, expectedVersion, options, generation),
     generation
   );
 }
@@ -2896,12 +2909,14 @@ function isRecordStillCurrent(
  * no-ops — a newer writer's own publish is authoritative.
  */
 async function maintainRecordIndexesWithinPermit(
+  system: SystemScope,
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   expectedVersion: number,
   options: RecordIngestOptions,
   generation: number
 ): Promise<void> {
+  requireSystemScope(system);
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const { stream, key, data, op = "upsert" } = record;
@@ -3034,6 +3049,17 @@ async function maintainRecordIndexesWithinPermit(
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           return;
         }
+        // Defer projection publish while a teardown marker is pending:
+        // same-generation rows published now would be deleted by the
+        // teardown fence. The scope-dirty mark written atomically with
+        // the record schedules the rebuild once the marker clears.
+        const pendingTeardown = await client.query<{ record_identity_pending_teardown: string | null }>(
+          "SELECT record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = $1",
+          [connectorInstanceId]
+        );
+        if (pendingTeardown.rows[0]?.record_identity_pending_teardown != null) {
+          return;
+        }
         if (computedLexical) {
           await lexicalModule.applyLexicalFieldsWithClient(client, {
             computed: computedLexical,
@@ -3071,6 +3097,14 @@ async function maintainRecordIndexesWithinPermit(
     if (op === "delete") {
       lexicalModule.applyLexicalDeleteSync({ connectorInstanceId, recordKey, stream });
       semanticModule.applySemanticDeleteSync({ connectorId, connectorInstanceId, recordKey, stream });
+      return;
+    }
+    // Defer projection publish while a teardown marker is pending (see
+    // the Postgres branch); the atomic dirty mark schedules the rebuild.
+    const pendingTeardown = getDb().prepare(
+      "SELECT record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ?"
+    ).get(connectorInstanceId) as { record_identity_pending_teardown: string | null } | undefined;
+    if (pendingTeardown?.record_identity_pending_teardown != null) {
       return;
     }
     if (computedLexical) {
@@ -6570,7 +6604,7 @@ function advanceSqliteRecordResetGenerationForStreams(connectorInstanceId: strin
 
 async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTarget, stream: string) {
   if (isPostgresStorageBackend()) {
-    const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
+    const deletedRecordCount = await postgresDeleteAllRecords(RECORD_MAINTENANCE_SCOPE, storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
     if (deletedRecordCount > 0) {
@@ -6583,16 +6617,23 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
         reason: "bulk stream record delete changed connection count/stream evidence",
       });
     }
-    await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+    await lexicalIndexDeleteByConnectorStream(RECORD_MAINTENANCE_SCOPE, { connectorId, connectorInstanceId, stream });
+    await semanticIndexDeleteByConnectorStream(RECORD_MAINTENANCE_SCOPE, { connectorId, connectorInstanceId, stream });
     return deletedRecordCount;
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByStream, [connectorInstanceId, stream]);
-  const deletedRecordCount = countRow?.count || 0;
+  // Live rows only, counted inside the fenced write transaction over
+  // exactly the stream being deleted — matching Postgres
+  // `deleted = FALSE` inside its fence. Counting every row before the
+  // transaction overstated soft-deleted rows and raced concurrent
+  // soft-deletes/inserts.
+  let deletedRecordCount = 0;
   writeTransaction(() => {
+    deletedRecordCount =
+      getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByStream, [connectorInstanceId, stream])
+        ?.count ?? 0;
     advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, [stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
@@ -6608,8 +6649,8 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
       reason: "bulk stream record delete changed connection count/stream evidence",
     });
   }
-  await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+  await lexicalIndexDeleteByConnectorStream(RECORD_MAINTENANCE_SCOPE, { connectorId, connectorInstanceId, stream });
+  await semanticIndexDeleteByConnectorStream(RECORD_MAINTENANCE_SCOPE, { connectorId, connectorInstanceId, stream });
   return deletedRecordCount;
 }
 
@@ -6636,16 +6677,38 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
  * still on an old generation) can reuse this function's per-instance-fenced
  * deletion machinery without inheriting its connector-wide blast radius.
  */
-export async function deleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+/** Cumulative committed-delete progress, shared across contention retries. */
+export interface DeleteAllRecordsProgress {
+  deletedCount: number;
+  streams: string[];
+}
+
+function recordDeleteProgress(
+  progress: DeleteAllRecordsProgress | undefined,
+  deletedCount: number,
+  streams: readonly string[]
+): void {
+  if (!progress) return;
+  progress.deletedCount += deletedCount;
+  for (const stream of streams) {
+    if (!progress.streams.includes(stream)) progress.streams.push(stream);
+  }
+}
+
+export async function deleteAllRecordsForConnector(
+  connectorId: string,
+  instanceIdFilter?: ReadonlySet<string>,
+  progress?: DeleteAllRecordsProgress
+) {
   if (typeof connectorId !== "string" || !connectorId) {
-    return { deletedCount: 0, streams: [] };
+    return { deletedCount: progress?.deletedCount ?? 0, streams: progress?.streams ?? [] };
   }
   if (instanceIdFilter && instanceIdFilter.size === 0) {
-    return { deletedCount: 0, streams: [] };
+    return { deletedCount: progress?.deletedCount ?? 0, streams: progress?.streams ?? [] };
   }
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
-    return postgresDeleteAllRecordsForConnector(storageConnectorId, instanceIdFilter);
+    return postgresDeleteAllRecordsForConnector(RECORD_MAINTENANCE_SCOPE, storageConnectorId, instanceIdFilter, progress);
   }
   // Take exactly one instance fence at a time in stable id order.  The former
   // connector-wide transaction bypassed sibling instance coordination; this
@@ -6653,22 +6716,31 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
   // to direct/device writers without holding a lock for a second instance.
   const namespaceRowsUnfiltered = allowUnboundedReadAcknowledged<StreamNamespaceRow>(
     referenceQueries.recordsDeleteListInstanceStreamsByConnector,
-    [storageConnectorId, storageConnectorId]
+    [storageConnectorId, storageConnectorId, storageConnectorId, storageConnectorId]
+  );
+  // Projection-only streams (record family already gone, lexical/semantic
+  // rows left) and streams a previous interrupted teardown banked in its
+  // pending-teardown marker must surface too, or their search rows survive
+  // manifest invalidation and a retry never re-tears them down.
+  const discoveredPairs = new Map<string, StreamNamespaceRow>();
+  for (const row of [
+    ...namespaceRowsUnfiltered,
+    ...sqliteConnectorProjectionPairs(RECORD_MAINTENANCE_SCOPE, storageConnectorId),
+    ...sqlitePendingTeardownPairs(RECORD_MAINTENANCE_SCOPE, storageConnectorId),
+  ]) {
+    discoveredPairs.set(`${row.connector_instance_id}\u0000${row.stream}`, row);
+  }
+  const allNamespaceRows = [...discoveredPairs.values()].sort(
+    (a, b) =>
+      a.connector_instance_id.localeCompare(b.connector_instance_id) || a.stream.localeCompare(b.stream)
   );
   const namespaceRows = instanceIdFilter
-    ? namespaceRowsUnfiltered.filter((row) => instanceIdFilter.has(row.connector_instance_id))
-    : namespaceRowsUnfiltered;
-  let deletedCount: number;
-  if (instanceIdFilter) {
-    const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    deletedCount = filteredInstanceIds.reduce((sum, instanceId) => {
-      const instanceCountRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [instanceId]);
-      return sum + (instanceCountRow?.count || 0);
-    }, 0);
-  } else {
-    const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByConnector, [storageConnectorId]);
-    deletedCount = countRow?.count || 0;
-  }
+    ? allNamespaceRows.filter((row) => instanceIdFilter.has(row.connector_instance_id))
+    : allNamespaceRows;
+  // Counted inside each instance's fenced delete transaction below (live
+  // rows only, matching Postgres `deleted = FALSE`), never before the
+  // fence: a pre-fence count double-counts under concurrent invalidations.
+  let deletedCount = 0;
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6676,14 +6748,46 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     entries.push(row.stream);
     streamsByInstance.set(row.connector_instance_id, entries);
   }
-  await mapWithConcurrency([...streamsByInstance.keys()].sort(), 1, (connectorInstanceId) =>
-    withConnectorInstanceWrite(connectorInstanceId, async () => {
+  for (const connectorInstanceId of sqliteWholeInstanceTeardownIds(RECORD_MAINTENANCE_SCOPE, storageConnectorId)) {
+    if (instanceIdFilter && !instanceIdFilter.has(connectorInstanceId)) continue;
+    if (!streamsByInstance.has(connectorInstanceId)) streamsByInstance.set(connectorInstanceId, []);
+  }
+  // Sequential, stop on first failure: mapWithConcurrency continues after
+  // an error, so a sibling instance could complete in a crashed attempt
+  // and its deleted count would be lost to the retry's banking.
+  for (const connectorInstanceId of [...streamsByInstance.keys()].sort()) {
+    // biome-ignore lint/performance/noAwaitInLoops: one instance fence at a time, stop on first failure.
+    await withConnectorInstanceWrite(connectorInstanceId, async () => {
       const instanceStreams = streamsByInstance.get(connectorInstanceId);
       if (!instanceStreams) {
         return;
       }
+      let instanceDeletedCount = 0;
+      let teardownStreams = instanceStreams;
+      let pendingMarker: string | null = null;
+      let markerDeletedCount = 0;
+      let expectedGeneration: number | null = null;
+      // Load the sync projection-delete variants before the durable
+      // delete: the dynamic imports are the only awaits, and they happen
+      // outside the fenced chunk transactions below.
+      const lexicalSync = (await import(LEXICAL_INDEX_MODULE)).lexicalIndexDeleteByConnectorStreamSync;
+      const semanticSync = (await import(SEMANTIC_INDEX_MODULE)).semanticIndexDeleteByConnectorStreamSync;
       crashPoint("connector-teardown:before-durable-delete");
       writeTransaction(() => {
+        // Capture any banked marker before the generation advance and
+        // durable deletes below can disturb it; merged after the delete.
+        const priorMarkerRow = sqliteReadPendingTeardownMarker(RECORD_MAINTENANCE_SCOPE, connectorInstanceId);
+        // Sum live rows over exactly the streams this transaction
+        // deletes. A whole-instance count would also count a stream a
+        // concurrent ingest created after pre-fence discovery, which
+        // this teardown does not delete.
+        instanceDeletedCount = instanceStreams.reduce(
+          (total, stream) =>
+            total +
+            (getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByStream, [connectorInstanceId, stream])
+              ?.count ?? 0),
+          0
+        );
         advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, instanceStreams);
         for (const stream of instanceStreams) {
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
@@ -6691,26 +6795,160 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
         }
+        // Record the pending-teardown marker for the projection streams
+        // INSIDE this durable transaction (merging any marker already
+        // pending): if SQLITE_BUSY or a crash interrupts the projection
+        // teardown below, the marker survives with the committed delete,
+        // publish stays deferred, and a retry re-discovers these streams
+        // from the marker even if some projection rows are already gone.
+        const existingRow = priorMarkerRow;
+        let existingMarker: PendingTeardown | null;
+        let malformedMarker = false;
+        try {
+          existingMarker = parsePendingTeardown(existingRow?.record_identity_pending_teardown ?? null);
+        } catch {
+          malformedMarker = true;
+          console.error(
+            `Malformed pending-teardown marker for connector instance ${connectorInstanceId}; ` +
+              "surfacing the instance for whole-instance projection teardown and replacing the marker"
+          );
+          existingMarker = null;
+        }
+        teardownStreams = [
+          ...new Set([
+            ...instanceStreams,
+            ...(malformedMarker ? sqliteProjectionStreams(RECORD_MAINTENANCE_SCOPE, connectorInstanceId) : []),
+            ...(existingMarker?.streams ?? []),
+          ]),
+        ];
+        markerDeletedCount = (existingMarker?.deletedCount ?? 0) + instanceDeletedCount;
+        pendingMarker = JSON.stringify({
+          streams: teardownStreams,
+          deletedCount: markerDeletedCount,
+        });
+        sqliteWritePendingTeardownMarker(RECORD_MAINTENANCE_SCOPE, connectorInstanceId, pendingMarker);
+        expectedGeneration = sqliteReadRecordIdentityGeneration(
+          RECORD_MAINTENANCE_SCOPE,
+          connectorInstanceId,
+          storageConnectorId
+        );
         crashPoint("connector-teardown:before-commit");
       });
+      // Banking is deferred until the fenced projection chunks, the
+      // malformed-scope purge and marker retirement below have settled:
+      // if a chunk finds a stale fence, a newer owner reports the marker
+      // count, so this caller must report 0 for the instance (mirroring
+      // the generation path) instead of double-counting across owners.
+      // A failure before banking leaves the marker in place, and the
+      // retry banks the marker total exactly once.
       crashPoint("connector-teardown:after-durable-delete");
-      await mapWithConcurrency(instanceStreams, 1, async (stream) => {
+      // Fenced projection teardown, mirroring the generation path: each
+      // stream's lexical/semantic deletes run in ONE immediate write
+      // transaction that re-reads the pending-teardown marker and
+      // generation this teardown wrote. If another process retired or
+      // replaced the marker (and a same-generation ingest then published
+      // fresh search rows), the fence is stale: skip the remaining
+      // deletes so fresh rows survive, and rearm search-dirty below.
+      // No instance row means the marker could not be stored either;
+      // there is no fence to check, so keep the pre-marker behaviour
+      // (the helper returns true for a missing row).
+      const sqliteFenceCurrent = () =>
+        sqliteTeardownFenceCurrent(
+          RECORD_MAINTENANCE_SCOPE,
+          connectorInstanceId,
+          storageConnectorId,
+          pendingMarker,
+          expectedGeneration
+        );
+      let staleFence = false;
+      for (const stream of teardownStreams) {
+        // biome-ignore lint/performance/noAwaitInLoops: dirty marks then a fenced chunk, in stable stream order.
         await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
         crashPoint("connector-teardown:after-retained-dirty");
+        // biome-ignore lint/performance/noAwaitInLoops: see above.
         await markConnectorSummaryEvidenceDirty({
           connectorInstanceId,
           reason: "bulk connector record delete changed connection count/stream evidence",
         });
         crashPoint("connector-teardown:after-summary-dirty");
-        await lexicalIndexDeleteByConnectorStream({ connectorId: storageConnectorId, connectorInstanceId, stream });
-        crashPoint("connector-teardown:after-lexical-delete");
-        await semanticIndexDeleteByConnectorStream({ connectorId: storageConnectorId, connectorInstanceId, stream });
-        crashPoint("connector-teardown:after-semantic-delete");
-      });
-    }, undefined, { purpose: "other" })
-  );
+        staleFence = writeTransaction(() => {
+          if (!sqliteFenceCurrent()) return true;
+          pendingTeardownChunkHookForTest?.({ backend: "sqlite", connectorInstanceId, stream });
+          const target = { connectorId: storageConnectorId, connectorInstanceId, stream };
+          lexicalSync(RECORD_MAINTENANCE_SCOPE, target);
+          crashPoint("connector-teardown:after-lexical-delete");
+          semanticSync(RECORD_MAINTENANCE_SCOPE, target);
+          crashPoint("connector-teardown:after-semantic-delete");
+          return false;
+        });
+        if (staleFence) break;
+      }
+      if (!staleFence) {
+        // Purge vec/blob/rowid rows whose scope_key names no stream:
+        // stream-prefix deletes can never match them, so delete them
+        // by instance inside the same marker/generation fence.
+        staleFence = writeTransaction(() => {
+          if (!sqliteFenceCurrent()) return true;
+          sqliteDeleteMalformedScopeKeyRows(RECORD_MAINTENANCE_SCOPE, connectorInstanceId);
+          return false;
+        });
+      }
+      if (staleFence) {
+        // Skip + rearm: the marker's current owner redoes the teardown;
+        // dirtying every teardown stream makes surviving/new records
+        // rebuild any rows an earlier chunk of this pass removed.
+        writeTransaction(() => {
+          for (const stream of teardownStreams) {
+            markSearchIndexDirtySqlite(
+              { connectorId: storageConnectorId, connectorInstanceId, stream },
+              new Date().toISOString()
+            );
+          }
+        });
+      }
+      let retireStale = false;
+      if (!staleFence && pendingMarker) {
+        // Projections are gone: retire exactly the marker this teardown
+        // wrote (a newer marker, if one replaced it, is left for its
+        // owner) and rearm search-dirty atomically with the clear,
+        // mirroring the generation path, so surviving/new records
+        // rebuild their rows. The fence is re-read in the same
+        // transaction; a stale fence rearms instead of clearing.
+        const markerToClear = pendingMarker;
+        retireStale = writeTransaction(() => {
+          if (!sqliteFenceCurrent()) {
+            for (const stream of teardownStreams) {
+              markSearchIndexDirtySqlite(
+                { connectorId: storageConnectorId, connectorInstanceId, stream },
+                new Date().toISOString()
+              );
+            }
+            return true;
+          }
+          if (sqliteRetirePendingTeardownMarker(RECORD_MAINTENANCE_SCOPE, connectorInstanceId, markerToClear)) {
+            for (const stream of teardownStreams) {
+              markSearchIndexDirtySqlite(
+                { connectorId: storageConnectorId, connectorInstanceId, stream },
+                new Date().toISOString()
+              );
+            }
+          }
+          return false;
+        });
+      }
+      if (!staleFence && !retireStale) {
+        // Fenced chunks, purge and retirement settled with this teardown
+        // still the marker's owner: bank the full marker total (including
+        // any count banked by an earlier crashed teardown). Exactly-once
+        // comes from banking only here, after retirement: a stale caller
+        // banks 0 and the marker's newer owner reports the total.
+        deletedCount += markerDeletedCount;
+        recordDeleteProgress(progress, markerDeletedCount, instanceStreams);
+      }
+    }, undefined, { purpose: "other" });
+  }
   crashPoint("connector-teardown:after-instances");
-  return { deletedCount, streams };
+  return progress ? { deletedCount: progress.deletedCount, streams: progress.streams } : { deletedCount, streams };
 }
 
 // Postgres equivalent of `deleteAllRecordsForConnector`. The reconcile loop
@@ -6728,7 +6966,13 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
 // version_counter, lexical/semantic search tables) and drop `blob_bindings`
 // separately, mirroring the SQLite per-connector path's extra fourth delete
 // vs. the per-stream owner-reset path.
-async function postgresDeleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+async function postgresDeleteAllRecordsForConnector(
+  system: SystemScope,
+  connectorId: string,
+  instanceIdFilter?: ReadonlySet<string>,
+  progress?: DeleteAllRecordsProgress
+) {
+  requireSystemScope(system);
   // Union of (instance, stream) pairs across `records`, `record_changes`,
   // `blob_bindings`, AND `version_counter` so a stream that has only
   // history rows, only surviving blob bindings (records already pruned), or
@@ -6747,36 +6991,72 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
        SELECT connector_instance_id, stream FROM blob_bindings WHERE connector_id = $1
        UNION
        SELECT connector_instance_id, stream FROM version_counter WHERE connector_id = $1
+       UNION
+       SELECT connector_instance_id, stream FROM lexical_search_index WHERE connector_id = $1
+       UNION
+       SELECT connector_instance_id, stream FROM lexical_search_meta WHERE connector_id = $1
+       UNION
+       SELECT connector_instance_id, stream FROM semantic_search_meta WHERE connector_id = $1
+       UNION
+       SELECT connector_instance_id, stream FROM semantic_search_backfill_progress WHERE connector_id = $1
      ) AS t
      ORDER BY connector_instance_id, stream`,
     [connectorId]
   );
+  // Projection-only streams whose only trace is a semantic blob scope_key,
+  // plus streams banked in a pending-teardown marker by an interrupted
+  // teardown, must surface as well (see the SQLite arm).
+  const blobPairs = await postgresQuery<{ connector_instance_id: string; scope_key: string }>(
+    "SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_blob WHERE connector_id = $1",
+    [connectorId]
+  );
+  const markerRows = await postgresQuery<{
+    connector_instance_id: string;
+    record_identity_pending_teardown: string | null;
+  }>(
+    `SELECT connector_instance_id, record_identity_pending_teardown FROM connector_instances
+      WHERE connector_id = $1 AND record_identity_pending_teardown IS NOT NULL`,
+    [connectorId]
+  );
+  const discoveredPairs = new Map<string, StreamNamespaceRow>();
+  const addPair = (connectorInstanceId: string, stream: string) => {
+    discoveredPairs.set(`${connectorInstanceId}\u0000${stream}`, {
+      connector_instance_id: connectorInstanceId,
+      stream,
+    });
+  };
+  for (const row of pairsResult.rows) addPair(row.connector_instance_id, row.stream);
+  // Instances whose only trace is a malformed marker or a malformed
+  // scope_key must still be visited for a whole-instance teardown:
+  // dropping them would leave the marker (and its publish deferral) or
+  // the orphaned semantic rows in place forever.
+  const wholeInstanceTeardownIds = new Set<string>();
+  for (const row of blobPairs.rows) {
+    const stream = streamFromScopeKey(row.scope_key);
+    if (stream) addPair(row.connector_instance_id, stream);
+    else wholeInstanceTeardownIds.add(row.connector_instance_id);
+  }
+  for (const row of markerRows.rows) {
+    try {
+      for (const stream of parsePendingTeardown(row.record_identity_pending_teardown)?.streams ?? []) {
+        addPair(row.connector_instance_id, stream);
+      }
+    } catch {
+      wholeInstanceTeardownIds.add(row.connector_instance_id);
+    }
+  }
+  const allNamespaceRows = [...discoveredPairs.values()].sort(
+    (a, b) =>
+      a.connector_instance_id.localeCompare(b.connector_instance_id) || a.stream.localeCompare(b.stream)
+  );
   const namespaceRows = instanceIdFilter
-    ? pairsResult.rows.filter((row) => instanceIdFilter.has(row.connector_instance_id))
-    : pairsResult.rows;
+    ? allNamespaceRows.filter((row) => instanceIdFilter.has(row.connector_instance_id))
+    : allNamespaceRows;
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
 
-  let deletedCount: number;
-  if (instanceIdFilter) {
-    const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    if (filteredInstanceIds.length === 0) {
-      deletedCount = 0;
-    } else {
-      const countResult = await postgresQuery<CountRow>(
-        `SELECT COUNT(*)::int AS count FROM records
-           WHERE connector_id = $1 AND deleted = FALSE AND connector_instance_id = ANY($2::text[])`,
-        [connectorId, filteredInstanceIds]
-      );
-      deletedCount = Number(countResult.rows[0]?.count || 0);
-    }
-  } else {
-    const countResult = await postgresQuery<CountRow>(
-      `SELECT COUNT(*)::int AS count FROM records
-         WHERE connector_id = $1 AND deleted = FALSE`,
-      [connectorId]
-    );
-    deletedCount = Number(countResult.rows[0]?.count || 0);
-  }
+  // Counted inside each stream's fenced delete transaction
+  // (postgresDeleteAllRecords returns it), never before the fence.
+  let deletedCount = 0;
 
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6784,18 +7064,146 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
     entries.push(row.stream);
     streamsByInstance.set(row.connector_instance_id, entries);
   }
-  await mapWithConcurrency([...streamsByInstance.keys()].sort(), 1, (connectorInstanceId) =>
-    withConnectorInstanceWrite(connectorInstanceId, async () => {
-      const storageTarget = { connector_id: connectorId, connector_instance_id: connectorInstanceId };
+  for (const connectorInstanceId of wholeInstanceTeardownIds) {
+    if (instanceIdFilter && !instanceIdFilter.has(connectorInstanceId)) continue;
+    if (!streamsByInstance.has(connectorInstanceId)) streamsByInstance.set(connectorInstanceId, []);
+  }
+  // Sequential, stop on first failure (see SQLite arm): a sibling
+  // completing after a crash would lose its count to retry banking.
+  for (const connectorInstanceId of [...streamsByInstance.keys()].sort()) {
+    // biome-ignore lint/performance/noAwaitInLoops: one instance fence at a time, stop on first failure.
+    await withConnectorInstanceWrite(connectorInstanceId, async () => {
       const instanceStreams = streamsByInstance.get(connectorInstanceId);
       if (!instanceStreams) {
         return;
       }
-      await mapWithConcurrency(instanceStreams, 1, async (stream) => {
-        await postgresDeleteAllRecords(storageTarget, stream);
-        crashPoint("connector-teardown:after-durable-delete");
+      const projection = await import("./postgres-search.ts");
+      let teardownStreams = instanceStreams;
+      let pendingMarker: string | null = null;
+      let expectedGeneration: number | null = null;
+      let markerDeletedCount = 0;
+      let instanceDeletedCount = 0;
+      let staleFence = false;
+      const fenceCurrent = async (client: {
+        query: <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }>;
+      }): Promise<boolean> => {
+        if (!pendingMarker) return true;
+        const current = await client.query<{
+          record_identity_generation: number | string;
+          record_identity_pending_teardown: string | null;
+        }>(
+          `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
+            WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+          [connectorInstanceId, connectorId]
+        );
+        const row = current.rows[0];
+        return (
+          row !== undefined &&
+          row.record_identity_pending_teardown === pendingMarker &&
+          (expectedGeneration === null || Number(row.record_identity_generation) === expectedGeneration)
+        );
+      };
+      const rearmSearchDirty = async () => {
         await withPostgresTransaction(
           async (client) => {
+            for (const stream of teardownStreams) {
+              // biome-ignore lint/performance/noAwaitInLoops: same transaction, stable stream order.
+              await markSearchIndexDirtyPostgres(
+                client,
+                { connectorInstanceId, connectorId, stream },
+                new Date().toISOString()
+              );
+            }
+          },
+          { lockConnectorInstanceId: connectorInstanceId }
+        );
+      };
+      // Write/merge the pending-teardown marker inside the SAME
+      // transaction as the durable deletes (mirroring SQLite): a
+      // committed marker therefore always means the durable delete
+      // committed. Writing the marker in an earlier committed
+      // transaction let a crash (or a concurrent generation reconcile)
+      // leave a marker whose redo path cleared it as if the durable
+      // delete had happened, stranding the records permanently.
+      crashPoint("connector-teardown:before-durable-delete");
+      await withPostgresTransaction(
+        async (client) => {
+          const current = await client.query<{
+            record_identity_generation: number | string;
+            record_identity_pending_teardown: string | null;
+          }>(
+            `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
+              WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+            [connectorInstanceId, connectorId]
+          );
+          const row = current.rows[0];
+          let existingMarker: PendingTeardown | null = null;
+          let malformedMarker = false;
+          if (row) {
+            expectedGeneration = Number(row.record_identity_generation);
+            try {
+              existingMarker = parsePendingTeardown(row.record_identity_pending_teardown);
+            } catch {
+              malformedMarker = true;
+              console.error(
+                `Malformed pending-teardown marker for connector instance ${connectorInstanceId}; ` +
+                  "surfacing the instance for whole-instance projection teardown and replacing the marker"
+              );
+            }
+          }
+          const projectionStreams =
+            malformedMarker || wholeInstanceTeardownIds.has(connectorInstanceId)
+              ? await postgresProjectionStreams(
+                  RECORD_MAINTENANCE_SCOPE,
+                  (sql, params) => client.query(sql, params),
+                  connectorInstanceId
+                )
+              : [];
+          teardownStreams = [
+            ...new Set([...instanceStreams, ...projectionStreams, ...(existingMarker?.streams ?? [])]),
+          ];
+          // Durable deletes for every teardown stream commit or roll
+          // back together with the marker write below; the search
+          // projections are deleted later in fenced chunks, not here,
+          // so a stale fence can still skip them. With no instance row
+          // there is nowhere to store a marker, but the durable rows
+          // are still deleted (the pre-marker behaviour).
+          instanceDeletedCount = 0;
+          for (const stream of instanceStreams) {
+            // biome-ignore lint/performance/noAwaitInLoops: one fenced transaction, stable stream order.
+            instanceDeletedCount += await deletePostgresRecordsWithinInstanceTransaction(
+              RECORD_MAINTENANCE_SCOPE,
+              client,
+              connectorInstanceId,
+              stream,
+              { deleteSearchProjections: false }
+            );
+          }
+          markerDeletedCount = (existingMarker?.deletedCount ?? 0) + instanceDeletedCount;
+          if (row) {
+            pendingMarker = JSON.stringify({ streams: teardownStreams, deletedCount: markerDeletedCount });
+            await client.query(
+              "UPDATE connector_instances SET record_identity_pending_teardown = $1 WHERE connector_instance_id = $2",
+              [pendingMarker, connectorInstanceId]
+            );
+          }
+          crashPoint("connector-teardown:before-commit");
+        },
+        { lockConnectorInstanceId: connectorInstanceId }
+      );
+      // Banking is deferred until the blob loop, fenced projection
+      // chunks, malformed-scope purge and marker retirement below have
+      // settled (see the SQLite arm): a stale fence means a newer owner
+      // reports the marker count, so this caller reports 0.
+      crashPoint("connector-teardown:after-durable-delete");
+      // Each blob transaction re-checks the fence: after a cross-process
+      // generation advance and a fresh ingest, an unfenced delete here
+      // would drop the newer run's blob_bindings and collect its blobs.
+      await mapWithConcurrency(instanceStreams, 1, async (stream) => {
+        if (staleFence) return;
+        const blobStale = await withPostgresTransaction(
+          async (client) => {
+            if (!(await fenceCurrent(client))) return true;
             const unbound = await client.query<{ blob_id: string }>(
               "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
               [connectorInstanceId, stream]
@@ -6823,9 +7231,14 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
                 unbound.rows.map((row) => row.blob_id)
               )
             );
+            return false;
           },
           { lockConnectorInstanceId: connectorInstanceId }
         );
+        if (blobStale) {
+          staleFence = true;
+          return;
+        }
         crashPoint("connector-teardown:after-blob-delete");
         await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
         crashPoint("connector-teardown:after-retained-dirty");
@@ -6841,21 +7254,758 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
           reason: "bulk connector record delete changed connection count/stream evidence",
         });
         crashPoint("connector-teardown:after-summary-dirty");
-        await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-        crashPoint("connector-teardown:after-lexical-delete");
-        await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-        crashPoint("connector-teardown:after-semantic-delete");
       });
-    }, undefined, { purpose: "other" })
-  );
+      // Fenced projection chunks, mirroring the generation path: each
+      // stream's deletes run in a transaction that re-reads marker and
+      // generation; a stale fence skips the remaining deletes (fresh
+      // rows from a later ingest survive) and rearms search-dirty.
+      if (!staleFence) {
+        for (const stream of teardownStreams) {
+          // biome-ignore lint/performance/noAwaitInLoops: chunked fenced transactions, stable stream order.
+          staleFence = await withPostgresTransaction(
+            async (client) => {
+              if (!(await fenceCurrent(client))) return true;
+              if (pendingTeardownChunkHookForTest) {
+                await pendingTeardownChunkHookForTest({ backend: "postgres", connectorInstanceId, stream });
+              }
+              const target = { connectorId, connectorInstanceId, stream };
+              await projection.postgresLexicalIndexDeleteByConnectorStreamWithClient(
+                RECORD_MAINTENANCE_SCOPE,
+                client,
+                target
+              );
+              crashPoint("connector-teardown:after-lexical-delete");
+              await projection.postgresSemanticIndexDeleteByConnectorStreamWithClient(
+                RECORD_MAINTENANCE_SCOPE,
+                client,
+                target
+              );
+              crashPoint("connector-teardown:after-semantic-delete");
+              return false;
+            },
+            { lockConnectorInstanceId: connectorInstanceId }
+          );
+          if (staleFence) break;
+        }
+      }
+      if (!staleFence) {
+        // Purge semantic blob rows whose scope_key names no stream:
+        // the stream-prefix deletes above can never match them, so
+        // delete them by instance inside the same fence.
+        staleFence = await withPostgresTransaction(
+          async (client) => {
+            if (!(await fenceCurrent(client))) return true;
+            const blobKeys = await client.query<{ scope_key: string }>(
+              "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1",
+              [connectorInstanceId]
+            );
+            for (const { scope_key } of blobKeys.rows) {
+              if (streamFromScopeKey(String(scope_key))) continue;
+              // biome-ignore lint/performance/noAwaitInLoops: same transaction.
+              await client.query(
+                "DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = $2",
+                [connectorInstanceId, scope_key]
+              );
+            }
+            return false;
+          },
+          { lockConnectorInstanceId: connectorInstanceId }
+        );
+      }
+      let retiredStale = false;
+      if (staleFence) {
+        await rearmSearchDirty();
+      } else if (pendingMarker) {
+        const markerToClear = pendingMarker;
+        retiredStale = await withPostgresTransaction(
+          async (client) => {
+            if (!(await fenceCurrent(client))) return true;
+            await client.query(
+              "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = $1 AND record_identity_pending_teardown = $2",
+              [connectorInstanceId, markerToClear]
+            );
+            for (const stream of teardownStreams) {
+              // biome-ignore lint/performance/noAwaitInLoops: same transaction, stable stream order.
+              await markSearchIndexDirtyPostgres(
+                client,
+                { connectorInstanceId, connectorId, stream },
+                new Date().toISOString()
+              );
+            }
+            return false;
+          },
+          { lockConnectorInstanceId: connectorInstanceId }
+        );
+        if (retiredStale) await rearmSearchDirty();
+      }
+      if (!staleFence && !retiredStale) {
+        // Bank the marker total exactly once (see the SQLite arm).
+        const bankedTotal = pendingMarker ? markerDeletedCount : instanceDeletedCount;
+        deletedCount += bankedTotal;
+        recordDeleteProgress(progress, bankedTotal, instanceStreams);
+      }
+    }, undefined, { purpose: "other" });
+  }
   crashPoint("connector-teardown:after-instances");
 
-  return { deletedCount, streams };
+  return progress ? { deletedCount: progress.deletedCount, streams: progress.streams } : { deletedCount, streams };
+}
+
+/**
+ * Reconcile exactly one instance under the writer fence. A retry can only
+ * enter a fresh transaction; an already-current checkpoint never deletes.
+ */
+interface PendingTeardown { streams: string[]; deletedCount: number }
+function parsePendingTeardown(raw: string | null): PendingTeardown | null {
+  if (raw === null) return null;
+  const invalid = () => new Error("Malformed pending record identity teardown marker");
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw invalid();
+  }
+  if (!value || typeof value !== "object") throw invalid();
+  const { streams, deletedCount } = value as { streams?: unknown; deletedCount?: unknown };
+  if (
+    !Array.isArray(streams) ||
+    !streams.every((entry): entry is string => typeof entry === "string" && entry.length > 0) ||
+    typeof deletedCount !== "number" ||
+    !Number.isSafeInteger(deletedCount) ||
+    deletedCount < 0
+  ) {
+    throw invalid();
+  }
+  return { streams, deletedCount };
+}
+
+let pendingTeardownPauseHookForTest: (() => Promise<void>) | null = null;
+/** Test seam: pause after the checkpoint commit, before projection teardown. */
+export function __setPendingTeardownPauseHookForTest(hook: (() => Promise<void>) | null): void {
+  // Test-only by construction: a production caller must not be able to stall
+  // teardown while it holds the instance write fence.
+  if (process.env.NODE_ENV === "production") return;
+  pendingTeardownPauseHookForTest = hook;
+}
+
+/** One fenced per-stream teardown chunk, as seen by the test hook below. */
+export interface PendingTeardownChunkForTest {
+  backend: "postgres" | "sqlite";
+  connectorInstanceId: string;
+  stream: string;
+}
+
+let pendingTeardownChunkHookForTest:
+  | ((chunk: PendingTeardownChunkForTest) => void | Promise<void>)
+  | null = null;
+/**
+ * Test seam: invoked INSIDE each per-stream teardown chunk's fenced
+ * transaction, after the fence re-read passes and before that stream's
+ * projection deletes — so a test can contend from a second real database
+ * connection and prove the chunk really holds its write/row lock (a later
+ * change that drops the fence then fails that test instead of silently
+ * reopening the stale-teardown race). Postgres awaits the hook, so the
+ * transaction stays open until the hook's contention attempt settles
+ * (release by event, never a timer). SQLite's chunk is a synchronous
+ * `writeTransaction`, so the hook must contend synchronously there: a
+ * returned promise is not awaited and does not hold the lock.
+ */
+export function __setPendingTeardownChunkHookForTest(
+  hook: ((chunk: PendingTeardownChunkForTest) => void | Promise<void>) | null
+): void {
+  // Test-only by construction, like the pause hook above: inert in
+  // production even if a caller somehow reaches the setter.
+  if (process.env.NODE_ENV === "production") return;
+  pendingTeardownChunkHookForTest = hook;
+}
+
+/** Stream named by a semantic scope_key (JSON [stream, field]), if any. */
+function streamFromScopeKey(scopeKey: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(scopeKey);
+    // Accept only the [stream, field] shape the per-stream delete is
+    // meant to own. ["items"] sorts outside the stream-delete prefix
+    // range (["<stream>", ...), so classifying it as stream "items"
+    // left it unpurged forever. Other odd shapes such as ["items",123]
+    // sort inside the range and are deleted either way; treating them
+    // as malformed only routes them to the purge.
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "string" &&
+      parsed[0].length > 0 &&
+      typeof parsed[1] === "string"
+    ) {
+      return parsed[0];
+    }
+  } catch {
+    // A malformed scope_key names no stream; the meta/backfill unions
+    // still cover every stream the semantic index tracks structurally.
+  }
+  return null;
+}
+
+async function postgresProjectionStreams(
+  system: SystemScope,
+  query: (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+  connectorInstanceId: string
+): Promise<string[]> {
+  requireSystemScope(system);
+  const rows = await query(
+    `SELECT stream FROM lexical_search_index WHERE connector_instance_id = $1
+      UNION SELECT stream FROM lexical_search_meta WHERE connector_instance_id = $1
+      UNION SELECT stream FROM semantic_search_meta WHERE connector_instance_id = $1
+      UNION SELECT stream FROM semantic_search_backfill_progress WHERE connector_instance_id = $1`,
+    [connectorInstanceId]
+  );
+  const streams = new Set(rows.rows.map((row) => String(row.stream)));
+  const blobs = await query(
+    "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1",
+    [connectorInstanceId]
+  );
+  for (const { scope_key } of blobs.rows) {
+    const stream = streamFromScopeKey(String(scope_key));
+    if (stream) streams.add(stream);
+  }
+  return [...streams];
+}
+
+function sqliteVecTableExists(): boolean {
+  return Boolean(
+    getDb()
+      .prepare("SELECT 1 AS one FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'semantic_search_vec'")
+      .get()
+  );
+}
+
+/** SQLite mirror of postgresProjectionStreams: projection-only streams. */
+function sqliteProjectionStreams(system: SystemScope, connectorInstanceId: string): string[] {
+  requireSystemScope(system);
+  const rows = getDb().prepare(
+    `SELECT stream FROM lexical_search_index WHERE connector_instance_id = ?
+      UNION SELECT stream FROM lexical_search_meta WHERE connector_instance_id = ?
+      UNION SELECT stream FROM semantic_search_meta WHERE connector_instance_id = ?
+      UNION SELECT stream FROM semantic_search_backfill_progress WHERE connector_instance_id = ?`
+  ).all(connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId) as Array<{ stream: string }>;
+  const streams = new Set(rows.map((row) => String(row.stream)));
+  // Scope-key-only leftovers: blob rows, rowid sidecar rows, and vec rows
+  // whose sidecar is already gone must all name their stream, or the
+  // pending-teardown marker can retire with semantic rows left behind.
+  const blobKeys = getDb().prepare(
+    "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = ?"
+  ).all(connectorInstanceId) as Array<{ scope_key: string }>;
+  const rowidKeys = getDb().prepare(
+    "SELECT DISTINCT scope_key FROM semantic_search_rowid WHERE connector_instance_id = ?"
+  ).all(connectorInstanceId) as Array<{ scope_key: string }>;
+  const vecKeys = sqliteVecTableExists()
+    ? (getDb().prepare(
+        "SELECT DISTINCT scope_key FROM semantic_search_vec WHERE connector_instance_id = ?"
+      ).all(connectorInstanceId) as Array<{ scope_key: string }>)
+    : [];
+  for (const { scope_key } of [...blobKeys, ...rowidKeys, ...vecKeys]) {
+    const stream = streamFromScopeKey(String(scope_key));
+    if (stream) streams.add(stream);
+  }
+  return [...streams];
+}
+
+/**
+ * Every (instance, stream) pair with lexical/semantic projection rows for
+ * a connector type, including projection-only streams whose record family
+ * is already gone. Connector-wide counterpart of sqliteProjectionStreams.
+ */
+function sqliteConnectorProjectionPairs(system: SystemScope, connectorId: string): StreamNamespaceRow[] {
+  requireSystemScope(system);
+  const pairs = getDb().prepare(
+    `SELECT connector_instance_id, stream FROM lexical_search_index WHERE connector_id = ?
+      UNION SELECT connector_instance_id, stream FROM lexical_search_meta WHERE connector_id = ?
+      UNION SELECT connector_instance_id, stream FROM semantic_search_meta WHERE connector_id = ?
+      UNION SELECT connector_instance_id, stream FROM semantic_search_backfill_progress WHERE connector_id = ?`
+  ).all(connectorId, connectorId, connectorId, connectorId) as StreamNamespaceRow[];
+  const blobKeys = getDb().prepare(
+    "SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_blob WHERE connector_id = ?"
+  ).all(connectorId) as Array<{ connector_instance_id: string; scope_key: string }>;
+  const rowidKeys = getDb().prepare(
+    "SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_rowid WHERE connector_id = ?"
+  ).all(connectorId) as Array<{ connector_instance_id: string; scope_key: string }>;
+  const vecKeys = sqliteVecTableExists()
+    ? (getDb().prepare(
+        "SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_vec WHERE connector_id = ?"
+      ).all(connectorId) as Array<{ connector_instance_id: string; scope_key: string }>)
+    : [];
+  for (const row of [...blobKeys, ...rowidKeys, ...vecKeys]) {
+    const stream = streamFromScopeKey(String(row.scope_key));
+    if (stream) pairs.push({ connector_instance_id: row.connector_instance_id, stream });
+  }
+  return pairs;
+}
+
+function sqliteReadRecordIdentityGeneration(
+  system: SystemScope,
+  connectorInstanceId: string,
+  connectorId: string
+): number | null {
+  requireSystemScope(system);
+  const row = getDb()
+    .prepare(
+      "SELECT record_identity_generation FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
+    )
+    .get(connectorInstanceId, connectorId) as { record_identity_generation: number } | undefined;
+  return row?.record_identity_generation ?? null;
+}
+function sqliteTeardownFenceCurrent(
+  system: SystemScope,
+  connectorInstanceId: string,
+  connectorId: string,
+  pendingMarker: string | null,
+  expectedGeneration: number | null
+): boolean {
+  requireSystemScope(system);
+  const row = getDb()
+    .prepare(
+      "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
+    )
+    .get(connectorInstanceId, connectorId) as
+    | { record_identity_generation: number; record_identity_pending_teardown: string | null }
+    | undefined;
+  if (!row) return true;
+  return (
+    row.record_identity_pending_teardown === pendingMarker &&
+    (expectedGeneration === null || row.record_identity_generation === expectedGeneration)
+  );
+}
+function sqliteReadPendingTeardownMarker(
+  system: SystemScope,
+  connectorInstanceId: string
+): { record_identity_pending_teardown: string | null } | undefined {
+  requireSystemScope(system);
+  return getDb()
+    .prepare("SELECT record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ?")
+    .get(connectorInstanceId) as { record_identity_pending_teardown: string | null } | undefined;
+}
+
+function sqliteWritePendingTeardownMarker(system: SystemScope, connectorInstanceId: string, marker: string): void {
+  requireSystemScope(system);
+  getDb()
+    .prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?")
+    .run(marker, connectorInstanceId);
+}
+
+/** Clears exactly `marker`; a newer marker that replaced it is left for its owner. True when cleared. */
+function sqliteRetirePendingTeardownMarker(system: SystemScope, connectorInstanceId: string, marker: string): boolean {
+  requireSystemScope(system);
+  return (
+    getDb()
+      .prepare(
+        `UPDATE connector_instances SET record_identity_pending_teardown = NULL
+          WHERE connector_instance_id = ? AND record_identity_pending_teardown = ?`
+      )
+      .run(connectorInstanceId, marker).changes === 1
+  );
+}
+
+/** Instances needing whole-instance teardown: malformed marker or malformed scope_key only. */
+function sqliteWholeInstanceTeardownIds(system: SystemScope, connectorId: string): string[] {
+  requireSystemScope(system);
+  const ids = new Set<string>();
+  const markerRows = getDb().prepare(
+    `SELECT connector_instance_id, record_identity_pending_teardown FROM connector_instances
+      WHERE connector_id = ? AND record_identity_pending_teardown IS NOT NULL`
+  ).all(connectorId) as Array<{ connector_instance_id: string; record_identity_pending_teardown: string | null }>;
+  for (const row of markerRows) {
+    try {
+      parsePendingTeardown(row.record_identity_pending_teardown);
+    } catch {
+      ids.add(row.connector_instance_id);
+    }
+  }
+  const keyRows = [
+    ...(getDb().prepare("SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_blob WHERE connector_id = ?").all(connectorId) as Array<{ connector_instance_id: string; scope_key: string }>),
+    ...(getDb().prepare("SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_rowid WHERE connector_id = ?").all(connectorId) as Array<{ connector_instance_id: string; scope_key: string }>),
+    ...(sqliteVecTableExists()
+      ? (getDb().prepare("SELECT DISTINCT connector_instance_id, scope_key FROM semantic_search_vec WHERE connector_id = ?").all(connectorId) as Array<{ connector_instance_id: string; scope_key: string }>)
+      : []),
+  ];
+  for (const row of keyRows) {
+    if (!streamFromScopeKey(String(row.scope_key))) ids.add(row.connector_instance_id);
+  }
+  return [...ids];
+}
+/** Delete this instance's vec/blob/rowid rows whose scope_key names no stream. Caller holds the fence. */
+function sqliteDeleteMalformedScopeKeyRows(system: SystemScope, connectorInstanceId: string): void {
+  requireSystemScope(system);
+  const tables = ["semantic_search_blob", "semantic_search_rowid", ...(sqliteVecTableExists() ? ["semantic_search_vec"] : [])];
+  for (const table of tables) {
+    const keys = getDb().prepare(`SELECT DISTINCT scope_key FROM ${table} WHERE connector_instance_id = ?`).all(connectorInstanceId) as Array<{ scope_key: string }>;
+    for (const { scope_key } of keys) {
+      if (streamFromScopeKey(String(scope_key))) continue;
+      getDb().prepare(`DELETE FROM ${table} WHERE connector_instance_id = ? AND scope_key = ?`).run(connectorInstanceId, scope_key);
+    }
+  }
+}
+/** (Instance, stream) pairs banked in pending-teardown markers. */
+function sqlitePendingTeardownPairs(system: SystemScope, connectorId: string): StreamNamespaceRow[] {
+  requireSystemScope(system);
+  const rows = getDb().prepare(
+    `SELECT connector_instance_id, record_identity_pending_teardown FROM connector_instances
+      WHERE connector_id = ? AND record_identity_pending_teardown IS NOT NULL`
+  ).all(connectorId) as Array<{
+    connector_instance_id: string;
+    record_identity_pending_teardown: string | null;
+  }>;
+  const pairs: StreamNamespaceRow[] = [];
+  for (const row of rows) {
+    try {
+      for (const stream of parsePendingTeardown(row.record_identity_pending_teardown)?.streams ?? []) {
+        pairs.push({ connector_instance_id: row.connector_instance_id, stream });
+      }
+    } catch {
+      // A malformed marker names no recoverable streams.
+    }
+  }
+  return pairs;
+}
+
+export function reconcileInstanceRecordIdentity(connectorId: string, connectorInstanceId: string, generation: number) {
+  return reconcileRecordIdentityUnderScope(RECORD_MAINTENANCE_SCOPE, connectorId, connectorInstanceId, generation);
+}
+
+async function reconcileRecordIdentityUnderScope(
+  scope: SystemScope, connectorId: string, connectorInstanceId: string, generation: number,
+): Promise<{ advanced: boolean; instanceFound: boolean; deletedCount: number; streams: string[] }> {
+  requireSystemScope(scope);
+  const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
+  const postgres = isPostgresStorageBackend();
+  let expectedMarker: string | null = null;
+  let expectedGeneration: number | null = null;
+  // Only the checkpoint runs under the instance write gate. Holding the
+  // gate across the whole teardown would refuse same-generation ingest
+  // for its full duration (and forever against the test pause seam);
+  // after the checkpoint commit the pending marker defers projection
+  // publish, Postgres chunks fence under the advisory lock, and SQLite
+  // chunks re-acquire the gate per stream below.
+  const result = await withConnectorInstanceWrite(connectorInstanceId, async () => {
+    const unchanged = { advanced: false, instanceFound: true, deletedCount: 0, streams: [] as string[] };
+    const missing = { ...unchanged, instanceFound: false };
+    return postgres ? await withPostgresTransaction(async client => {
+      const current = await client.query<{ record_identity_generation: number | string; record_identity_pending_teardown: string | null }>(
+        `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
+          WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+        [connectorInstanceId, storageConnectorId]
+      );
+      const row = current.rows[0];
+      if (!row) return missing;
+      const pending = parsePendingTeardown(row.record_identity_pending_teardown);
+      if (Number(row.record_identity_generation) >= generation) {
+        if (pending) {
+          expectedMarker = row.record_identity_pending_teardown;
+          expectedGeneration = Number(row.record_identity_generation);
+          // Union in projection streams: a marker written by an older
+          // server may not list projection-only streams. Safe because
+          // publish is deferred while the marker exists.
+          const projectionStreams = await postgresProjectionStreams(
+            scope,
+            (sql, params) => client.query(sql, params as never[]),
+            connectorInstanceId
+          );
+          const streams = [...new Set([...pending.streams, ...projectionStreams])];
+          return { ...unchanged, deletedCount: pending.deletedCount, streams, pendingTeardown: true };
+        }
+        return unchanged;
+      }
+      const pairs = await client.query<{ stream: string }>(
+        `SELECT stream FROM records WHERE connector_instance_id = $1
+          UNION SELECT stream FROM record_changes WHERE connector_instance_id = $1
+          UNION SELECT stream FROM version_counter WHERE connector_instance_id = $1
+          UNION SELECT stream FROM blob_bindings WHERE connector_instance_id = $1
+          ORDER BY stream`,
+        [connectorInstanceId]
+      );
+      const streams = pairs.rows.map(pair => pair.stream);
+      let deletedCount = 0;
+      crashPoint("connector-teardown:before-durable-delete");
+      for (const stream of streams) {
+        // biome-ignore lint/performance/noAwaitInLoops: one fenced transaction, in stable stream order.
+        deletedCount += await deletePostgresRecordsWithinInstanceTransaction(scope, client, connectorInstanceId, stream, { deleteSearchProjections: false });
+      }
+      const unbound = await client.query<{ blob_id: string }>(
+        "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id", [connectorInstanceId]
+      );
+      await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, unbound.rows.map(row => row.blob_id)));
+      const projectionStreams = await postgresProjectionStreams(
+        scope,
+        (sql, params) => client.query(sql, params as never[]),
+        connectorInstanceId
+      );
+      const teardownStreams = [...new Set([...streams, ...projectionStreams, ...(pending?.streams ?? [])])];
+      expectedMarker = JSON.stringify({ streams: teardownStreams, deletedCount: (pending?.deletedCount ?? 0) + deletedCount });
+      expectedGeneration = generation;
+      await client.query(
+        "UPDATE connector_instances SET record_identity_generation = $1, record_identity_pending_teardown = $3 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
+        [generation, connectorInstanceId, expectedMarker]
+      );
+      crashPoint("connector-teardown:before-commit");
+      return { advanced: true, instanceFound: true, deletedCount: (pending?.deletedCount ?? 0) + deletedCount, streams: teardownStreams, pendingTeardown: true };
+    }, { lockConnectorInstanceId: connectorInstanceId }) : writeTransaction(() => {
+      const current = getDb().prepare(
+        "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
+      ).get(connectorInstanceId, storageConnectorId) as { record_identity_generation: number; record_identity_pending_teardown: string | null } | undefined;
+      if (!current) return missing;
+      const pending = parsePendingTeardown(current.record_identity_pending_teardown);
+      if (current.record_identity_generation >= generation) {
+        if (pending) {
+          expectedMarker = current.record_identity_pending_teardown;
+          expectedGeneration = current.record_identity_generation;
+          // Union in projection streams for old markers (see Postgres).
+          const streams = [...new Set([...pending.streams, ...sqliteProjectionStreams(scope, connectorInstanceId)])];
+          return { ...unchanged, deletedCount: pending.deletedCount, streams, pendingTeardown: true };
+        }
+        return unchanged;
+      }
+      // Same union discovery as the Postgres checkpoint: a stream whose
+      // live records were already pruned but which still has history, a
+      // version counter, or blob bindings must surface, or its counter /
+      // history / bindings survive and its reset generation never advances.
+      const streams = (getDb().prepare(
+        `SELECT stream FROM records WHERE connector_instance_id = ?
+          UNION SELECT stream FROM record_changes WHERE connector_instance_id = ?
+          UNION SELECT stream FROM version_counter WHERE connector_instance_id = ?
+          UNION SELECT stream FROM blob_bindings WHERE connector_instance_id = ?
+          ORDER BY stream`
+      ).all(connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId) as Array<{ stream: string }>)
+        .map(row => row.stream);
+      // Live rows only, matching the Postgres checkpoint count.
+      const deletedCount =
+        getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByInstance, [connectorInstanceId])?.count ?? 0;
+      crashPoint("connector-teardown:before-durable-delete");
+      advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, streams);
+      for (const stream of streams) {
+        exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
+        exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
+        exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+        deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
+      }
+      exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
+      const teardownStreams = [...new Set([...streams, ...sqliteProjectionStreams(scope, connectorInstanceId), ...(pending?.streams ?? [])])];
+      expectedMarker = JSON.stringify({ streams: teardownStreams, deletedCount: (pending?.deletedCount ?? 0) + deletedCount });
+      expectedGeneration = generation;
+      getDb().prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?").run(expectedMarker, connectorInstanceId);
+      crashPoint("connector-teardown:before-commit");
+      return { advanced: true, instanceFound: true, deletedCount: (pending?.deletedCount ?? 0) + deletedCount, streams: teardownStreams, pendingTeardown: true };
+    });
+  }, undefined, { purpose: "other" });
+  return await (async () => {
+    if (!result.advanced && !("pendingTeardown" in result && result.pendingTeardown)) return result;
+    crashPoint("connector-teardown:after-checkpoint-commit");
+    if (pendingTeardownPauseHookForTest) await pendingTeardownPauseHookForTest();
+    // Rebuildable projections; the durable pending-teardown marker (written
+    // in the checkpoint transaction) is cleared only after this succeeds,
+    // so a crash/failure here is retried on the next reconcile/start.
+    // Dirty markers are safe to write before the fence: they only schedule
+    // rebuilds. Enumerate projection-only streams here too so they are
+    // dirtied; the locked transaction below re-enumerates before deleting.
+    // Enumerate once: the checkpoint marker already carries every
+    // projection stream (redo unions the marker's streams with a fresh
+    // projection enumeration for old markers), so neither dirty marking
+    // nor the fence re-enumerates. Publish is deferred while the marker
+    // exists, so no same-generation rows are written after the checkpoint.
+    const dirtyStreams = result.streams;
+    await mapWithConcurrency(dirtyStreams, 1, async stream => {
+      await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
+      await markConnectorSummaryEvidenceDirty({ connectorInstanceId, reason: "record identity generation advanced" });
+    });
+    if (postgres) {
+      // Fence: projection teardown and the marker clear happen in ONE
+      // transaction under the per-instance advisory lock. Re-read the
+      // marker and generation under the lock; if a newer generation has
+      // superseded this teardown, skip the deletes and the clear so the
+      // newer generation's search rows and marker survive.
+      const projection = await import("./postgres-search.ts");
+      // Chunked: one short fenced transaction per stream, so a large
+      // instance never holds the advisory/row locks for the whole
+      // teardown. The fence is re-checked in every chunk; a crash or a
+      // stale fence mid-way leaves the marker for an idempotent redo.
+      let stale = false;
+      for (const stream of result.streams) {
+        // biome-ignore lint/performance/noAwaitInLoops: chunked fenced transactions, in stable stream order.
+        stale = await withPostgresTransaction(async client => {
+          const current = await client.query<{ record_identity_generation: number | string; record_identity_pending_teardown: string | null }>(
+            `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
+              WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+            [connectorInstanceId, storageConnectorId]
+          );
+          const row = current.rows[0];
+          if (!row || row.record_identity_pending_teardown !== expectedMarker ||
+              Number(row.record_identity_generation) !== expectedGeneration) {
+            return true;
+          }
+          if (pendingTeardownChunkHookForTest) {
+            await pendingTeardownChunkHookForTest({ backend: "postgres", connectorInstanceId, stream });
+          }
+          const target = { connectorId: storageConnectorId, connectorInstanceId, stream };
+          // Purge persisted rows even when runtime embedding is switched off.
+          await projection.postgresLexicalIndexDeleteByConnectorStreamWithClient(scope, client, target);
+          crashPoint("connector-teardown:after-lexical-delete");
+          await projection.postgresSemanticIndexDeleteByConnectorStreamWithClient(scope, client, target);
+          crashPoint("connector-teardown:after-semantic-delete");
+          return false;
+        }, { lockConnectorInstanceId: connectorInstanceId });
+        if (stale) break;
+      }
+      if (!stale) {
+        // Purge semantic blob rows whose scope_key names no covered
+        // stream shape, inside the same fence (mirroring the
+        // connector-wide path): the stream-prefix deletes above can
+        // never match them, and this must run even when no stream
+        // chunk ran.
+        stale = await withPostgresTransaction(async client => {
+          const current = await client.query<{ record_identity_generation: number | string; record_identity_pending_teardown: string | null }>(
+            `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
+              WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+            [connectorInstanceId, storageConnectorId]
+          );
+          const row = current.rows[0];
+          if (!row || row.record_identity_pending_teardown !== expectedMarker ||
+              Number(row.record_identity_generation) !== expectedGeneration) {
+            return true;
+          }
+          const blobKeys = await client.query<{ scope_key: string }>(
+            "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          for (const { scope_key } of blobKeys.rows) {
+            if (streamFromScopeKey(String(scope_key))) continue;
+            // biome-ignore lint/performance/noAwaitInLoops: same transaction.
+            await client.query(
+              "DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = $2",
+              [connectorInstanceId, scope_key]
+            );
+          }
+          return false;
+        }, { lockConnectorInstanceId: connectorInstanceId });
+      }
+      if (!stale) {
+        stale = await withPostgresTransaction(async client => {
+          const current = await client.query<{ record_identity_generation: number | string; record_identity_pending_teardown: string | null }>(
+            `SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances
+              WHERE connector_instance_id = $1 AND connector_id = $2 FOR UPDATE`,
+            [connectorInstanceId, storageConnectorId]
+          );
+          const row = current.rows[0];
+          if (!row || row.record_identity_pending_teardown !== expectedMarker ||
+              Number(row.record_identity_generation) !== expectedGeneration) {
+            return true;
+          }
+          await client.query(
+            "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = $1 AND record_identity_pending_teardown = $2",
+            [connectorInstanceId, expectedMarker]
+          );
+          // Rearm search-dirty atomically with marker retirement: a
+          // reconciler may have rebuilt (and consumed the dirty revision
+          // for) rows this teardown then deleted, so surviving durable
+          // records must be re-dirtied in this same transaction. The
+          // revision bump also invalidates any in-flight reconciler clear.
+          for (const stream of result.streams) {
+            // biome-ignore lint/performance/noAwaitInLoops: same transaction, stable stream order.
+            await markSearchIndexDirtyPostgres(
+              client,
+              { connectorInstanceId, connectorId: storageConnectorId, stream },
+              new Date().toISOString()
+            );
+          }
+          return false;
+        }, { lockConnectorInstanceId: connectorInstanceId });
+      }
+      // Stale at any point: the newer marker's owner reports the count
+      // when its teardown completes, so this pass must report 0 whether
+      // it advanced the generation itself or was redoing a marker.
+      if (stale) return { ...result, deletedCount: 0 };
+      return result;
+    }
+    // SQLite fence, mirroring Postgres: fence re-read and the deletes it
+    // guards run in ONE immediate write transaction with synchronous
+    // statements, so another process cannot advance to a newer
+    // generation (and rebuild its search rows) between the check and
+    // the deletes — the in-process gate alone cannot stop that. On
+    // mismatch skip the remaining deletes and the clear, and zero the
+    // count whenever stale so the reconcile caller does not double-count.
+    // Load the sync delete variants before opening any transaction: the
+    // dynamic import is the only await, and it happens outside the fence.
+    const lexicalSync = (await import(LEXICAL_INDEX_MODULE)).lexicalIndexDeleteByConnectorStreamSync;
+    const semanticSync = (await import(SEMANTIC_INDEX_MODULE)).semanticIndexDeleteByConnectorStreamSync;
+    const sqliteFenceCurrent = () => {
+      const row = getDb().prepare(
+        "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
+      ).get(connectorInstanceId, storageConnectorId) as { record_identity_generation: number; record_identity_pending_teardown: string | null } | undefined;
+      return row !== undefined && row.record_identity_pending_teardown === expectedMarker &&
+        row.record_identity_generation === expectedGeneration;
+    };
+    let sqliteStale = false;
+    for (const stream of result.streams) {
+      // Re-acquire the gate per stream so same-process writers are
+      // admitted between streams; cross-process atomicity comes from
+      // the write transaction inside.
+      // biome-ignore lint/performance/noAwaitInLoops: chunked fenced deletes, in stable stream order.
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
+        writeTransaction(() => {
+          if (!sqliteFenceCurrent()) return true;
+          // Synchronous contention only (see the hook's doc): this call
+          // runs while the immediate write transaction holds the lock.
+          pendingTeardownChunkHookForTest?.({ backend: "sqlite", connectorInstanceId, stream });
+          const target = { connectorId: storageConnectorId, connectorInstanceId, stream };
+          lexicalSync(scope, target);
+          crashPoint("connector-teardown:after-lexical-delete");
+          semanticSync(scope, target);
+          crashPoint("connector-teardown:after-semantic-delete");
+          return false;
+        }), undefined, { purpose: "other" });
+      if (sqliteStale) break;
+    }
+    if (!sqliteStale) {
+      // Malformed-scope purge inside the fence, mirroring Postgres
+      // above; runs even when no stream chunk ran.
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
+        writeTransaction(() => {
+          if (!sqliteFenceCurrent()) return true;
+          sqliteDeleteMalformedScopeKeyRows(scope, connectorInstanceId);
+          return false;
+        }), undefined, { purpose: "other" });
+    }
+    if (!sqliteStale) {
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
+        // Fence check, marker retirement and search-dirty rearm in ONE
+        // write transaction (mirrors Postgres): rows a reconciler
+        // rebuilt during the pending teardown were deleted above, so
+        // surviving records must be re-dirtied atomically with the
+        // clear. The UPDATE matches the exact instance, connector,
+        // generation and marker, so a coinciding marker from a newer
+        // generation can never be cleared by this stale teardown.
+        writeTransaction(() => {
+          if (!sqliteFenceCurrent()) return true;
+          const retired = getDb().prepare(
+            `UPDATE connector_instances SET record_identity_pending_teardown = NULL
+              WHERE connector_instance_id = ? AND connector_id = ?
+                AND record_identity_generation = ? AND record_identity_pending_teardown = ?`
+          ).run(connectorInstanceId, storageConnectorId, expectedGeneration, expectedMarker);
+          if (retired.changes !== 1) return true;
+          for (const stream of result.streams) {
+            markSearchIndexDirtySqlite(
+              { connectorId: storageConnectorId, connectorInstanceId, stream },
+              new Date().toISOString()
+            );
+          }
+          return false;
+        }), undefined, { purpose: "other" });
+    }
+    if (sqliteStale) return { ...result, deletedCount: 0 };
+    return result;
+  })();
 }
 
 interface RecordIdentityGenerationRow {
   connector_instance_id: string;
   record_identity_generation: number | string;
+  record_identity_pending_teardown?: string | null;
 }
 
 /**
@@ -6867,27 +8017,33 @@ interface RecordIdentityGenerationRow {
  * only that these are two integers to compare. See
  * `ensureRecordIdentityGenerationColumn` in db.ts for the column design.
  */
-export async function listRecordIdentityGenerationsByConnector(
-  connectorId: string
-): Promise<Array<{ connectorInstanceId: string; generation: number }>> {
+export function listRecordIdentityGenerationsByConnector(connectorId: string) {
+  return listRecordIdentityGenerationsUnderScope(RECORD_MAINTENANCE_SCOPE, connectorId);
+}
+
+async function listRecordIdentityGenerationsUnderScope(
+  scope: SystemScope, connectorId: string
+): Promise<Array<{ connectorInstanceId: string; generation: number; pendingTeardown: boolean }>> {
+  requireSystemScope(scope);
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<RecordIdentityGenerationRow>(
-      "SELECT connector_instance_id, record_identity_generation FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id ASC",
+      "SELECT connector_instance_id, record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id ASC",
       [storageConnectorId]
     );
     return result.rows.map((row) => ({
       connectorInstanceId: row.connector_instance_id,
       generation: Number(row.record_identity_generation),
+      pendingTeardown: row.record_identity_pending_teardown != null,
     }));
   }
-  const rows = allowUnboundedReadAcknowledged<RecordIdentityGenerationRow>(
-    referenceQueries.connectorInstancesListGenerationByConnector,
-    [storageConnectorId]
-  );
+  const rows = getDb().prepare(
+    "SELECT connector_instance_id, record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id ASC"
+  ).all(storageConnectorId) as RecordIdentityGenerationRow[];
   return rows.map((row) => ({
     connectorInstanceId: row.connector_instance_id,
     generation: Number(row.record_identity_generation),
+    pendingTeardown: row.record_identity_pending_teardown != null,
   }));
 }
 
@@ -6901,12 +8057,12 @@ export async function listRecordIdentityGenerationsByConnector(
 export async function setRecordIdentityGeneration(connectorInstanceId: string, generation: number): Promise<void> {
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2",
+      "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2 AND record_identity_generation < $1",
       [generation, connectorInstanceId]
     );
     return;
   }
-  exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId]);
+  exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
 }
 
 /**
@@ -6970,21 +8126,43 @@ function createConnectionStreamStore(): ConnectionStreamStore {
   if (isPostgresStorageBackend()) {
     return {
       async listInstanceStreams(connectorInstanceId: string): Promise<readonly ConnectionStreamRow[]> {
+        // Same union as the reconcile checkpoint, plus projection-only
+        // streams: a stream whose records were pruned but which still has
+        // history/counter/bindings or lexical/semantic rows must be
+        // enumerated, or phase 3 never tears its search rows down.
         const streamRows = await postgresQuery<ConnectionStreamRow>(
-          "SELECT DISTINCT stream FROM records WHERE connector_instance_id = $1 ORDER BY stream ASC",
+          `SELECT stream FROM records WHERE connector_instance_id = $1
+            UNION SELECT stream FROM record_changes WHERE connector_instance_id = $1
+            UNION SELECT stream FROM version_counter WHERE connector_instance_id = $1
+            UNION SELECT stream FROM blob_bindings WHERE connector_instance_id = $1
+            ORDER BY stream ASC`,
           [connectorInstanceId]
         );
-        return streamRows.rows;
+        const projectionStreams = await postgresProjectionStreams(
+          RECORD_MAINTENANCE_SCOPE,
+          (sql, params) => postgresQuery(sql, params as never[]),
+          connectorInstanceId
+        );
+        const streams = [...new Set([...streamRows.rows.map((row) => row.stream), ...projectionStreams])].sort();
+        return streams.map((stream) => ({ stream }));
       },
     };
   }
   return {
     listInstanceStreams(connectorInstanceId: string): Promise<readonly ConnectionStreamRow[]> {
-      return Promise.resolve(
-        allowUnboundedReadAcknowledged<ConnectionStreamRow>(referenceQueries.recordsDeleteListStreamsByInstance, [
-          connectorInstanceId,
-        ])
+      const streamRows = allowUnboundedReadAcknowledged<ConnectionStreamRow>(
+        referenceQueries.recordsDeleteListStreamsByInstance,
+        [connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId]
       );
+      // Plus projection-only streams named only by scope_keys (blob /
+      // rowid / vec), which the SQL union cannot decode.
+      const streams = [
+        ...new Set([
+          ...streamRows.map((row) => row.stream),
+          ...sqliteProjectionStreams(RECORD_MAINTENANCE_SCOPE, connectorInstanceId),
+        ]),
+      ].sort();
+      return Promise.resolve(streams.map((stream) => ({ stream })));
     },
   };
 }
@@ -7244,8 +8422,8 @@ export async function teardownConnectionSearchProjection({
   streams,
 }: ConnectionTeardown) {
   await mapWithConcurrency([...streams], 1, async (stream) => {
-    await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+    await lexicalIndexDeleteByConnectorStream(RECORD_MAINTENANCE_SCOPE, { connectorId, connectorInstanceId, stream });
+    await semanticIndexDeleteByConnectorStream(RECORD_MAINTENANCE_SCOPE, { connectorId, connectorInstanceId, stream });
   });
 }
 

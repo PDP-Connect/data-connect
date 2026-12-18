@@ -362,13 +362,9 @@ function whenOlderThanAWeek(at: string | null, now: Date, person: PersonDateSett
   return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now, person) : null;
 }
 
-function lastNeedSync(kind: HomeNeedKind, source: RefConnectorSummary): string | null {
-  // Accepted device copies still have a date while the record summary refreshes.
-  return (kind === "collector" ? source.local_device_progress?.last_ingest_at : null) ?? lastSuccessfulSync(source);
-}
-
+// The one "last synced" fact (schedule-words): the same derivation the Data sources row reads, so the two surfaces cannot name different dates for one account.
 function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, person: PersonDateSettings): HomeNeedItem {
-  const when = whenOlderThanAWeek(lastNeedSync(kind, row.source), now, person);
+  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source, now.getTime()), now, person);
   return {
     actionHref: row.href, actionLabel: row.status.action?.label ?? HOME_REVIEW, detail: null,
     href: row.href, iconId: row.source.connector_id, id: row.id,
@@ -378,16 +374,29 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
   };
 }
 
-function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
-  const ageAt = (row: PreparedSource) => kind === "waiting"
-    ? row.source.last_run?.started_at ?? row.sortAt
-    : lastNeedSync(kind, row.source) ?? row.sortAt;
-  const sorted = oldestFirst(sources, ageAt);
+export function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
+  // Only waiting/collector put a never-synced source first (it supplies no date, so the group
+  // shows none); sign-in/install/stopped keep it last. Order and date come from the last
+  // successful sync only: ties break by name, then id, never by a failed or asking run's time.
+  // Each row's date is read once: lastSuccessfulSync already guarantees a parseable
+  // date or null, so the cached ms needs no second finite check.
+  const neverFirst = kind === "waiting" || kind === "collector";
+  const datedRows = sources.map((row) => {
+    const at = lastSuccessfulSync(row.source, now.getTime());
+    const ms = at ? Date.parse(at) : neverFirst ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
+    return { at, ms, row };
+  });
+  datedRows.sort((left, right) => {
+    if (left.ms !== right.ms) return left.ms < right.ms ? -1 : 1;
+    return compareNames(left.row.name, right.row.name) || (left.row.id < right.row.id ? -1 : left.row.id > right.row.id ? 1 : 0);
+  });
+  const sorted = datedRows.map(({ row }) => row);
   const [first] = sorted;
   if (!first) return [];
   if (sorted.length === 1) return [sourceNeedRow(kind, first, now, person)];
 
-  const when = whenOlderThanAWeek(ageAt(first), now, person);
+  const dated = neverFirst ? datedRows[0] : datedRows.find(({ at }) => at) ?? datedRows[0];
+  const when = whenOlderThanAWeek(dated?.at ?? null, now, person);
   return [{
     detail: needGroupNames(sorted.map(({ name }) => name), 2),
     id: `group:${kind}`,
@@ -409,8 +418,8 @@ function sourceListRank(source: PreparedSource): number {
   return 2;
 }
 
-function lastSyncTime({ source }: PreparedSource): number {
-  const at = lastSuccessfulSync(source);
+function lastSyncTime({ source }: PreparedSource, now: number): number {
+  const at = lastSuccessfulSync(source, now);
   return at ? Date.parse(at) || 0 : 0;
 }
 
@@ -490,15 +499,20 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     .filter((source) => !source.status.needsYou)
     .sort((left, right) =>
       sourceListRank(left) - sourceListRank(right) ||
-      lastSyncTime(right) - lastSyncTime(left) ||
+      lastSyncTime(right, input.now.getTime()) - lastSyncTime(left, input.now.getTime()) ||
       compareNames(left.name, right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT).map((row) => {
-    // Keep action, waiting and problem words. Only rewrite a standalone age.
+    // Only reword an age: leave action, waiting and problem copy as-is.
     // Row words carry no full stop, and some dates have periods ("15. Nov. 2026").
-    if (!/^(?:Synced|Last synced) [^·]+$/u.test(row.status.words)) return row;
-    const age = sourceLastSyncAge(lastSuccessfulSync(row.source), input.now.getTime(), person);
-    return age ? { ...row, status: { ...row.status, words: age.text } } : row;
+    const hasCompoundAge = row.status.row === 19 && row.status.words.startsWith("Up to date · synced ");
+    if (!hasCompoundAge && !/^(?:Synced|Last synced) [^·]+$/u.test(row.status.words)) return row;
+    const age = sourceLastSyncAge(lastSuccessfulSync(row.source, input.now.getTime()), input.now.getTime(), person);
+    if (!age) return row;
+    return { ...row, status: {
+      ...row.status,
+      words: hasCompoundAge ? `Up to date · synced ${age.age}` : age.text,
+    } };
   });
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
   // Use the destination's active rows so unfinished setup cannot change its count or leave it without a group.
@@ -571,8 +585,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const offset = input.offset ?? 0;
   const today = input.offset === null ? null : personDay(input.now.getTime(), offset);
   const syncedTodayCount = today === null ? null : connectedSources.filter((source) => {
-    const at = lastSuccessfulSync(source.source);
-    return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
+    const at = lastSuccessfulSync(source.source, input.now.getTime());
+    // A stamp inside the skew allowance counts as now, matching the "just now" age on Home.
+    return at !== null && Number.isFinite(Date.parse(at)) && personDay(Math.min(Date.parse(at), input.now.getTime()), offset) === today;
   }).length;
   const dataSourceCount = dataSourceTotal === null ? null : formatCount(dataSourceTotal, language);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);

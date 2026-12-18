@@ -28,6 +28,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
+import { isRecentNeed, needingSince } from "./home-recent.ts";
 import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
@@ -35,6 +36,7 @@ import {
   grantReads,
   homeActivityApps,
   homeAppGroups,
+  sourceNeedGroup,
   type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
@@ -567,7 +569,7 @@ test("Home Data sources uses the Data sources row's last-sync age at three ages"
     [2 * 86_400_000, "Last synced 2 days ago"],
   ] as const) {
     const at = new Date(NOW.getTime() - elapsed).toISOString();
-    const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+    const source = statusSource(20, "Existing fixture source", { connection_health: health({ last_success_at: at }), last_device_sync_at: at });
     const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "en-US" });
     const [row] = data.dataSources;
     assert.ok(row);
@@ -580,11 +582,43 @@ test("Home Data sources uses the Data sources row's last-sync age at three ages"
 
 test("Home Data sources uses the Data sources age for an older date in a language whose dates have periods", () => {
   const at = new Date(NOW.getTime() - 40 * 86_400_000).toISOString();
-  const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+  const source = statusSource(20, "Existing fixture source", { connection_health: health({ last_success_at: at }), last_device_sync_at: at });
   const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "de-DE" });
   const [row] = data.dataSources;
   assert.ok(row);
   assert.equal(row.status.words, sourceLastSyncAge(at, NOW.getTime(), { language: "de-DE", zone: 0 })?.text);
+});
+
+test("Home uses Data sources age words in the Up to date row", () => {
+  const at = new Date(NOW.getTime() - 2 * 3_600_000).toISOString();
+  const source = statusSource(19, "Fresh source fixture", { last_device_sync_at: at });
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }),
+    language: "en-US",
+  });
+  const [row] = home.dataSources;
+  assert.equal(row?.status.row, 19);
+  const [sourcesRow] = toSourcesView([source], { now: NOW });
+  const sourcesAge = sourceLastSyncAge(sourcesRow?.listSync?.at, NOW.getTime(), PERSON);
+  assert.equal(sourcesAge?.text, "Last synced 2 hours ago");
+  assert.equal(row?.status.words, `Up to date · synced ${sourcesAge?.age}`);
+});
+
+test("a future last sync does not replace Home's action, problem or waiting states", () => {
+  const at = new Date(NOW.getTime() + 2 * 3_600_000).toISOString();
+  for (const [rowId, name] of [[4, "Install"], [8, "Problem"], [11, "Waiting"]] as const) {
+    const source = statusSource(rowId, name, { last_device_sync_at: at });
+    const expected = sourceStatusWords(source, { now: NOW });
+    assert.notEqual(expected.row, 19);
+    const home = buildHomeViewModel({
+      ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }),
+      language: "en-US",
+    });
+    const status = home.dataSources[0]?.status ?? (home.needs[0]?.kind === "group" ? undefined : home.needs[0]?.status);
+    assert.ok(status, name);
+    assert.equal(status.words, expected.words, name);
+    assert.equal(status.action?.label, expected.action?.label, name);
+  }
 });
 
 test("the row-22 never-synced state does not create an alarm on Home", () => {
@@ -690,7 +724,7 @@ test("needs-you rows contain their source or request details and follow the requ
     ["2 data sources are waiting for you to finish a step.", "Atlas Mortgage", "Northstar HR", "Amazon"],
   );
   assert.equal(data.moreSourceNeeds, "1 more data source needs you");
-  assert.equal(data.needs[0]?.detail, "Calendar and Browser");
+  assert.equal(data.needs[0]?.detail, "Browser and Calendar", "equal last syncs tie-break by name, not by when each step was observed");
   assert.equal(data.needs[0]?.syncNote, null);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
   assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
@@ -1573,9 +1607,10 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
   assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
 });
 
-test("Home keeps device names and the oldest copy date while sync totals are refreshed", () => {
-  const collector = (name: string, lastIngestAt: string, lastDeviceSyncAt: string | null) =>
+test("Home keeps device names and the oldest last-synced date, from the Data sources derivation", () => {
+  const collector = (name: string, lastDeviceSyncAt: string, lastIngestAt: string) =>
     statusSource(8, name, {
+      connection_health: health({ last_success_at: lastDeviceSyncAt }),
       last_device_sync_at: lastDeviceSyncAt,
       local_device_progress: {
         last_heartbeat_at: SUCCESS,
@@ -1586,21 +1621,217 @@ test("Home keeps device names and the oldest copy date while sync totals are ref
       },
       source_kind: "local_device",
     });
+  // A newer accepted copy (last_ingest_at) does not move the date: Home reads the
+  // same last-successful-sync fact as the Data sources row.
   const laptop = collector("Travel laptop", "2026-11-09T12:00:00Z", SUCCESS);
-  const office = collector("Office computer", "2026-11-10T12:00:00Z", null);
+  const office = collector("Office computer", "2026-11-10T12:00:00Z", SUCCESS);
   const home = collector("Home computer", SUCCESS, SUCCESS);
   const model = (sources: RefConnectorSummary[]) => buildHomeViewModel({
     ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }),
     language: "en-US",
   }).needs.find((need) => need.kind === "group");
 
-  for (const sources of [[home, office, laptop], [{ ...laptop, last_device_sync_at: null }, home, office]]) {
+  for (const sources of [[home, office, laptop], [collector("Travel laptop", "2026-11-09T12:00:00Z", "2026-11-20T12:00:00Z"), home, office]]) {
     const group = model(sources);
     assert.ok(group?.kind === "group");
     assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
     assert.equal(group.syncNote, "Oldest: Nov 9");
     assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
   }
+});
+
+// Known regression, tracked in home-recent.ts: a collector need carries no stored
+// blocked-since fact, so it is undated and never folds out of Home's Needs you,
+// however old the heartbeat or last sync is. Dating it by either would be wrong
+// (see needingSince). Intended behaviour once a stored blocked-since fact exists
+// on the summary: needingSince returns it, and a collector blocked longer than
+// RECENT_NEED_MS folds like any other old need. Update this test to read the real
+// fact when it lands; until then it pins both halves so neither is lost.
+test("a collector need has no date to fold by until a stored blocked-since fact exists", () => {
+  const blockedLongAgo = statusSource(8, "Retired laptop", {
+    last_device_sync_at: "2026-08-24T12:00:00Z",
+    local_device_progress: {
+      last_heartbeat_at: "2026-08-24T12:00:00Z",
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-08-24T12:00:00Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  // Today: undated, so shown as recent even months later (the regression).
+  assert.equal(needingSince(blockedLongAgo, "collector"), null);
+  assert.equal(isRecentNeed(needingSince(blockedLongAgo, "collector"), NOW.getTime()), true);
+  // Generic isRecentNeed expiry only (not the collector fold): a date older
+  // than a week is not recent. This does not pin needingSince returning a
+  // blocked-since fact, because no such fact exists yet; when it lands, drive
+  // this assertion through needingSince(source, "collector") instead of a
+  // literal date, so a heartbeat/last-sync date cannot pass it.
+  assert.equal(isRecentNeed("2026-08-24T12:00:00Z", NOW.getTime()), false);
+  assert.equal(isRecentNeed("2026-11-23T12:00:00Z", NOW.getTime()), true);
+});
+
+test("an old failed run does not date the Home waiting group", () => {
+  const failedAt = "2026-10-25T12:00:00Z";
+  const healthyAt = "2026-11-01T12:00:00Z";
+  const never = statusSource(8, "Never synced", {
+    connection_id: "waiting-failed",
+    connection_health: health({ last_success_at: null }),
+    last_device_sync_at: null, last_successful_run: null,
+    last_run: { run_id: "failed", event_count: 0, started_at: failedAt,
+      finished_at: failedAt, first_at: failedAt, last_at: failedAt,
+      status: "failed", failure_reason: "unclassified_failure" },
+  });
+  const synced = statusSource(8, "Synced", {
+    connection_id: "waiting-synced",
+    connection_health: health({ last_success_at: healthyAt }),
+    last_device_sync_at: healthyAt, last_run: null,
+  });
+  const rows = [synced, never].map(source => ({
+    id: source.connection_id, source, name: source.connector_display_name ?? "Source",
+    href: HREFS.source(source.connection_id), actionSurface: null, sortAt: healthyAt,
+    status: sourceStatusWords(source, { now: NOW }),
+  }));
+  const [group] = sourceNeedGroup("waiting", rows, NOW, PERSON);
+  assert.ok(group?.kind === "group");
+  assert.equal(group.items[0]?.id, "waiting-failed");
+  assert.equal(group.syncNote, null, "an old failure is not a successful sync");
+});
+
+test("never-synced waiting sources order by name, not by their failed-run times", () => {
+  const neverSynced = (name: string, failedAt: string) => {
+    const source = statusSource(8, name, {
+      connection_id: `waiting-${name.toLowerCase()}`,
+      connection_health: health({ last_success_at: null }),
+      last_device_sync_at: null, last_successful_run: null,
+      last_run: { run_id: `failed-${name}`, event_count: 0, started_at: failedAt,
+        finished_at: failedAt, first_at: failedAt, last_at: failedAt,
+        status: "failed", failure_reason: "unclassified_failure" },
+      owner_state: { ...HEALTHY_STATE, evidence_as_of: failedAt },
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: failedAt, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  // Swapping which source failed earlier must not swap the order.
+  for (const [alphaFailed, betaFailed] of [["2026-10-01T12:00:00Z", "2026-11-20T12:00:00Z"],
+    ["2026-11-20T12:00:00Z", "2026-10-01T12:00:00Z"]] as const) {
+    const rows = [neverSynced("Beta", betaFailed), neverSynced("Alpha", alphaFailed)];
+    const [group] = sourceNeedGroup("waiting", rows, NOW, PERSON);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Alpha", "Beta"]);
+    assert.equal(group.syncNote, null, "neither source has a successful sync to date the group by");
+  }
+});
+
+test("only waiting and collector groups put never-synced first and omit the Oldest date", () => {
+  const syncedAt = "2026-09-24T12:00:00Z";
+  const row = (name: string, lastSuccess: string | null) => {
+    const source = statusSource(8, name, {
+      connection_id: `stopped-${name.toLowerCase()}`,
+      connection_health: health({ last_success_at: lastSuccess }),
+      last_device_sync_at: lastSuccess, last_run: null,
+      last_successful_run: null,
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: lastSuccess, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  const rows = [row("Never", null), row("Synced", syncedAt)];
+  for (const kind of ["sign_in", "install", "stopped"] as const) {
+    const [group] = sourceNeedGroup(kind, rows, NOW, PERSON);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Synced", "Never"]);
+    assert.equal(group.syncNote, "Oldest: Sep\u00a024");
+  }
+  for (const kind of ["waiting", "collector"] as const) {
+    const [group] = sourceNeedGroup(kind, rows, NOW, PERSON);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Never", "Synced"]);
+    assert.equal(group.syncNote, null);
+  }
+
+  const alpha = { ...row("Alpha", syncedAt), sortAt: "2026-11-20T12:00:00Z" };
+  const beta = { ...row("Beta", syncedAt), sortAt: "2026-10-01T12:00:00Z" };
+  const [tied] = sourceNeedGroup("waiting", [beta, alpha], NOW, PERSON);
+  assert.ok(tied?.kind === "group");
+  assert.deepEqual(tied.items.map((item) => item.name), ["Alpha", "Beta"]);
+  assert.equal(tied.syncNote, "Oldest: Sep\u00a024");
+});
+
+test("missing, empty and invalid sync dates sort with never-synced sources", () => {
+  const row = (name: string, at: string | null) => {
+    const source = statusSource(8, name, {
+      connection_id: `time-${name}`,
+      connection_health: health({ last_success_at: at }),
+      last_device_sync_at: at, last_successful_run: null, last_run: null,
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: at, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  const rows = [row("Zulu", null), row("Recent", "2026-11-02T12:00:00Z"), row("Alpha", "not-a-date"),
+    row("Empty", ""), row("Early", "2026-10-01T12:00:00Z")];
+  for (const ordered of [rows, [...rows].reverse(), [...rows.slice(2), ...rows.slice(0, 2)]]) {
+    const [waiting] = sourceNeedGroup("waiting", ordered, NOW, PERSON);
+    assert.ok(waiting?.kind === "group");
+    assert.deepEqual(waiting.items.map((item) => item.name), ["Alpha", "Empty", "Zulu", "Early", "Recent"]);
+    assert.equal(waiting.syncNote, null);
+    const [stopped] = sourceNeedGroup("stopped", ordered, NOW, PERSON);
+    assert.ok(stopped?.kind === "group");
+    assert.deepEqual(stopped.items.map((item) => item.name), ["Early", "Recent", "Alpha", "Empty", "Zulu"]);
+    assert.ok(stopped.syncNote?.startsWith("Oldest: "));
+  }
+});
+
+test("Home and the Data sources row name the same last synced date", () => {
+  const earlierSuccess = "2026-11-01T12:00:00Z";
+  const failedAt = "2026-11-23T12:00:00Z";
+  const run = (at: string, status: "failed" | "succeeded") => ({
+    event_count: 0,
+    failure_reason: status === "failed" ? "unclassified_failure" : null,
+    finished_at: at,
+    first_at: at,
+    last_at: at,
+    run_id: `run-${status}`,
+    started_at: at,
+    status,
+  });
+  const account = (name: string, syncedAt: string | null) => statusSource(8, name, {
+    connection_health: health({ last_success_at: syncedAt }),
+    last_device_sync_at: syncedAt,
+    last_run: run(failedAt, "failed"),
+    last_successful_run: syncedAt ? run(syncedAt, "succeeded") : null,
+    local_device_progress: {
+      last_heartbeat_at: failedAt,
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-11-20T12:00:00Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  const homeNote = (source: RefConnectorSummary) => buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }),
+    language: "en-US",
+  }).needs[0]?.syncNote ?? null;
+
+  // The latest run failed after an earlier success: both surfaces keep the earlier
+  // successful date, not the failed run's or the accepted copy's date.
+  const failedAfterSuccess = account("Travel laptop", earlierSuccess);
+  assert.match(homeNote(failedAfterSuccess) ?? "", /^Last synced Nov\s1$/);
+  assert.equal(toSourcesView([failedAfterSuccess], { now: NOW })[0]?.listSync?.at, earlierSuccess);
+
+  // No successful run yet: neither surface names a last synced date.
+  const neverSynced = account("Office computer", null);
+  assert.equal(homeNote(neverSynced), null);
+  assert.equal(toSourcesView([neverSynced], { now: NOW })[0]?.listSync?.at, null);
+
+  const failedWithoutSuccess = { ...neverSynced, last_run: run(earlierSuccess, "failed") };
+  const group = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [failedAfterSuccess, failedWithoutSuccess] } }),
+    language: "en-US",
+  }).needs.find(need => need.kind === "group");
+  assert.ok(group?.kind === "group");
+  assert.equal(group.items[0]?.name, "Office computer");
+  assert.equal(group.syncNote, null, "a failed run is not the group’s oldest successful sync");
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
@@ -1744,6 +1975,35 @@ test("older reinstall needs link to the Data sources group and count recent memb
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
   assert.equal(onlyOld.olderNeeds?.[0]?.line, "1 data source has been waiting more than a week");
   assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
+});
+
+test("a just-reinstalled source that is syncing normally is not in Needs you or the reinstall total", () => {
+  const lastRun = {
+    event_count: 4, failure_reason: null, finished_at: null, first_at: ago(0.01), last_at: ago(0.01),
+    needs_input: false, object: "run_summary" as const, provider_id: null,
+    run_id: "run-library-reinstall", started_at: ago(0.01), status: "started" as const,
+  };
+  const syncing = needSince(ago(0.01), "Library", {
+    last_run: lastRun,
+    owner_state: { ...HEALTHY_STATE, evidence_as_of: ago(0.01), posture: "observed", resolver: "collecting" },
+  });
+  const home = homeOf([syncing, needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
+  assert.deepEqual(home.needs.map((need) => need.name), [], "a syncing source needs nothing from the person");
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." }]);
+  assert.ok(home.dataSources.some((row) => row.name === "Library"), "the syncing source is listed with the data sources");
+});
+
+test("a reinstall run does not hide a live owner-input or pending requirement", () => {
+  const at = ago(0.005);
+  const fixture = needSince(at, "Library");
+  const run = { ...fixture.last_run!, started_at: at, finished_at: null, status: "started" as const };
+  for (const source of [
+    { ...fixture, last_run: { ...run, needs_input: false }, owner_state: { ...HEALTHY_STATE, resolver: "needs_owner" as const } },
+    { ...fixture, last_run: { ...run, needs_input: true }, owner_state: { ...HEALTHY_STATE, resolver: "collecting" as const } },
+    { ...fixture, last_run: { ...run, status: "pending" as const, needs_input: false }, owner_state: { ...HEALTHY_STATE, resolver: "collecting" as const } },
+  ]) {
+    assert.ok(homeOf([source]).needingSources.some(row => row.name === "Library"));
+  }
 });
 
 test("the reinstall heading counts only sources that belong to the destination group", () => {
@@ -1908,6 +2168,7 @@ test("phone order: subtitle, recent needs, new records, apps, the quiet line, th
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
+  assert.match(html, /href="[^"]*\?need=install#older-source-needs"/, "the static Home link renders without an App Router provider");
   assert.ok(!html.includes(">Orders<"), "the 40-day-old need is not a row on Home");
 });
 
@@ -1989,4 +2250,89 @@ test("Home's empty state shows the server-checks headline only to an admin", () 
     assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
     assert.match(member, /No data sources yet/, JSON.stringify(permission));
   }
+});
+
+// Risk: a collector blocked for a month heartbeats daily, so dating its need by the latest
+// heartbeat kept it leading Home forever; and dating it by its last sync folded a collector
+// blocked yesterday out of Home. No stored fact says when the block began, so the need is
+// undated (shown) on Home and not an older need on Data sources.
+test("a blocked collector stays in Home's Needs you and is not an older need on Data sources", () => {
+  const blocked = statusSource(8, "Travel laptop", {
+    connection_health: health({ last_success_at: "2026-10-24T12:00:00Z" }),
+    last_device_sync_at: "2026-10-24T12:00:00Z",
+    last_successful_run: null,
+    local_device_progress: {
+      last_heartbeat_at: "2026-11-23T12:00:00.000Z",
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-10-24T12:00:00.000Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  assert.equal(needingSince(blocked, "collector"), null);
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [blocked] } }),
+    language: "en-US",
+  });
+  const names = home.needs.flatMap((need) => need.kind === "group" ? need.items.map((item) => item.name) : [need.name]);
+  assert.deepEqual(names, ["Travel laptop"], "blocked collector leads Home's Needs you");
+  assert.equal(home.olderNeeds, null, "blocked collector is not folded into older needs");
+  assert.equal(toSourcesView([blocked], { now: NOW })[0]?.listSync?.olderNeed, false);
+  // An unreadable device date must not hide the valid health date on either surface.
+  const shadowed = { ...blocked, last_device_sync_at: "not-a-date" };
+  const shadowedHome = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [shadowed] } }),
+    language: "en-US",
+  });
+  assert.match(shadowedHome.needs[0]?.syncNote ?? "", /^Last synced Oct\s24$/);
+  assert.equal(toSourcesView([shadowed], { now: NOW })[0]?.listSync?.at, "2026-10-24T12:00:00Z");
+});
+
+// Risk: a valid but stale device date shadowed a newer health date, so Home and
+// Data sources named the stale date and the group sorted/dated by it.
+test("a stale device date does not shadow a newer health date on Home or Data sources", () => {
+  const lagging = statusSource(8, "Travel laptop", {
+    connection_health: health({ last_success_at: "2026-10-24T12:00:00Z" }),
+    last_device_sync_at: "2026-10-01T12:00:00Z",
+    last_successful_run: null,
+    local_device_progress: {
+      last_heartbeat_at: "2026-11-23T12:00:00.000Z",
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-10-24T12:00:00.000Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [lagging] } }),
+    language: "en-US",
+  });
+  assert.match(home.needs[0]?.syncNote ?? "", /^Last synced Oct\s24$/);
+  assert.equal(toSourcesView([lagging], { now: NOW })[0]?.listSync?.at, "2026-10-24T12:00:00Z");
+});
+
+test("group ordering and the Oldest note follow each source's latest sync date", () => {
+  const row = (name: string, deviceAt: string, healthAt: string) => {
+    const source = statusSource(8, name, {
+      connection_id: `latest-${name.toLowerCase()}`,
+      connection_health: health({ last_success_at: healthAt }),
+      last_device_sync_at: deviceAt, last_successful_run: null, last_run: null,
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: deviceAt, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  // Lagging's device date (Sep 1) is stale behind its health date (Sep 24);
+  // Crossover's device date (Aug 1) is stale behind a Nov 10 health date, so it
+  // sorts last, not first, and the group is dated by Sep 24, not Sep 1 or Aug 1.
+  const rows = [
+    row("Crossover", "2026-08-01T12:00:00Z", "2026-11-10T12:00:00Z"),
+    row("Middle", "2026-10-01T12:00:00Z", "2026-10-01T12:00:00Z"),
+    row("Lagging", "2026-09-01T12:00:00Z", "2026-09-24T12:00:00Z"),
+  ];
+  const [group] = sourceNeedGroup("waiting", rows, NOW, PERSON);
+  assert.ok(group?.kind === "group");
+  assert.deepEqual(group.items.map((item) => item.name), ["Lagging", "Middle", "Crossover"]);
+  assert.equal(group.syncNote, "Oldest: Sep\u00a024");
 });

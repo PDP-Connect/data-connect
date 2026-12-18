@@ -14,7 +14,7 @@ import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
+import { NeedActionLink, NeedArrivalLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
 
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
@@ -296,9 +296,9 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
   return (
     <>
       {data.olderNeeds.map((older) => (
-        <Link key={older.href} className="rr-g-second underline underline-offset-4 hover:text-foreground" href={older.href}>
+        <NeedArrivalLink key={older.href} className="rr-g-second underline underline-offset-4 hover:text-foreground" href={older.href}>
           {older.line}
-        </Link>
+        </NeedArrivalLink>
       ))}
     </>
   );

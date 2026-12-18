@@ -17,7 +17,7 @@ const NOW = new Date("2026-11-24T12:00:00.000Z");
 
 test("seeded detail scenarios render the shared sentence and row for each status", () => {
   for (let row = 1; row <= 24; row += 1) {
-    const model = buildRecoveryDemoModel(row as SourceStatusRow);
+    const model = buildRecoveryDemoModel(row as SourceStatusRow, undefined, NOW.getTime());
     const status = sourceStatusWords(model.source, { now: NOW });
     const sentence = sourceStateSentence(model.source, { now: NOW, name: model.displayName });
     const html = renderToStaticMarkup(
@@ -41,13 +41,13 @@ test("seeded detail scenarios render the shared sentence and row for each status
 });
 
 test("the existing atlas recovery demo remains the row 16 scenario", () => {
-  const model = buildRecoveryDemoModel();
+  const model = buildRecoveryDemoModel(undefined, undefined, NOW.getTime());
   // DIRECTION.md §One data source: preserve the existing ?demo=atlas scenario while adding status cases.
   assert.equal(sourceStatusWords(model.source, { now: NOW }).row, 16);
 });
 
 test("per-kind evidence is rendered inside folded Details", () => {
-  const model = buildRecoveryDemoModel();
+  const model = buildRecoveryDemoModel(undefined, undefined, NOW.getTime());
   assert.ok(model.collectionFactsByStream.size > 0, "the atlas demo seeds collection facts");
   for (const facts of model.collectionFactsByStream.values()) {
     const html = renderToStaticMarkup(
@@ -60,7 +60,7 @@ test("per-kind evidence is rendered inside folded Details", () => {
 
 test("pending details replace up-to-date wording on rows 19 and 20", () => {
   for (const row of [19, 20] as const) {
-    const model = buildRecoveryDemoModel(row, true);
+    const model = buildRecoveryDemoModel(row, true, NOW.getTime());
     const status = sourceStatusWords(model.source, { now: NOW });
     const sentence = sourceStateSentence(model.source, { now: NOW, name: model.displayName, pendingDetails: true });
     const html = renderToStaticMarkup(

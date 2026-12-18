@@ -99,6 +99,9 @@ test("a string inside a JSON value is marked, and an id, a timestamp and a fixed
 		assert.equal(stream.name, "messages", "a stream's name keeps its value");
 });
 
+// An interrupted record-generation teardown leaves a JSON marker; a normal
+// pass clears it. Keep that world gap explicit so a future crash-world
+// fixture must remove the exception and actually exercise the column.
 test("every text column of a table A holds rows in is marked, kept as an id, skipped by a rule, or listed as not in the world", () => {
 	const problems: string[] = [];
 	const unexercised = new Set<string>();

@@ -2503,6 +2503,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "record_reset_generation" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "manifest_generation" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "record_identity_generation" },
+      { definition: "TEXT", name: "record_identity_pending_teardown" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "collection_revision" },
       { definition: "TEXT", name: "collection_revision_event" },
       { definition: "TEXT", name: "collection_revision_run_id" },

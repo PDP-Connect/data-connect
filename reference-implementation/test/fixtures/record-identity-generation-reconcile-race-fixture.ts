@@ -52,11 +52,15 @@ await initPostgresStorage(
 );
 process.stdout.write(`${JSON.stringify({ pid: process.pid, ready: true })}\n`);
 
+const reconcileLogs: string[] = [];
 try {
   const summary = await reconcilePolyfillManifests({
     enabled: true,
-    log: () => {
-      /* silenced: this process's stdout is a structured line protocol */
+    // Capture, do not print: stdout is a structured line protocol, but the
+    // parent assertion must see WHY a reconcile errored (e.g. the lock /
+    // serialization code), not just errors:1.
+    log: (line) => {
+      reconcileLogs.push(line);
     },
     manifestsDir,
     referenceFixturesDir,
@@ -66,6 +70,7 @@ try {
       errors: summary.errors,
       invalidatedConnectors: summary.invalidatedConnectors,
       invalidatedRecords: summary.invalidatedRecords,
+      logs: reconcileLogs,
       ok: summary.errors === 0,
       pid: process.pid,
       updated: summary.updated,
@@ -80,6 +85,7 @@ try {
       error: error instanceof Error ? error.message : String(error),
       invalidatedConnectors: 0,
       invalidatedRecords: 0,
+      logs: reconcileLogs,
       ok: false,
       pid: process.pid,
     })}\n`

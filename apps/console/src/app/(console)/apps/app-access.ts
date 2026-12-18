@@ -145,6 +145,35 @@ export function canonicalHost(host: string): string {
 }
 
 /**
+ * A return host the way the server's verified domain reads it. The server records `verified_domain`
+ * with no leading `www.` and no port, while a request's return host is a URL host and keeps both, plus
+ * any trailing dot and case. Reading both sides this way means spelling alone never makes a verified
+ * address look unverified. Anything that is not a plain host (a path, a login, no host) reads as null,
+ * so it can never match and the unverified warning stays.
+ */
+export function canonicalReturnHost(host: string | null | undefined): string | null {
+  if (!host) return null;
+  const url = URL.parse(`https://${host.trim().toLowerCase()}`);
+  if (!url || url.username || url.password || url.pathname !== "/" || url.search || url.hash || !url.hostname) {
+    return null;
+  }
+  const name = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname;
+  return name.replace(/^www\./u, "") || null;
+}
+
+/** True only when a return host is the domain the server verified, read the same way on both sides. */
+export function returnHostMatchesVerifiedDomain(
+  returnHost: string | null | undefined,
+  verifiedDomain: string | null | undefined
+): boolean {
+  // A shared host (this computer, a private address) is never evidence, even when the server's verified domain matches it.
+  if (!returnHost || isSharedReturnHost(returnHost)) return false;
+  const host = canonicalReturnHost(returnHost);
+  const verified = canonicalReturnHost(verifiedDomain);
+  return host !== null && verified !== null && host === verified;
+}
+
+/**
  * Whether a return host is one that many programs can use, so that returning to it says nothing about who the app is.
  * These are never evidence: this computer (`localhost`, `127.x.x.x`, `::1`), a private or link-local address
  * (`10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `100.64-127.x`, `fc00::/7`, `fe80::/10`), a name that only has

@@ -15,6 +15,34 @@ import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
 
+test("only recent active progress hides a reinstall need", () => {
+  const run = fixture(11).last_run;
+  assert.ok(run);
+  const atAge = (ageMs: number) => new Date(NOW.getTime() - ageMs).toISOString();
+  const state = (lastAt: string, startedAt = SUCCESS) => sourceStatusWords(source({
+    connector_implementation: { connector_id: "sample", state: "not_installed" },
+    last_run: { ...run, last_at: lastAt, started_at: startedAt },
+    owner_state: { ...healthyState, resolver: "collecting" },
+  }), { now: NOW });
+  for (const [last, start] of [
+    [atAge(-5 * 60_000), SUCCESS],
+    [atAge(15 * 60_000), SUCCESS],
+    ["not-a-date", atAge(1_000)],
+    ["", atAge(1_000)],
+    [SUCCESS, atAge(1_000)],
+  ] as const) {
+    const recent = state(last, start);
+    assert.equal(recent.words, "Syncing now");
+    assert.equal(recent.needsYou, false);
+  }
+  for (const last of [atAge(-5 * 60_000 - 1), atAge(15 * 60_000 + 1), "not-a-date"]) {
+    const stuck = state(last);
+    assert.equal(stuck.row, 4);
+    assert.equal(stuck.action?.kind, "install");
+    assert.equal(stuck.needsYou, true);
+  }
+});
+
 test("a retired setup shell is never connected even with unavailable counts and leftover kinds", () => {
   const value = source({ source_visibility: "setup_failed", status: "revoked", total_records_state: "unobserved", total_records: 0, streams: ["messages"], last_successful_run: null, connection_health: health({ last_success_at: null }) });
   assert.equal(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, "Example source was never connected.");
@@ -303,7 +331,7 @@ test("row 17 says a refresh is due only when a schedule is on", () => {
 // Sweep 1210 row 17: a source two days behind on an hourly schedule said "Last synced … It should sync about every hour."
 // above and "It should check about every hour, but the last successful sync was …" in the Schedule row. One sentence: the second.
 test("row 17 on a source far behind its schedule is the one overdue sentence, not two", () => {
-  const behind = { ...fixture(17), schedule: { ...(automaticSchedule as object), last_successful_at: "2026-11-22T12:00:00.000Z" }, last_device_sync_at: "2026-11-22T12:00:00.000Z" } as never;
+  const behind = { ...fixture(17), schedule: { ...(automaticSchedule as object), last_successful_at: "2026-11-22T12:00:00.000Z" }, connection_health: health({ last_success_at: "2026-11-22T12:00:00.000Z" }), last_device_sync_at: "2026-11-22T12:00:00.000Z" } as never;
   const sentence = sourceStateSentence(behind, { now: NOW, name: "Example source" });
   assert.match(sentence.text, /^It should check about every hour, but the last successful sync was /);
   assert.doesNotMatch(sentence.text, /Last synced|It should sync about/);

@@ -90,7 +90,7 @@ export async function readProgramProgressAction(connectorKey: string, since: str
   const connectionId = instance.connector_instance_id;
   const { data: connections } = await listConnectorSummaries({ connectionRouteId: connectionId });
   const source = connections.find((candidate) => candidate.connection_id === connectionId);
-  return source && sourceHasSynced(source)
+  return source && sourceHasSynced(source, Date.now())
     ? { kind: "synced", connectionId }
     : { kind: "checked-in", command: pdppEnrolledCollectorRunCommand(instance.source_instance_id) };
 }

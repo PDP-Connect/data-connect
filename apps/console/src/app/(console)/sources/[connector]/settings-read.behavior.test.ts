@@ -11,7 +11,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {} }), usePathname: () => "/data-sources" } });
 mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 let unavailable = "revisions";
-const fixture = buildRecoveryDemoModel(19);
+const fixture = buildRecoveryDemoModel(19, undefined, Date.parse("2026-11-24T12:00:00Z"));
 const setup = (async () => {
   const owner = await import("../../lib/owner-token.ts");
   const outage = () => new owner.ReferenceServerUnreachableError("offline", undefined);

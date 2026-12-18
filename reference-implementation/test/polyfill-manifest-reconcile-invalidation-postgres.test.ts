@@ -202,6 +202,8 @@ if (POSTGRES_URL) {
   }
 
   async function cleanupFixtureState(): Promise<void> {
+    await postgresQuery("DELETE FROM lexical_search_index WHERE connector_id = $1", [CONNECTOR_ID]);
+    await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_id = $1", [CONNECTOR_ID]);
     await postgresQuery("DELETE FROM records WHERE connector_id = $1", [CONNECTOR_ID]);
     await postgresQuery("DELETE FROM record_changes WHERE connector_id = $1", [CONNECTOR_ID]);
     await postgresQuery("DELETE FROM blob_bindings WHERE connector_id = $1", [CONNECTOR_ID]);
@@ -265,6 +267,27 @@ if (POSTGRES_URL) {
     })
   );
 
+  test("[postgres] a fenced identity transition never deletes records at or beyond its generation", withPostgresFixture(async () => {
+    await registerConnector(generationManifestV1());
+    await seedGenerationInstance("cin_gen_pg_guarded", "guarded@example.test");
+    await ingestOldGenerationItems("cin_gen_pg_guarded");
+    const { reconcileInstanceRecordIdentity, setRecordIdentityGeneration } = await import("../server/records.ts");
+    const fromRegistry = `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}`;
+    const advance = await reconcileInstanceRecordIdentity(fromRegistry, "cin_gen_pg_guarded", 3);
+    assert.equal(advance.deletedCount, 2);
+    assert.equal(await recordIdentityGeneration("cin_gen_pg_guarded"), 3);
+    await ingestOldGenerationItems("cin_gen_pg_guarded");
+    for (const generation of [3, 2]) {
+      const retry = await reconcileInstanceRecordIdentity(CONNECTOR_ID, "cin_gen_pg_guarded", generation);
+      assert.deepEqual(retry, { advanced: false, instanceFound: true, deletedCount: 0, streams: [] });
+      assert.equal(await recordCount("cin_gen_pg_guarded"), 2);
+    }
+    assert.deepEqual(await reconcileInstanceRecordIdentity("another-connector", "cin_gen_pg_guarded", 4),
+      { advanced: false, instanceFound: false, deletedCount: 0, streams: [] });
+    await setRecordIdentityGeneration("cin_gen_pg_guarded", 1);
+    assert.equal(await recordIdentityGeneration("cin_gen_pg_guarded"), 3);
+  }));
+
   test(
     "[postgres] listRecordIdentityGenerationsByConnector and setRecordIdentityGeneration round-trip against the real Postgres branch",
     withPostgresFixture(async () => {
@@ -280,8 +303,8 @@ if (POSTGRES_URL) {
       assert.deepEqual(
         [...initial].sort((a, b) => a.connectorInstanceId.localeCompare(b.connectorInstanceId)),
         [
-          { connectorInstanceId: "cin_gen_pg_list_a", generation: 0 },
-          { connectorInstanceId: "cin_gen_pg_list_b", generation: 0 },
+          { connectorInstanceId: "cin_gen_pg_list_a", generation: 0, pendingTeardown: false },
+          { connectorInstanceId: "cin_gen_pg_list_b", generation: 0, pendingTeardown: false },
         ],
         "both freshly-seeded instances start at generation 0 under a manifest with no declared generation"
       );
@@ -302,6 +325,21 @@ if (POSTGRES_URL) {
       const byId = new Map(afterSet.map((row) => [row.connectorInstanceId, row.generation]));
       assert.equal(byId.get("cin_gen_pg_list_a"), 3);
       assert.equal(byId.get("cin_gen_pg_list_b"), 0);
+
+      await postgresQuery(
+        "UPDATE connector_instances SET record_identity_pending_teardown = $1 WHERE connector_instance_id = $2",
+        [JSON.stringify({ streams: ["items"], deletedCount: 0 }), "cin_gen_pg_list_a"]
+      );
+      const withMarker = await listRecordIdentityGenerationsByConnector(CONNECTOR_ID);
+      assert.equal(
+        withMarker.find((row) => row.connectorInstanceId === "cin_gen_pg_list_a")?.pendingTeardown,
+        true,
+        "an instance carrying a pending-teardown marker lists pendingTeardown: true"
+      );
+      assert.equal(
+        withMarker.find((row) => row.connectorInstanceId === "cin_gen_pg_list_b")?.pendingTeardown,
+        false
+      );
     })
   );
 
@@ -495,6 +533,81 @@ if (POSTGRES_URL) {
       assert.equal(await recordCount("cin_gen_pg_repeat"), 0, "no new records materialize from the idempotent repeat");
     })
   );
+
+  async function searchProjectionCounts(connectorInstanceId: string): Promise<{ lexical: number; semantic: number }> {
+    const result = await postgresQuery<{ lexical: number; semantic: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = 'items') AS lexical,
+         (SELECT count(*)::int FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = '["items","content"]') AS semantic`,
+      [connectorInstanceId]
+    );
+    const row = result.rows[0];
+    assert.ok(row);
+    return row;
+  }
+
+  for (const restart of [false, true]) {
+    test(
+      restart
+        ? "[postgres] restart completes pending lexical and semantic generation teardown"
+        : "[postgres] generation teardown clears lexical and semantic projections before the marker",
+      withPostgresFixture(async ({ dir }) => {
+        const id = "cin_gen_pg_projection";
+        const sibling = "cin_gen_pg_projection_sibling";
+        await registerConnector(generationManifestV1());
+        await seedGenerationInstance(id, "projection@example.test");
+        await seedGenerationInstance(sibling, "projection-sibling@example.test");
+        await ingestOldGenerationItems(id);
+        const { postgresLexicalIndexUpsert, postgresSemanticIndexUpsertMany } = await import("../server/postgres-search.ts");
+        for (const connectorInstanceId of [id, sibling]) {
+          const identity = { connectorId: CONNECTOR_ID, connectorInstanceId, stream: "items", recordKey: "old-scheme:0" };
+          // biome-ignore lint/performance/noAwaitInLoops: Fixture writes are serialized by connection.
+          await postgresLexicalIndexUpsert({ ...identity, fields: { content: "stale searchable text" } });
+          // biome-ignore lint/performance/noAwaitInLoops: JIT lexical and semantic fixtures are independent.
+          await postgresSemanticIndexUpsertMany({
+            ...identity,
+            entries: [{ recordKey: identity.recordKey, scopeKey: '["items","content"]', vector: Float32Array.of(1, 0) }],
+          });
+        }
+        assert.deepEqual(await searchProjectionCounts(id), { lexical: 1, semantic: 1 });
+        assert.deepEqual(await searchProjectionCounts(sibling), { lexical: 1, semantic: 1 });
+        // Catch the sibling up without deleting its projections; the target fence must not touch it.
+        await postgresQuery("UPDATE connector_instances SET record_identity_generation = 1 WHERE connector_instance_id = $1", [sibling]);
+        const marker = async () => {
+          const { rows } = await postgresQuery<{ marker: string | null }>(
+            "SELECT record_identity_pending_teardown AS marker FROM connector_instances WHERE connector_instance_id = $1",
+            [id]
+          );
+          return rows[0]?.marker;
+        };
+        const opts = {
+          manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture-pg.json": generationManifestV2() }),
+          referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+        };
+        if (restart) {
+          const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+          __setCrashPointHookForTest((point) => {
+            if (point === "connector-teardown:after-checkpoint-commit") {
+              throw new Error("fixture interrupted before projection teardown");
+            }
+          });
+          const interrupted = await reconcilePolyfillManifests(opts).finally(() => __setCrashPointHookForTest(null));
+          assert.equal(interrupted.errors, 1);
+          assert.equal(await recordCount(id), 0);
+          assert.equal(await recordIdentityGeneration(id), 1);
+          assert.ok(await marker(), "durable redo marker survives");
+          assert.deepEqual(await searchProjectionCounts(id), { lexical: 1, semantic: 1 });
+        }
+        const summary = await reconcilePolyfillManifests(opts);
+        assert.equal(summary.errors, 0);
+        assert.equal(await recordIdentityGeneration(id), 1);
+        assert.equal(await recordCount(id), 0);
+        assert.deepEqual(await searchProjectionCounts(id), { lexical: 0, semantic: 0 });
+        assert.equal(await marker(), null);
+        assert.deepEqual(await searchProjectionCounts(sibling), { lexical: 1, semantic: 1 });
+      })
+    );
+  }
 
   // ─── Genuine cross-process concurrency proof ────────────────────────────
   //

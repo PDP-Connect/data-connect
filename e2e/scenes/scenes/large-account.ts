@@ -269,8 +269,9 @@ export const largeAccount = defineScene({
       also: [
         { in: "Apps that can read your data", text: "Notebook Assistant" },
         { in: "Apps that can read your data", text: "All 44 apps" },
-        { in: "Needs you", text: "DoorDash · Travel laptop, Reddit · Office computer, and 1 more" },
-        { in: "Needs you", text: "Oldest: " },
+        // The three device sources sync in the same scene step, so their order within the
+        // group comes down to milliseconds; the order rule is pinned in standing-view-model.test.ts.
+        { in: "Needs you", text: "3 data sources couldn’t copy records from your devices." },
       ],
       absent: ["Set up DataConnect"],
     },

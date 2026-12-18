@@ -411,6 +411,12 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out", 
       // Sign out (the way on) first, Back to DataConnect second.
       const actions = Array.from(container.querySelectorAll("a[href='/'], button")).map((item) => item.textContent);
       assert.deepEqual(actions, ["Sign out", "Back to DataConnect"]);
+      // One width below sm (360/390/600px): both actions carry the same full-line class at the
+      // same breakpoint, so neither is left at label width while the other stretches. At desktop
+      // width neither class applies, so the row is unchanged.
+      for (const action of container.querySelectorAll("a[href='/'], button")) {
+        assert.match(action.className, /max-sm:w-full/, `${action.textContent} takes the full line below sm`);
+      }
       assert.equal(container.querySelector("form"), null);
       assert.deepEqual(calls, [previewPath]);
       await act(async () => button(container, "Sign out").click());
