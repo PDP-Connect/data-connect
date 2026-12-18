@@ -65,6 +65,8 @@ export function scriptedRouteLibrary(script: {
   ways?: (reach: string) => RouteWay[];
   /** The status a route starts in. Default: starting, intent on. */
   started?: (request: ManagedRouteRequest) => Partial<RouteSnapshot>;
+  /** Whether subscribing immediately replays the current snapshot. */
+  replayOnSubscribe?: boolean;
   /** What an answer does to the route. Default: nothing. */
   onAnswer?: (route: ScriptedRoute, answer: Record<string, unknown>) => void | Promise<void>;
 } = {}) {
@@ -88,7 +90,7 @@ export function scriptedRouteLibrary(script: {
         on: ((type: string, listener: (snapshot: RouteSnapshot) => void) => {
           if (type !== "snapshot") return () => {};
           listeners.add(listener);
-          listener(structuredClone(current));
+          if (script.replayOnSubscribe !== false) listener(structuredClone(current));
           return () => listeners.delete(listener);
         }) as ManagedRoute["on"],
         release: async () => {
