@@ -133,7 +133,14 @@ export async function getStreamFreshnessEvidenceByStream({
     });
     return () => shared;
   }
-  const grantStreams = Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : [];
+  const declaredNames = new Set(
+    (Array.isArray(manifest.streams) ? (manifest.streams as Record<string, unknown>[]) : []).map(
+      (stream) => stream.name as string
+    )
+  );
+  const grantStreams = (Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : []).filter(
+    (streamGrant) => declaredNames.has(streamGrant.name as string)
+  );
   const byStream = new Map<string, ConnectorFreshnessEvidence>();
   await Promise.all(
     grantStreams.map(async (streamGrant) => {
@@ -379,7 +386,15 @@ export async function listSubjectVisibleStreamSummaries({
     : [];
   const typedGrant = {
     ...effectiveGrant,
-    streams: grantStreams.filter((streamGrant) => typeof streamGrant.name === "string" && streamGrant.name),
+    // A granted stream the current manifest no longer declares drops out of
+    // schema instead of failing the whole connection; record reads on it
+    // still refuse via the manifest read authority.
+    streams: grantStreams.filter(
+      (streamGrant) =>
+        typeof streamGrant.name === "string" &&
+        streamGrant.name &&
+        manifestStreams.some((stream) => stream.name === streamGrant.name)
+    ),
   } as unknown as Parameters<typeof listStreamsByResolvedBindings>[0];
   const rows = await listStreamsByResolvedBindings(
     typedGrant,
