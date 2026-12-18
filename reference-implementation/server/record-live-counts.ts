@@ -350,6 +350,103 @@ async function installPostgresRecordLiveCountsInTransaction(
   `);
   const before = await postgresTriggerFingerprint(client);
   await client.query(`
+    DO $do$
+    DECLARE
+      extra record;
+      dependent text;
+      drop_kind text;
+      trig record;
+    BEGIN
+      -- Repair every pg_proc row carrying an expected name. Extra overloads
+      -- are dropped by prokind; an expected-signature row whose argument
+      -- names/defaults/modes or return type drifted cannot be repaired by
+      -- CREATE OR REPLACE, so it is dropped (after this install's own
+      -- dependent triggers, recreated below) and created fresh. No CASCADE:
+      -- any other dependent object fails the install naming that object.
+      FOR extra IN
+        SELECT p.oid, p.proname, p.prokind,
+               pg_catalog.oidvectortypes(p.proargtypes) AS args,
+               pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
+               (pg_catalog.oidvectortypes(p.proargtypes) = expected.args) AS is_expected_signature,
+               (p.prokind <> 'f'
+                OR p.prorettype <> to_regtype(expected.return_type)
+                OR p.proretset
+                OR p.proargnames IS DISTINCT FROM expected.arg_names
+                OR p.proargmodes IS NOT NULL
+                OR p.proargdefaults IS NOT NULL
+                OR p.pronargdefaults <> 0) AS signature_drifted
+          FROM pg_proc p
+          JOIN (VALUES
+            ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', ARRAY['instance_id','stream_name','delta']::text[]),
+            ('pdpp_record_live_count_row', '', 'trigger', NULL::text[]),
+            ('pdpp_record_live_count_truncate', '', 'trigger', NULL::text[])
+          ) AS expected(name, args, return_type, arg_names) ON expected.name = p.proname
+         WHERE p.pronamespace = to_regnamespace(current_schema())
+           AND (pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+                OR p.prokind <> 'f'
+                OR p.prorettype <> to_regtype(expected.return_type)
+                OR p.proretset
+                OR p.proargnames IS DISTINCT FROM expected.arg_names
+                OR p.proargmodes IS NOT NULL
+                OR p.proargdefaults IS NOT NULL
+                OR p.pronargdefaults <> 0)
+      LOOP
+        SELECT found.dependent INTO dependent FROM (
+          SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
+            FROM pg_depend d
+           WHERE d.refclassid = 'pg_proc'::regclass
+             AND d.refobjid = extra.oid
+             AND d.deptype IN ('n', 'e', 'a')
+             AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
+             AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
+               SELECT 1 FROM pg_trigger t
+                 JOIN pg_class c ON c.oid = t.tgrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE t.oid = d.objid AND n.nspname = current_schema()
+                  AND (c.relname, t.tgname) IN (('records', '${POSTGRES_TRIGGER}'),
+                                                ('records', '${POSTGRES_TRUNCATE_TRIGGER}'))))
+          UNION ALL
+          SELECT 'extension ' || e.extname
+            FROM pg_depend d
+            JOIN pg_extension e ON e.oid = d.refobjid
+           WHERE d.classid = 'pg_proc'::regclass AND d.objid = extra.oid
+             AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+        ) found
+         LIMIT 1;
+        IF dependent IS NOT NULL THEN
+          RAISE EXCEPTION 'cannot repair drifted function %(%) in schema %: dependent object % must be removed first',
+            extra.proname, extra.args, current_schema(), dependent;
+        END IF;
+        IF extra.is_expected_signature AND extra.signature_drifted THEN
+          -- Drop only this install's own triggers on the drifted function;
+          -- they are recreated below in this same transaction.
+          BEGIN
+            FOR trig IN
+              SELECT t.tgname, c.relname, n.nspname AS schema_name
+                FROM pg_trigger t
+                JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
+                 AND n.nspname = current_schema()
+                 AND (c.relname, t.tgname) IN (('records', '${POSTGRES_TRIGGER}'),
+                                               ('records', '${POSTGRES_TRUNCATE_TRIGGER}'))
+            LOOP
+              EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, trig.schema_name, trig.relname);
+            END LOOP;
+          END;
+        END IF;
+        drop_kind := CASE extra.prokind
+          WHEN 'a' THEN 'AGGREGATE'
+          WHEN 'p' THEN 'PROCEDURE'
+          ELSE 'FUNCTION'
+        END;
+        EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname,
+          -- A zero-argument aggregate has an empty identity, and DROP AGGREGATE spells it (*).
+          CASE WHEN extra.prokind = 'a' AND extra.identity_args = '' THEN '*' ELSE extra.identity_args END);
+      END LOOP;
+    END
+    $do$;
+
     CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
     RETURNS VOID
     LANGUAGE sql
@@ -364,6 +461,13 @@ async function installPostgresRecordLiveCountsInTransaction(
     RETURNS TRIGGER
     LANGUAGE plpgsql
     AS $function$${bodies.truncate}$function$;
+
+    ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+    ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) RESET ALL;
+    ALTER FUNCTION pdpp_record_live_count_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+    ALTER FUNCTION pdpp_record_live_count_row() RESET ALL;
+    ALTER FUNCTION pdpp_record_live_count_truncate() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+    ALTER FUNCTION pdpp_record_live_count_truncate() RESET ALL;
 
     DROP TRIGGER IF EXISTS ${POSTGRES_TRIGGER} ON records;
     CREATE TRIGGER ${POSTGRES_TRIGGER}
@@ -387,7 +491,9 @@ async function installPostgresRecordLiveCountsInTransaction(
  * Catalog-only steady-state check: true only when every object install would
  * create already exists in its current shape, both triggers are enabled and
  * bound to the expected functions, and every function body is exactly the
- * body this release installs. Any doubt -> false,
+ * body this release installs. Function ACL, owner and support function
+ * (proacl/proowner/prosupport) are intentionally out of scope for this
+ * check and for install. Any doubt -> false,
  * and the caller falls through to the locked install + fingerprint reset.
  */
 async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: RecordLiveCountsPostgres): Promise<boolean> {
@@ -425,18 +531,29 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
             ) = expected.column_names
         )
       )
+      AND (SELECT count(*) FROM pg_proc p
+            WHERE p.pronamespace = to_regnamespace(current_schema())
+              AND p.proname IN ('pdpp_record_live_count_apply', 'pdpp_record_live_count_row',
+                                'pdpp_record_live_count_truncate')) = 3
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
-          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', $3::text),
-          ('pdpp_record_live_count_row', '', 'trigger', $4::text),
-          ('pdpp_record_live_count_truncate', '', 'trigger', $5::text)
-        ) AS expected(name, args, return_type, body)
+          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', 'sql',
+            ARRAY['instance_id','stream_name','delta']::text[], $3::text),
+          ('pdpp_record_live_count_row', '', 'trigger', 'plpgsql', NULL::text[], $4::text),
+          ('pdpp_record_live_count_truncate', '', 'trigger', 'plpgsql', NULL::text[], $5::text)
+        ) AS expected(name, args, return_type, language, arg_names, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
           WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
             AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
             AND p.prorettype = to_regtype(expected.return_type)
             AND p.prosrc = expected.body
+            AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = expected.language)
+            AND p.proconfig IS NULL AND NOT p.prosecdef AND p.provolatile = 'v' AND NOT p.proisstrict
+            AND p.proargnames IS NOT DISTINCT FROM expected.arg_names
+            AND p.proargdefaults IS NULL AND p.pronargdefaults = 0
+            AND p.prokind = 'f' AND NOT p.proretset AND p.proargmodes IS NULL
+            AND p.proparallel = 'u' AND p.procost = 100 AND p.prorows = 0 AND NOT p.proleakproof
         )
       )
     ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER, bodies.apply, bodies.row, bodies.truncate]);
@@ -451,7 +568,10 @@ async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Pro
          FROM pg_trigger t
         WHERE t.tgrelid = 'records'::regclass AND t.tgname = ANY($1::text[]) AND NOT t.tgisinternal
        UNION ALL
-       SELECT 'function', p.proname::text, NULL, pg_get_functiondef(p.oid)
+       -- pg_get_functiondef rejects aggregates, so a same-name aggregate is fingerprinted by its kind and arguments.
+       SELECT 'function', p.proname::text, NULL,
+              CASE WHEN p.prokind = 'a' THEN 'aggregate(' || pg_catalog.oidvectortypes(p.proargtypes) || ')'
+                   ELSE pg_get_functiondef(p.oid) END
          FROM pg_proc p
         WHERE p.proname = ANY($2::text[]) AND p.pronamespace = to_regnamespace(current_schema())
      ) item`,
