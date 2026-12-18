@@ -30,6 +30,7 @@ import type { PoolClient } from "pg";
 import { systemScope } from "../server/person-scope.ts";
 import {
   closePostgresStorage,
+  ensurePostgresCheckConstraint,
   getPostgresPool,
   initPostgresStorage,
   migratePostgresClientEventSubscriptionAuthority,
@@ -318,6 +319,69 @@ if (POSTGRES_URL) {
         assertNoAlterTable(
           await recorded((client) => migratePostgresClientEventSubscriptionAuthority(TEST_SCOPE, client)),
           "client_event_subscriptions after repair"
+        );
+      }
+    );
+  });
+
+  test("a same-name CHECK is kept only on exact text, validated in place, and never replaces another constraint type", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        connectionString: POSTGRES_URL,
+        databaseName: "boot_steady_checks",
+        closeConnections: closePostgresStorage,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const kindName = "client_event_subscriptions_authority_kind_check";
+        const expected = await constraintDefinition("client_event_subscriptions", kindName);
+        const ensureKind = (client: PoolClient): Promise<boolean> =>
+          ensurePostgresCheckConstraint(
+            client,
+            "client_event_subscriptions",
+            kindName,
+            "CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent'))",
+            "CHECK ((authority_kind = ANY (ARRAY['client_grant'::text, 'trusted_owner_agent'::text])))"
+          );
+
+        // The same values compared as bpchar ignore trailing spaces: a different check, so it is replaced.
+        await postgresQuery(`ALTER TABLE client_event_subscriptions DROP CONSTRAINT ${kindName}`);
+        await postgresQuery(
+          `ALTER TABLE client_event_subscriptions ADD CONSTRAINT ${kindName}
+             CHECK ((authority_kind)::bpchar IN ('client_grant', 'trusted_owner_agent'))`
+        );
+        assert.notEqual(await constraintDefinition("client_event_subscriptions", kindName), expected);
+        await recorded(async (client) => void (await ensureKind(client)));
+        assert.equal(await constraintDefinition("client_event_subscriptions", kindName), expected, "bpchar cast check replaced");
+
+        // A matching NOT VALID check is validated, not dropped and re-added.
+        await postgresQuery(`ALTER TABLE client_event_subscriptions DROP CONSTRAINT ${kindName}`);
+        await postgresQuery(
+          `ALTER TABLE client_event_subscriptions ADD CONSTRAINT ${kindName}
+             CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent')) NOT VALID`
+        );
+        const validating = await recorded(async (client) => void (await ensureKind(client)));
+        assert.ok(validating.some((sql) => /\bVALIDATE CONSTRAINT\b/.test(sql)), "NOT VALID check validated");
+        assert.ok(!validating.some((sql) => /\bDROP CONSTRAINT\b/.test(sql)), "NOT VALID check not dropped");
+        assert.equal(await constraintDefinition("client_event_subscriptions", kindName), expected);
+        assertNoAlterTable(
+          await recorded(async (client) => void (await ensureKind(client))),
+          "validated matching check"
+        );
+
+        // A same-name UNIQUE constraint is a blocker, not something to drop.
+        await postgresQuery(`ALTER TABLE client_event_subscriptions DROP CONSTRAINT ${kindName}`);
+        await postgresQuery(`ALTER TABLE client_event_subscriptions ADD CONSTRAINT ${kindName} UNIQUE (authority_kind, grant_id)`);
+        const client = await getPostgresPool().connect();
+        try {
+          await assert.rejects(ensureKind(client), /not a CHECK; refusing to replace it/);
+        } finally {
+          client.release();
+        }
+        assert.match(
+          (await constraintDefinition("client_event_subscriptions", kindName)) ?? "",
+          /^UNIQUE /,
+          "same-name UNIQUE constraint left in place"
         );
       }
     );

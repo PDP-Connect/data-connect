@@ -997,266 +997,21 @@ export async function ensurePostgresColumns(
 }
 
 /**
- * Canonicalize a CHECK definition for exact comparison against
- * pg_get_constraintdef output. The server renders `x IN (...)` as
- * `x = ANY (ARRAY[...])`, appends `::text` casts, and parenthesizes every
- * subexpression. Those rendering differences are normalized by parsing the
- * boolean structure: AND/OR grouping and string-literal contents are
- * preserved exactly (a regrouped or widened check, or a literal differing
- * only in whitespace, never compares equal), while redundant parentheses,
- * `::text` casts outside literals, and IN vs = ANY (ARRAY[...]) do not
- * churn an already-correct check. A definition this parser cannot handle
- * falls back to its raw token sequence (parentheses and literals intact),
- * which can only mismatch and be repaired, never false-equal.
- */
-function normalizePostgresCheckDefinition(definition: string): string {
-  const tokens: string[] = [];
-  let i = 0;
-  while (i < definition.length) {
-    const ch = definition[i] as string;
-    if (/\s/.test(ch)) {
-      i += 1;
-    } else if (ch === "'") {
-      let j = i + 1;
-      let literal = "";
-      while (j < definition.length) {
-        if (definition[j] === "'") {
-          if (definition[j + 1] === "'") {
-            literal += "'";
-            j += 2;
-          } else {
-            j += 1;
-            break;
-          }
-        } else {
-          literal += definition[j];
-          j += 1;
-        }
-      }
-      tokens.push(`'${literal.replace(/'/g, "''")}'`);
-      i = j;
-    } else if (ch === '"') {
-      const end = definition.indexOf('"', i + 1);
-      const stop = end === -1 ? definition.length : end + 1;
-      tokens.push(definition.slice(i, stop));
-      i = stop;
-    } else if (/[A-Za-z_]/.test(ch)) {
-      let j = i;
-      while (j < definition.length && /[A-Za-z0-9_$]/.test(definition[j] as string)) {
-        j += 1;
-      }
-      tokens.push(definition.slice(i, j).toLowerCase());
-      i = j;
-    } else if (/[0-9]/.test(ch)) {
-      let j = i;
-      while (j < definition.length && /[0-9.]/.test(definition[j] as string)) {
-        j += 1;
-      }
-      tokens.push(definition.slice(i, j));
-      i = j;
-    } else if (definition.startsWith("::", i) || definition.startsWith("<>", i) ||
-               definition.startsWith("!=", i) || definition.startsWith("<=", i) ||
-               definition.startsWith(">=", i)) {
-      tokens.push(definition.slice(i, i + 2));
-      i += 2;
-    } else {
-      tokens.push(ch);
-      i += 1;
-    }
-  }
-  let pos = 0;
-  const peek = (): string | undefined => tokens[pos];
-  const next = (): string => {
-    const token = tokens[pos];
-    if (token === undefined) {
-      throw new Error("unexpected end of CHECK definition");
-    }
-    pos += 1;
-    return token;
-  };
-  const expect = (token: string): void => {
-    if (next() !== token) {
-      throw new Error(`expected ${token} in CHECK definition`);
-    }
-  };
-  const skipCast = (): void => {
-    while (peek() === "::") {
-      next();
-      next(); // cast type name, e.g. text; rendering noise outside literals
-      if (peek() === "[") {
-        expect("[");
-        expect("]");
-      }
-    }
-  };
-  const operand = (): string => {
-    if (peek() === "(") {
-      next();
-      const inner = operand();
-      expect(")");
-      skipCast();
-      return inner;
-    }
-    let value = next();
-    while (peek() === ".") {
-      next();
-      value += `.${next()}`;
-    }
-    skipCast();
-    return value;
-  };
-  const literalList = (close: string): string => {
-    const items: string[] = [];
-    if (peek() !== close) {
-      items.push(operand());
-      while (peek() === ",") {
-        next();
-        items.push(operand());
-      }
-    }
-    expect(close);
-    return items.join(",");
-  };
-  const predicate = (): string => {
-    const left = operand();
-    const op = peek();
-    if (op === "is") {
-      next();
-      const negated = peek() === "not" ? (next(), " not") : "";
-      return `${left} is${negated} ${next()}`;
-    }
-    if (op === "in") {
-      next();
-      expect("(");
-      return `${left}=any[${literalList(")")} ]`.replace(" ]", "]");
-    }
-    if (op === "=" || op === "<>" || op === "!=" || op === "<" || op === ">" || op === "<=" || op === ">=") {
-      next();
-      if (peek() === "any") {
-        next();
-        expect("(");
-        expect("array");
-        expect("[");
-        const items = literalList("]");
-        expect(")");
-        return `${left}${op}any[${items}]`;
-      }
-      return `${left}${op}${operand()}`;
-    }
-    return left;
-  };
-  const primary = (): string => {
-    if (peek() === "(") {
-      // Parenthesized subexpression, unless it is a parenthesized operand
-      // starting a predicate such as (grant_id) IS NOT NULL; try the
-      // expression parse and fall back to the predicate parse.
-      const saved = pos;
-      try {
-        next();
-        const inner = parseOr();
-        expect(")");
-        const after = peek();
-        if (after === "is" || after === "in" || after === "=" || after === "<>" || after === "!=" ||
-            after === "<" || after === ">" || after === "<=" || after === ">=") {
-          throw new Error("parenthesized operand, not subexpression");
-        }
-        return inner;
-      } catch {
-        pos = saved;
-        return predicate();
-      }
-    }
-    return predicate();
-  };
-  const unary = (): string => {
-    if (peek() === "not") {
-      next();
-      return `not(${unary()})`;
-    }
-    return primary();
-  };
-  const combine = (op: string, parts: string[]): string => {
-    const flat: string[] = [];
-    for (const part of parts) {
-      if (part.startsWith(`${op}(`) && part.endsWith(")")) {
-        flat.push(...splitTopLevel(part.slice(op.length + 1, -1)));
-      } else {
-        flat.push(part);
-      }
-    }
-    return flat.length === 1 ? (flat[0] as string) : `${op}(${flat.join(",")})`;
-  };
-  const splitTopLevel = (text: string): string[] => {
-    const parts: string[] = [];
-    let depth = 0;
-    let inLiteral = false;
-    let start = 0;
-    for (let k = 0; k < text.length; k += 1) {
-      const c = text[k] as string;
-      if (inLiteral) {
-        if (c === "'") {
-          if (text[k + 1] === "'") {
-            k += 1;
-          } else {
-            inLiteral = false;
-          }
-        }
-      } else if (c === "'") {
-        inLiteral = true;
-      } else if (c === "(" || c === "[") {
-        depth += 1;
-      } else if (c === ")" || c === "]") {
-        depth -= 1;
-      } else if (c === "," && depth === 0) {
-        parts.push(text.slice(start, k));
-        start = k + 1;
-      }
-    }
-    parts.push(text.slice(start));
-    return parts;
-  };
-  const parseAnd = (): string => {
-    const parts = [unary()];
-    while (peek() === "and") {
-      next();
-      parts.push(unary());
-    }
-    return combine("and", parts);
-  };
-  const parseOr = (): string => {
-    const parts = [parseAnd()];
-    while (peek() === "or") {
-      next();
-      parts.push(parseAnd());
-    }
-    return combine("or", parts);
-  };
-  try {
-    if (peek() === "check") {
-      next();
-    }
-    const canonical = parseOr();
-    if (pos !== tokens.length) {
-      throw new Error("trailing tokens in CHECK definition");
-    }
-    return canonical;
-  } catch {
-    return tokens.join(" ");
-  }
-}
-
-/**
- * Install a CHECK constraint only when the catalog definition differs from
- * `definition` (a full `CHECK (...)` clause). A same-name constraint of any
- * type is replaced, and a matching but NOT VALID check is re-added so
- * existing rows are validated; only a matching, validated CHECK is skipped.
- * Returns true when DDL ran. `table` must be a bare table name.
+ * Install a CHECK constraint unless a validated CHECK of that name already
+ * reads exactly `rendered`: the text pg_get_constraintdef returns for
+ * `definition` (a full `CHECK (...)` clause). Exact text cannot compare a
+ * regrouped, widened or recast check as equal; a server that renders the same
+ * check differently only re-adds it. A matching NOT VALID check is validated
+ * in place. A same-name constraint that is not a CHECK is never dropped:
+ * startup stops and names it. Returns true when DDL ran. `table` must be a
+ * bare table name.
  */
 export async function ensurePostgresCheckConstraint(
   client: PoolClient,
   table: string,
   name: string,
-  definition: string
+  definition: string,
+  rendered: string
 ): Promise<boolean> {
   assertBarePostgresTableName(table);
   const existing = await client.query<{ contype: string; convalidated: boolean; definition: string }>(
@@ -1265,23 +1020,25 @@ export async function ensurePostgresCheckConstraint(
     [table, name]
   );
   const row = existing.rows[0];
-  const current = row?.definition;
-  if (
-    row !== undefined &&
-    row.contype === "c" &&
-    row.convalidated &&
-    normalizePostgresCheckDefinition(row.definition) === normalizePostgresCheckDefinition(definition)
-  ) {
-    return false;
+  const target = quotePostgresIdentifier(table);
+  const constraint = quotePostgresIdentifier(name);
+  if (row === undefined) {
+    await client.query(`ALTER TABLE ${target} ADD CONSTRAINT ${constraint} ${definition}`);
+    return true;
   }
-  if (current !== undefined) {
-    await client.query(
-      `ALTER TABLE ${quotePostgresIdentifier(table)} DROP CONSTRAINT ${quotePostgresIdentifier(name)}`
+  if (row.contype !== "c") {
+    throw new Error(
+      `${table} has a constraint named ${name} of type ${row.contype}, not a CHECK; refusing to replace it`
     );
   }
-  await client.query(
-    `ALTER TABLE ${quotePostgresIdentifier(table)} ADD CONSTRAINT ${quotePostgresIdentifier(name)} ${definition}`
-  );
+  const current = row.convalidated ? row.definition : row.definition.replace(/ NOT VALID$/u, "");
+  if (current === rendered) {
+    if (row.convalidated) return false;
+    await client.query(`ALTER TABLE ${target} VALIDATE CONSTRAINT ${constraint}`);
+    return true;
+  }
+  // One statement, so a failed ADD cannot leave the table without the check.
+  await client.query(`ALTER TABLE ${target} DROP CONSTRAINT ${constraint}, ADD CONSTRAINT ${constraint} ${definition}`);
   return true;
 }
 
@@ -1703,7 +1460,8 @@ export async function migratePostgresRecordRejectionBytePayload(scope: SystemSco
       client,
       "record_rejections",
       "record_rejections_status_check",
-      "CHECK (status IN ('pending', 'stale_after_acceptance'))"
+      "CHECK (status IN ('pending', 'stale_after_acceptance'))",
+      "CHECK ((status = ANY (ARRAY['pending'::text, 'stale_after_acceptance'::text])))"
     );
     const legacyTextColumn = await client.query(
       `SELECT 1 FROM information_schema.columns
@@ -3478,9 +3236,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "INTEGER", name: "parent_generation" },
       { definition: "TEXT", name: "superseded_at" },
     ]);
+    await ensurePostgresColumnNullability(client, "oauth_refresh_tokens", "grant_id", false);
     await client.query(`
-      ALTER TABLE oauth_refresh_tokens
-        ALTER COLUMN grant_id DROP NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_pg_tokens_package_id
         ON tokens(package_id);
       CREATE INDEX IF NOT EXISTS idx_pg_tokens_refresh_family
@@ -7439,7 +7196,8 @@ export async function migratePostgresClientEventSubscriptionAuthority(
     client,
     "client_event_subscriptions",
     "client_event_subscriptions_authority_kind_check",
-    "CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent'))"
+    "CHECK (authority_kind IN ('client_grant', 'trusted_owner_agent'))",
+    "CHECK ((authority_kind = ANY (ARRAY['client_grant'::text, 'trusted_owner_agent'::text])))"
   );
   await ensurePostgresCheckConstraint(
     client,
@@ -7448,7 +7206,9 @@ export async function migratePostgresClientEventSubscriptionAuthority(
     `CHECK (
          (authority_kind = 'client_grant' AND grant_id IS NOT NULL)
          OR (authority_kind = 'trusted_owner_agent' AND grant_id IS NULL)
-       )`
+       )`,
+    "CHECK ((((authority_kind = 'client_grant'::text) AND (grant_id IS NOT NULL)) OR " +
+      "((authority_kind = 'trusted_owner_agent'::text) AND (grant_id IS NULL))))"
   );
   await client.query(
     `CREATE INDEX IF NOT EXISTS idx_pg_client_event_subscriptions_authority
