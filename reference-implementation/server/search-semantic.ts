@@ -79,7 +79,7 @@ import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-inde
 import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
-import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
+import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
@@ -4940,7 +4940,7 @@ export function buildSemanticSearchPlanForGrant({
   connectorId?: string | null;
   connectorInstanceId?: string | null;
 }): SemanticPlanEntry[] {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  declaredGrantedStreams(manifest, grant, streamsFilter);
   assertOwnerSearchFilterAuthority(manifest, streamsFilter);
   if (!grant.streams) {
     return [];

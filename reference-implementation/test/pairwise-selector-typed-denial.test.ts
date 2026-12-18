@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { getDb } from "../server/db.ts";
+import { postgresQuery } from "../server/postgres-storage.ts";
 import {
 	CLIENT_A,
 	CLIENT_B,
@@ -113,7 +115,57 @@ test("a refused selector still carries the reference trace id", async (t) => {
 	for (const route of ROUTES) {
 		const reply = await fx.client(route.path(`instance_id=${CLIENT_B}`));
 		assertTypedDenial(route.label, reply);
-		if (route.label === "records-list") continue; // refused before the route's trace setup, as before this change
 		assert.match(reply.headers.toLowerCase(), /pdpp-reference-trace-id","trc_/, `${route.label}: ${reply.headers}`);
 	}
+});
+
+test("the trace id on a refused selector resolves to query.received and query.rejected events", async (t) => {
+	const fx = await fixtureWithUnusableBinding(t);
+	for (const route of ROUTES) {
+		const reply = await fx.client(route.path(`instance_id=${CLIENT_B}`));
+		assertTypedDenial(route.label, reply);
+		const traceId = /pdpp-reference-trace-id","(trc_[^"]+)"/i.exec(reply.headers)?.[1];
+		assert.ok(traceId, `${route.label}: ${reply.headers}`);
+		// Read the spine rows for this trace directly: the owner-scoped page
+		// helper needs a people row this fixture does not seed.
+		const rows =
+			process.env.CORE1_DETAIL_PG === "1"
+				? (await postgresQuery("SELECT event_type FROM spine_events WHERE trace_id = $1", [traceId])).rows
+				: (getDb()
+						.prepare("SELECT event_type FROM spine_events WHERE trace_id = ?")
+						.all(traceId) as { event_type: string }[]);
+		const kinds = rows.map((row) => row.event_type);
+		assert.ok(kinds.includes("query.received"), `${route.label}: ${kinds.join(",")}`);
+		assert.ok(kinds.includes("query.rejected"), `${route.label}: ${kinds.join(",")}`);
+	}
+});
+
+test("a malformed filter value answers its own error, not the selector denial, on schema, search and aggregate", async (t) => {
+	const fx = await fixtureWithUnusableBinding(t);
+	const cases = [
+		`/v1/schema?stream=top_artists&filter[rank]=abc&instance_id=${CLIENT_B}`,
+		`/v1/search?q=application&streams[]=top_artists&filter[rank]=abc&instance_id=${CLIENT_B}`,
+		`/v1/streams/top_artists/aggregate?metric=count&filter[rank][gte]=abc&instance_id=${CLIENT_B}`,
+	];
+	for (const path of cases) {
+		const reply = await fx.client(path);
+		assert.equal(reply.status, 400, `${path}: ${reply.text}`);
+		assert.notEqual(
+			(reply.body.error as Record<string, unknown>)?.code,
+			"grant_instance_not_allowed",
+			`${path}: ${reply.text}`,
+		);
+		assert.match(reply.text, /filter/, path);
+	}
+	// The same precedence for the routes' other value and stream errors.
+	const detail = await fx.client(`/v1/schema?detail=full&instance_id=${CLIENT_B}`);
+	assert.equal(detail.status, 400, detail.text);
+	assert.match(detail.text, /detail/, detail.text);
+	const stream = await fx.client(`/v1/search?q=application&streams[]=folders&instance_id=${CLIENT_B}`);
+	assert.equal(stream.status, 403, stream.text);
+	assert.equal(
+		(stream.body.error as Record<string, unknown>)?.code,
+		"grant_stream_not_allowed",
+		stream.text,
+	);
 });
