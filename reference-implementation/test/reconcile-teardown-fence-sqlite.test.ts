@@ -152,3 +152,38 @@ test(
     assert.equal(generation.g, 2, "checkpoint stays at the newer generation");
   })
 );
+
+test(
+  "[sqlite] counter-only stream (no live records) is discovered and its projections cleared",
+  withFixture(async () => {
+    // Live records already pruned; only a version counter and projection
+    // rows remain for this stream. Union discovery must surface it, or
+    // the checkpoint advances past it and nothing ever retries it.
+    getDb()
+      .prepare(
+        "INSERT INTO version_counter (connector_id, connector_instance_id, stream, max_version, changes_floor) VALUES (?, ?, 'counter_only', 7, 3)"
+      )
+      .run(CONNECTOR_ID, INSTANCE);
+    seedProjection("counter_only", "gone:0");
+    const result = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+    assert.equal(result.advanced, true);
+    assert.ok(result.streams.includes("counter_only"), "counter-only stream is in the teardown set");
+    assert.deepEqual(
+      getDb()
+        .prepare(
+          `SELECT (SELECT COUNT(*) FROM version_counter
+                    WHERE connector_instance_id = ? AND stream = 'counter_only') AS counter,
+                  (SELECT COUNT(*) FROM lexical_search_index
+                    WHERE connector_instance_id = ? AND stream = 'counter_only') AS lexical,
+                  (SELECT COUNT(*) FROM semantic_search_meta
+                    WHERE connector_instance_id = ? AND stream = 'counter_only') AS semantic,
+                  (SELECT record_reset_generation FROM connector_instances
+                    WHERE connector_instance_id = ?) AS reset_generation`
+        )
+        .get(INSTANCE, INSTANCE, INSTANCE, INSTANCE),
+      { counter: 0, lexical: 0, semantic: 0, reset_generation: 1 },
+      "counter and projections cleared (semantic even with no embedding backend), reset generation advanced"
+    );
+    assert.equal(marker(), null, "teardown marker retired after projections are gone");
+  })
+);

@@ -6706,17 +6706,10 @@ export async function deleteAllRecordsForConnector(
   const namespaceRows = instanceIdFilter
     ? namespaceRowsUnfiltered.filter((row) => instanceIdFilter.has(row.connector_instance_id))
     : namespaceRowsUnfiltered;
-  let deletedCount: number;
-  if (instanceIdFilter) {
-    const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    deletedCount = filteredInstanceIds.reduce((sum, instanceId) => {
-      const instanceCountRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [instanceId]);
-      return sum + (instanceCountRow?.count || 0);
-    }, 0);
-  } else {
-    const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByConnector, [storageConnectorId]);
-    deletedCount = countRow?.count || 0;
-  }
+  // Counted inside each instance's fenced delete transaction below (live
+  // rows only, matching Postgres `deleted = FALSE`), never before the
+  // fence: a pre-fence count double-counts under concurrent invalidations.
+  let deletedCount = 0;
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6730,10 +6723,11 @@ export async function deleteAllRecordsForConnector(
       if (!instanceStreams) {
         return;
       }
-      const instanceDeletedCount =
-        getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [connectorInstanceId])?.count ?? 0;
+      let instanceDeletedCount = 0;
       crashPoint("connector-teardown:before-durable-delete");
       writeTransaction(() => {
+        instanceDeletedCount =
+          getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByInstance, [connectorInstanceId])?.count ?? 0;
         advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, instanceStreams);
         for (const stream of instanceStreams) {
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
@@ -6746,6 +6740,7 @@ export async function deleteAllRecordsForConnector(
       // Durable delete committed: bank it in the cumulative progress before
       // any later step can fail, so a contention retry reports the total
       // across attempts instead of only what the retry itself deleted.
+      deletedCount += instanceDeletedCount;
       recordDeleteProgress(progress, instanceDeletedCount, instanceStreams);
       crashPoint("connector-teardown:after-durable-delete");
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
@@ -6816,27 +6811,9 @@ async function postgresDeleteAllRecordsForConnector(
     : pairsResult.rows;
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
 
-  let deletedCount: number;
-  if (instanceIdFilter) {
-    const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    if (filteredInstanceIds.length === 0) {
-      deletedCount = 0;
-    } else {
-      const countResult = await postgresQuery<CountRow>(
-        `SELECT COUNT(*)::int AS count FROM records
-           WHERE connector_id = $1 AND deleted = FALSE AND connector_instance_id = ANY($2::text[])`,
-        [connectorId, filteredInstanceIds]
-      );
-      deletedCount = Number(countResult.rows[0]?.count || 0);
-    }
-  } else {
-    const countResult = await postgresQuery<CountRow>(
-      `SELECT COUNT(*)::int AS count FROM records
-         WHERE connector_id = $1 AND deleted = FALSE`,
-      [connectorId]
-    );
-    deletedCount = Number(countResult.rows[0]?.count || 0);
-  }
+  // Counted inside each stream's fenced delete transaction
+  // (postgresDeleteAllRecords returns it), never before the fence.
+  let deletedCount = 0;
 
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6852,12 +6829,9 @@ async function postgresDeleteAllRecordsForConnector(
         return;
       }
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
-        const streamCount = await postgresQuery<CountRow>(
-          "SELECT COUNT(*)::int AS count FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE",
-          [connectorInstanceId, stream]
-        );
-        await postgresDeleteAllRecords(RECORD_MAINTENANCE_SCOPE, storageTarget, stream);
-        recordDeleteProgress(progress, Number(streamCount.rows[0]?.count ?? 0), [stream]);
+        const streamDeletedCount = await postgresDeleteAllRecords(RECORD_MAINTENANCE_SCOPE, storageTarget, stream);
+        deletedCount += streamDeletedCount;
+        recordDeleteProgress(progress, streamDeletedCount, [stream]);
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
@@ -7105,10 +7079,21 @@ async function reconcileRecordIdentityUnderScope(
         }
         return unchanged;
       }
-      const streams = allowUnboundedReadAcknowledged<ConnectionStreamRow>(
-        referenceQueries.recordsDeleteListStreamsByInstance, [connectorInstanceId]
-      ).map(row => row.stream);
-      const deletedCount = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [connectorInstanceId])?.count ?? 0;
+      // Same union discovery as the Postgres checkpoint: a stream whose
+      // live records were already pruned but which still has history, a
+      // version counter, or blob bindings must surface, or its counter /
+      // history / bindings survive and its reset generation never advances.
+      const streams = (getDb().prepare(
+        `SELECT stream FROM records WHERE connector_instance_id = ?
+          UNION SELECT stream FROM record_changes WHERE connector_instance_id = ?
+          UNION SELECT stream FROM version_counter WHERE connector_instance_id = ?
+          UNION SELECT stream FROM blob_bindings WHERE connector_instance_id = ?
+          ORDER BY stream`
+      ).all(connectorInstanceId, connectorInstanceId, connectorInstanceId, connectorInstanceId) as Array<{ stream: string }>)
+        .map(row => row.stream);
+      // Live rows only, matching the Postgres checkpoint count.
+      const deletedCount =
+        getOne<CountRow>(referenceQueries.recordsDeleteCountLiveRecordsByInstance, [connectorInstanceId])?.count ?? 0;
       crashPoint("connector-teardown:before-durable-delete");
       advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, streams);
       for (const stream of streams) {
