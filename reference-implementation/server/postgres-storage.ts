@@ -5115,7 +5115,7 @@ export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(
     "connector summary source-revision primitive",
     timeouts,
     log,
-    () => installPostgresConnectorSummarySourceRevisionPrimitive(client),
+    () => installPostgresConnectorSummarySourceRevisionPrimitive(scope, client),
     { data: "the connector summary source-revision primitive", tables: "records, connector_instances", lockOnly: true }
   );
 }
@@ -5326,7 +5326,9 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
   return result.rows[0]?.current === true;
 }
 
-async function installPostgresConnectorSummarySourceRevisionPrimitive(client: PoolClient): Promise<void> {
+async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: SystemScope, client: PoolClient): Promise<void> {
+  // The repair advances every connection's source revision, which is install-wide work.
+  requireSystemScope(scope);
   const sourceTables = [
     "records",
     "version_counter",
