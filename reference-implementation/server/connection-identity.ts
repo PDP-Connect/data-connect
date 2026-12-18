@@ -459,10 +459,22 @@ export async function listGrantedConnectionsForStream({
     }
     const { bindings } = await resolveFanInBindings({ authorizedInstanceIds, connectorId, ownerSubjectId });
     const readable = new Set(bindings.map((binding) => binding.connectorInstanceId));
-    const identities = await Promise.all(
-      [...new Set(authorizedInstanceIds)].filter((connectorInstanceId) => readable.has(connectorInstanceId)).map((connectorInstanceId) =>
-        resolveRecordIdentityForBinding(connectorInstanceId, connectorId)
+    // A revoked connection is not a live granted source: the owner enumeration below lists active connections
+    // only, and the grant enumeration must match it, or schema discovery offers (and the detail=full ambiguity
+    // count includes) a connection that is no longer live. A missing row keeps the fan-in reading above.
+    const store = getStore();
+    const liveIds = (
+      await Promise.all(
+        [...new Set(authorizedInstanceIds)]
+          .filter((connectorInstanceId) => readable.has(connectorInstanceId))
+          .map(async (connectorInstanceId) => {
+            const instance = await store.get(connectorInstanceId);
+            return instance?.status === "revoked" ? null : connectorInstanceId;
+          })
       )
+    ).filter((connectorInstanceId): connectorInstanceId is string => connectorInstanceId !== null);
+    const identities = await Promise.all(
+      liveIds.map((connectorInstanceId) => resolveRecordIdentityForBinding(connectorInstanceId, connectorId))
     );
     return identities
       .filter((identity): identity is { connectionId: string; displayName?: string } => identity !== null)

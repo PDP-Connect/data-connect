@@ -253,12 +253,15 @@ test("ambiguous detail=full schema counts a revoked second connection the same w
 		updatedAt: now,
 	});
 	// The early refusal counts sources the way the handler does: with B revoked only A is a live source, so
-	// detail=full is unambiguous and the plain request succeeds; a refused selector answers exactly that,
-	// body included, not merely the same status and code.
+	// detail=full is unambiguous and the plain request succeeds. With no request error left to answer first,
+	// a refused selector gets the typed denial, never ambiguous_schema_detail from counting the revoked B.
 	const plain = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
 	assert.equal(plain.status, 200, plain.text);
 	assert.equal((plain.body.error as Record<string, unknown> | undefined)?.code, undefined, plain.text);
 	const refused = await fx.client(`/v1/schema?stream=top_artists&detail=full&instance_id=inst_v1_pairwise_client_unusable`);
-	assert.equal(refused.status, plain.status, refused.text);
-	assert.deepEqual(errorWithoutRequestId(refused), errorWithoutRequestId(plain), `${refused.text} vs ${plain.text}`);
+	assertTypedDenial("revoked B, refused selector", refused);
+	for (const reply of [plain, refused]) {
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
+		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
+	}
 });
