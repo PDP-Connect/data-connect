@@ -47,6 +47,7 @@ import {
   withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -3880,24 +3881,34 @@ export async function postgresListStreams(
   return summaries;
 }
 
-export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: string): Promise<number> {
+export function postgresDeleteAllRecords(scope: SystemScope, storageTarget: StorageTarget, stream: string): Promise<number> {
+  requireSystemScope(scope);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
   return withPostgresTransaction(
     async (client) => {
-      const countResult = await client.query(
-        `SELECT COUNT(*)::int AS count FROM records
-       WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE`,
-        [connectorInstanceId, stream]
-      );
-      const deletedRecordCount = Number(countResult.rows[0]?.count || 0);
-      await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
-      await deletePostgresRecordTailForPair(client, connectorInstanceId, stream);
+      const count = await deletePostgresRecordsWithinInstanceTransaction(scope, client, connectorInstanceId, stream);
       crashPoint("connector-teardown:before-commit");
-      return deletedRecordCount;
+      return count;
     },
     { lockConnectorInstanceId: connectorInstanceId }
   );
+}
+
+/** Delete a record tail using the instance fence already held by the caller. */
+export async function deletePostgresRecordsWithinInstanceTransaction(
+  scope: SystemScope, client: PgClient, connectorInstanceId: string, stream: string,
+  options: { deleteSearchProjections?: boolean } = {},
+): Promise<number> {
+  requireSystemScope(scope);
+  const countResult = await client.query(
+    `SELECT COUNT(*)::int AS count FROM records
+       WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE`,
+    [connectorInstanceId, stream]
+  );
+  await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
+  await deletePostgresRecordTailForPair(client, connectorInstanceId, stream, options.deleteSearchProjections ?? true);
+  return Number(countResult.rows[0]?.count || 0);
 }
 
 /**
@@ -3967,7 +3978,8 @@ async function advancePostgresRecordResetGenerationForStreams(
 async function deletePostgresRecordTailForPair(
   client: PgClient,
   connectorInstanceId: string,
-  stream: string
+  stream: string,
+  deleteSearchProjections: boolean
 ): Promise<void> {
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
@@ -3981,6 +3993,14 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
+  if (!deleteSearchProjections) {
+    // The record-identity generation path deletes search projections after
+    // the checkpoint commits, guarded by the durable pending-teardown
+    // marker, so an interruption leaves them for the restart redo (SQLite
+    // parity). Deleting them here would clear them before that marker
+    // could ever be observed.
+    return;
+  }
   await client.query("DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

@@ -433,10 +433,11 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsDatasetGetStreamTimeBounds: ReadOneQuery;
   readonly recordsDatasetGetTopConnectorsByRecordCount: IterateQuery;
   readonly recordsDeleteAdvanceRecordResetGeneration: MutationQuery;
-  readonly recordsDeleteCountRecordsByConnector: ReadOneQuery;
   // Records — owner-driven deletion paths.
   readonly recordsDeleteAddSharedBlobBytesToHeirsByInstance: MutationQuery;
   readonly recordsDeleteCountRecordsByInstance: ReadOneQuery;
+  readonly recordsDeleteCountLiveRecordsByInstance: ReadOneQuery;
+  readonly recordsDeleteCountLiveRecordsByStream: ReadOneQuery;
   readonly recordsDeleteCountRecordsByStream: ReadOneQuery;
   readonly recordsDeleteDebitReclaimedBlobsFromHolders: MutationQuery;
   readonly recordsDeleteDeleteAttentionRecordsByInstance: MutationQuery;
@@ -935,6 +936,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Records — deletion.
     "recordsDeleteCountRecordsByStream",
     "recordsDeleteCountRecordsByInstance",
+    "recordsDeleteCountLiveRecordsByInstance",
+    "recordsDeleteCountLiveRecordsByStream",
     "recordsDeleteDeleteRecordsByStream",
     "recordsDeleteDeleteRecordsByInstance",
     "recordsDeleteDeleteRecordChangesByStream",
@@ -956,7 +959,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDeleteProbeLiveCanonicalRecord",
     "recordsDeleteAdvanceRecordResetGeneration",
     "recordsDeleteGetRecordResetGeneration",
-    "recordsDeleteCountRecordsByConnector",
     // Records — Collection Profile sync-state.
     "recordsSyncStateListGrantConnectorState",
     "recordsSyncStateListConnectorState",

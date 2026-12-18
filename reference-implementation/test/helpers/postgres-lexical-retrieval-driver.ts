@@ -21,6 +21,7 @@ import type { LexicalIdentity } from "./lexical-retrieval-conformance.ts";
  */
 
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../../server/owner-auth.ts";
+import { systemScope } from "../../server/person-scope.ts";
 import {
   postgresLexicalIndexDelete,
   postgresLexicalIndexDeleteByConnectorStream,
@@ -60,7 +61,10 @@ export function createPostgresLexicalRetrievalDriver({ databaseUrl }: { database
     },
 
     async deleteStream({ connectorId, stream }: { connectorId: string; stream: string }) {
-      await postgresLexicalIndexDeleteByConnectorStream({ connectorId, stream });
+      await postgresLexicalIndexDeleteByConnectorStream(systemScope("lexical conformance driver stream delete"), {
+        connectorId,
+        stream,
+      });
       await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2", [
         cii(connectorId),
         stream,

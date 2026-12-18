@@ -47,9 +47,13 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import {
+  __setPendingTeardownChunkHookForTest,
   deleteAllRecordsForConnector,
   deleteConnectionRecordRowsSqlite,
+  type DeleteAllRecordsProgress,
   enumerateConnectionStreams,
+  ingestRecord,
+  reconcileInstanceRecordIdentity,
   teardownConnectionSearchProjection,
 } from "../server/records.ts";
 import { lexicalIndexBackfillForManifest } from "../server/search.ts";
@@ -712,27 +716,39 @@ for (const mode of ["connector-wide teardown", "owner connection deletion"] as c
   });
 }
 
-// Pins a dependency the matrix relies on: after the durable delete committed, the
-// reconcile retry no longer finds the pair (it enumerates `records` and
-// `version_counter`), so only the startup lexical backfill removes the index rows.
-test("[sqlite] index rows left by a failure after the durable delete survive the reconcile retry and are removed by the startup backfill", async () => {
+// After the durable delete committed, the pair has no records or history left, but its
+// search projection rows remain. Teardown discovery also enumerates projection-only
+// streams, so the reconcile retry itself removes them; the startup backfill stays a no-op.
+test("[sqlite] index rows left by a failure after the durable delete are removed by the reconcile retry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-index-"));
   try {
     const backend = sqliteBackend(dir);
-    await withScenario(backend, 0, async ({ ids }) => {
+    await withScenario(backend, 0, async ({ ids, seeded }) => {
+      const seededDeletedCount = Object.entries(seeded.pairs)
+        .filter(([pair]) => pair.startsWith("A/") || pair.startsWith("B/"))
+        .reduce((total, [, pair]) => total + pair.records, 0);
+      assert.ok(seededDeletedCount > 0, "fixture seeds records for both connections");
       assert.ok(await throwingAttempt(ids, "after-durable-delete", 1));
       const retry = await deleteAllRecordsForConnector(ids.connector);
       const afterRetry = await readTeardownState(backend.sql, ids);
-      assert.equal(retry.deletedCount, 0, "the retry finds no records left to delete");
-      assert.ok(
-        (afterRetry.pairs["A/items"]?.lexical ?? 0) > 0,
-        "the reconcile retry alone does not reach the orphan lexical rows"
+      assert.equal(
+        retry.deletedCount,
+        seededDeletedCount,
+        "the retry banks the crashed attempt's marker count plus its own deletes"
       );
+      const again = await deleteAllRecordsForConnector(ids.connector);
+      assert.equal(again.deletedCount, 0, "the banked marker count is reported exactly once");
+      assert.equal(
+        afterRetry.pairs["A/items"]?.lexical ?? 0,
+        0,
+        "the reconcile retry reaches the projection-only lexical rows"
+      );
+      assert.equal(afterRetry.pairs["A/notes"]?.lexical ?? 0, 0);
       await lexicalIndexBackfillForManifest({
         manifest: manifestFor(ids.connector) as never,
       });
       const afterBackfill = await readTeardownState(backend.sql, ids);
-      assert.equal(afterBackfill.pairs["A/items"]?.lexical, 0, "the startup backfill removes them");
+      assert.equal(afterBackfill.pairs["A/items"]?.lexical, 0, "the startup backfill leaves them gone");
       assert.equal(afterBackfill.pairs["A/notes"]?.lexical, 0);
     });
   } finally {
@@ -740,3 +756,279 @@ test("[sqlite] index rows left by a failure after the durable delete survive the
     rmSync(dir, { force: true, recursive: true });
   }
 });
+test("[sqlite] a malformed pending-teardown marker alone surfaces its instance and is cleared", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-malformed-marker-"));
+  try {
+    const backend = sqliteBackend(dir);
+    await withScenario(backend, 0, async ({ ids }) => {
+      await deleteAllRecordsForConnector(ids.connector);
+      await backend.sql.exec(
+        "UPDATE connector_instances SET record_identity_pending_teardown = $1 WHERE connector_instance_id = $2",
+        ["not-json", ids.instanceA]
+      );
+      await deleteAllRecordsForConnector(ids.connector);
+      const rows = await backend.sql.rows(
+        "SELECT record_identity_pending_teardown AS marker FROM connector_instances WHERE connector_instance_id = $1",
+        [ids.instanceA]
+      );
+      assert.equal(rows[0]?.marker ?? null, null, "the malformed marker is cleared, not left deferring publish");
+    });
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+test("[sqlite] a malformed scope_key semantic orphan is purged by instance", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-malformed-scope-"));
+  try {
+    const backend = sqliteBackend(dir);
+    await withScenario(backend, 0, async ({ ids }) => {
+      await deleteAllRecordsForConnector(ids.connector);
+      await backend.sql.exec(
+        `INSERT INTO semantic_search_blob(connector_id, connector_instance_id, scope_key, record_key, embedding)
+         VALUES($1, $2, $3, $4, $5)`,
+        [ids.connector, ids.instanceA, "not-json", "orphan", "[]"]
+      );
+      await deleteAllRecordsForConnector(ids.connector);
+      const rows = await backend.sql.rows(
+        "SELECT COUNT(*) AS n FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = $2",
+        [ids.instanceA, "not-json"]
+      );
+      assert.equal(Number(rows[0]?.n ?? 0), 0, "the malformed scope_key orphan does not survive teardown");
+    });
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+// --- PR #1942 final-review regressions (P1 + P2s) ---
+// Each test names what removing its fix does.
+
+/** Seed malformed-shape semantic blob orphans for instance A. */
+async function seedMalformedScopeBlobs(backend: Backend, ids: FixtureIds): Promise<void> {
+  for (const [scopeKey, recordKey] of [
+    ['["items"]', "orphan-single"],
+    ['["items",123]', "orphan-numeric-field"],
+    ['["items","subject","extra"]', "orphan-extra"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: stable seed order.
+    await backend.sql.exec(
+      `INSERT INTO semantic_search_blob(connector_id, connector_instance_id, scope_key, record_key, embedding)
+       VALUES($1, $2, $3, $4, $5)`,
+      [ids.connector, ids.instanceA, scopeKey, recordKey, "[0,0,0]"]
+    );
+  }
+}
+
+async function malformedScopeBlobCount(backend: Backend, ids: FixtureIds): Promise<number> {
+  const rows = await backend.sql.rows(
+    "SELECT COUNT(*) AS n FROM semantic_search_blob WHERE connector_instance_id = $1 AND record_key LIKE 'orphan-%'",
+    [ids.instanceA]
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+async function assertMalformedScopeShapesPurged(backend: Backend): Promise<void> {
+  await withScenario(backend, 0, async ({ ids }) => {
+    await deleteAllRecordsForConnector(ids.connector);
+    await seedMalformedScopeBlobs(backend, ids);
+    await deleteAllRecordsForConnector(ids.connector);
+    assert.equal(
+      await malformedScopeBlobCount(backend, ids),
+      0,
+      "scope_key shapes outside the stream-delete range are purged, not classified as a valid stream"
+    );
+  });
+}
+
+// Removing the streamFromScopeKey shape check classifies ["items"] as
+// stream "items"; the ["items", prefix delete never matches it and the
+// malformed purge skips it, so it survives. (["items",123] sorts inside
+// the prefix range and is deleted either way.)
+test("[sqlite] malformed scope_key shapes outside the delete range are purged", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-scope-shapes-"));
+  try {
+    await assertMalformedScopeShapesPurged(sqliteBackend(dir));
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+async function assertGenerationTeardownPurgesMalformedScopes(backend: Backend): Promise<void> {
+  await withScenario(backend, 0, async ({ ids }) => {
+    await deleteAllRecordsForConnector(ids.connector);
+    await seedMalformedScopeBlobs(backend, ids);
+    const generationRows = await backend.sql.rows(
+      "SELECT record_identity_generation AS g FROM connector_instances WHERE connector_instance_id = $1",
+      [ids.instanceA]
+    );
+    const generation = Number(generationRows[0]?.g ?? 0);
+    // A generation advance runs the per-instance teardown with no
+    // connector-wide teardown in between.
+    await reconcileInstanceRecordIdentity(ids.connector, ids.instanceA, generation + 1);
+    assert.equal(
+      await malformedScopeBlobCount(backend, ids),
+      0,
+      "the generation teardown path also purges malformed scope_key orphans"
+    );
+  });
+}
+
+// Removing the generation-path purge leaves the malformed scope rows
+// behind: the stream-prefix deletes can never match them.
+test("[sqlite] a generation teardown purges malformed scope_key orphans", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-malformed-generation-"));
+  try {
+    await assertGenerationTeardownPurgesMalformedScopes(sqliteBackend(dir));
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+// Removing the bank-after-chunks move banks instance A's marker count
+// into the first caller's progress before the stale fence is found, and
+// the retry reports the same count again: the total doubles.
+test("[sqlite] a stale fence mid-chunk does not double-count the marker total", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-stale-count-"));
+  try {
+    const backend = sqliteBackend(dir);
+    await withScenario(backend, 0, async ({ ids, seeded }) => {
+      const seededA = (seeded.pairs["A/items"]?.records ?? 0) + (seeded.pairs["A/notes"]?.records ?? 0);
+      assert.ok(seededA > 0, "fixture seeds records for instance A");
+      const progress: DeleteAllRecordsProgress = { deletedCount: 0, streams: [] };
+      let replaced = false;
+      __setPendingTeardownChunkHookForTest((chunk) => {
+        if (replaced || chunk.connectorInstanceId !== ids.instanceA) return;
+        replaced = true;
+        // A newer owner replaces the marker mid-chunk (same banked
+        // count, different exact marker), so the next chunk's fence is
+        // stale and this caller must report 0 for the instance.
+        const row = getDb()
+          .prepare("SELECT record_identity_pending_teardown AS m FROM connector_instances WHERE connector_instance_id = ?")
+          .get(ids.instanceA) as { m: string };
+        const marker = JSON.parse(row.m) as { streams: string[]; deletedCount: number };
+        getDb()
+          .prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?")
+          .run(
+            JSON.stringify({ streams: [...marker.streams, "items"], deletedCount: marker.deletedCount }),
+            ids.instanceA
+          );
+      });
+      try {
+        await deleteAllRecordsForConnector(ids.connector, new Set([ids.instanceA]), progress);
+      } finally {
+        __setPendingTeardownChunkHookForTest(null);
+      }
+      assert.ok(replaced, "the chunk hook replaced the marker mid-teardown");
+      assert.equal(progress.deletedCount, 0, "the stale caller reports 0; the newer owner reports the count");
+      const retry = await deleteAllRecordsForConnector(ids.connector, new Set([ids.instanceA]));
+      assert.equal(retry.deletedCount, seededA, "the retry reports the banked marker count exactly once");
+    });
+  } finally {
+    __setPendingTeardownChunkHookForTest(null);
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+// A progress object reused for a second, smaller teardown of the same
+// instance still reports that teardown's delete on top of the first.
+test("[sqlite] reusing progress after retirement reports a smaller later teardown", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-progress-reuse-"));
+  try {
+    const backend = sqliteBackend(dir);
+    await withScenario(backend, 0, async ({ ids, seeded }) => {
+      const seededA = (seeded.pairs["A/items"]?.records ?? 0) + (seeded.pairs["A/notes"]?.records ?? 0);
+      assert.ok(seededA > 1, "fixture seeds more than one record for instance A");
+      const progress: DeleteAllRecordsProgress = { deletedCount: 0, streams: [] };
+      const first = await deleteAllRecordsForConnector(ids.connector, new Set([ids.instanceA]), progress);
+      assert.equal(first.deletedCount, seededA);
+      await ingestRecord(
+        { connector_id: ids.connector, connector_instance_id: ids.instanceA },
+        {
+          data: { id: "k9", subject: "smaller second teardown" },
+          emitted_at: "2026-10-18T00:00:00.000Z",
+          key: "k9",
+          stream: "items",
+        },
+        { deferIndexes: true }
+      );
+      const second = await deleteAllRecordsForConnector(ids.connector, new Set([ids.instanceA]), progress);
+      assert.equal(second.deletedCount, seededA + 1, "the smaller later teardown still reports its delete");
+    });
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+if (POSTGRES_URL) {
+  // Removing the marker-in-durable-transaction merge commits the marker
+  // before the durable deletes: the injected before-commit failure then
+  // leaves a committed marker over undeleted records, which generation
+  // reconcile's redo path would clear as if the delete had committed.
+  test("[postgres] a failure before commit leaves no marker over undeleted records, and the retry deletes them", async () => {
+    await emptyRecordsForAdmission(POSTGRES_URL);
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      const backend = postgresBackend(POSTGRES_URL);
+      await withScenario(backend, 0, async ({ ids, seeded }) => {
+        const seededA = (seeded.pairs["A/items"]?.records ?? 0) + (seeded.pairs["A/notes"]?.records ?? 0);
+        assert.ok(seededA > 0, "fixture seeds records for instance A");
+        assert.equal(
+          await throwingAttempt(ids, "before-commit", 1, new Set([ids.instanceA])),
+          "injected failure at before-commit#1"
+        );
+        const markerRows = await backend.sql.rows(
+          "SELECT record_identity_pending_teardown AS marker FROM connector_instances WHERE connector_instance_id = $1",
+          [ids.instanceA]
+        );
+        const recordRows = await backend.sql.rows(
+          "SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = $1",
+          [ids.instanceA]
+        );
+        assert.ok(
+          (markerRows[0]?.marker ?? null) === null || Number(recordRows[0]?.n ?? 0) === 0,
+          "a committed marker must always mean the durable delete committed"
+        );
+        const retry = await deleteAllRecordsForConnector(ids.connector, new Set([ids.instanceA]));
+        assert.equal(retry.deletedCount, seededA, "the retry deletes and reports every seeded record");
+        const after = await readTeardownState(backend.sql, ids);
+        assert.equal(after.pairs["A/items"]?.records, 0);
+        assert.equal(after.pairs["A/notes"]?.records, 0);
+      });
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("[postgres] malformed scope_key shapes outside the delete range are purged", async () => {
+    await emptyRecordsForAdmission(POSTGRES_URL);
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await assertMalformedScopeShapesPurged(postgresBackend(POSTGRES_URL));
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("[postgres] a generation teardown purges malformed scope_key orphans", async () => {
+    await emptyRecordsForAdmission(POSTGRES_URL);
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await assertGenerationTeardownPurgesMalformedScopes(postgresBackend(POSTGRES_URL));
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+}
