@@ -360,7 +360,10 @@ test("semantic candidate planning scans connector instance namespace, not connec
   }
 });
 
-test("manifest reset cleanup leaves rows outside discovered record instance namespaces intact", async () => {
+// A connector-wide reset discovers namespaces from history and blob bindings
+// too (as Postgres always did), so a namespace with no live records is still
+// torn down instead of leaving its history and blobs behind.
+test("manifest reset cleanup tears down history-only and binding-only instance namespaces", async () => {
   setup();
   try {
     await registerConnector(manifest);
@@ -411,10 +414,17 @@ test("manifest reset cleanup leaves rows outside discovered record instance name
     const personalBindings = db
       .prepare("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ?")
       .get(PERSONAL_INSTANCE_ID);
-    assert.ok(workRecords && personalChanges && personalBindings, "aggregate queries return their count rows");
+    const personalBlobs = db
+      .prepare("SELECT COUNT(*) AS n FROM blobs WHERE connector_instance_id = ?")
+      .get(PERSONAL_INSTANCE_ID);
+    assert.ok(
+      workRecords && personalChanges && personalBindings && personalBlobs,
+      "aggregate queries return their count rows"
+    );
     assert.equal(workRecords.n, 0);
-    assert.equal(personalChanges.n, 1);
-    assert.equal(personalBindings.n, 1);
+    assert.equal(personalChanges.n, 0);
+    assert.equal(personalBindings.n, 0);
+    assert.equal(personalBlobs.n, 0);
   } finally {
     teardown();
   }
