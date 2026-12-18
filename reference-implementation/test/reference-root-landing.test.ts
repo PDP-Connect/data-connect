@@ -257,7 +257,7 @@ test("servedRootLandingIfBrowser advertises RS well-known on RS landing", () => 
   assert.match(sent.body, REGEXP_15);
 });
 
-test("resolveConsoleOriginForLanding prefers explicit > env > default", () => {
+test("resolveConsoleOriginForLanding prefers explicit > env, and omits the link when no public console is known", () => {
   assert.equal(
     resolveConsoleOriginForLanding({
       consoleOrigin: "http://explicit.test",
@@ -271,7 +271,9 @@ test("resolveConsoleOriginForLanding prefers explicit > env > default", () => {
     }),
     "http://from-env.test"
   );
-  assert.equal(resolveConsoleOriginForLanding({ env: {} }), "http://localhost:3002");
+  // No request proven to come from this device and nothing configured:
+  // no console address is known to serve the visitor, so none is printed.
+  assert.equal(resolveConsoleOriginForLanding({ env: {} }), null);
 });
 
 test("renderRootLanding output is escaped HTML containing expected anchors", () => {

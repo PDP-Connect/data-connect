@@ -33,7 +33,7 @@ export const pageScenes = [
     pages: [
       { also: homeReadyRows, expect: "Steam", heading: "Today", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this page.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
     step: 2,
     steps: [

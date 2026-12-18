@@ -1,0 +1,249 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { emitSpineEvent } from "../lib/spine.ts";
+import { CLOSED_INTERVAL_MAX_PAGES, getLatestConnectorRunSummaryBefore } from "../server/connector-run-evidence.ts";
+import {
+	CLIENT_A,
+	CLIENT_B,
+	CONNECTOR_ID,
+	INTERNAL_A,
+	INTERNAL_B,
+	INTERNAL_C,
+	INTERNAL_FOREIGN,
+	makeFixture,
+	OWNER_SUBJECT,
+	type Reply,
+} from "./helpers/pairwise-rs-read-fixture.ts";
+import { clientReadScope, projectClientStreamMetadata, projectClientStreamSummary } from "../server/pairwise-rs-list.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { findStoredIdLeaks } from "./helpers/stored-id-leak-scan.ts";
+
+// Core, "Freshness metadata": `freshness` is an array with one entry per authorized instance. A client entry is
+// { instance_id (the app's handle), last_success_at (cut to the declared granularity) } and never a failure time;
+// an owner entry may add last_failure_at. The declared granularity is in the protected resource metadata.
+
+const STORED_IDS = [INTERNAL_A, INTERNAL_B, INTERNAL_C, INTERNAL_FOREIGN];
+const OWNER_SCOPE = `connector_id=${CONNECTOR_ID}`;
+const OLD_SUCCESS = "2026-03-01T10:17:00.000Z";
+const OLD_SUCCESS_SHOWN = "2026-03-01T10:00:00.000Z";
+
+// The run history is read for a person who exists; the fixture's instances belong to this one.
+async function addFixtureOwner() {
+	await createPeopleStore().createPerson({ isAdmin: false, name: "Fixture owner", signInName: "fixture-owner", subjectId: OWNER_SUBJECT, verifier: null });
+}
+
+async function runEnded(id: string, instance: string, at: string, status: "succeeded" | "failed" | "cancelled" | "abandoned") {
+	await emitSpineEvent({
+		data: { connector_instance_id: instance },
+		event_type: { abandoned: "run.abandoned", cancelled: "run.cancelled", failed: "run.failed", succeeded: "run.completed" }[status],
+		object_id: id,
+		object_type: "run",
+		occurred_at: at,
+		run_id: id,
+		source_id: CONNECTOR_ID,
+		source_kind: "connector",
+		status,
+		subject_id: OWNER_SUBJECT,
+	});
+}
+
+function entriesOf(row: Record<string, unknown>): Record<string, unknown>[] {
+	assert.ok(Array.isArray(row.freshness), `freshness must be an array: ${JSON.stringify(row.freshness)}`);
+	return row.freshness as Record<string, unknown>[];
+}
+
+function rowsOf(reply: Reply): Record<string, unknown>[] {
+	assert.equal(reply.status, 200, reply.text);
+	return reply.body.data as Record<string, unknown>[];
+}
+
+function byHandle(entries: Record<string, unknown>[]): Map<string, Record<string, unknown>> {
+	return new Map(entries.map((entry) => [String(entry.instance_id), entry]));
+}
+
+test("the stream list gives an app one freshness entry per instance of the grant, by handle, cut to the hour, with no failure time", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	await runEnded("run_a_now", INTERNAL_A, new Date().toISOString(), "succeeded");
+	await runEnded("run_b_failed", INTERNAL_B, OLD_SUCCESS, "failed");
+	const reply = await fx.client("/v1/streams");
+	assert.deepEqual(findStoredIdLeaks(reply, STORED_IDS), [], reply.text);
+	for (const row of rowsOf(reply)) {
+		const entries = entriesOf(row);
+		assert.deepEqual(entries.map((entry) => entry.instance_id).sort(), [CLIENT_A, CLIENT_B], `${row.name}: every instance, once`);
+		for (const entry of entries) {
+			assert.deepEqual(Object.keys(entry).sort(), ["instance_id", "last_success_at"], "no failure time, no other member");
+		}
+	}
+	const top = rowsOf(reply).find((row) => row.name === "top_artists" && row.instance_id === CLIENT_A) as Record<string, unknown>;
+	const seen = byHandle(entriesOf(top));
+	// The success of the hour still open is not shown; the older one, in an interval that has ended, is, cut to its hour.
+	assert.equal(seen.get(CLIENT_A)?.last_success_at, OLD_SUCCESS_SHOWN);
+	assert.equal(seen.get(CLIENT_B)?.last_success_at, null, "a failure is a success of nobody; a sibling's run is not B's");
+});
+
+test("stream metadata gives the same array to an app", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	const reply = await fx.client("/v1/streams/top_artists");
+	assert.equal(reply.status, 200, reply.text);
+	assert.deepEqual(findStoredIdLeaks(reply, STORED_IDS), [], reply.text);
+	const seen = byHandle(entriesOf(reply.body));
+	assert.deepEqual([...seen.keys()].sort(), [CLIENT_A, CLIENT_B]);
+	assert.equal(seen.get(CLIENT_A)?.last_success_at, OLD_SUCCESS_SHOWN);
+	assert.equal(Object.hasOwn(seen.get(CLIENT_A) as object, "last_failure_at"), false);
+});
+
+test("an app naming one instance still sees the whole grant's instances in the array", async (t) => {
+	const fx = await makeFixture(t);
+	const reply = await fx.client(`/v1/streams?instance_id=${CLIENT_A}`);
+	for (const row of rowsOf(reply)) {
+		assert.deepEqual(entriesOf(row).map((entry) => entry.instance_id).sort(), [CLIENT_A, CLIENT_B]);
+	}
+});
+
+test("the owner gets an array too: stored instance ids, exact times, and a failure time", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	await runEnded("run_b_failed", INTERNAL_B, "2026-03-01T11:45:30.000Z", "failed");
+	for (const path of [`/v1/streams?${OWNER_SCOPE}`, `/v1/streams/top_artists?${OWNER_SCOPE}`]) {
+		const reply = await fx.owner(path);
+		assert.equal(reply.status, 200, reply.text);
+		const holder = path.startsWith("/v1/streams/top_artists")
+			? reply.body
+			: rowsOf(reply).find((row) => row.name === "top_artists" && row.connection_id === INTERNAL_A) as Record<string, unknown>;
+		const seen = byHandle(entriesOf(holder));
+		assert.deepEqual([...seen.keys()].sort(), [INTERNAL_A, INTERNAL_B], path);
+		assert.deepEqual(seen.get(INTERNAL_A), { instance_id: INTERNAL_A, last_failure_at: null, last_success_at: OLD_SUCCESS });
+		assert.deepEqual(seen.get(INTERNAL_B), {
+			instance_id: INTERNAL_B,
+			last_failure_at: "2026-03-01T11:45:30.000Z",
+			last_success_at: null,
+		});
+	}
+});
+
+test("every client entry is cut to the granularity the metadata declares", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	const declared = (await fx.request("/.well-known/oauth-protected-resource")).body.pdpp_freshness_granularity_seconds;
+	assert.ok(Number.isInteger(declared) && (declared as number) >= 3600, String(declared));
+	const granularityMs = (declared as number) * 1000;
+	// Not on a boundary of any granularity the server could declare, and long closed.
+	await runEnded("run_a_old", INTERNAL_A, "2026-03-01T10:17:43.123Z", "succeeded");
+	await runEnded("run_b_old", INTERNAL_B, "2026-03-02T23:59:59.999Z", "succeeded");
+	const lists = rowsOf(await fx.client("/v1/streams"));
+	const detail = (await fx.client("/v1/streams/top_artists")).body;
+	const live = [...lists.flatMap(entriesOf), ...entriesOf(detail)];
+	const shown = live.map((entry) => entry.last_success_at).filter((value): value is string => typeof value === "string");
+	assert.equal(shown.length > 0, true, "the fixture must produce live success times");
+	for (const value of shown) {
+		assert.equal(Date.parse(value) % granularityMs, 0, `${value} is not a multiple of the declared ${String(declared)} s`);
+	}
+});
+
+test("a success that ended exactly on the hour boundary is in the open hour and is not shown", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	const openStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	await runEnded("run_a_edge", INTERNAL_A, new Date(openStart).toISOString(), "succeeded");
+	await runEnded("run_b_edge", INTERNAL_B, new Date(openStart - 1).toISOString(), "succeeded");
+	const seen = byHandle(entriesOf((await fx.client("/v1/streams/top_artists")).body));
+	assert.equal(seen.get(CLIENT_A)?.last_success_at, OLD_SUCCESS_SHOWN, "a success at exactly the open hour's start is not yet shown");
+	assert.equal(
+		seen.get(CLIENT_B)?.last_success_at,
+		new Date(openStart - 3_600_000).toISOString(),
+		"a success one millisecond before the boundary is shown as the hour it ended in",
+	);
+});
+
+test("more than one page of successes in the open hour does not hide an older closed-hour success", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	const openStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+	for (let i = 0; i < 55; i += 1) {
+		await runEnded(`run_a_open_${i}`, INTERNAL_A, new Date(openStart + i).toISOString(), "succeeded");
+	}
+	const seen = byHandle(entriesOf((await fx.client("/v1/streams/top_artists")).body));
+	assert.equal(seen.get(CLIENT_A)?.last_success_at, OLD_SUCCESS_SHOWN);
+});
+
+test("an owner list narrowed by a connection selector still lists every instance of the stream, collected or not", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_ok", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	// INTERNAL_B has no run at all: an authorized instance with no evidence, and no row in the narrowed page.
+	const narrowed = await fx.owner(`/v1/streams?${OWNER_SCOPE}&connection_id=${INTERNAL_A}`);
+	const rows = rowsOf(narrowed).filter((row) => row.name === "top_artists");
+	assert.equal(rows.length, 1, "the selector narrows the page to one instance");
+	const seen = byHandle(entriesOf(rows[0] as Record<string, unknown>));
+	assert.deepEqual([...seen.keys()].sort(), [INTERNAL_A, INTERNAL_B]);
+	assert.deepEqual(seen.get(INTERNAL_B), { instance_id: INTERNAL_B, last_failure_at: null, last_success_at: null });
+	assert.equal(seen.get(INTERNAL_A)?.last_success_at, OLD_SUCCESS);
+});
+
+test("an owner failure time is the newest run that ended without success: failed, cancelled or abandoned", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_failed", INTERNAL_A, "2026-03-01T08:00:00.000Z", "failed");
+	await runEnded("run_a_cancelled", INTERNAL_A, "2026-03-01T09:00:00.000Z", "cancelled");
+	await runEnded("run_b_failed", INTERNAL_B, "2026-03-01T08:00:00.000Z", "failed");
+	await runEnded("run_b_abandoned", INTERNAL_B, "2026-03-01T07:00:00.000Z", "abandoned");
+	const seen = byHandle(entriesOf((await fx.owner(`/v1/streams/top_artists?${OWNER_SCOPE}`)).body));
+	assert.equal(seen.get(INTERNAL_A)?.last_failure_at, "2026-03-01T09:00:00.000Z");
+	assert.equal(seen.get(INTERNAL_B)?.last_failure_at, "2026-03-01T08:00:00.000Z");
+});
+
+test("a client token that carries no instance handles gets no freshness array, and nothing of a stored id", () => {
+	const token = {
+		grant: { source: { id: "https://sources.example/none", kind: "connector" }, streams: [{ name: "top_artists" }] },
+		pdpp_instance_bindings: [],
+	} as unknown as Parameters<typeof clientReadScope>[0];
+	const scope = clientReadScope(token);
+	const stored = [{ instance_id: INTERNAL_A, last_success_at: OLD_SUCCESS }];
+	const summary = projectClientStreamSummary({ freshness: stored, name: "top_artists" }, scope) as Record<string, unknown>;
+	const metadata = projectClientStreamMetadata({ freshness: stored, name: "top_artists" }, scope) as Record<string, unknown>;
+	for (const body of [summary, metadata]) {
+		assert.equal(Object.hasOwn(body, "freshness"), false, JSON.stringify(body));
+		assert.equal(JSON.stringify(body).includes(INTERNAL_A), false);
+	}
+});
+
+test("a busy open hour past the page cap answers unknown, never a time that was not found", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
+	const openStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+	const runs = CLOSED_INTERVAL_MAX_PAGES * 50 + 5;
+	for (let i = 0; i < runs; i += 1) {
+		await runEnded(`run_a_cap_${i}`, INTERNAL_A, new Date(openStart + i).toISOString(), "succeeded");
+	}
+	const seen = byHandle(entriesOf((await fx.client("/v1/streams/top_artists")).body));
+	assert.equal(seen.get(CLIENT_A)?.last_success_at, null, "the older success is beyond the cap: unknown");
+	assert.deepEqual([...seen.keys()].sort(), [CLIENT_A, CLIENT_B], "the entry is still there");
+});
+
+test("a cursor that does not advance ends the read with unknown instead of looping", async () => {
+	let calls = 0;
+	const stuck = (async () => {
+		calls += 1;
+		return {
+			hasMore: true,
+			nextCursor: "same",
+			summaries: [{ last_at: new Date().toISOString(), status: "succeeded" }],
+		};
+	}) as unknown as Parameters<typeof getLatestConnectorRunSummaryBefore>[5];
+	const person = { personId: OWNER_SUBJECT } as Parameters<typeof getLatestConnectorRunSummaryBefore>[1];
+	const found = await getLatestConnectorRunSummaryBefore(CONNECTOR_ID, person, "succeeded", INTERNAL_A, Date.now() - 3_600_000, stuck);
+	assert.equal(found, null);
+	assert.equal(calls, 2, "the first page, then the page whose cursor repeated: no third read");
+});

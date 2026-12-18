@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   approveGrant,
   denyGrant,
+  getGrantPackageAccess,
   getGrantPackageIdForGrant,
   listGrantPackagesForOwner,
   parsePendingConsentRequestUri,
@@ -738,6 +739,19 @@ test("batch consent gate: HTML approval hands off the package token durably", as
     assert.equal(result.grant.package, true);
     assert.equal(result.grant.child_grants?.length, 2);
     assert.ok(result.token);
+    // Package issuance freezes each child grant's required set inside its fields (Core `required_fields`).
+    const access = await getGrantPackageAccess(result.package_id as string);
+    let issuedStreams = 0;
+    for (const member of (access?.members ?? []) as { grant: { streams: { fields: string[]; required_fields?: string[] }[] } }[]) {
+      for (const stream of member.grant.streams) {
+        issuedStreams += 1;
+        assert.ok(Array.isArray(stream.required_fields), JSON.stringify(stream));
+        for (const field of stream.required_fields ?? []) {
+          assert.ok(stream.fields.includes(field), `${field} is in fields`);
+        }
+      }
+    }
+    assert.ok(issuedStreams > 0, "the package carried granted streams to check");
   });
 });
 

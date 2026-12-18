@@ -3,7 +3,6 @@
 
 import type {
   ResolvedGrant,
-  ResolvedGrantStream,
   SourceDeclaration,
   SourceDeclarationStream,
 } from "@pdpp/reference-contract/public/source";
@@ -44,6 +43,8 @@ export interface ApprovedAuthorizationStream {
   fields: string[];
   instance_ids: string[];
   name: string;
+  /** Core `required_fields`: the frozen consent floor, a subset of `fields`; absent on a grant stored before it. */
+  required_fields?: string[];
   resources?: string[];
   time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
@@ -78,7 +79,7 @@ const RAR_DETAIL_KEYS = new Set([
   "streams",
   "type",
 ]);
-const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "resources", "time_constraint"]);
+const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "required_fields", "resources", "time_constraint"]);
 const TIME_CONSTRAINT_KEYS = new Set(["field", "since", "type", "until"]);
 
 function fail(code: ApprovedAuthorizationFailureCode, message: string): never {
@@ -214,6 +215,21 @@ function requireTimeConstraint(
   };
 }
 
+/** `required_fields` is optional here (a grant stored before it existed has none); when present it is unique and inside `fields`. */
+function requireRequiredFields(value: unknown, fields: string[], streamName: string): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!(Array.isArray(value) && value.every(isNonEmptyString)) || new Set(value).size !== value.length) {
+    fail("auth.field_duplicate", `Stream '${streamName}' required_fields must be unique non-empty field names`);
+  }
+  const granted = new Set(fields);
+  if (!value.every((field) => granted.has(field))) {
+    fail("auth.field_empty", `Stream '${streamName}' required_fields must all be in its fields`);
+  }
+  return [...value];
+}
+
 function requireAuthorizationStream(value: unknown, declaration: SourceDeclaration): ApprovedAuthorizationStream {
   if (!isObject(value)) {
     fail("auth.stream_name_empty", "Each stream must be an object with a non-empty name");
@@ -244,12 +260,14 @@ function requireAuthorizationStream(value: unknown, declaration: SourceDeclarati
     },
     `Stream '${value.name}' fields`
   );
+  const requiredFields = requireRequiredFields(value.required_fields, fields, value.name);
   const resources = requireCanonicalResources(value.resources, declarationStream);
   const timeConstraint = requireTimeConstraint(value.time_constraint, declarationStream);
   return {
     fields,
     instance_ids: instanceIds,
     name: value.name,
+    ...(requiredFields ? { required_fields: requiredFields } : {}),
     ...(resources ? { resources } : {}),
     ...(timeConstraint ? { time_constraint: timeConstraint } : {}),
   };
@@ -414,16 +432,4 @@ export function requireApprovedAuthorizationNarrowing(
       fail("auth.widened", `Approved stream '${stream.name}' exceeds the requested authorization`);
     }
   }
-}
-
-export function approvedAuthorizationFromStreams(
-  sourceId: string,
-  accessMode: ApprovedAuthorization["access_mode"],
-  streams: readonly ResolvedGrantStream[]
-): ApprovedAuthorization {
-  return {
-    access_mode: accessMode,
-    source_id: sourceId,
-    streams: streams.map((stream) => structuredClone(stream)),
-  };
 }
