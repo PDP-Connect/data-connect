@@ -140,6 +140,8 @@ export class RemoteAccessRoute {
   private savingSeq = 0;
   private savingTailSeq = 0;
   private fencedSaves = new Set<number>();
+  /** Whether the newest queued save/removal has settled: a later operation then needs no predecessor wait. */
+  private savingTailSettled = true;
   /** The owner's Turn on, answers and Turn off, one at a time, in the order they came. */
   private queue: Promise<unknown> = Promise.resolve();
   /** The last settle failed: what an earlier run left is not known, so the next owner action settles first. */
@@ -161,6 +163,8 @@ export class RemoteAccessRoute {
   private conflictDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
   private conflictRetryDeadline: number | null = null;
   private conflictEpoch = 0;
+  /** Woken when the retry epoch is cancelled, so a bounded retry wait ends at once, not at its next slice. */
+  private conflictCancelWaiters = new Set<() => void>();
   /** A conflict reported while a retry attempt was already in flight: rescheduled when it ends. */
   private conflictSeenWhilePending: ManagedRoute | null | undefined;
   /** The saved way on disk may still carry `held`, whatever memory says: the next save must not be skipped. */
@@ -525,6 +529,8 @@ export class RemoteAccessRoute {
 
   private cancelConflictRetry(): void {
     this.conflictEpoch++;
+    for (const wake of this.conflictCancelWaiters) wake();
+    this.conflictCancelWaiters.clear();
     this.conflictRetryEnabled = false;
     this.conflictRetryPending = false;
     this.conflictRetryDeadline = null;
@@ -619,7 +625,13 @@ export class RemoteAccessRoute {
       (error: unknown) => ({ ok: false as const, error }),
     );
     for (;;) {
-      const result = await Promise.race([outcome, pause(250).then(() => null)]);
+      // Wake at once when Turn off/shutdown cancels this epoch: waiting for the next
+      // 250 ms slice would leave Turn off queued behind a wait that is already decided.
+      let wake!: () => void;
+      const cancelled = new Promise<null>((resolve) => { wake = () => resolve(null); });
+      this.conflictCancelWaiters.add(wake);
+      const result = await Promise.race([outcome, pause(250).then(() => null), cancelled]);
+      this.conflictCancelWaiters.delete(wake);
       if (result !== null) {
         if (!result.ok) throw result.error;
         return result.value;
@@ -1228,12 +1240,16 @@ export class RemoteAccessRoute {
     const seq = ++this.savingSeq;
     const prior = this.saving;
     const priorSeq = this.savingTailSeq;
+    const priorSettled = this.savingTailSettled;
     const run = (async () => {
-      if (priorSeq) {
-        const settled = await Promise.race([
-          prior.then(() => true),
-          pause(SAVE_CHAIN_BOUND_MS).then(() => false),
-        ]);
+      if (priorSeq && !priorSettled) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const bound = new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), SAVE_CHAIN_BOUND_MS);
+          timer.unref?.();
+        });
+        const settled = await Promise.race([prior.then(() => true), bound]);
+        clearTimeout(timer);
         if (!settled) this.fencedSaves.add(priorSeq);
       }
       try {
@@ -1244,6 +1260,9 @@ export class RemoteAccessRoute {
     })();
     this.saving = run.catch(() => undefined);
     this.savingTailSeq = seq;
+    this.savingTailSettled = false;
+    const markSettled = () => { if (this.savingTailSeq === seq) this.savingTailSettled = true; };
+    void run.then(markSettled, markSettled);
     return run;
   }
 
