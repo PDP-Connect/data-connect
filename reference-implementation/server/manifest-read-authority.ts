@@ -48,8 +48,9 @@ export function assertManifestReadAuthority(
 /**
  * The granted streams the current manifest still declares. A connector that stops declaring a stream does not take
  * the rest of the grant down with it: the dropped stream is left out and stays unreadable, and the other streams
- * keep working. A grant with no declared stream left, or a request that names a granted stream the manifest no
- * longer declares, is still a closed rejection, never an empty list.
+ * keep working. A grant whose named streams were all dropped, or a request that names a granted stream the manifest
+ * no longer declares, is still a closed rejection, never an empty list. A grant that names no streams returns an
+ * empty list without reading the manifest.
  */
 export function declaredGrantedStreams<S extends { readonly name?: unknown }>(
   manifest: ManifestLike,
