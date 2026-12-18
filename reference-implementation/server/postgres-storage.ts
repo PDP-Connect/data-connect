@@ -5254,19 +5254,31 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
       AND EXISTS (SELECT 1 FROM information_schema.columns
                WHERE table_schema = current_schema() AND table_name = 'connector_summary_evidence'
                  AND column_name = 'source_revision' AND data_type = 'bigint' AND is_nullable = 'YES')
+      AND (SELECT count(*) FROM pg_proc p
+            WHERE p.pronamespace = to_regnamespace(current_schema())
+              AND p.proname IN ('pdpp_advance_connector_summary_source_revision',
+                                'pdpp_touch_connector_summary_source_row',
+                                'pdpp_touch_connector_summary_instance',
+                                'pdpp_touch_connector_summary_manifest')) = 4
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
-          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', $1::text),
-          ('pdpp_touch_connector_summary_source_row', '', 'trigger', $2::text),
-          ('pdpp_touch_connector_summary_instance', '', 'trigger', $3::text),
-          ('pdpp_touch_connector_summary_manifest', '', 'trigger', $4::text)
-        ) AS expected(name, args, return_type, body)
+          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', 'plpgsql',
+            ARRAY['target_id']::text[], $1::text),
+          ('pdpp_touch_connector_summary_source_row', '', 'trigger', 'plpgsql', NULL::text[], $2::text),
+          ('pdpp_touch_connector_summary_instance', '', 'trigger', 'plpgsql', NULL::text[], $3::text),
+          ('pdpp_touch_connector_summary_manifest', '', 'trigger', 'plpgsql', NULL::text[], $4::text)
+        ) AS expected(name, args, return_type, language, arg_names, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
           WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
             AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
             AND p.prorettype = to_regtype(expected.return_type)
             AND p.prosrc = expected.body
+            AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = expected.language)
+            AND p.proconfig IS NULL AND NOT p.prosecdef AND p.provolatile = 'v' AND NOT p.proisstrict
+            AND p.proargnames IS NOT DISTINCT FROM expected.arg_names
+            AND p.proargdefaults IS NULL AND p.pronargdefaults = 0
+            AND p.prokind = 'f' AND NOT p.proretset
         )
       )
       AND NOT EXISTS (
@@ -5364,6 +5376,26 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
     }
 
     await client.query(`
+      DO $do$
+      DECLARE extra record;
+      BEGIN
+        FOR extra IN
+          SELECT p.proname, pg_catalog.oidvectortypes(p.proargtypes) AS args
+            FROM pg_proc p
+            JOIN (VALUES
+              ('pdpp_advance_connector_summary_source_revision', 'text'),
+              ('pdpp_touch_connector_summary_source_row', ''),
+              ('pdpp_touch_connector_summary_instance', ''),
+              ('pdpp_touch_connector_summary_manifest', '')
+            ) AS expected(name, args) ON expected.name = p.proname
+           WHERE p.pronamespace = to_regnamespace(current_schema())
+             AND pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+        LOOP
+          EXECUTE format('DROP FUNCTION %I.%I(%s)', current_schema(), extra.proname, extra.args);
+        END LOOP;
+      END
+      $do$;
+
       CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
       RETURNS VOID
       LANGUAGE plpgsql
@@ -5383,6 +5415,15 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
       RETURNS TRIGGER
       LANGUAGE plpgsql
       AS $function$${SOURCE_REVISION_MANIFEST_BODY}$function$;
+
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() RESET ALL;
     `);
 
     // Trigger names intentionally enumerate the source boundary. The instance

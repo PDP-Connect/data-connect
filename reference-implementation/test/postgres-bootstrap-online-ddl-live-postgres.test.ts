@@ -141,7 +141,7 @@ if (POSTGRES_URL) {
       const liveCounts = (client: Parameters<typeof installPostgresRecordLiveCounts>[1]) =>
         installPostgresRecordLiveCounts(TEST_SCOPE, client);
       const withoutDDL = (statements: string[]) => {
-        assert.ok(!statements.some((sql) => /\b(?:LOCK TABLE|ALTER TABLE|CREATE OR REPLACE FUNCTION|CREATE TRIGGER|DROP TRIGGER)\b/.test(sql)),
+        assert.ok(!statements.some((sql) => /\b(?:LOCK TABLE|ALTER TABLE|CREATE OR REPLACE FUNCTION|CREATE TRIGGER|DROP TRIGGER|DROP FUNCTION|ALTER FUNCTION)\b/.test(sql)),
           `expected no catalog repair, got ${statements.join(" | ")}`);
       };
       withoutDDL(await recorded(sourceRevision));
@@ -154,40 +154,92 @@ if (POSTGRES_URL) {
       assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
       withoutDDL(await recorded(sourceRevision));
 
-      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
-        RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`);
-      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
-      withoutDDL(await recorded(liveCounts));
-
-      // Bodies that keep every old steady-state fragment but drop a guard are
-      // not current: the next boot must reinstall them exactly, and the boot
-      // after that must issue no DDL.
-      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_record_live_count_row()
-        RETURNS TRIGGER LANGUAGE plpgsql AS $function$
-        BEGIN
-          PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
-          PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
-          RETURN NULL;
-        END;
-        $function$`);
-      assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
+      // Stale-body repair for every exact-prosrc boot-check function: the
+      // next boot must reinstall it under lock, and the boot after that
+      // must issue no DDL. Bodies that keep old fragments but drop a guard
+      // (row, advance) are not current either.
+      const staleTrigger = (name: string) =>
+        `CREATE OR REPLACE FUNCTION ${name}() RETURNS TRIGGER LANGUAGE plpgsql
+           AS $function$ BEGIN RETURN NULL; END; $function$`;
+      const staleCases: Array<{
+        name: string;
+        stale: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+      }> = [
+        {
+          name: "pdpp_record_live_count_apply",
+          stale: `CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
+            RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_row",
+          stale: `CREATE OR REPLACE FUNCTION pdpp_record_live_count_row()
+            RETURNS TRIGGER LANGUAGE plpgsql AS $function$
+            BEGIN
+              PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
+              PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
+              RETURN NULL;
+            END;
+            $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_record_live_count_truncate",
+          stale: staleTrigger("pdpp_record_live_count_truncate"),
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          stale: `CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+            RETURNS VOID LANGUAGE plpgsql AS $function$
+            BEGIN
+              UPDATE connector_instances SET source_revision = CASE
+                WHEN source_revision IS NULL THEN 0
+                ELSE source_revision + 1
+              END;
+            END;
+            $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_source_row",
+          stale: staleTrigger("pdpp_touch_connector_summary_source_row"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_instance",
+          stale: staleTrigger("pdpp_touch_connector_summary_instance"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          name: "pdpp_touch_connector_summary_manifest",
+          stale: staleTrigger("pdpp_touch_connector_summary_manifest"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+      ];
+      for (const staleCase of staleCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: each repair must finish before the next stale install.
+        await postgresQuery(staleCase.stale);
+        assert.ok(
+          (await recorded(staleCase.boot)).some((sql) => sql.includes(staleCase.lock)),
+          `${staleCase.name}: stale body repaired under lock`
+        );
+        withoutDDL(await recorded(staleCase.boot));
+      }
       const rowBody = await postgresQuery<{ prosrc: string }>(
         "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_record_live_count_row' AND pronamespace = to_regnamespace(current_schema())"
       );
       assert.ok(rowBody.rows[0]?.prosrc.includes("TG_OP = 'UPDATE'"), "row guard reinstalled");
       assert.ok(rowBody.rows[0]?.prosrc.includes("NOT OLD.deleted"), "deleted guard reinstalled");
-      withoutDDL(await recorded(liveCounts));
-
-      await postgresQuery(`CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
-        RETURNS VOID LANGUAGE plpgsql AS $function$
-        BEGIN
-          UPDATE connector_instances SET source_revision = CASE
-            WHEN source_revision IS NULL THEN 0
-            ELSE source_revision + 1
-          END;
-        END;
-        $function$`);
-      assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
       const advanceBody = await postgresQuery<{ prosrc: string }>(
         "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_advance_connector_summary_source_revision' AND pronamespace = to_regnamespace(current_schema())"
       );
@@ -195,7 +247,82 @@ if (POSTGRES_URL) {
         advanceBody.rows[0]?.prosrc.includes("WHERE connector_instance_id = target_id"),
         "source-revision WHERE reinstalled"
       );
-      withoutDDL(await recorded(sourceRevision));
+
+      // Attribute-only staleness (exact body, changed execution) is repaired.
+      const attributeCases: Array<{
+        alter: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+      }> = [
+        {
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_source_row() SET search_path = pg_catalog",
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          alter: "ALTER FUNCTION pdpp_touch_connector_summary_manifest() SECURITY DEFINER",
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          alter: "ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) STABLE",
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
+          alter: "ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) STRICT",
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+      ];
+      for (const attributeCase of attributeCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
+        await postgresQuery(attributeCase.alter);
+        assert.ok(
+          (await recorded(attributeCase.boot)).some((sql) => sql.includes(attributeCase.lock)),
+          `${attributeCase.alter}: repaired under lock`
+        );
+        withoutDDL(await recorded(attributeCase.boot));
+      }
+
+      // An extra overload of an expected name is dropped by the repair boot,
+      // not merely re-detected: exactly one pg_proc row remains per name.
+      const overloadCases: Array<{
+        name: string;
+        create: string;
+        boot: (client: PoolClient) => Promise<void>;
+        lock: string;
+      }> = [
+        {
+          name: "pdpp_record_live_count_apply",
+          create: `CREATE FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, INTEGER)
+            RETURNS VOID LANGUAGE sql AS $function$ SELECT NULL::void $function$`,
+          boot: liveCounts as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE records",
+        },
+        {
+          name: "pdpp_advance_connector_summary_source_revision",
+          create: `CREATE FUNCTION pdpp_advance_connector_summary_source_revision(TEXT, INTEGER DEFAULT 0)
+            RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+      ];
+      for (const overloadCase of overloadCases) {
+        // biome-ignore lint/performance/noAwaitInLoops: sequential catalog mutations.
+        await postgresQuery(overloadCase.create);
+        assert.ok(
+          (await recorded(overloadCase.boot)).some((sql) => sql.includes(overloadCase.lock)),
+          `${overloadCase.name}: extra overload repaired under lock`
+        );
+        const remaining = await postgresQuery<{ count: string }>(
+          `SELECT count(*)::text AS count FROM pg_proc
+            WHERE proname = $1 AND pronamespace = to_regnamespace(current_schema())`,
+          [overloadCase.name]
+        );
+        assert.equal(remaining.rows[0]?.count, "1", `${overloadCase.name}: extra overload dropped`);
+        withoutDDL(await recorded(overloadCase.boot));
+      }
 
       await postgresQuery("ALTER TABLE records SET (autovacuum_analyze_threshold = 123)");
       const repairs = (await recorded(enforcePostgresBloatControlAutovacuumPolicy)).filter((sql) => sql.startsWith("ALTER TABLE"));

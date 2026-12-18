@@ -350,6 +350,25 @@ async function installPostgresRecordLiveCountsInTransaction(
   `);
   const before = await postgresTriggerFingerprint(client);
   await client.query(`
+    DO $do$
+    DECLARE extra record;
+    BEGIN
+      FOR extra IN
+        SELECT p.proname, pg_catalog.oidvectortypes(p.proargtypes) AS args
+          FROM pg_proc p
+          JOIN (VALUES
+            ('pdpp_record_live_count_apply', 'text, text, bigint'),
+            ('pdpp_record_live_count_row', ''),
+            ('pdpp_record_live_count_truncate', '')
+          ) AS expected(name, args) ON expected.name = p.proname
+         WHERE p.pronamespace = to_regnamespace(current_schema())
+           AND pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+      LOOP
+        EXECUTE format('DROP FUNCTION %I.%I(%s)', current_schema(), extra.proname, extra.args);
+      END LOOP;
+    END
+    $do$;
+
     CREATE OR REPLACE FUNCTION pdpp_record_live_count_apply(instance_id TEXT, stream_name TEXT, delta BIGINT)
     RETURNS VOID
     LANGUAGE sql
@@ -364,6 +383,13 @@ async function installPostgresRecordLiveCountsInTransaction(
     RETURNS TRIGGER
     LANGUAGE plpgsql
     AS $function$${bodies.truncate}$function$;
+
+    ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) VOLATILE NOT STRICT SECURITY INVOKER;
+    ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) RESET ALL;
+    ALTER FUNCTION pdpp_record_live_count_row() VOLATILE NOT STRICT SECURITY INVOKER;
+    ALTER FUNCTION pdpp_record_live_count_row() RESET ALL;
+    ALTER FUNCTION pdpp_record_live_count_truncate() VOLATILE NOT STRICT SECURITY INVOKER;
+    ALTER FUNCTION pdpp_record_live_count_truncate() RESET ALL;
 
     DROP TRIGGER IF EXISTS ${POSTGRES_TRIGGER} ON records;
     CREATE TRIGGER ${POSTGRES_TRIGGER}
@@ -425,18 +451,28 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
             ) = expected.column_names
         )
       )
+      AND (SELECT count(*) FROM pg_proc p
+            WHERE p.pronamespace = to_regnamespace(current_schema())
+              AND p.proname IN ('pdpp_record_live_count_apply', 'pdpp_record_live_count_row',
+                                'pdpp_record_live_count_truncate')) = 3
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
-          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', $3::text),
-          ('pdpp_record_live_count_row', '', 'trigger', $4::text),
-          ('pdpp_record_live_count_truncate', '', 'trigger', $5::text)
-        ) AS expected(name, args, return_type, body)
+          ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', 'sql',
+            ARRAY['instance_id','stream_name','delta']::text[], $3::text),
+          ('pdpp_record_live_count_row', '', 'trigger', 'plpgsql', NULL::text[], $4::text),
+          ('pdpp_record_live_count_truncate', '', 'trigger', 'plpgsql', NULL::text[], $5::text)
+        ) AS expected(name, args, return_type, language, arg_names, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
           WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
             AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
             AND p.prorettype = to_regtype(expected.return_type)
             AND p.prosrc = expected.body
+            AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = expected.language)
+            AND p.proconfig IS NULL AND NOT p.prosecdef AND p.provolatile = 'v' AND NOT p.proisstrict
+            AND p.proargnames IS NOT DISTINCT FROM expected.arg_names
+            AND p.proargdefaults IS NULL AND p.pronargdefaults = 0
+            AND p.prokind = 'f' AND NOT p.proretset
         )
       )
     ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER, bodies.apply, bodies.row, bodies.truncate]);
