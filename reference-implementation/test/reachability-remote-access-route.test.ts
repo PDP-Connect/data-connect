@@ -131,10 +131,29 @@ test("a restart brings back only what the owner left on, through the way they ch
   }, "a new address is never silent: the one apps had is named beside it");
 });
 
-// The retry releases/replaces handles on a promise chain. Flush that chain before advancing the next backoff.
-async function advanceRetry(t: TestContext, milliseconds: number): Promise<void> {
+// Deterministic waits only: a macrotask turn drains microtask chains to their next wait, and
+// the route's save chain is the event that a saved-file write has landed. Counting turns or
+// spins races file-system timing on a loaded CI shard.
+const turn = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
+async function savesSettled(route: RemoteAccessRoute): Promise<void> {
+  let tail: Promise<void>;
+  do {
+    tail = route.whenSavesSettled();
+    await tail;
+  } while (tail !== route.whenSavesSettled());
+}
+async function settle(route: RemoteAccessRoute): Promise<void> {
+  await turn();
+  await savesSettled(route);
+  await turn();
+}
+
+// The retry releases/replaces handles on a promise chain. Let that chain reach its next wait
+// (and any save it queued land) before advancing the next backoff.
+async function advanceRetry(t: TestContext, milliseconds: number, route?: RemoteAccessRoute): Promise<void> {
   t.mock.timers.tick(milliseconds);
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  if (route) await settle(route);
+  else await turn();
 }
 
 test("a restart that finds the earlier session still letting go tries again instead of staying off", async (t) => {
@@ -156,7 +175,7 @@ test("a restart that finds the earlier session still letting go tries again inst
   try {
     await world.route.boot();
     assert.equal(world.route.stayOn().state, "checking", "the owner can see the pending retry");
-    await advanceRetry(t, 250);
+    await advanceRetry(t, 250, world.route);
     assert.equal(world.routes.length, 2, "the conflicted start is retried once the earlier session lets go");
     assert.equal(world.last()!.request.way, WAY);
     assert.equal(world.route.snapshot()?.status, "needs-you");
@@ -185,7 +204,7 @@ test("a boot handle that recovers clears the pending automatic retry", async (t)
     assert.ok(first);
     first.set({ status: "needs-you", error: null });
     assert.notEqual(world.route.stayOn().state, "checking");
-    await advanceRetry(t, 350);
+    await advanceRetry(t, 350, world.route);
     assert.equal(world.routes.length, 1, "resolved work creates no replacement handle");
   } finally {
     await world.route.release(100);
@@ -206,7 +225,7 @@ test("an already settled boot does not keep automatic retry armed", async (t) =>
     const current = world.last();
     assert.ok(current);
     current.set(conflictSnapshot());
-    await advanceRetry(t, 350);
+    await advanceRetry(t, 350, world.route);
     assert.equal(world.routes.length, 1);
   } finally {
     await world.route.release(100);
@@ -235,12 +254,12 @@ test("a cancelled retry does not publish a new route or restore the owner’s sa
   try {
     await world.route.boot();
     hold = true;
-    await advanceRetry(t, 250);
+    await advanceRetry(t, 250, world.route);
     assert.equal(reachedRetryGate, true, "the retry was in flight at cancellation");
     const stopped = world.route.stop();
     gate.resolve();
     await stopped;
-    await advanceRetry(t, 100);
+    await advanceRetry(t, 100, world.route);
     assert.equal(world.routes.length, 1, "cancelled work never opens a new handle");
     assert.equal(existsSync(world.file), false, "Turn off owns the final saved state");
     assert.equal(world.route.snapshot()?.status, "off");
@@ -261,10 +280,10 @@ test("a persistent boot conflict honours the bounded retry budget", async t => {
   try {
     await world.route.boot();
     for (const backoff of [250, 500, 1_000, 2_000, 2_000, 2_000]) {
-      await advanceRetry(t, backoff);
+      await advanceRetry(t, backoff, world.route);
     }
     // An extra backoff would open an eighth handle if the retry budget were ignored.
-    await advanceRetry(t, 2_000);
+    await advanceRetry(t, 2_000, world.route);
     assert.equal(world.routes.length, 7, "one startup attempt plus six retries");
     assert.ok(world.routes.slice(0, -1).every(handle => handle.released), "each replaced handle is released");
     assert.equal(world.last()?.released, false, "the current handle stays available");
@@ -1144,24 +1163,32 @@ test("shutdown retries a rejected disposal and honours one absolute release dead
   assert.ok(Date.now() - began < 400, "release returns within its deadline, not deadline plus a second bound");
 });
 
-/** Wait (without a real timer) for the saved way to be marked held, as hold()/exhaustion persist it. */
-async function until(condition: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 2000; i++) {
-    if (condition()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error(`never happened: ${what}`);
-}
-
-async function heldOnDisk(file: string): Promise<{ held?: boolean; way?: string }> {
-  for (let i = 0; i < 2000; i++) {
+/**
+ * Wait for the saved way to be marked held, as hold()/exhaustion persist it: drive mock time
+ * in bound-sized steps and wait on the route's save chain landing each step, never on a spin
+ * count against file-system timing. Exhausting the mock-time budget is the failure.
+ */
+async function heldOnDisk(
+  t: TestContext, route: RemoteAccessRoute, file: string,
+): Promise<{ held?: boolean; way?: string }> {
+  for (let advanced = 0; advanced <= 60_000; advanced += 250) {
+    await settle(route);
     try {
       const saved = JSON.parse(readFileSync(file, "utf8")) as { held?: boolean; way?: string };
       if (saved.held === true) return saved;
     } catch { /* not written yet */ }
-    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(250);
   }
   throw new Error("saved way was never marked held");
+}
+
+/** After the held save has landed, hold()'s settle-off call is the next microtask step. */
+async function assertSettledOff(world: { calls: [string, unknown][]; route: RemoteAccessRoute }): Promise<void> {
+  await settle(world.route);
+  assert.ok(
+    world.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off"),
+    "hold settles intent off",
+  );
 }
 
 test("starting then conflict keeps the boot retry armed, at boot and on a retry attempt", async (t) => {
@@ -1263,12 +1290,11 @@ test("retry exhaustion persists like hold, and self-recovery clears the held sta
   writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
   try {
     await world.route.boot();
-    for (const backoff of [250, 500, 1_000, 2_000, 2_000, 2_000]) await advanceRetry(t, backoff);
-    await advanceRetry(t, 2_000);
+    for (const backoff of [250, 500, 1_000, 2_000, 2_000, 2_000]) await advanceRetry(t, backoff, world.route);
+    await advanceRetry(t, 2_000, world.route);
     assert.equal(world.routes.length, 7, "one startup attempt plus six retries");
-    assert.equal((await heldOnDisk(world.file)).way, WAY, "exhaustion keeps the way, marked held for the next start");
-    await until(() => world.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off"),
-      "exhaustion settles intent off, like hold()");
+    assert.equal((await heldOnDisk(t, world.route, world.file)).way, WAY, "exhaustion keeps the way, marked held for the next start");
+    await assertSettledOff(world);
     assert.notEqual(world.route.stayOn().state, "checking");
     // The conflicted handle then recovers on its own: the owner-facing state must match.
     world.last()!.set(onAt("https://recovered.example"));
@@ -1315,9 +1341,8 @@ test("non-conflict retry failures go through hold, including deadline expiry", a
     t.mock.timers.tick(250);
     await flush();
     assert.equal(world.routes.length, 1, "the transient failure opened nothing");
-    assert.equal((await heldOnDisk(world.file)).way, WAY, "the way is kept, held for the next start");
-    await until(() => world.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off"),
-      "hold settles intent off");
+    assert.equal((await heldOnDisk(t, world.route, world.file)).way, WAY, "the way is kept, held for the next start");
+    await assertSettledOff(world);
     assert.notEqual(world.route.stayOn().state, "checking");
     t.mock.timers.tick(5_000);
     await flush();
@@ -1347,9 +1372,8 @@ test("non-conflict retry failures go through hold, including deadline expiry", a
     gate.resolve();
     await flush();
     assert.equal(deadline.routes.length, 1, "the deadline passed during the retry: nothing opens");
-    assert.equal((await heldOnDisk(deadline.file)).way, WAY, "deadline expiry holds, like boot");
-    await until(() => deadline.calls.some(([name, request]) => name === "settle" && (request as { intent?: string }).intent === "off"),
-      "deadline hold settles intent off");
+    assert.equal((await heldOnDisk(t, deadline.route, deadline.file)).way, WAY, "deadline expiry holds, like boot");
+    await assertSettledOff(deadline);
   } finally {
     gate.resolve();
     await deadline.route.release(100);
@@ -1363,15 +1387,19 @@ test("concurrent disposal of the same handle runs the disposal action once", asy
   await world.route.start({ need: "internet", way: WAY });
   const handle = world.last()!;
   const hanging = deferred();
+  const secondStop = deferred();
   let stops = 0;
   handle.route.stop = async () => {
     if (++stops === 1) throw new Error("cleanup still unconfirmed");
+    secondStop.resolve();
     await hanging.promise;
     return handle.route.snapshot();
   };
   await assert.rejects(world.route.stop(), /cleanup still unconfirmed/);
   const starting = world.route.start({ need: "lan", way: "other:session" }).then(() => null, (error: unknown) => error);
-  await until(() => stops === 2, "the start retries the retained disposal");
+  // The start first saves the new way (real file work), then retries the retained disposal:
+  // wait on that scripted call, not on a spin count against the save landing.
+  await secondStop.promise;
   const releasing = world.route.release(5_000);
   await flush();
   assert.equal(stops, 2, "release draining beside it joins the in-flight disposal, never duplicates it");
@@ -1390,15 +1418,16 @@ test("a hanging stop of an epoch-mismatched handle is bounded, so a queued Turn 
   const hanging = deferred();
   let stops = 0;
   let stopping: Promise<RouteSnapshot> | undefined;
+  const disposing = deferred();
   world.library.forward.start = (request) => {
     const handle = start(request);
     stopping = world.route.stop();
-    handle.stop = async () => { stops++; await hanging.promise; return handle.snapshot(); };
+    handle.stop = async () => { stops++; disposing.resolve(); await hanging.promise; return handle.snapshot(); };
     return handle;
   };
   try {
     t.mock.timers.tick(250);
-    await until(() => stops === 1, "the epoch-mismatched handle is being disposed");
+    await disposing.promise;
     t.mock.timers.tick(1_000);
     await flush();
     const off = await stopping!;
@@ -1418,15 +1447,17 @@ test("Turn off with no current route bounds a hanging retained disposal and stil
   await world.route.start({ need: "internet", way: WAY });
   const handle = world.last()!;
   const hanging = deferred();
+  const secondStop = deferred();
   let stops = 0;
   handle.route.stop = async () => {
     if (++stops === 1) throw new Error("cleanup still unconfirmed");
+    secondStop.resolve();
     await hanging.promise;
     return handle.route.snapshot();
   };
   await assert.rejects(world.route.stop(), /cleanup still unconfirmed/);
   const stopping = world.route.stop();
-  await until(() => stops === 2, "Turn off retries the retained disposal");
+  await secondStop.promise;
   t.mock.timers.tick(1_000);
   await flush();
   const off = await stopping;
@@ -1435,4 +1466,205 @@ test("Turn off with no current route bounds a hanging retained disposal and stil
   hanging.resolve();
   await flush();
   await world.route.release(100);
+});
+
+test("shutdown waits, within its deadline, for an owner action already running", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const gate = deferred();
+  let prepares = 0;
+  const world = routeOver(t, {}, {
+    prepare: async () => { if (++prepares === 1) await gate.promise; },
+  });
+  await world.route.boot();
+  const starting = world.route.start({ need: "internet", way: WAY }).then(() => null, (error: unknown) => error);
+  await turn();
+  let released = false;
+  const releasing = world.route.release(1000).then(() => { released = true; });
+  await settle(world.route);
+  assert.equal(released, false, "release does not return beside a running owner action");
+  t.mock.timers.tick(1000);
+  await releasing;
+  assert.equal(released, true, "release still honours its deadline when the action hangs");
+  gate.resolve();
+  assert.ok((await starting) instanceof ReachabilityError, "the action opens nothing after shutdown");
+  assert.equal(world.routes.length, 0);
+});
+
+test("self-recovery during superseded disposal: disposal confirming still opens the replacement", async (t) => {
+  const world = await bootConflict(t);
+  let letGo!: () => void;
+  world.routes[0]!.route.release = () => new Promise((resolve) => { letGo = () => resolve(world.routes[0]!.route.snapshot()); });
+  try {
+    t.mock.timers.tick(250);
+    await settle(world.route);
+    assert.equal(world.routes.length, 1, "the retry is waiting on the superseded disposal");
+    // The superseded handle recovers while its disposal is in flight. That must not cancel
+    // the retry and then leave no route and no held state when disposal confirms.
+    world.routes[0]!.set(onAt("https://recovered.example"));
+    await settle(world.route);
+    assert.equal(world.routes.length, 1, "no replacement starts beside the in-flight disposal");
+    letGo();
+    await settle(world.route);
+    assert.equal(world.routes.length, 2, "disposal won explicitly: the replacement opens");
+    assert.equal(world.route.snapshot()?.status, "needs-you");
+    assert.notEqual(world.route.stayOn().state, "off-since");
+    assert.notEqual((JSON.parse(readFileSync(world.file, "utf8")) as { held?: boolean }).held, true);
+  } finally {
+    await world.route.release(100);
+  }
+});
+
+test("self-recovery during superseded disposal: disposal rejecting lets recovery win", async (t) => {
+  const world = await bootConflict(t);
+  let rejectGo!: (error: Error) => void;
+  world.routes[0]!.route.release = () => new Promise((_resolve, reject) => { rejectGo = reject; });
+  try {
+    t.mock.timers.tick(250);
+    await settle(world.route);
+    world.routes[0]!.set(onAt("https://recovered.example"));
+    await settle(world.route);
+    rejectGo(new Error("cleanup still unconfirmed"));
+    await settle(world.route);
+    assert.equal(world.routes.length, 1, "recovery won explicitly: no replacement beside the live route");
+    assert.equal(world.route.snapshot()?.status, "on");
+    assert.equal(world.route.stayOn().state, "on");
+    t.mock.timers.tick(5_000);
+    await settle(world.route);
+    assert.equal(world.routes.length, 1, "the boot retry stays cancelled after recovery wins");
+  } finally {
+    // Restore a settling release: shutdown retries the retained rejected disposal, and
+    // the scripted rejection above would otherwise hang it under mock timers.
+    world.routes[0]!.route.release = async () => world.routes[0]!.route.snapshot();
+    await world.route.release(100);
+  }
+});
+
+test("the next retry attempt gets a fresh disposal bound after an earlier bound expired", async (t) => {
+  let prepares = 0;
+  const world = await bootConflict(t, { prepare: async () => { prepares++; } });
+  world.routes[0]!.route.release = () => new Promise<never>(() => {});
+  try {
+    t.mock.timers.tick(250);
+    await settle(world.route);
+    assert.equal(prepares, 2, "first retry attempt is waiting on the superseded disposal");
+    t.mock.timers.tick(1_000); // its disposal bound expires; the attempt stays owned
+    await settle(world.route);
+    t.mock.timers.tick(500); // next attempt, joining the same hanging disposal
+    await settle(world.route);
+    assert.equal(prepares, 3, "second retry attempt started");
+    t.mock.timers.tick(1_000); // its fresh bound expires only now
+    await settle(world.route);
+    assert.equal(prepares, 3,
+      "the second attempt waited its own bound instead of failing instantly on the expired one");
+    t.mock.timers.tick(1_000); // rescheduled backoff
+    await settle(world.route);
+    assert.equal(prepares, 4, "the following attempt is scheduled after the fresh bound");
+    assert.equal(world.routes.length, 1, "no second handle ever started beside the hanging disposal");
+  } finally {
+    const stopping = world.route.stop();
+    t.mock.timers.tick(1_000);
+    await settle(world.route);
+    await stopping;
+    await world.route.release(100);
+  }
+});
+
+test("a hanging gate prepare in a retry attempt ends at the deadline and holds, even with the deadline timer re-armed while pending", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const gate = deferred();
+  let prepares = 0;
+  let starts = 0;
+  const world = routeOver(t, {
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: () => (++starts === 1 ? conflictSnapshot() : { status: "needs-you" as const }),
+  }, {
+    prepare: async () => { if (++prepares === 2) await gate.promise; },
+  });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  try {
+    await world.route.boot();
+    t.mock.timers.tick(250);
+    await settle(world.route);
+    assert.equal(world.route.stayOn().state, "checking", "the retry attempt is pending in prepare");
+    // A starting snapshot arms the deadline timer while the attempt is pending; its firing
+    // must re-arm rather than give up, and the bounded prepare must end the attempt.
+    world.routes[0]!.set({ error: null, intent: "on", status: "starting" });
+    t.mock.timers.tick(21_000);
+    await settle(world.route);
+    assert.equal(world.routes.length, 1, "nothing opens past the deadline");
+    assert.notEqual(world.route.stayOn().state, "checking", "checking does not outlive the deadline");
+    assert.equal((await heldOnDisk(t, world.route, world.file)).way, WAY, "deadline expiry holds the way");
+  } finally {
+    gate.resolve();
+    await world.route.release(100);
+  }
+});
+
+test("Turn off is not blocked behind a hanging gate prepare in a retry attempt", async (t) => {
+  const gate = deferred();
+  let prepares = 0;
+  const world = await bootConflict(t, {
+    prepare: async () => { if (++prepares === 2) await gate.promise; },
+  });
+  try {
+    t.mock.timers.tick(250);
+    await settle(world.route);
+    let offSettled = false;
+    const stopping = world.route.stop().then((snapshot) => { offSettled = true; return snapshot; });
+    t.mock.timers.tick(250);
+    await settle(world.route);
+    assert.equal(offSettled, true, "the bounded prepare ends the attempt so Turn off runs");
+    const off = await stopping;
+    assert.equal(off.intent, "off");
+    assert.equal(existsSync(world.file), false, "Turn off forgets the saved way");
+    assert.equal(world.routes.length, 1, "the cancelled attempt opened nothing");
+  } finally {
+    gate.resolve();
+    await world.route.release(100);
+  }
+});
+
+test("a held-clear save that keeps failing is retried bounded, stays held in memory and on disk, and clears on the next recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const world = routeOver(t, {
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: conflictSnapshot,
+  });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  try {
+    await world.route.boot();
+    for (const backoff of [250, 500, 1_000, 2_000, 2_000, 2_000]) await advanceRetry(t, backoff, world.route);
+    await advanceRetry(t, 2_000, world.route);
+    assert.equal((await heldOnDisk(t, world.route, world.file)).way, WAY, "exhaustion holds the way");
+    const heldContents = readFileSync(world.file, "utf8");
+    // Every save now fails: the way folder becomes a plain file.
+    rmSync(join(world.file, ".."), { force: true, recursive: true });
+    writeFileSync(join(world.file, ".."), "not a folder");
+    world.last()!.set(onAt("https://recovered.example"));
+    await settle(world.route);
+    for (const backoff of [250, 500, 1_000]) {
+      t.mock.timers.tick(backoff);
+      await settle(world.route);
+    }
+    // Restore the folder with the held file still in it, as the failed clears left it.
+    rmSync(join(world.file, ".."), { force: true });
+    mkdirSync(join(world.file, ".."), { recursive: true });
+    writeFileSync(world.file, heldContents);
+    world.last()!.set({ error: null, intent: "on", status: "starting" });
+    await settle(world.route);
+    assert.equal((JSON.parse(readFileSync(world.file, "utf8")) as { held?: boolean }).held, true,
+      "the failed clear left held on disk");
+    assert.equal(world.route.stayOn().state, "off-since",
+      "held stayed in memory too: the failure is surfaced, not a silent divergence");
+    // The next recovery re-queues the clear, and now it lands.
+    world.last()!.set(onAt("https://recovered.example"));
+    await settle(world.route);
+    assert.equal((JSON.parse(readFileSync(world.file, "utf8")) as { held?: boolean }).held, undefined,
+      "the re-queued clear lands once saves work again");
+    assert.equal(world.route.stayOn().state, "on");
+  } finally {
+    await world.route.release(100);
+  }
 });
