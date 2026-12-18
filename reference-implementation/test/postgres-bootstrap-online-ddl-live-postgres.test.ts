@@ -590,9 +590,9 @@ if (POSTGRES_URL) {
       );
       await postgresQuery(
         `DROP TRIGGER pdpp_record_live_counts ON pdpp_test_other;
-         DROP TABLE pdpp_test_other;
-         DROP FUNCTION pdpp_record_live_count_apply()`
+         DROP TABLE pdpp_test_other`
       );
+      // The leftover zero-argument overload is no longer blocked, so the next boot drops it.
       assert.ok((await recorded(liveCounts)).some((sql) => sql.includes("LOCK TABLE records")));
       assert.equal(await pgProcCount("pdpp_record_live_count_apply"), "1");
       withoutDDL(await recorded(liveCounts));
@@ -611,8 +611,7 @@ if (POSTGRES_URL) {
       );
       await postgresQuery(
         `DROP TRIGGER pdpp_source_revision_records ON pdpp_test_other;
-         DROP TABLE pdpp_test_other;
-         DROP FUNCTION pdpp_advance_connector_summary_source_revision()`
+         DROP TABLE pdpp_test_other`
       );
       assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));
       assert.equal(await pgProcCount("pdpp_advance_connector_summary_source_revision"), "1");
