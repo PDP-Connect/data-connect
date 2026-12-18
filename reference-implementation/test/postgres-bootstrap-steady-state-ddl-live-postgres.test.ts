@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Live-Postgres test for slice 1 of the steady-state bootstrap DDL work:
+ * Live-Postgres test for slices 1-2 of the steady-state bootstrap DDL work:
  * the shared catalog-first helpers (ensurePostgresColumns,
  * ensurePostgresCheckConstraint, ensurePostgresColumnNullability) applied
  * to the named tables whose sites live outside the bootstrap blob
@@ -163,6 +163,48 @@ if (POSTGRES_URL) {
           await recorded((client) => migratePostgresClientEventSubscriptionAuthority(TEST_SCOPE, client)),
           "client_event_subscriptions after repair"
         );
+      }
+    );
+  });
+
+  test("slice 2 second full bootstrap issues no ADD COLUMN and restores a dropped blob column", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        connectionString: POSTGRES_URL,
+        databaseName: "boot_steady_slice2",
+        closeConnections: closePostgresStorage,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("CREATE TABLE ddl_capture (command_tag TEXT NOT NULL, query_text TEXT NOT NULL)");
+        await postgresQuery(
+          `CREATE FUNCTION capture_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ddl_capture VALUES (tg_tag, current_query()); END; $$`
+        );
+        await postgresQuery(
+          "CREATE EVENT TRIGGER capture_ddl_trigger ON ddl_command_start EXECUTE FUNCTION capture_ddl()"
+        );
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+        } finally {
+          await postgresQuery("DROP EVENT TRIGGER capture_ddl_trigger");
+          await postgresQuery("DROP FUNCTION capture_ddl()");
+        }
+        // A multi-statement query is captured whole, so filter on the command
+        // that fired: a CREATE TABLE IF NOT EXISTS in a query that also holds a
+        // guarded ADD COLUMN must not count.
+        const captured = await postgresQuery<{ query_text: string }>(
+          "SELECT query_text FROM ddl_capture WHERE command_tag = 'ALTER TABLE'"
+        );
+        const addColumns = captured.rows
+          .map((row) => row.query_text)
+          .filter((sql) => /\bALTER TABLE\b[\s\S]*\bADD COLUMN\b/i.test(sql));
+        assert.deepEqual(addColumns, [], `second bootstrap issued ADD COLUMN: ${addColumns.join(" | ")}`);
+        await postgresQuery("DROP TABLE ddl_capture");
+
+        await postgresQuery("ALTER TABLE connectors DROP COLUMN definition_incarnation");
+        assert.equal(await columnExists("connectors", "definition_incarnation"), false);
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(await columnExists("connectors", "definition_incarnation"), true);
       }
     );
   });

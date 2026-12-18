@@ -1140,10 +1140,9 @@ async function migratePostgresBrowserSurfaceLeasePriority(scope: SystemScope, cl
 // remain valid and use the default page size until their first timeout teaches
 // the scan a smaller limit for this database.
 async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client: PoolClient): Promise<void> {
-  await client.query(`
-    ALTER TABLE connector_summary_evidence_repair_chunk
-      ADD COLUMN IF NOT EXISTS page_size INTEGER
-  `);
+  await ensurePostgresColumns(client, "connector_summary_evidence_repair_chunk", [
+    { name: "page_size", definition: "INTEGER" },
+  ]);
 }
 
 // Wrong user codes typed against an owner-device request; existing rows start at zero.
@@ -1228,7 +1227,7 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
  * by its person signing in through the service under the active client.
  */
 async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
-  await client.query("ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS client_id TEXT");
+  await ensurePostgresColumns(client, "people_oidc_identities", [{ name: "client_id", definition: "TEXT" }]);
 }
 
 async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(
@@ -2296,9 +2295,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         manifest JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
-
-      ALTER TABLE connectors ADD COLUMN IF NOT EXISTS definition_incarnation TEXT NOT NULL DEFAULT gen_random_uuid()::text;
-
+    `);
+    await ensurePostgresColumns(client, "connectors", [
+      { definition: "TEXT NOT NULL DEFAULT gen_random_uuid()::text", name: "definition_incarnation" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS connector_definition_origins (
         connector_id TEXT PRIMARY KEY REFERENCES connectors(connector_id) ON DELETE CASCADE,
         origin TEXT NOT NULL CHECK (origin IN ('shipped', 'added_on_server'))
@@ -2468,39 +2469,30 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- per-stream version_counter vector this makes the composite checkpoint
       -- immune to the ABA collision a bare version vector has.
       -- Spec: openspec/changes/reconcile-active-summary-evidence/design.md
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS record_reset_generation BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
-      -- Generic, connector-agnostic record-identity-generation checkpoint:
-      -- see ensureRecordIdentityGenerationColumn's doc comment in db.ts for
-      -- the full design (compared against a manifest's own declared
-      -- capabilities.record_identity.generation at reconcile time).
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS record_identity_generation BIGINT NOT NULL DEFAULT 0;
-      -- Per-connection collection revision: see ensureCollectionRevisionColumns
-      -- in db.ts and server/stores/collection-revision-store.ts.
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS collection_revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS collection_revision_event TEXT;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS collection_revision_run_id TEXT;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS collection_revision_at TEXT;
-      -- Run order: see ensureCollectionRevisionColumns in db.ts.
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS run_sequence_issued BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS storage_epoch BIGINT NOT NULL DEFAULT 1;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS run_order_sequence BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS run_order_event TEXT;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS run_order_run_id TEXT;
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS run_order_revision BIGINT;
+    `);
+    // Generic, connector-agnostic record-identity-generation checkpoint:
+    // see ensureRecordIdentityGenerationColumn's doc comment in db.ts for
+    // the full design (compared against a manifest's own declared
+    // capabilities.record_identity.generation at reconcile time).
+    // Per-connection collection revision: see ensureCollectionRevisionColumns
+    // in db.ts and server/stores/collection-revision-store.ts.
+    // Run order: see ensureCollectionRevisionColumns in db.ts.
+    await ensurePostgresColumns(client, "connector_instances", [
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "record_reset_generation" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "manifest_generation" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "record_identity_generation" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "collection_revision" },
+      { definition: "TEXT", name: "collection_revision_event" },
+      { definition: "TEXT", name: "collection_revision_run_id" },
+      { definition: "TEXT", name: "collection_revision_at" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "run_sequence_issued" },
+      { definition: "BIGINT NOT NULL DEFAULT 1", name: "storage_epoch" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "run_order_sequence" },
+      { definition: "TEXT", name: "run_order_event" },
+      { definition: "TEXT", name: "run_order_run_id" },
+      { definition: "BIGINT", name: "run_order_revision" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS collection_run_sequences (
         connector_instance_id TEXT NOT NULL
           REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
@@ -2565,12 +2557,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         rejection_reason TEXT,
         state_change_json JSONB
       );
-      ALTER TABLE connector_instance_credentials
-        ADD COLUMN IF NOT EXISTS rejected_at TEXT;
-      ALTER TABLE connector_instance_credentials
-        ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
-      ALTER TABLE connector_instance_credentials
-        ADD COLUMN IF NOT EXISTS state_change_json JSONB;
+    `);
+    await ensurePostgresColumns(client, "connector_instance_credentials", [
+      { definition: "TEXT", name: "rejected_at" },
+      { definition: "TEXT", name: "rejection_reason" },
+      { definition: "JSONB", name: "state_change_json" },
+    ]);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_connector_instance_credentials_owner_status
         ON connector_instance_credentials(owner_subject_id, status);
 
@@ -2691,8 +2684,14 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         released INTEGER NOT NULL DEFAULT 0,
         cleaned INTEGER NOT NULL DEFAULT 0
       );
-      ALTER TABLE manual_import_sets ADD COLUMN IF NOT EXISTS requested_connection_id
-        TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE;
+    `);
+    await ensurePostgresColumns(client, "manual_import_sets", [
+      {
+        definition: "TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE",
+        name: "requested_connection_id",
+      },
+    ]);
+    await client.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
         ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
       DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
@@ -2722,8 +2721,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- artifact whose owner_epoch is not the current one is provably
       -- orphaned. Added via ADD COLUMN IF NOT EXISTS so pre-existing rows
       -- backfill to NULL, which the sweep also treats as orphaned.
-      ALTER TABLE manual_upload_artifacts
-        ADD COLUMN IF NOT EXISTS owner_epoch TEXT;
+    `);
+    await ensurePostgresColumns(client, "manual_upload_artifacts", [
+      { definition: "TEXT", name: "owner_epoch" },
+    ]);
+    await client.query(`
       -- Widen legacy upload sizes without taking an ACCESS EXCLUSIVE lock
       -- for this type change again on every boot after the upgrade.
       DO $$
@@ -2851,9 +2853,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
-
-      ALTER TABLE cimd_client_documents ADD COLUMN IF NOT EXISTS owner_subject_id TEXT;
-
+    `);
+    await ensurePostgresColumns(client, "cimd_client_documents", [
+      { definition: "TEXT", name: "owner_subject_id" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
         id TEXT PRIMARY KEY,
         device_code TEXT NOT NULL UNIQUE,
@@ -2922,9 +2926,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         handle TEXT NOT NULL UNIQUE,
         PRIMARY KEY (issuer,subject_id,client_id,kind,source_id,internal_id,scheme)
       );
-      ALTER TABLE pairwise_identity_handles ADD COLUMN IF NOT EXISTS client_sector TEXT;
-      ALTER TABLE pairwise_identity_handles
-        ADD COLUMN IF NOT EXISTS scheme TEXT NOT NULL DEFAULT 'legacy' CHECK (scheme IN ('legacy','v1'));
+    `);
+    await ensurePostgresColumns(client, "pairwise_identity_handles", [
+      { definition: "TEXT", name: "client_sector" },
+      { definition: "TEXT NOT NULL DEFAULT 'legacy' CHECK (scheme IN ('legacy','v1'))", name: "scheme" },
+    ]);
+    await client.query(`
       -- A legacy row and its v1 successor share the original six-column tuple,
       -- so the key must include scheme. Rows and handles are untouched; this
       -- batch's transaction and the bootstrap lock make the swap atomic.
@@ -2995,7 +3002,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
         issuer TEXT NOT NULL
       );
-      ALTER TABLE grants ADD COLUMN IF NOT EXISTS trust_signal_json JSONB;
+    `);
+    await ensurePostgresColumns(client, "grants", [
+      { definition: "JSONB", name: "trust_signal_json" },
+    ]);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_grants_client_status
         ON grants(client_id, status, issued_at);
       -- Absent-only grant expiry: grants issued before that normalization
@@ -3034,8 +3045,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         expires_at TEXT NOT NULL,
         redeemed_at TEXT
       );
-      ALTER TABLE consent_exchange_codes
-        ADD COLUMN IF NOT EXISTS proof_hash TEXT;
+    `);
+    await ensurePostgresColumns(client, "consent_exchange_codes", [
+      { definition: "TEXT", name: "proof_hash" },
+    ]);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_consent_exchange_codes_expiry
         ON consent_exchange_codes(expires_at);
 
@@ -3058,8 +3072,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- carries no source/stream authority. Added via ALTER for DBs created
       -- before the column existed; the explicit FK keeps migrated and fresh
       -- Postgres schemas aligned.
-      ALTER TABLE grant_packages
-        ADD COLUMN IF NOT EXISTS parent_package_id TEXT;
+    `);
+    await ensurePostgresColumns(client, "grant_packages", [
+      { definition: "TEXT", name: "parent_package_id" },
+    ]);
+    await client.query(`
       UPDATE grant_packages child
          SET parent_package_id = NULL
        WHERE child.parent_package_id IS NOT NULL
@@ -3127,17 +3144,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       );
       CREATE INDEX IF NOT EXISTS idx_pg_pending_consents_status_expires
         ON pending_consents(status, expires_at);
-      ALTER TABLE pending_consents
-        ADD COLUMN IF NOT EXISTS interval_seconds INTEGER NOT NULL DEFAULT 2;
-      ALTER TABLE pending_consents
-        ADD COLUMN IF NOT EXISTS last_polled_at TEXT;
-      ALTER TABLE pending_consents
-        ADD COLUMN IF NOT EXISTS approval_review_revision TEXT;
-      ALTER TABLE pending_consents
-        ADD COLUMN IF NOT EXISTS approval_review_digest TEXT;
-      ALTER TABLE pending_consents
-        ADD COLUMN IF NOT EXISTS approval_review_json JSONB;
-
+    `);
+    await ensurePostgresColumns(client, "pending_consents", [
+      { definition: "INTEGER NOT NULL DEFAULT 2", name: "interval_seconds" },
+      { definition: "TEXT", name: "last_polled_at" },
+      { definition: "TEXT", name: "approval_review_revision" },
+      { definition: "TEXT", name: "approval_review_digest" },
+      { definition: "JSONB", name: "approval_review_json" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS consent_challenges (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,
@@ -3174,33 +3189,32 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ON agent_connect_attempts(request_uri, status);
       CREATE INDEX IF NOT EXISTS idx_pg_agent_connect_attempts_status_expires
         ON agent_connect_attempts(status, expires_at_ms);
-
-      ALTER TABLE tokens
-        ADD COLUMN IF NOT EXISTS package_id TEXT;
-      ALTER TABLE tokens
-        ADD COLUMN IF NOT EXISTS refresh_family_id TEXT;
-      -- Preserve unbound Console bearers for local-open mode; authenticated
-      -- introspection rejects this credential family without a session.
-      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
-      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    // Preserve unbound Console bearers for local-open mode; authenticated
+    // introspection rejects this credential family without a session.
+    await ensurePostgresColumns(client, "tokens", [
+      { definition: "TEXT", name: "package_id" },
+      { definition: "TEXT", name: "refresh_family_id" },
+      { definition: "TEXT", name: "owner_session_id_hash" },
+      { definition: "BOOLEAN NOT NULL DEFAULT FALSE", name: "internal_owner_bearer" },
+    ]);
+    await client.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
         ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
-      ALTER TABLE oauth_authorization_codes
-        ADD COLUMN IF NOT EXISTS package_id TEXT;
-      ALTER TABLE oauth_authorization_codes
-        ADD COLUMN IF NOT EXISTS issuer TEXT;
-      ALTER TABLE oauth_authorization_codes
-        ADD COLUMN IF NOT EXISTS pushed_request_claimed_at TEXT;
-      ALTER TABLE oauth_refresh_tokens
-        ADD COLUMN IF NOT EXISTS package_id TEXT;
-      ALTER TABLE oauth_refresh_tokens
-        ADD COLUMN IF NOT EXISTS family_id TEXT;
-      ALTER TABLE oauth_refresh_tokens
-        ADD COLUMN IF NOT EXISTS generation INTEGER;
-      ALTER TABLE oauth_refresh_tokens
-        ADD COLUMN IF NOT EXISTS parent_generation INTEGER;
-      ALTER TABLE oauth_refresh_tokens
-        ADD COLUMN IF NOT EXISTS superseded_at TEXT;
+    `);
+    await ensurePostgresColumns(client, "oauth_authorization_codes", [
+      { definition: "TEXT", name: "package_id" },
+      { definition: "TEXT", name: "issuer" },
+      { definition: "TEXT", name: "pushed_request_claimed_at" },
+    ]);
+    await ensurePostgresColumns(client, "oauth_refresh_tokens", [
+      { definition: "TEXT", name: "package_id" },
+      { definition: "TEXT", name: "family_id" },
+      { definition: "INTEGER", name: "generation" },
+      { definition: "INTEGER", name: "parent_generation" },
+      { definition: "TEXT", name: "superseded_at" },
+    ]);
+    await client.query(`
       ALTER TABLE oauth_refresh_tokens
         ALTER COLUMN grant_id DROP NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_pg_tokens_package_id
@@ -3322,23 +3336,28 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         paused_at BIGINT,
         purged_at BIGINT
       );
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_on SMALLINT NOT NULL DEFAULT 0;
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_notice_link_id TEXT;
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_device_hash TEXT;
-      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_origin TEXT;
-
+    `);
+    await ensurePostgresColumns(client, "people", [
+      { definition: "BIGINT", name: "paused_at" },
+      { definition: "BIGINT", name: "purged_at" },
+      { definition: "SMALLINT NOT NULL DEFAULT 0", name: "sign_in_help_on" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "sign_in_help_revision" },
+      { definition: "TEXT", name: "sign_in_help_notice_link_id" },
+      { definition: "TEXT", name: "sign_in_help_device_hash" },
+      { definition: "TEXT", name: "sign_in_help_origin" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         adopted_subject_id TEXT,
         inviting_allowed_at BIGINT,
         instance_identity_fingerprint TEXT
       );
-      ALTER TABLE people_install_state ADD COLUMN IF NOT EXISTS instance_identity_fingerprint TEXT;
-
-
+    `);
+    await ensurePostgresColumns(client, "people_install_state", [
+      { definition: "TEXT", name: "instance_identity_fingerprint" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS people_invites (
         invite_id  TEXT PRIMARY KEY,
         token_hash TEXT NOT NULL UNIQUE,
@@ -3348,9 +3367,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         idempotency_key_hash TEXT,
         closed_at  BIGINT
       );
-      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key_hash TEXT;
-      -- Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
-      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS closed_at BIGINT;
+    `);
+    // Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+    await ensurePostgresColumns(client, "people_invites", [
+      { definition: "TEXT", name: "idempotency_key_hash" },
+      { definition: "BIGINT", name: "closed_at" },
+    ]);
+    await client.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
         ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 
@@ -3384,10 +3407,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         tested_contact TEXT,
         tested_groups_json TEXT
       );
-      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
-      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
-      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_groups_json TEXT;
-
+    `);
+    await ensurePostgresColumns(client, "people_oidc_config", [
+      { definition: "TEXT", name: "tested_name" },
+      { definition: "TEXT", name: "tested_contact" },
+      { definition: "TEXT", name: "tested_groups_json" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS people_oidc_identities (
         issuer TEXT NOT NULL,
         oidc_subject TEXT NOT NULL,
@@ -3401,12 +3427,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
-      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
-      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_url TEXT;
-      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_content_type TEXT;
-      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_base64 TEXT;
-      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS name TEXT;
-
+    `);
+    await ensurePostgresColumns(client, "people_oidc_identities", [
+      { definition: "TEXT", name: "contact" },
+      { definition: "TEXT", name: "picture_url" },
+      { definition: "TEXT", name: "picture_content_type" },
+      { definition: "TEXT", name: "picture_base64" },
+      { definition: "TEXT", name: "name" },
+    ]);
+    await client.query(`
       -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
 -- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
       -- The rule belongs to the service at issuer: under another address it reads as invite-only.
@@ -3512,9 +3541,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         registration_revision TEXT NOT NULL DEFAULT '',
         web_origin TEXT
       );
-      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
-      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
-      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
+    `);
+    await ensurePostgresColumns(client, "web_push_subscriptions", [
+      { definition: "TEXT", name: "owner_session_hash" },
+      { definition: "TEXT NOT NULL DEFAULT ''", name: "registration_revision" },
+      { definition: "TEXT", name: "web_origin" },
+    ]);
+    await client.query(`
       DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
           ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
@@ -3814,8 +3847,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL,
         generation TEXT NOT NULL DEFAULT ''
       );
-      ALTER TABLE connector_schedules ADD COLUMN IF NOT EXISTS generation TEXT NOT NULL DEFAULT '';
-
+    `);
+    await ensurePostgresColumns(client, "connector_schedules", [
+      { definition: "TEXT NOT NULL DEFAULT ''", name: "generation" },
+    ]);
+    await client.query(`
       -- The deployment's durable controller identity; see the matching
       -- comment in server/db.ts for why it is a table and not an env var.
       -- Exactly one row (id = 'singleton'), written on the first boot that
@@ -3840,9 +3876,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- increments each time a run is admitted so a reclaimed zombie run from
       -- an earlier generation cannot commit once a newer run is active. Added
       -- via ADD COLUMN IF NOT EXISTS so pre-fencing tables backfill to 1.
-      ALTER TABLE controller_active_runs
-        ADD COLUMN IF NOT EXISTS run_generation INTEGER NOT NULL DEFAULT 1;
-
+    `);
+    await ensurePostgresColumns(client, "controller_active_runs", [
+      { definition: "INTEGER NOT NULL DEFAULT 1", name: "run_generation" },
+    ]);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_controller_active_runs_run_id
         ON controller_active_runs(run_id);
 
@@ -3996,8 +4034,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         applied_at TEXT NOT NULL,
         revoked_at TEXT
       );
-      ALTER TABLE browser_surface_replacement_selection_overrides
-        ADD COLUMN IF NOT EXISTS replacement_batch_id TEXT;
+    `);
+    await ensurePostgresColumns(client, "browser_surface_replacement_selection_overrides", [
+      { definition: "TEXT", name: "replacement_batch_id" },
+    ]);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_browser_surface_replacement_selection_override_batch
         ON browser_surface_replacement_selection_overrides(replacement_batch_id);
       CREATE TABLE IF NOT EXISTS browser_surface_replacement_selection_override_batches (
@@ -4016,8 +4057,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         applied_at TEXT NOT NULL,
         revoked_at TEXT
       );
-      ALTER TABLE browser_surface_replacement_selection_override_batches
-        ADD COLUMN IF NOT EXISTS reviewed_artifact_sha256 TEXT NOT NULL DEFAULT '';
+    `);
+    await ensurePostgresColumns(client, "browser_surface_replacement_selection_override_batches", [
+      { definition: "TEXT NOT NULL DEFAULT ''", name: "reviewed_artifact_sha256" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS browser_surface_replacement_selection_override_audit_outbox (
         audit_outbox_id TEXT PRIMARY KEY,
         replacement_batch_id TEXT NOT NULL,
@@ -4028,22 +4072,24 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         delivered_at TEXT,
         UNIQUE(replacement_batch_id, operation)
       );
-
-      ALTER TABLE browser_surfaces
-        ADD COLUMN IF NOT EXISTS surface_subject_id TEXT,
-        ADD COLUMN IF NOT EXISTS surface_mode TEXT CHECK (surface_mode IS NULL OR surface_mode IN ('static', 'dynamic')),
-        ADD COLUMN IF NOT EXISTS surface_source TEXT,
-        ADD COLUMN IF NOT EXISTS stream_origin TEXT,
-        ADD COLUMN IF NOT EXISTS window_settle_endpoint TEXT,
-        ADD COLUMN IF NOT EXISTS container_name TEXT,
-        ADD COLUMN IF NOT EXISTS profile_dir TEXT,
-        ADD COLUMN IF NOT EXISTS profile_volume TEXT;
-
-      ALTER TABLE browser_surfaces
-        ADD COLUMN IF NOT EXISTS browser_generation_hash TEXT,
-        ADD COLUMN IF NOT EXISTS allocator_metadata_json TEXT,
-        ADD COLUMN IF NOT EXISTS retained INTEGER CHECK (retained IS NULL OR retained IN (0, 1));
-
+    `);
+    await ensurePostgresColumns(client, "browser_surfaces", [
+      { definition: "TEXT", name: "surface_subject_id" },
+      {
+        definition: "TEXT CHECK (surface_mode IS NULL OR surface_mode IN ('static', 'dynamic'))",
+        name: "surface_mode",
+      },
+      { definition: "TEXT", name: "surface_source" },
+      { definition: "TEXT", name: "stream_origin" },
+      { definition: "TEXT", name: "window_settle_endpoint" },
+      { definition: "TEXT", name: "container_name" },
+      { definition: "TEXT", name: "profile_dir" },
+      { definition: "TEXT", name: "profile_volume" },
+      { definition: "TEXT", name: "browser_generation_hash" },
+      { definition: "TEXT", name: "allocator_metadata_json" },
+      { definition: "INTEGER CHECK (retained IS NULL OR retained IN (0, 1))", name: "retained" },
+    ]);
+    await client.query(`
       -- Kind-neutral, run-grain durable projection. Historically
       -- scheduler-only (scheduler_run_history); generalized so the
       -- general run executor writes one row per run
@@ -4299,10 +4345,17 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         indexed_through_version BIGINT,
         PRIMARY KEY(connector_instance_id, stream)
       );
-      ALTER TABLE lexical_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
-
+    `);
+    await ensurePostgresColumns(client, "lexical_search_meta", [
+      { definition: "BIGINT", name: "indexed_through_version" },
+    ]);
+    await client.query(`
       ${POSTGRES_SEMANTIC_FRESH_TABLE_SQL}
-      ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
+    `);
+    await ensurePostgresColumns(client, "semantic_search_blob", [
+      { definition: "TEXT", name: "input_identity" },
+    ]);
+    await client.query(`
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
         query_digest TEXT NOT NULL,
@@ -4334,10 +4387,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL,
         PRIMARY KEY(connector_instance_id, stream)
       );
-
-      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_through_version BIGINT;
-      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_dirty_revision BIGINT;
-
+    `);
+    await ensurePostgresColumns(client, "semantic_search_meta", [
+      { definition: "BIGINT", name: "verified_through_version" },
+      { definition: "BIGINT", name: "verified_dirty_revision" },
+    ]);
+    await client.query(`
       -- Known canonical scope keys invalidate just their stream. Unknown or
       -- malformed spellings invalidate the whole instance, as full proof does.
       CREATE OR REPLACE FUNCTION pdpp_semantic_proof_scope_stream(raw_key text) RETURNS text AS $$
@@ -4676,9 +4731,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         last_error TEXT,
         PRIMARY KEY(connector_instance_id, stream)
       );
-      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
-      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+    `);
+    await ensurePostgresColumns(client, "search_index_dirty", [
+      { definition: "INTEGER NOT NULL DEFAULT 0", name: "attempts" },
+      { definition: "TEXT", name: "next_attempt_at" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "revision" },
+    ]);
+    await client.query(`
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'search_index_dirty' AND column_name = 'needs_full_check') THEN
           ALTER TABLE search_index_dirty ADD COLUMN needs_full_check INTEGER NOT NULL DEFAULT 0;
@@ -4715,74 +4774,58 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
           ALTER TABLE search_index_dirty ALTER COLUMN operator_parked SET NOT NULL;
         END IF;
       END $$;
-
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS last_record_updated_at TEXT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS stream_records_json JSONB NOT NULL DEFAULT '[]'::jsonb;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS retained_bytes_json JSONB NOT NULL DEFAULT '{"record_json_bytes":0,"record_changes_json_bytes":0,"blob_bytes":0,"total_bytes":0}'::jsonb;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS total_retained_bytes BIGINT NOT NULL DEFAULT 0;
-      -- Durable per-stream latest-attempt evidence: raw runtime facts from the
-      -- newest terminal run that attempted each stream, keyed by stream, plus
-      -- the highest terminal spine event_seq folded into the map. NULL seq =
-      -- never folded (pre-change row); the reconcile pass backfills it from
-      -- terminal events. Raw facts only — coverage is derived on read.
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS stream_latest_facts_json JSONB;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS stream_facts_event_seq BIGINT;
-      -- Fold-logic version this row's stream_latest_facts_json/stream_facts_event_seq
-      -- were computed under. NULL/behind-current means the row's fold checkpoint is
-      -- not trustworthy under the CURRENT fold semantics even though it is a real
-      -- event_seq — the fold treats it exactly like a NULL checkpoint (re-derive
-      -- from full history) so a fold-logic fix (e.g. the monotonic-coverage guard)
-      -- self-heals every existing row on its next reconcile pass, not merely future
-      -- terminal events. See STREAM_FACTS_FOLD_LOGIC_VERSION in
-      -- connector-summary-read-model.ts.
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS stream_facts_fold_version INTEGER;
-      -- Orthogonal typed evidence components (reconcile-active-summary-evidence):
-      -- the exact normalized reset-safe checkpoint this row's record_snapshot
-      -- was last computed against (for record_checkpoint_mismatch detection),
-      -- the manifest declaration fingerprint this row's stream declarations
-      -- were last computed against, and each component's independent
-      -- current/unobserved/stale/failed state + sanitized reason code. Spec:
-      -- openspec/changes/reconcile-active-summary-evidence/design.md
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS record_checkpoint_json JSONB;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS manifest_fingerprint TEXT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS record_snapshot_state TEXT NOT NULL DEFAULT 'unobserved';
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS record_snapshot_reason_code TEXT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS terminal_facts_state TEXT NOT NULL DEFAULT 'unobserved';
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS terminal_facts_reason_code TEXT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS manifest_declaration_state TEXT NOT NULL DEFAULT 'unavailable';
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS manifest_declaration_reason_code TEXT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS retained_bytes_state TEXT NOT NULL DEFAULT 'unobserved';
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS retained_bytes_reason_code TEXT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS canonical_evidence_revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
-      -- Terminal-gate revision (2026-07-29): durable repair-receipt
-      -- checkpoints consumed by the maintenance sweep — see the matching
-      -- SQLite column comments in server/db.ts for the full rationale.
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS schedule_checkpoint TEXT NOT NULL DEFAULT 'unobserved';
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS run_lifecycle_event_seq BIGINT;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS list_summary_projection_reason_code TEXT;
+    `);
+    // Durable per-stream latest-attempt evidence: raw runtime facts from the
+    // newest terminal run that attempted each stream, keyed by stream, plus
+    // the highest terminal spine event_seq folded into the map. NULL seq =
+    // never folded (pre-change row); the reconcile pass backfills it from
+    // terminal events. Raw facts only — coverage is derived on read.
+    // Fold-logic version this row's stream_latest_facts_json/stream_facts_event_seq
+    // were computed under. NULL/behind-current means the row's fold checkpoint is
+    // not trustworthy under the CURRENT fold semantics even though it is a real
+    // event_seq — the fold treats it exactly like a NULL checkpoint (re-derive
+    // from full history) so a fold-logic fix (e.g. the monotonic-coverage guard)
+    // self-heals every existing row on its next reconcile pass, not merely future
+    // terminal events. See STREAM_FACTS_FOLD_LOGIC_VERSION in
+    // connector-summary-read-model.ts.
+    // Orthogonal typed evidence components (reconcile-active-summary-evidence):
+    // the exact normalized reset-safe checkpoint this row's record_snapshot
+    // was last computed against (for record_checkpoint_mismatch detection),
+    // the manifest declaration fingerprint this row's stream declarations
+    // were last computed against, and each component's independent
+    // current/unobserved/stale/failed state + sanitized reason code. Spec:
+    // openspec/changes/reconcile-active-summary-evidence/design.md
+    // Terminal-gate revision (2026-07-29): durable repair-receipt
+    // checkpoints consumed by the maintenance sweep — see the matching
+    // SQLite column comments in server/db.ts for the full rationale.
+    await ensurePostgresColumns(client, "connector_summary_evidence", [
+      { definition: "TEXT", name: "last_record_updated_at" },
+      { definition: "JSONB NOT NULL DEFAULT '[]'::jsonb", name: "stream_records_json" },
+      {
+        definition: "JSONB NOT NULL DEFAULT '{\"record_json_bytes\":0,\"record_changes_json_bytes\":0,\"blob_bytes\":0,\"total_bytes\":0}'::jsonb",
+        name: "retained_bytes_json",
+      },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "total_retained_bytes" },
+      { definition: "JSONB", name: "stream_latest_facts_json" },
+      { definition: "BIGINT", name: "stream_facts_event_seq" },
+      { definition: "INTEGER", name: "stream_facts_fold_version" },
+      { definition: "JSONB", name: "record_checkpoint_json" },
+      { definition: "TEXT", name: "manifest_fingerprint" },
+      { definition: "TEXT NOT NULL DEFAULT 'unobserved'", name: "record_snapshot_state" },
+      { definition: "TEXT", name: "record_snapshot_reason_code" },
+      { definition: "TEXT NOT NULL DEFAULT 'unobserved'", name: "terminal_facts_state" },
+      { definition: "TEXT", name: "terminal_facts_reason_code" },
+      { definition: "TEXT NOT NULL DEFAULT 'unavailable'", name: "manifest_declaration_state" },
+      { definition: "TEXT", name: "manifest_declaration_reason_code" },
+      { definition: "TEXT NOT NULL DEFAULT 'unobserved'", name: "retained_bytes_state" },
+      { definition: "TEXT", name: "retained_bytes_reason_code" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "canonical_evidence_revision" },
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "manifest_generation" },
+      { definition: "TEXT NOT NULL DEFAULT 'unobserved'", name: "schedule_checkpoint" },
+      { definition: "BIGINT", name: "run_lifecycle_event_seq" },
+      { definition: "TEXT", name: "list_summary_projection_reason_code" },
+    ]);
+    await client.query(`
       -- Drop the unreachable list-summary projection cache (2026-08-28): its
       -- payload read was gated on list_summary_projection_state = 'current',
       -- which no write ever produced. Bounded, idempotent DDL — it does not
@@ -4792,18 +4835,20 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         DROP COLUMN IF EXISTS list_summary_projection_json,
         DROP COLUMN IF EXISTS list_summary_projection_state,
         DROP COLUMN IF EXISTS list_summary_projection_computed_at;
-      ALTER TABLE connector_maintenance_cursor
-        ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_maintenance_cursor
-        ADD COLUMN IF NOT EXISTS lease_token TEXT;
-      ALTER TABLE connector_maintenance_cursor
-        ADD COLUMN IF NOT EXISTS lease_expires_at TEXT;
-      ALTER TABLE connector_state
-        ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_state
-        ADD COLUMN IF NOT EXISTS collection_revision BIGINT;
-      ALTER TABLE grant_connector_state
-        ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
+    `);
+    await ensurePostgresColumns(client, "connector_maintenance_cursor", [
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "generation" },
+      { definition: "TEXT", name: "lease_token" },
+      { definition: "TEXT", name: "lease_expires_at" },
+    ]);
+    await ensurePostgresColumns(client, "connector_state", [
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "manifest_generation" },
+      { definition: "BIGINT", name: "collection_revision" },
+    ]);
+    await ensurePostgresColumns(client, "grant_connector_state", [
+      { definition: "BIGINT NOT NULL DEFAULT 0", name: "manifest_generation" },
+    ]);
+    await client.query(`
       -- Terminal-run events are the fold source for per-stream evidence; the
       -- partial index keeps the fold's max-seq and delta reads off the full
       -- spine.
@@ -4821,13 +4866,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- addRunConnectionIdentity already stamps onto run.* events. Spec:
       -- openspec/changes/reconcile-active-summary-evidence/specs/
       -- reference-connector-instances/spec.md
-      ALTER TABLE spine_events
-        ADD COLUMN IF NOT EXISTS connector_instance_id TEXT;
-      -- Registry mutation takes an update lock on this same connection row;
-      -- the trigger's share lock gives terminal append and mutation one
-      -- authoritative serialization order. Legacy rows remain NULL.
-      ALTER TABLE spine_events
-        ADD COLUMN IF NOT EXISTS manifest_generation BIGINT;
+    `);
+    // Registry mutation takes an update lock on this same connection row;
+    // the trigger's share lock gives terminal append and mutation one
+    // authoritative serialization order. Legacy rows remain NULL.
+    await ensurePostgresColumns(client, "spine_events", [
+      { definition: "TEXT", name: "connector_instance_id" },
+      { definition: "BIGINT", name: "manifest_generation" },
+    ]);
+    await client.query(`
       CREATE OR REPLACE FUNCTION stamp_terminal_manifest_generation()
       RETURNS trigger AS $$
       DECLARE terminal_instance_id TEXT;
@@ -4982,8 +5029,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         status          TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'final_failure', 'dropped')),
         last_error      TEXT
       );
-      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_id TEXT;
-      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_until TEXT;
+    `);
+    await ensurePostgresColumns(client, "client_event_queue", [
+      { definition: "TEXT", name: "delivery_claim_id" },
+      { definition: "TEXT", name: "delivery_claim_until" },
+    ]);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_due
         ON client_event_queue(status, next_attempt_at);
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_subscription
@@ -5084,7 +5135,9 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     // own completion, which is the defect the ledger exists to remove.
     await ensurePostgresMigrationLedger(client);
     await migratePostgresRetiredCollectionSourceField(client);
-    await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
+    await ensurePostgresColumns(client, "acquisition_batches", [
+      { name: "superseded_by_batch_id", definition: "TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL" },
+    ]);
     const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
     if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {
       await client.query(`DROP INDEX IF EXISTS idx_pg_acquisition_batches_owner_connector_artifact;
@@ -10628,11 +10681,10 @@ async function migratePostgresConnectorInstancesSourceKindBrowserCollector(clien
 // repairs on demand. See
 // openspec/changes/harden-startup-data-backfills.
 async function migratePostgresSpineSourceColumns(client: PoolClient): Promise<void> {
-  await client.query(`
-    ALTER TABLE spine_events
-      ADD COLUMN IF NOT EXISTS source_kind TEXT,
-      ADD COLUMN IF NOT EXISTS source_id TEXT
-  `);
+  await ensurePostgresColumns(client, "spine_events", [
+    { name: "source_kind", definition: "TEXT" },
+    { name: "source_id", definition: "TEXT" },
+  ]);
 
   if (await hasPostgresColumn(client, "spine_events", "provider_id")) {
     await client.query("ALTER TABLE spine_events DROP COLUMN provider_id");
@@ -10782,42 +10834,38 @@ async function migratePostgresManifestWriteViolations(scope: SystemScope, client
 
 async function migratePostgresDeviceExporterColumns(scope: SystemScope, client: PoolClient): Promise<void> {
   requireSystemScope(scope);
-  await client.query(`
-    ALTER TABLE device_exporters
-      ADD COLUMN IF NOT EXISTS agent_version TEXT,
-      ADD COLUMN IF NOT EXISTS collector_protocol_version TEXT,
-      ADD COLUMN IF NOT EXISTS last_heartbeat_at TEXT,
-      ADD COLUMN IF NOT EXISTS last_error_json JSONB
-  `);
-  await client.query(`
-    ALTER TABLE device_enrollment_codes
-      ADD COLUMN IF NOT EXISTS connector_id TEXT NOT NULL DEFAULT 'unknown',
-      ADD COLUMN IF NOT EXISTS local_binding_id TEXT NOT NULL DEFAULT 'default',
-      ADD COLUMN IF NOT EXISTS display_name TEXT,
-      ADD COLUMN IF NOT EXISTS collection_scope_json JSONB
-  `);
-  await client.query(`
-    ALTER TABLE device_source_instances
-      ADD COLUMN IF NOT EXISTS connector_instance_id TEXT,
-      ADD COLUMN IF NOT EXISTS source_kind TEXT,
-      ADD COLUMN IF NOT EXISTS last_error_json JSONB,
-      ADD COLUMN IF NOT EXISTS last_heartbeat_at TEXT,
-      ADD COLUMN IF NOT EXISTS last_heartbeat_status TEXT,
-      ADD COLUMN IF NOT EXISTS records_pending INTEGER,
-      ADD COLUMN IF NOT EXISTS outbox_diagnostics_json JSONB,
-      ADD COLUMN IF NOT EXISTS manifest_generation BIGINT
-  `);
-  await client.query(`
-    ALTER TABLE device_ingest_batch_outcomes
-      ADD COLUMN IF NOT EXISTS connector_instance_id TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS connector_id TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS batch_seq INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS record_count INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS durable_prefix_count INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS manifest_fingerprint TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS semantic_capability_identity TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS accepted_at TEXT
-  `);
+  await ensurePostgresColumns(client, "device_exporters", [
+    { name: "agent_version", definition: "TEXT" },
+    { name: "collector_protocol_version", definition: "TEXT" },
+    { name: "last_heartbeat_at", definition: "TEXT" },
+    { name: "last_error_json", definition: "JSONB" },
+  ]);
+  await ensurePostgresColumns(client, "device_enrollment_codes", [
+    { name: "connector_id", definition: "TEXT NOT NULL DEFAULT 'unknown'" },
+    { name: "local_binding_id", definition: "TEXT NOT NULL DEFAULT 'default'" },
+    { name: "display_name", definition: "TEXT" },
+    { name: "collection_scope_json", definition: "JSONB" },
+  ]);
+  await ensurePostgresColumns(client, "device_source_instances", [
+    { name: "connector_instance_id", definition: "TEXT" },
+    { name: "source_kind", definition: "TEXT" },
+    { name: "last_error_json", definition: "JSONB" },
+    { name: "last_heartbeat_at", definition: "TEXT" },
+    { name: "last_heartbeat_status", definition: "TEXT" },
+    { name: "records_pending", definition: "INTEGER" },
+    { name: "outbox_diagnostics_json", definition: "JSONB" },
+    { name: "manifest_generation", definition: "BIGINT" },
+  ]);
+  await ensurePostgresColumns(client, "device_ingest_batch_outcomes", [
+    { name: "connector_instance_id", definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: "connector_id", definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: "batch_seq", definition: "INTEGER NOT NULL DEFAULT 0" },
+    { name: "record_count", definition: "INTEGER NOT NULL DEFAULT 0" },
+    { name: "durable_prefix_count", definition: "INTEGER NOT NULL DEFAULT 0" },
+    { name: "manifest_fingerprint", definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: "semantic_capability_identity", definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: "accepted_at", definition: "TEXT" },
+  ]);
   await client.query(`
     ALTER TABLE device_ingest_batch_outcomes
       ALTER COLUMN http_status DROP NOT NULL,
