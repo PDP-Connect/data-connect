@@ -27,6 +27,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
+import { isRecentNeed, needingSince } from "./home-recent.ts";
 import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
@@ -2114,4 +2115,27 @@ test("Home's empty state shows the server-checks headline only to an admin", () 
     assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
     assert.match(member, /No data sources yet/, JSON.stringify(permission));
   }
+});
+
+// Risk: a collector blocked yesterday was folded out of Home's "Needs you" because its need was
+// dated by its last successful sync weeks earlier, not by the blocked device heartbeat.
+test("a collector need is dated by its device heartbeat, not its last sync", () => {
+  const blocked = statusSource(20, "DoorDash", {
+    owner_state: { ...HEALTHY_STATE, evidence_as_of: "2026-11-08T12:00:00.000Z" },
+    local_device_progress: {
+      last_heartbeat_at: "2026-11-23T12:00:00.000Z",
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-11-08T12:00:00.000Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+  });
+  assert.equal(needingSince(blocked, "collector"), "2026-11-23T12:00:00.000Z");
+  assert.equal(isRecentNeed(needingSince(blocked, "collector"), NOW.getTime()), true);
+  const unreported = statusSource(20, "DoorDash", {
+    owner_state: { ...HEALTHY_STATE, evidence_as_of: "2026-11-08T12:00:00.000Z" },
+    local_device_progress: null,
+  });
+  assert.equal(needingSince(unreported, "collector"), null);
+  assert.equal(isRecentNeed(needingSince(unreported, "collector"), NOW.getTime()), true);
 });
