@@ -331,7 +331,7 @@ test("row 17 says a refresh is due only when a schedule is on", () => {
 // Sweep 1210 row 17: a source two days behind on an hourly schedule said "Last synced … It should sync about every hour."
 // above and "It should check about every hour, but the last successful sync was …" in the Schedule row. One sentence: the second.
 test("row 17 on a source far behind its schedule is the one overdue sentence, not two", () => {
-  const behind = { ...fixture(17), schedule: { ...(automaticSchedule as object), last_successful_at: "2026-11-22T12:00:00.000Z" }, last_device_sync_at: "2026-11-22T12:00:00.000Z" } as never;
+  const behind = { ...fixture(17), schedule: { ...(automaticSchedule as object), last_successful_at: "2026-11-22T12:00:00.000Z" }, connection_health: health({ last_success_at: "2026-11-22T12:00:00.000Z" }), last_device_sync_at: "2026-11-22T12:00:00.000Z" } as never;
   const sentence = sourceStateSentence(behind, { now: NOW, name: "Example source" });
   assert.match(sentence.text, /^It should check about every hour, but the last successful sync was /);
   assert.doesNotMatch(sentence.text, /Last synced|It should sync about/);

@@ -269,8 +269,8 @@ export const largeAccount = defineScene({
       also: [
         { in: "Apps that can read your data", text: "Notebook Assistant" },
         { in: "Apps that can read your data", text: "All 44 apps" },
-        { in: "Needs you", text: "DoorDash · Travel laptop, Reddit · Office computer, and 1 more" },
-        { in: "Needs you", text: "Oldest: " },
+        // A device source that never synced leads its group and gives it no date.
+        { in: "Needs you", text: "DoorDash · Household, DoorDash · Travel laptop, and 1 more" },
       ],
       absent: ["Set up DataConnect"],
     },
