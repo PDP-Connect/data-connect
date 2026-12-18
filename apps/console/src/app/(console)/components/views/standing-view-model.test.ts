@@ -1608,6 +1608,34 @@ test("Home keeps device names and the oldest last-synced date, from the Data sou
   }
 });
 
+// Known regression, tracked in home-recent.ts: a collector need carries no stored
+// blocked-since fact, so it is undated and never folds out of Home's Needs you,
+// however old the heartbeat or last sync is. Dating it by either would be wrong
+// (see needingSince). Intended behaviour once a stored blocked-since fact exists
+// on the summary: needingSince returns it, and a collector blocked longer than
+// RECENT_NEED_MS folds like any other old need. Update this test to read the real
+// fact when it lands; until then it pins both halves so neither is lost.
+test("a collector need has no date to fold by until a stored blocked-since fact exists", () => {
+  const blockedLongAgo = statusSource(8, "Retired laptop", {
+    last_device_sync_at: "2026-08-24T12:00:00Z",
+    local_device_progress: {
+      last_heartbeat_at: "2026-08-24T12:00:00Z",
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-08-24T12:00:00Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  // Today: undated, so shown as recent even months later (the regression).
+  assert.equal(needingSince(blockedLongAgo, "collector"), null);
+  assert.equal(isRecentNeed(needingSince(blockedLongAgo, "collector"), NOW.getTime()), true);
+  // Intended expiry: a blocked-since date older than a week is not recent, so
+  // the need folds into the older-needs line like any other old need.
+  assert.equal(isRecentNeed("2026-08-24T12:00:00Z", NOW.getTime()), false);
+  assert.equal(isRecentNeed("2026-11-23T12:00:00Z", NOW.getTime()), true);
+});
+
 test("an old failed run does not date the Home waiting group", () => {
   const failedAt = "2026-10-25T12:00:00Z";
   const healthyAt = "2026-11-01T12:00:00Z";

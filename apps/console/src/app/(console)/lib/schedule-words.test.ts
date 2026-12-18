@@ -81,6 +81,43 @@ test("lastSuccessfulSync names the latest parseable candidate, skipping unparsea
   assert.equal(lastSuccessfulSync(source("not-a-date", "also-not-a-date", "nope")), null);
 });
 
+// Risk: one clock-skewed future candidate (a device a month ahead) won latest-wins,
+// so every surface named a future "Last synced", the source sorted least urgent,
+// and the overdue sentence stayed silent until the future date passed.
+test("lastSuccessfulSync ignores future candidates beyond a small clock-skew allowance", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const source = (last_device_sync_at: string, last_success_at: string, last_at: string | null) => ({
+    connection_health: { last_success_at },
+    last_device_sync_at,
+    last_successful_run: last_at ? { last_at } : null,
+  }) as unknown as Parameters<typeof lastSuccessfulSync>[0];
+  // The skewed device date must not shadow the real last success two months ago.
+  assert.equal(
+    lastSuccessfulSync(source("2027-01-24T12:00:00Z", "2026-10-24T12:00:00Z", "2026-10-20T12:00:00Z"), now),
+    "2026-10-24T12:00:00Z",
+  );
+  // Every candidate in the future: no sync that has happened is known.
+  assert.equal(lastSuccessfulSync(source("2027-01-24T12:00:00Z", "2027-01-01T12:00:00Z", null), now), null);
+  // A stamp moments ahead (a fast clock) still counts as the sync it was.
+  assert.equal(
+    lastSuccessfulSync(source("2026-12-24T12:02:00Z", "2026-12-20T12:00:00Z", null), now),
+    "2026-12-24T12:02:00Z",
+  );
+});
+
+test("a future last-success date does not silence the overdue sentence", async () => {
+  const { overdueScheduleSentence } = await import("./schedule-words.ts");
+  const now = new Date("2026-12-24T12:00:00Z");
+  const schedule = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2027-01-24T12:00:00Z" } as never;
+  // The scheduler's skewed future date is ignored; the real last sync is overdue.
+  assert.match(
+    overdueScheduleSentence("Steam", schedule, now, "2026-10-24T12:00:00Z", PERSON) ?? "",
+    /last successful sync was Oct/,
+  );
+  // No past sync at all behind the future date: nothing honest to date, so no sentence.
+  assert.equal(overdueScheduleSentence("Steam", schedule, now, null, PERSON), null);
+});
+
 test("the overdue sentence names the newer health date, not a stale device date", async () => {
   const { overdueScheduleSentence } = await import("./schedule-words.ts");
   const now = new Date("2026-12-10T12:00:00Z");

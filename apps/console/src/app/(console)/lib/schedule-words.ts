@@ -18,6 +18,8 @@ import { knownStreamRecordCount } from "./stream-evidence-state.ts";
 export type ScheduleFacts = Pick<RefSchedule, "effective_mode" | "enabled" | "interval_seconds">;
 
 const SECONDS_PER_DAY = 86_400;
+/** A sync dated further ahead than this is a skewed clock, not a sync that happened. */
+const FUTURE_SKEW_MS = 5 * 60_000;
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_MINUTE = 60;
 
@@ -62,10 +64,13 @@ export function isScheduled(schedule: ScheduleFacts | null | undefined): boolean
 }
 
 /** The one "last synced" fact: what Last synced, the status sentences and the overdue Schedule line all read. */
-export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
-  // The latest parseable candidate: a valid but stale device date (a lagging
-  // device summary) must not shadow a newer health or successful-run date,
-  // and an empty or unreadable date must not shadow a valid one behind it.
+export function lastSuccessfulSync(source: RefConnectorSummary, now: number = Date.now()): string | null {
+  // The latest parseable candidate that has actually happened: a valid but stale
+  // device date (a lagging device summary) must not shadow a newer health or
+  // successful-run date, an empty or unreadable date must not shadow a valid one
+  // behind it, and a future date (a skewed device clock) must not shadow the real
+  // last success or silence the overdue sentence until that date arrives. A small
+  // skew allowance keeps a sync stamped moments ahead by a fast clock.
   const candidates = [
     source.last_device_sync_at,
     source.connection_health.last_success_at,
@@ -76,7 +81,7 @@ export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
   for (const at of candidates) {
     if (typeof at !== "string") continue;
     const ms = Date.parse(at);
-    if (Number.isFinite(ms) && ms > latestMs) {
+    if (Number.isFinite(ms) && ms <= now + FUTURE_SKEW_MS && ms > latestMs) {
       latest = at;
       latestMs = ms;
     }
@@ -86,14 +91,14 @@ export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
 
 /** The same last-sync label and clock formatting for Home and Data sources. */
 export function sourceLastSyncAge(at: string | null | undefined, now: number, person: PersonDateSettings) {
-  if (!at || !Number.isFinite(Date.parse(at))) return null;
+  if (!at || !Number.isFinite(Date.parse(at)) || Date.parse(at) > now + FUTURE_SKEW_MS) return null;
   const age = formatRelative(at, now, person);
   return { at, age, label: LAST_SYNCED_LABEL, text: `${LAST_SYNCED_LABEL} ${age}` };
 }
 
 /** A completed run or a stored record of a kind the active profile declares. */
-export function sourceHasSynced(source: RefConnectorSummary): boolean {
-  return lastSuccessfulSync(source) !== null || (source.stream_records?.some(
+export function sourceHasSynced(source: RefConnectorSummary, now: number = Date.now()): boolean {
+  return lastSuccessfulSync(source, now) !== null || (source.stream_records?.some(
     (kind) => (knownStreamRecordCount(kind) ?? 0) > 0 && source.streams.includes(kind.stream)
   ) ?? false);
 }
@@ -116,7 +121,11 @@ export function overdueScheduleSentence(
   if (state.kind !== "scheduled" || !schedule || schedule.active_run_id) return null;
   const seconds = scheduleIntervalSeconds(schedule.interval_seconds);
   // The newer of the two: a sync started by hand counts, even though the scheduler's own record misses it.
-  const times = [schedule.last_successful_at, lastSuccessfulAt].filter((at): at is string => typeof at === "string" && !Number.isNaN(Date.parse(at)));
+  // The same future bound as lastSuccessfulSync: a skewed future date is not a
+  // sync that happened, so it cannot make an overdue source read as keeping up.
+  const times = [schedule.last_successful_at, lastSuccessfulAt].filter(
+    (at): at is string => typeof at === "string" && !Number.isNaN(Date.parse(at)) && Date.parse(at) <= now.getTime() + FUTURE_SKEW_MS,
+  );
   const lastAt = times.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
   const last = lastAt ? Date.parse(lastAt) : Number.NaN;
   if (seconds === null || Number.isNaN(last)) return null;
