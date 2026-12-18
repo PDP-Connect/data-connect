@@ -991,10 +991,12 @@ export class RemoteAccessRoute {
       // Bounded: a disk that never answers inside this removal's own rm must not wedge Turn
       // off or the owner queue behind it. Past the bound the removal stays owned by the
       // chain and lands (or is repaired) in the background; the choice stays forgotten.
+      // Two bounds: the removal may first wait one bound for a hung predecessor (which it
+      // then fences), and only then gets its own bound for the rm itself.
       const removing = this.queueRemove();
       const removed = await Promise.race([
         removing.then(() => true),
-        pause(SAVE_CHAIN_BOUND_MS).then(() => false),
+        pause(2 * SAVE_CHAIN_BOUND_MS).then(() => false),
       ]);
       if (removed) {
         // A fenced rename landing after the removal resurrects the file and only then queues
