@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { getDb } from "../server/db.ts";
+import { holdsAnyStoredIdOrShape, safeClientListError, sanitizeErrorBody } from "../server/pairwise-rs-list.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
 import {
 	CLIENT_A,
@@ -286,7 +287,7 @@ test("ambiguous detail=full schema drops display names holding stored ids instea
 	// Owner-set labels: one holds a cin_ id outside this grant, the other this grant's stored id
 	// percent-encoded. Neither may make the sanitizer strip the whole refusal, handles included.
 	for (const [connectorInstanceId, displayName] of [
-		[INTERNAL_A, "cin_not_in_this_grant"],
+		[INTERNAL_A, "cin_0123456789abcdef01234567"],
 		[INTERNAL_B, INTERNAL_B.replaceAll("_", "%5F")],
 	] as const) {
 		await fx.store.upsert({
@@ -319,7 +320,7 @@ test("ambiguous detail=full schema drops display names holding stored ids instea
 			available?.every((entry) => !("display_name" in entry)),
 			reply.text,
 		);
-		assert.doesNotMatch(reply.text, /cin_not_in_this_grant/, reply.text);
+		assert.doesNotMatch(reply.text, /cin_0123456789abcdef01234567/, reply.text);
 		assert.doesNotMatch(reply.text, /%5F/, reply.text);
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
@@ -383,13 +384,13 @@ test("ambiguous detail=full schema fallback drops bindings failing each usable-b
 		// A handle that is, encodes, or embeds a stored id (this grant's or a foreign one) is dropped.
 		{ label: "handle is stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding(INTERNAL_B, INTERNAL_B)], handles: [CLIENT_A] },
 		{ label: "handle encodes grant stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding(INTERNAL_B.replaceAll("_", "%5F"), INTERNAL_B)], handles: [CLIENT_A], absent: ["%5F"] },
-		{ label: "handle encodes foreign stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding("cin%5Fforeign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["cin%5Fforeign_x", "foreign_x"] },
-		{ label: "handle encodes cin prefix", bindings: [binding(CLIENT_A, INTERNAL_A), binding("%63in_foreign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["foreign_x"] },
-		{ label: "handle embeds foreign stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding("xcin_foreign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["foreign_x"] },
-		{ label: "handle embeds after underscore", bindings: [binding(CLIENT_A, INTERNAL_A), binding("_cin_foreign_x", INTERNAL_B)], handles: [CLIENT_A], absent: ["foreign_x"] },
+		{ label: "handle encodes foreign stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding("cin%5F0123456789abcdef01234567", INTERNAL_B)], handles: [CLIENT_A], absent: ["cin%5F0123456789abcdef01234567", "0123456789abcdef01234567"] },
+		{ label: "handle encodes cin prefix", bindings: [binding(CLIENT_A, INTERNAL_A), binding("%63in_0123456789abcdef01234567", INTERNAL_B)], handles: [CLIENT_A], absent: ["0123456789abcdef01234567"] },
+		{ label: "handle embeds foreign stored id", bindings: [binding(CLIENT_A, INTERNAL_A), binding("xcin_0123456789abcdef01234567", INTERNAL_B)], handles: [CLIENT_A], absent: ["0123456789abcdef01234567"] },
+		{ label: "handle embeds after underscore", bindings: [binding(CLIENT_A, INTERNAL_A), binding("_cin_0123456789abcdef01234567", INTERNAL_B)], handles: [CLIENT_A], absent: ["0123456789abcdef01234567"] },
 		// A binding carrying grant_id, or outside the grant, source or stream, is not usable for B.
 		{ label: "binding with grant_id", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_B, { grant_id: "grant_x" })], handles: [CLIENT_A], absent: [CLIENT_B] },
-		{ label: "binding outside grant", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, "cin_outside_this_grant")], handles: [CLIENT_A], absent: [CLIENT_B, "cin_outside_this_grant"] },
+		{ label: "binding outside grant", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, "cin_fedcba9876543210fedcba98")], handles: [CLIENT_A], absent: [CLIENT_B, "cin_fedcba9876543210fedcba98"] },
 		{ label: "binding outside source", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_B, { source_id: "other_source" })], handles: [CLIENT_A], absent: [CLIENT_B] },
 		{ label: "binding outside stream", bindings: [binding(CLIENT_A, INTERNAL_A), binding(CLIENT_B, INTERNAL_B, { stream: "not_a_granted_stream" })], handles: [CLIENT_A], absent: [CLIENT_B] },
 	];
@@ -428,8 +429,8 @@ test("ambiguous detail=full schema drops display names embedding a stored-id-sha
 	// Embedded after a word character or underscore: no word boundary before `cin_`, still dropped, and
 	// the refusal (handles included) is not collapsed to a generic error by the sanitizer.
 	for (const [connectorInstanceId, displayName] of [
-		[INTERNAL_A, "xcin_not_in_this_grant"],
-		[INTERNAL_B, "_cin_also_foreign"],
+		[INTERNAL_A, "xcin_0123456789abcdef01234567"],
+		[INTERNAL_B, "_cin_fedcba9876543210fedcba98"],
 	] as const) {
 		await fx.store.upsert({
 			connectorId: CONNECTOR_ID,
@@ -453,9 +454,128 @@ test("ambiguous detail=full schema drops display names embedding a stored-id-sha
 			| undefined;
 		assert.deepEqual(available?.map((entry) => entry.connection_id).sort(), [CLIENT_A, CLIENT_B].sort(), reply.text);
 		assert.ok(available?.every((entry) => !("display_name" in entry)), reply.text);
-		assert.doesNotMatch(reply.text, /cin_not_in_this_grant|cin_also_foreign/, reply.text);
+		assert.doesNotMatch(reply.text, /0123456789abcdef01234567|fedcba9876543210fedcba98/, reply.text);
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_A), reply.text);
 		assert.doesNotMatch(reply.text, new RegExp(INTERNAL_B), reply.text);
 	}
 	assert.deepEqual(errorWithoutRequestId(refused), errorWithoutRequestId(plain), `${refused.text} vs ${plain.text}`);
+});
+
+// The shared refusal construction behind the schema, streams-list, records-list and blob error paths:
+// a foreign stored id (real shape: cin_ plus 24 lowercase hex) never survives plain, embedded after a
+// word character, percent-encoded or double-encoded, in any member; the app's own handle and an
+// ordinary display name containing cin_ do.
+const FOREIGN_STORED_ID = "cin_0123456789abcdef01234567";
+const ENCODED_FORMS = [
+	FOREIGN_STORED_ID,
+	`x${FOREIGN_STORED_ID}`,
+	`_${FOREIGN_STORED_ID}`,
+	FOREIGN_STORED_ID.replace("_", "%5F"),
+	`%63${FOREIGN_STORED_ID.slice(1)}`,
+	FOREIGN_STORED_ID.replace("_", "%255F"),
+	`cin_unattributed_0123456789abcdef01234567`,
+];
+
+test("refusal construction drops a foreign stored id in every encoding and member", () => {
+	const handle = "inst_v1_cin_client_a";
+	for (const form of ENCODED_FORMS) {
+		// Upstream error message on the list/blob paths (safeClientListError is their only scrub).
+		const listed = safeClientListError(
+			Object.assign(new Error(`upstream said ${form}`), { code: "invalid_request", param: "connection_id" }),
+			[INTERNAL_A],
+			[handle],
+		) as Error & { code?: string; param?: string };
+		assert.ok(!listed.message.includes("0123456789abcdef01234567"), `${form}: ${listed.message}`);
+		assert.equal(listed.code, "invalid_request", form);
+		assert.equal(listed.param, "connection_id", form);
+		// Message, code, type, request_id, top-level and string error bodies (sanitizeErrorBody).
+		for (const body of [
+			{ error: { code: "invalid_request", message: `upstream said ${form}` } },
+			{ error: { code: form, message: "nope" } },
+			{ error: { code: "invalid_request", message: "nope", type: form } },
+			{ error: { code: "invalid_request", message: "nope", request_id: form } },
+			{ error: { code: "invalid_request", message: "nope" }, detail: form },
+			{ error: form },
+		]) {
+			const out = sanitizeErrorBody(body, [INTERNAL_A], [handle]) as { error: Record<string, unknown> };
+			assert.ok(!JSON.stringify(out).includes("0123456789abcdef01234567"), `${form}: ${JSON.stringify(out)}`);
+			assert.deepEqual(Object.keys(out), ["error"], form);
+		}
+	}
+});
+
+test("refusal construction keeps the app's handle, ordinary cin_ words and the retry fields", () => {
+	const handle = "inst_v1_cin_client_a";
+	assert.equal(holdsAnyStoredIdOrShape("marcin_kowalski", [INTERNAL_A]), false);
+	assert.equal(holdsAnyStoredIdOrShape("lucin_a", [INTERNAL_A]), false);
+	assert.equal(holdsAnyStoredIdOrShape(handle, [INTERNAL_A], [handle]), false);
+	const out = sanitizeErrorBody(
+		{
+			error: {
+				code: "ambiguous_schema_detail",
+				message: `retry with ${handle}`,
+				param: "connection_id",
+				retry_with: "connection_id",
+				request_id: "req_123",
+				available_connections: [
+					{
+						connection_id: handle,
+						connector_key: "spotify",
+						stream: "top_artists",
+						display_name: "marcin_kowalski",
+						connector_instance_id: INTERNAL_A,
+						extra: FOREIGN_STORED_ID,
+					},
+					{ connection_id: FOREIGN_STORED_ID, connector_key: FOREIGN_STORED_ID, display_name: 42, stream: null },
+				],
+			},
+		},
+		[INTERNAL_A],
+		[handle],
+	) as { error: Record<string, unknown> };
+	assert.equal(out.error.code, "ambiguous_schema_detail");
+	assert.equal(out.error.retry_with, "connection_id");
+	assert.equal(out.error.request_id, "req_123");
+	assert.deepEqual(out.error.available_connections, [
+		{ connection_id: handle, connector_key: "spotify", stream: "top_artists", display_name: "marcin_kowalski" },
+		{},
+	]);
+	assert.ok(!JSON.stringify(out).includes(INTERNAL_A), JSON.stringify(out));
+	// A safe list error naming the app's own handle passes through untouched.
+	const safe = Object.assign(new Error(`no such connection ${handle}`), { code: "connection_not_found" });
+	assert.equal(safeClientListError(safe, [INTERNAL_A], [handle]), safe);
+});
+
+test("ambiguous detail=full schema keeps an ordinary display name containing cin_", async (t) => {
+	const fx = await makeFixture(t);
+	const now = new Date().toISOString();
+	for (const [connectorInstanceId, displayName] of [
+		[INTERNAL_A, "marcin_kowalski"],
+		[INTERNAL_B, "lucin_a"],
+	] as const) {
+		await fx.store.upsert({
+			connectorId: CONNECTOR_ID,
+			connectorInstanceId,
+			createdAt: now,
+			displayName,
+			ownerSubjectId: OWNER_SUBJECT,
+			sourceBinding: { fixture: connectorInstanceId },
+			sourceBindingKey: connectorInstanceId,
+			sourceKind: "account",
+			status: "active",
+			updatedAt: now,
+		});
+	}
+	const reply = await fx.client(`/v1/schema?stream=top_artists&detail=full`);
+	assert.equal((reply.body.error as Record<string, unknown>)?.code, "ambiguous_schema_detail", reply.text);
+	assert.equal((reply.body.error as Record<string, unknown>)?.retry_with, "connection_id", reply.text);
+	const available = (reply.body.error as Record<string, unknown>)?.available_connections as
+		| { connection_id?: unknown; display_name?: unknown }[]
+		| undefined;
+	assert.deepEqual(available?.map((entry) => entry.connection_id).sort(), [CLIENT_A, CLIENT_B].sort(), reply.text);
+	assert.deepEqual(
+		available?.map((entry) => entry.display_name).sort(),
+		["lucin_a", "marcin_kowalski"],
+		reply.text,
+	);
 });

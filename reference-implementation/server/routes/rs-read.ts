@@ -84,6 +84,7 @@ import {
   clientListReadMap,
   clientReadScope,
   holdsAnyStoredIdOrShape,
+  isSafeClientHandle,
   projectClientListEnvelope,
   projectClientPlainEnvelope,
   projectClientSchema,
@@ -938,7 +939,7 @@ function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[])
       !stream ||
       !expected.has(JSON.stringify([bindingSource, stream, stored])) ||
       handle === stored ||
-      holdsAnyStoredIdOrShape(handle, storedIds)
+      !isSafeClientHandle(handle, storedIds)
     ) {
       continue;
     }
@@ -961,59 +962,81 @@ function usableClientHandles(tokenInfo: TokenInfo, storedIds: readonly string[])
 }
 
 /**
- * Whether a display name holds a stored connection id, by the same decode-then-check scrub handles and
- * `sanitizeErrorBody` use: any of this grant's stored ids, and any `cin_` id at all (embedded after any
- * character, plain or percent-encoded), not only this grant's. Dropping such a name here keeps the
- * sanitizer from having to strip the whole refusal, handles included, over an owner-set label.
+ * The retry handles this client may be told, by exact match: the whole read scope's handles, or every
+ * usable binding's when the scope cannot be built. Error construction exempts these from the stored-id
+ * shape test and names no other handle.
  */
-function displayNameHoldsStoredId(displayName: string, storedIds: readonly string[]): boolean {
-  return holdsAnyStoredIdOrShape(displayName, storedIds);
+function allowedClientHandles(tokenInfo: TokenInfo): string[] {
+  const storedIds = storedIdsOf(tokenInfo as never);
+  try {
+    return [...clientReadScope(tokenInfo as never).all.byInternalId.values()];
+  } catch {
+    return [...usableClientHandles(tokenInfo, storedIds).values()];
+  }
 }
 
 /**
- * `available_connections` as the caller may see it. An owner keeps the stored connection ids; a client (pairwise)
- * token gets its own handle for each connection, through the same by-stored-id map its other read replies use
- * (`clientReadScope(...).all.byInternalId`), so the stored internal id never reaches it on either the early or the
- * handler path. When the whole scope cannot be built because one binding is unusable, every usable binding still
- * contributes its handle, so the refusal the caller is told to retry with a connection id always names the
- * handles it can retry with. A source with no usable binding for this caller is named without a connection id
- * rather than by its stored id, and a display name that itself holds a stored id is dropped.
+ * `available_connections` as the caller may see it, built from an allowlist. An owner keeps the stored
+ * connection ids; a client (pairwise) token gets its own handle for each connection, through the same
+ * by-stored-id map its other read replies use (`clientReadScope(...).all.byInternalId`), so the stored
+ * internal id never reaches it on either the early or the handler path. When the whole scope cannot be
+ * built because one binding is unusable, every usable binding still contributes its handle, so the
+ * refusal the caller is told to retry with a connection id always names the handles it can retry with.
+ * A source with no usable binding for this caller is named without a connection id rather than by its
+ * stored id. Only `connector_key`, `stream` and `display_name` ride along, only as strings holding no
+ * stored id (this grant's, any source's, or a real stored-id shape); every other member, and every
+ * non-string value, is dropped, so no member can collapse the whole refusal downstream. The same
+ * handle check applies on the scope and fallback paths alike.
  */
 function projectAvailableConnectionsForCaller(tokenInfo: TokenInfo, sources: unknown[]): unknown[] {
   if (tokenInfo.pdpp_token_kind !== "client") {
     return sources;
   }
-  const storedIds = storedIdsOf(tokenInfo as never);
+  const storedIds = new Set<string>(storedIdsOf(tokenInfo as never));
+  for (const source of sources) {
+    if (source && typeof source === "object" && !Array.isArray(source)) {
+      for (const key of ["connection_id", "connector_instance_id"] as const) {
+        const value = (source as Record<string, unknown>)[key];
+        if (typeof value === "string" && value) storedIds.add(value);
+      }
+    }
+  }
   let byInternalId: ReadonlyMap<string, string>;
   try {
     byInternalId = clientReadScope(tokenInfo as never).all.byInternalId;
   } catch {
-    byInternalId = usableClientHandles(tokenInfo, storedIds);
+    byInternalId = usableClientHandles(tokenInfo, [...storedIds]);
   }
+  const knownHandles = new Set(byInternalId.values());
   return sources.map((source) => {
     if (!source || typeof source !== "object" || Array.isArray(source)) {
-      return source;
+      return {};
     }
-    const entry: Record<string, unknown> = { ...(source as Record<string, unknown>) };
+    const entry = source as Record<string, unknown>;
     const stored =
       typeof entry.connection_id === "string"
         ? entry.connection_id
         : typeof entry.connector_instance_id === "string"
           ? entry.connector_instance_id
           : null;
-    delete entry.connector_instance_id;
-    if (stored) {
-      const handle = byInternalId.get(stored);
-      if (handle) {
-        entry.connection_id = handle;
-      } else {
-        delete entry.connection_id;
+    const out: Record<string, unknown> = {};
+    const handle = stored ? byInternalId.get(stored) : undefined;
+    if (handle && isSafeClientHandle(handle, [...storedIds])) {
+      out.connection_id = handle;
+    } else if (
+      typeof entry.instance_id === "string" &&
+      knownHandles.has(entry.instance_id) &&
+      isSafeClientHandle(entry.instance_id, [...storedIds])
+    ) {
+      out.instance_id = entry.instance_id;
+    }
+    for (const key of ["connector_key", "stream", "display_name"] as const) {
+      const value = entry[key];
+      if (typeof value === "string" && !holdsAnyStoredIdOrShape(value, [...storedIds])) {
+        out[key] = value;
       }
     }
-    if (typeof entry.display_name === "string" && displayNameHoldsStoredId(entry.display_name, storedIds)) {
-      delete entry.display_name;
-    }
-    return entry;
+    return out;
   });
 }
 
@@ -1131,16 +1154,16 @@ function clientProjected(
         }
         await ctx.emitQueryReceived(queryContext, incoming);
         const sanitising = Object.create(res, {
-          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds) : body) },
+          json: { value: (body: unknown) => res.json(body && typeof body === "object" && "error" in body ? sanitizeErrorBody(body, storedIds, allowedClientHandles(incoming.tokenInfo as TokenInfo)) : body) },
         }) as RouteResponse;
-        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds));
+        return await ctx.rejectQuery(sanitising, incoming, queryContext, safeClientListError(refusal, storedIds, allowedClientHandles(incoming.tokenInfo as TokenInfo)));
       }
     }
     const projecting = Object.create(res, {
       json: {
         value: (body: unknown) => {
           if (body && typeof body === "object" && "error" in body) {
-            return res.json(sanitizeErrorBody(body, storedIds));
+            return res.json(sanitizeErrorBody(body, storedIds, allowedClientHandles(incoming.tokenInfo as TokenInfo)));
           }
           if (invalid) {
             throw invalid;
@@ -2406,7 +2429,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
             : streamsEnvelope
         );
       } catch (rawErr) {
-        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never)) : rawErr;
+        const err = scope || scopeInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), allowedClientHandles(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -3004,7 +3027,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           clientRead ? projectClientListEnvelope(envelope, clientRead.readMap, clientRead.storedIds) : envelope
         );
       } catch (rawErr) {
-        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never)) : rawErr;
+        const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), allowedClientHandles(incoming.tokenInfo)) : rawErr;
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
           return await ctx.rejectQuery(res, req, queryContext, err);
@@ -3998,7 +4021,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         const code = (err as { code?: string }).code;
         const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
         const answered = unreadable ? blobNotFound() : err;
-        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds) : answered);
+        ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds, allowedClientHandles(incoming.tokenInfo)) : answered);
       }
     }
   );
