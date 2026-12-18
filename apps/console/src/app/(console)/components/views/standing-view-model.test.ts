@@ -2158,25 +2158,39 @@ test("Home's empty state shows the server-checks headline only to an admin", () 
   }
 });
 
-// Risk: a collector blocked yesterday was folded out of Home's "Needs you" because its need was
-// dated by its last successful sync weeks earlier, not by the blocked device heartbeat.
-test("a collector need is dated by its device heartbeat, not its last sync", () => {
-  const blocked = statusSource(20, "DoorDash", {
-    owner_state: { ...HEALTHY_STATE, evidence_as_of: "2026-11-08T12:00:00.000Z" },
+// Risk: a collector blocked for a month heartbeats daily, so dating its need by the latest
+// heartbeat kept it leading Home forever; and dating it by its last sync folded a collector
+// blocked yesterday out of Home. No stored fact says when the block began, so the need is
+// undated (shown) on Home and not an older need on Data sources.
+test("a blocked collector stays in Home's Needs you and is not an older need on Data sources", () => {
+  const blocked = statusSource(8, "Travel laptop", {
+    connection_health: health({ last_success_at: "2026-10-24T12:00:00Z" }),
+    last_device_sync_at: "2026-10-24T12:00:00Z",
+    last_successful_run: null,
     local_device_progress: {
       last_heartbeat_at: "2026-11-23T12:00:00.000Z",
       last_heartbeat_status: "blocked",
-      last_ingest_at: "2026-11-08T12:00:00.000Z",
+      last_ingest_at: "2026-10-24T12:00:00.000Z",
       records_pending: 1,
       source_count: 1,
     },
+    source_kind: "local_device",
   });
-  assert.equal(needingSince(blocked, "collector"), "2026-11-23T12:00:00.000Z");
-  assert.equal(isRecentNeed(needingSince(blocked, "collector"), NOW.getTime()), true);
-  const unreported = statusSource(20, "DoorDash", {
-    owner_state: { ...HEALTHY_STATE, evidence_as_of: "2026-11-08T12:00:00.000Z" },
-    local_device_progress: null,
+  assert.equal(needingSince(blocked, "collector"), null);
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [blocked] } }),
+    language: "en-US",
   });
-  assert.equal(needingSince(unreported, "collector"), null);
-  assert.equal(isRecentNeed(needingSince(unreported, "collector"), NOW.getTime()), true);
+  const names = home.needs.flatMap((need) => need.kind === "group" ? need.items.map((item) => item.name) : [need.name]);
+  assert.deepEqual(names, ["Travel laptop"], "blocked collector leads Home's Needs you");
+  assert.equal(home.olderNeeds, null, "blocked collector is not folded into older needs");
+  assert.equal(toSourcesView([blocked], { now: NOW })[0]?.listSync?.olderNeed, false);
+  // An unreadable device date must not hide the valid health date on either surface.
+  const shadowed = { ...blocked, last_device_sync_at: "not-a-date" };
+  const shadowedHome = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [shadowed] } }),
+    language: "en-US",
+  });
+  assert.match(shadowedHome.needs[0]?.syncNote ?? "", /^Last synced Oct\s24$/);
+  assert.equal(toSourcesView([shadowed], { now: NOW })[0]?.listSync?.at, "2026-10-24T12:00:00Z");
 });

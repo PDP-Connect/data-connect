@@ -63,7 +63,14 @@ export function isScheduled(schedule: ScheduleFacts | null | undefined): boolean
 
 /** The one "last synced" fact: what Last synced, the status sentences and the overdue Schedule line all read. */
 export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
-  return source.last_device_sync_at ?? source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
+  // The first parseable candidate: an empty or unreadable device date must not
+  // shadow a valid health or successful-run date behind it.
+  const candidates = [
+    source.last_device_sync_at,
+    source.connection_health.last_success_at,
+    source.last_successful_run?.last_at,
+  ];
+  return candidates.find((at) => typeof at === "string" && Number.isFinite(Date.parse(at))) ?? null;
 }
 
 /** The same last-sync label and clock formatting for Home and Data sources. */

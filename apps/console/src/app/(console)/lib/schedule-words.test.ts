@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatSourceRowSchedule, isScheduled, scheduleState } from "./schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, scheduleState } from "./schedule-words.ts";
 
 const hourly = { effective_mode: "automatic", enabled: true, interval_seconds: 3600 } as const;
 
@@ -58,4 +58,18 @@ test("an overdue schedule words the last successful sync in the viewer's own day
   assert.equal(sentence({ language: "en-US", zone: 0 }), "It should check about every hour, but the last successful sync was Nov\u00a030.");
   assert.equal(sentence({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 1\u00a0Dec.");
   assert.equal(sentence({ language: "en-GB", zone: 0 }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 30\u00a0Nov.");
+});
+
+// Risk: an unreadable device sync date shadowed a valid health/run date, so both
+// Home and Data sources called a synced source never-synced.
+test("lastSuccessfulSync skips unparseable candidates for the first parseable one", () => {
+  const source = (last_device_sync_at: string, last_success_at: string, last_at: string | null) => ({
+    connection_health: { last_success_at },
+    last_device_sync_at,
+    last_successful_run: last_at ? { last_at } : null,
+  }) as unknown as Parameters<typeof lastSuccessfulSync>[0];
+  assert.equal(lastSuccessfulSync(source("not-a-date", "2026-09-24T12:00:00Z", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("", "not-a-date", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("2026-09-25T12:00:00Z", "2026-09-24T12:00:00Z", null)), "2026-09-25T12:00:00Z");
+  assert.equal(lastSuccessfulSync(source("not-a-date", "", null)), null);
 });

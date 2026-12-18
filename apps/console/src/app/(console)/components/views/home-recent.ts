@@ -22,11 +22,13 @@ function time(value: string | null | undefined): number | null {
  * The instant a data source started needing the person, or null when no stored fact says.
  *
  * - A step to finish (`waiting`): the run that asked for it, `last_run.started_at`.
- * - A collector that could not copy from a device (`collector`): the device's last heartbeat
- *   (`local_device_progress.last_heartbeat_at`), the closest stored fact for when copying stopped.
- *   The last successful sync only says when copying last worked, so dating the need by it (through
- *   `owner_state.evidence_as_of` or the last run) folds a collector blocked yesterday out of Home
- *   merely because it last synced weeks ago. No heartbeat reported: unknown (null), shown.
+ * - A collector that could not copy from a device (`collector`): unknown (null), shown. The summary
+ *   carries only the latest heartbeat (`local_device_progress.last_heartbeat_at` and its status), not
+ *   when the blocked state began: a device heartbeating daily while blocked for a month would move
+ *   the date to today on every heartbeat and never fold, and a healthy heartbeat from a month ago
+ *   would date a need that arose yesterday as month-old. The last successful sync only says when
+ *   copying last worked, so it cannot date the need either. Until a stored blocked-since fact exists,
+ *   no stored fact says when copying stopped.
  * - A failure behind a scheduled streak of two or more: the reference says when the streak began, the `started_at` of the
  *   first failed scheduled run after the last success (`scheduled_failure_streak_since`), and sends it only
  *   when the newest settled run is that streak's own last failure. A source that sat idle for a month and
@@ -42,7 +44,7 @@ function time(value: string | null | undefined): number | null {
 export function needingSince(source: RefConnectorSummary, kind: NeedKind): string | null {
   const run = source.last_run;
   if (kind === "waiting") return run?.started_at ?? source.owner_state?.evidence_as_of ?? null;
-  if (kind === "collector") return source.local_device_progress?.last_heartbeat_at ?? null;
+  if (kind === "collector") return null;
   const streak = source.scheduled_failure_streak ?? 0;
   if (streak >= 2) {
     if (time(source.scheduled_failure_streak_since) !== null) return source.scheduled_failure_streak_since ?? null;
