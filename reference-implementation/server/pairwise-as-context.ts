@@ -453,9 +453,13 @@ export async function recordPairwiseAsInstanceAuthority(input: {
 					input.internalInstanceId,
 					input.declarationVersion,
 				);
+	// No version row yet: a concurrent writer may not have written it. A current row for this same version then
+	// still carries that version's own aliases, because repair materializes version rows before any union.
 	const retainedVersionAliases = row
 		? parseVersionAuthorityAliases(row.accepted_legacy_source_aliases_json)
-		: null;
+		: retainedAfterInsert.declarationVersion === input.declarationVersion
+			? retainedAfterInsert.acceptedLegacySourceAliases
+			: null;
 	if (
 		retainedVersionAliases &&
 		JSON.stringify([...retainedVersionAliases].sort()) !== aliasesJson
