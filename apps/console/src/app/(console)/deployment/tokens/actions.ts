@@ -111,6 +111,29 @@ export async function revokeOwnerClientTokenAction(formData: FormData) {
   redirect(target);
 }
 
+/**
+ * Result-returning form of the per-token revoke above, for bulk removal:
+ * the caller removes keys one by one (registered keys through here,
+ * unregistered keys through the bearer revoke) and needs to know which
+ * individual key failed instead of being redirected away mid-list.
+ */
+export async function revokeOwnerClientTokenResultAction(
+  clientId: string,
+  tokenIdPublic: string,
+): Promise<{ ok: boolean; message?: string }> {
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
+  if (!(clientId && tokenIdPublic)) {
+    return { ok: false, message: "Token revoke requires client and token." };
+  }
+  try {
+    await revokeOwnerClientToken(clientId, tokenIdPublic);
+    return { ok: true };
+  } catch (err) {
+    unstable_rethrow(err);
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
 /** End the client’s live full access without ending any of its approvals. */
 export async function revokeOwnerTokenAction(formData: FormData) {
   await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
