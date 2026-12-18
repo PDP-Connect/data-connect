@@ -252,34 +252,6 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
   };
 }
 
-/** A failed post-publication repair is durable and blocks every installed-code reader. */
-export async function markConnectorActivationRepairRequired(
-  connectorId: string,
-  attemptId: string,
-  reason: string,
-  error: unknown
-): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error);
-  if (isPostgresStorageBackend()) {
-    const result = await postgresQuery(
-      `UPDATE connector_activations SET state='repair_required',repair_reason=$3,repair_error_json=$4,
-       updated_at=$5 WHERE connector_id=$1 AND attempt_id=$2`,
-      [connectorId, attemptId, reason, JSON.stringify({ message }), nowIso()]
-    );
-    if (!result.rowCount) {
-      throw new Error("Connector activation changed before repair state could be recorded");
-    }
-  } else {
-    const result = getDb()
-      .prepare(`UPDATE connector_activations SET state='repair_required',repair_reason=?,repair_error_json=?,
-      updated_at=? WHERE connector_id=? AND attempt_id=?`)
-      .run(reason, JSON.stringify({ message }), nowIso(), connectorId, attemptId);
-    if (!result.changes) {
-      throw new Error("Connector activation changed before repair state could be recorded");
-    }
-  }
-}
-
 export async function completeConnectorActivation(connectorId: string, attemptId: string): Promise<void> {
   if (isPostgresStorageBackend()) {
     await withPostgresTransaction(async (client) => {

@@ -89,7 +89,7 @@ mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
 });
 mock.module(new URL("../lib/rs-client.ts", import.meta.url).href, { exports: { getStreamMetadata: async () => null, listConnectorManifests: async () => [] } });
 mock.module(new URL("../lib/connector-icon-map.ts", import.meta.url).href, { exports: { buildConnectorIconMap: async () => ({}) } });
-mock.module(new URL("../history/server-day.ts", import.meta.url).href, { exports: { readPersonOffset: async () => 0, readPersonZone: async () => "UTC" } });
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { exports: { readPersonOffset: async () => 0, readPersonDateSettings: async () => ({ language: "en-US", zone: "UTC" }) } });
 mock.module(new URL("../history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 mock.module(new URL("../components/server-unreachable.tsx", import.meta.url).href, { exports: { ServerUnreachable: () => null } });

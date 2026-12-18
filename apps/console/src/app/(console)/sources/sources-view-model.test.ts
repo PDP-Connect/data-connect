@@ -1116,14 +1116,18 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
 
 test("an unnamed source has its added date beside a named account of the same service", () => {
   const shared = { connector_id: "chase", connector_display_name: "Chase" };
-  const unnamed = summary({ ...shared, connection_id: "cin_unnamed", display_name: "Chase", connection_added_at: "2026-11-28T12:00:00Z" });
+  const unnamed = summary({ ...shared, connection_id: "cin_unnamed", display_name: "Chase", connection_added_at: "2026-11-29T02:00:00Z" });
   const named = summary({ ...shared, connection_id: "cin_named", display_name: "Chase - Household" });
 
-  assert.deepEqual(toSourcesView([unnamed, named], { now: new Date("2026-12-14T12:00:00Z") }).map(({ rowTitle, rowLabel }) => [rowTitle, rowLabel]), [
+  const dates = { now: new Date("2026-12-14T12:00:00Z"), zone: "America/Chicago" } as const;
+  assert.deepEqual(toSourcesView([unnamed, named], dates).map(({ rowTitle, rowLabel }) => [rowTitle, rowLabel]), [
     ["Chase", "added Nov\u00a028"],
     ["Chase · Household", null],
   ]);
   assert.equal(toSourcesView([unnamed])[0]?.rowLabel, null);
+  const [paged] = toSourcesView([{ ...unnamed, connection_has_sibling: true }], dates);
+  assert.equal(paged?.displayName, "Chase, added Nov\u00a028");
+  assert.equal(paged?.rowLabel, "added Nov\u00a028");
 });
 
 test("toSourcesView prefers a recorded sign-in over a saved name or date", () => {
@@ -1153,7 +1157,12 @@ test("an archived row is its service, then its account: never a date or a number
     summary({ ...steam, connection_id: "cin_removed", display_name: "steam", connection_added_at: "2026-12-09T00:00:00Z", source_visibility: "archived" }),
     summary({ connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github", connection_account_identity: "scene-account", source_visibility: "archived" }),
   ], { manifests: [{ connector_id: "steam", display_name: "Steam" }, { connector_id: "github", display_name: "GitHub" }] as never });
-  assert.deepEqual(views.map(view => view.displayName), ["Steam", "Steam", "GitHub · scene-account"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Steam", "Steam (removed)", "GitHub · scene-account (removed)"]);
+  // Without the list's shared names (a lone row), the removed entry is named the same way.
+  const lone = toSourceInstanceView(summary({ ...steam, connection_id: "cin_removed", display_name: "steam", source_visibility: "archived" }), {
+    manifests: [{ connector_id: "steam", display_name: "Steam" }] as never,
+  });
+  assert.equal(lone.displayName, "Steam (removed)");
 });
 
 test("an archived row is listed by its name, with its line under it: what it saved and over which days", () => {
@@ -1166,9 +1175,15 @@ test("an archived row is listed by its name, with its line under it: what it sav
     summary({ archive: { record_count: 1, saved_from: null, saved_until: null }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
   ], { manifests: [{ connector_id: "github", display_name: "GitHub" }, { connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
   assert.deepEqual(views.map(view => [view.rowTitle, view.rowLabel, view.archiveLine]), [
-    ["GitHub · scene-account", null, "Saved from a data source that was removed. 1,204 records, saved Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025."],
-    ["Steam", null, "Saved from a data source that was removed. 1 record."],
+    ["GitHub · scene-account (removed)", null, "Saved from a data source that was removed. 1,204 records, saved Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025."],
+    ["Steam (removed)", null, "Saved from a data source that was removed. 1 record."],
   ]);
+  // Two removed entries of one service: the words that tell them apart where a name stands alone are the line's own
+  // words here, so the name does not repeat them.
+  const twin = toSourcesView([
+    summary({ archive: { record_count: 3, saved_from: null, saved_until: "2025-06-09T08:00:00Z", name_detail: "saved until Jun 9" }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_a", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
+  assert.equal(twin[0]?.rowTitle, "Steam (removed)");
 });
 
 test("an archived row's days are the viewer's own, in their named zone, even across a daylight-saving change", () => {

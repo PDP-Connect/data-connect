@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -491,15 +489,4 @@ export function digest(value: string | Buffer): string {
 
 export function exactSortedValues(values: Iterable<string>): string[] {
   return [...values].sort(compareStrings);
-}
-
-export async function writeCaseOutput(
-  output: CaseOutput,
-  outputPath = process.env.PDPP_PR89_CASE_OUTPUT_PATH
-): Promise<void> {
-  if (!outputPath) {
-    return;
-  }
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, `${canonicalJson(output as unknown as Json)}\n`, "utf8");
 }

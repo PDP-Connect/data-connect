@@ -20,8 +20,8 @@ import { publicOriginHeaders, simulatePublicPostOrigin } from "../public-origin.
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
 import { autoScript, seedScene, signIn } from "../seed.ts"
-import { fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
-import { releasePorts, SceneError, startStack } from "../stack.ts"
+import { withSceneContextsTeardown, fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
+import { SceneError, startStack, teardownStack } from "../stack.ts"
 import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
 import { worldFacts } from "../world/facts.ts"
@@ -75,8 +75,16 @@ try {
     async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
       const scene = findWorldScene()
       const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, dials: options.dials, launch, root, signal }, options.codeRoot)
-      try {
+      const contexts: BrowserContext[] = []
+      // Beside teardownStack: a throw before or during `done` must
+      // not leak the contexts into the shared browser.
+      await withSceneContextsTeardown(
+        () => contexts,
+        () => teardownStack(stack),
+        (kind, error) => console.error(kind === "context" ? `scene context close failed: ${String(error)}` : `scene proxy teardown failed: ${String(error)}`),
+        async () => {
         const owner = await browser.newContext()
+        contexts.push(owner)
         await signIn(owner, stack)
         const seeded = await seedScene(scene, stack, owner)
         // From here a person uses the world: a sync nobody scripted repeats the last plain one (scene-connector.mjs).
@@ -93,6 +101,7 @@ try {
           viewport,
           ...(options.signedOut ? {} : { storageState: await owner.storageState() }),
         })
+        contexts.push(person)
         await simulatePublicPostOrigin(person, stack.baseUrl, scene.publicOrigin)
         const page: Page = await person.newPage()
         let dialog: Dialog | null = null
@@ -329,12 +338,8 @@ try {
         await done
         clearTimeout(timer)
         server.close()
-        await person.close()
-        await owner.close()
-      } finally {
-        for (const proxy of stack.proxies) await new Promise(resolve => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => resolve(null)))
-        releasePorts(stack.ports)
-      }
+        }
+      )
       return 0
     },
     { timeoutMs: (options.minutes + 15) * 60_000 }

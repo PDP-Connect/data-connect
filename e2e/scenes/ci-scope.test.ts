@@ -21,7 +21,7 @@ test("the job photographs the pinned states, the swept scenes, and other require
   const selected = ciScenes(scenes).map(scene => scene.id)
   for (const id of pinned) assert.ok(selected.some(sceneId => sceneId === id), `CI must photograph ${id}`)
   const expected = scenes.map(scene => scene.id)
-    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-") || id.startsWith("before-invite-") || id === "approval-picker-archived-entry" || pinned.includes(id) || sweptScenes.includes(id)) && !(id in ciScope.skip))
+    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-") || id.startsWith("before-invite-") || id === "approval-picker-archived-entry" || id === "sources-mixed-six" || pinned.includes(id) || sweptScenes.includes(id)) && !(id in ciScope.skip))
   assert.deepEqual(selected, expected)
 })
 

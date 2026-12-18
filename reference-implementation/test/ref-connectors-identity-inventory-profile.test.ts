@@ -17,7 +17,7 @@
  *   1. The pinned field set is exactly `connection_id`, `connector_id`,
  *      `connector_instance_id`, `display_name`, `connector_display_name`,
  *      `streams`, `membership_state`, `connection_account_label`,
- *      `source_visibility`.
+ *      `connection_added_at`, `connection_has_sibling`, `source_visibility`.
  *   2. `streams` equals the stored evidence-row declared∪observed union, or
  *      declared-only + `pending` when no evidence row exists.
  *   3. View-model equivalence: the identity/membership fields are
@@ -81,6 +81,8 @@ const PRE_SWEEP_INSTANCE_ID = "cin_identity_pre_sweep";
 
 const PINNED_KEYS = [
   "connection_account_label",
+  "connection_added_at",
+  "connection_has_sibling",
   "connection_id",
   "connector_display_name",
   "connector_id",
@@ -321,6 +323,7 @@ withBothBackends(
     // The five identity/membership fields Explore's toConnectionFacet reads
     // must be bit-identical between the two profiles for the same instant.
     assert.equal(identityRow.connection_id, fullRow.connection_id);
+    assert.equal(identityRow.connection_added_at, fullRow.connection_added_at);
     assert.equal(identityRow.connector_id, fullRow.connector_id);
     assert.equal(identityRow.connector_instance_id, fullRow.connector_instance_id);
     assert.equal(identityRow.display_name, fullRow.display_name);
@@ -474,6 +477,29 @@ withBothBackends("identity inventory keeps equal account captions distinct acros
     assert.equal(exact?.connection_account_label, row.connection_account_label);
     assert.equal(sources.data.find(source => source.connection_id === row.connection_id)?.connection_account_label, row.connection_account_label);
   }
+});
+
+withBothBackends("a paged unnamed account keeps the date and sibling facts that identify it", async () => {
+  await seedConnector();
+  await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: CONNECTOR_ID });
+  await seedInstance({ connectorInstanceId: OBSERVED_UNEXPECTED_INSTANCE_ID, displayName: "Household" });
+  const options = { limit: 1, scope: scopeOf(OWNER_SUBJECT_ID), profile: "identity_inventory" } as const;
+  const first = await listConnectorSummaryPage(null, options);
+  assert.ok(first.next_cursor);
+  const after = decodeConnectorSummaryPageCursor(first.next_cursor, OWNER_SUBJECT_ID);
+  const second = await listConnectorSummaryPage(null, { ...options, after });
+  const unnamed = [...first.data, ...second.data].find(row => row.connection_id === DECLARED_ONLY_INSTANCE_ID);
+  assert.ok(unnamed);
+  assert.equal(unnamed.connection_account_label, "");
+  assert.equal(unnamed.connection_has_sibling, true);
+  assert.ok(unnamed.connection_added_at);
+  const sources = await listConnectorSourcesSummaryPage(null, { ...options, limit: 2 });
+  const source = sources.data.find(row => row.connection_id === unnamed.connection_id);
+  assert.equal(source?.connection_has_sibling, true);
+  assert.equal(source?.connection_added_at, unnamed.connection_added_at);
+  const exact = await getConnectorSummaryForRoute(unnamed.connection_id, null, { profile: options.profile });
+  assert.equal(exact?.connection_has_sibling, true);
+  assert.equal(exact?.connection_added_at, unnamed.connection_added_at);
 });
 
 withBothBackends("an archived entry says so, is named by no date or number, and numbers no live account", async () => {

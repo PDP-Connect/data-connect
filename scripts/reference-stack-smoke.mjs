@@ -129,8 +129,13 @@ export async function waitForHealth(
   }
 }
 
+// Wait for the launcher's clean exit. On a signal the server spends up to about 4 s in its
+// parallel drains (route release 3 s + 1 s, HTTP and backfill 2 s), then stops its workers and
+// closes storage; 6 s left no room for a slow macOS runner. The ceiling still fails a hung server.
+const REFERENCE_SMOKE_SHUTDOWN_MS = 20_000
+
 export async function stopSmokeChild(child, observed, dataDir, {
-  shutdownMs = 6_000, remove = rmSync, warn = console.warn,
+  shutdownMs = REFERENCE_SMOKE_SHUTDOWN_MS, remove = rmSync, warn = console.warn,
 } = {}) {
   // The launcher inherits this pipe into its server subprocess. EOF asks the
   // server itself to shut down, unlike killing the forwarding PID on Windows.

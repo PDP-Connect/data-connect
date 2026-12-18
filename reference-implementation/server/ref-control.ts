@@ -1005,6 +1005,7 @@ export interface ConnectorSummary {
   readonly connection_health: ConnectorConnectionHealth;
   readonly connection_id: string;
   readonly connection_added_at?: string | null;
+  readonly connection_has_sibling?: boolean;
   readonly connection_account_identity?: string | null;
   readonly connection_account_label?: string;
   /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
@@ -1268,6 +1269,8 @@ export interface ConnectorIdentityInventorySummary {
   /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
   readonly archive?: ArchivedEntryFacts;
   readonly connection_account_label: string;
+  readonly connection_added_at: string | null;
+  readonly connection_has_sibling: boolean;
   readonly connection_id: string;
   readonly connector_display_name: string;
   readonly connector_id: string;
@@ -9154,6 +9157,18 @@ function summaryAccountLabels(
   return labels;
 }
 
+/** Count the person's connected accounts using the same binding inventory as the account labels. */
+function siblingServices(bindings: readonly ConnectorInstanceRow[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const siblings = new Set<string>();
+  for (const binding of bindings) {
+    if (deriveSourceVisibility(binding) !== "active") continue;
+    if (seen.has(binding.connectorId)) siblings.add(binding.connectorId);
+    seen.add(binding.connectorId);
+  }
+  return siblings;
+}
+
 /** The `archive` field: present only on an archived entry. */
 function archiveField(archive: ArchivedEntryFacts | undefined): { archive?: ArchivedEntryFacts } {
   return archive ? { archive } : {};
@@ -9190,6 +9205,7 @@ async function projectConnectorIdentityInventoryPage(
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
   const serviceNames = new Map(serviceIds.map(id => [id, dataSourceServiceName(manifestsByConnectorId.get(id), id)]));
   const accountLabels = summaryAccountLabels(bindings, serviceNames);
+  const siblings = siblingServices(bindings);
   const archives = await summaryArchives(bindings, serviceNames, accountLabels);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
@@ -9212,6 +9228,8 @@ async function projectConnectorIdentityInventoryPage(
         connection_id: instance.connectorInstanceId,
         ...archiveField(archives.get(instance.connectorInstanceId)),
         connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
+        connection_added_at: instance.createdAt ?? null,
+        connection_has_sibling: siblings.has(instance.connectorId) && deriveSourceVisibility(instance) === "active",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
         connector_instance_id: instance.connectorInstanceId,
@@ -9731,6 +9749,7 @@ export async function listConnectorSourcesSummaryPage(
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
   const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, [...serviceNames.keys()]);
   const labels = summaryAccountLabels(bindings, serviceNames);
+  const siblings = siblingServices(bindings);
   const archives = await summaryArchives(bindings, serviceNames, labels);
   const last = identityPage.rows.at(-1);
   return {
@@ -9740,6 +9759,7 @@ export async function listConnectorSourcesSummaryPage(
       return {
         ...row,
         ...(accountLabel === undefined ? {} : { connection_account_label: accountLabel }),
+        connection_has_sibling: siblings.has(row.connector_id) && row.source_visibility === "active",
         ...(archive ? { archive } : {}),
       };
     }),

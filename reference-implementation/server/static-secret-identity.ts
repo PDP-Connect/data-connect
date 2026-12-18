@@ -58,10 +58,6 @@ export function staticSecretVerifiedIdentityBindingKey(
   return identityBindingKey(VERIFIED_IDENTITY_PREFIX, ownerSubjectId, connectorId, identity);
 }
 
-export function isStaticSecretVerifiedIdentityBindingKey(value: string): boolean {
-  return value.startsWith(VERIFIED_IDENTITY_PREFIX);
-}
-
 export function staticSecretSetupIdentity(
   fields: readonly StaticSecretIdentityField[],
   setupFields: Record<string, string>

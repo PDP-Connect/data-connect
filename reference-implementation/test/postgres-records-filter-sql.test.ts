@@ -11,12 +11,13 @@ import {
 
 const RE_AMOUNT_GTE = /\(record_json->>'amount'\)::numeric >= \$1::numeric/;
 const RE_AMOUNT_LTE = /\(record_json->>'amount'\)::numeric <= \$2::numeric/;
-const RE_DATE_GTE = /\(record_json->>'date'\)::date >= \$1::date/;
-const RE_DATE_LTE = /\(record_json->>'date'\)::date <= \$2::date/;
+const RE_DATE_GTE = / >= \(CASE WHEN regexp_replace\(btrim\(\$1::text/;
+const RE_DATE_LTE = / <= \(CASE WHEN regexp_replace\(btrim\(\$2::text/;
+const RE_BARE_DATE_CAST = /::date/;
 const RE_GRANT_TIME_FIELD = /record_json->>'occurred_at'/;
 const RE_GRANT_TIME_PARSE_GUARD = /pg_input_is_valid/;
-const RE_GRANT_TIME_SINCE = />= \$1::timestamptz/;
-const RE_GRANT_TIME_UNTIL = /< \$2::timestamptz/;
+const RE_GRANT_TIME_SINCE = />= \$1::numeric/;
+const RE_GRANT_TIME_UNTIL = /< \$2::numeric/;
 const RE_HYPHENATED_GRANT_TIME_FIELD = /record_json->>'event-time'/;
 const RE_UNSUPPORTED_OP = /Unsupported range operator 'between'/;
 
@@ -62,7 +63,7 @@ test("Postgres visibility SQL supports a hyphenated frozen grant field", () => {
   assert.match(whereParts.join(" AND "), RE_HYPHENATED_GRANT_TIME_FIELD);
 });
 
-test("Postgres records SQL casts declared date ranges as dates", () => {
+test("Postgres records SQL reads declared date ranges through the session-independent instant reader", () => {
   const { clause, params } = __buildPostgresFilterClauseForTest(
     { date: { gte: "2026-05-01", lte: "2026-05-05" } },
     ownerGrant,
@@ -71,6 +72,8 @@ test("Postgres records SQL casts declared date ranges as dates", () => {
 
   assert.match(clause, RE_DATE_GTE);
   assert.match(clause, RE_DATE_LTE);
+  // A bare ::date cast would raise on one malformed stored value and read an offset bound as its calendar day.
+  assert.doesNotMatch(clause, RE_BARE_DATE_CAST);
   assert.deepEqual(params, ["2026-05-01", "2026-05-05"]);
 });
 
@@ -96,5 +99,5 @@ test("Postgres visibility SQL uses the frozen grant field with half-open bounds 
   assert.match(clause, RE_GRANT_TIME_PARSE_GUARD);
   assert.match(clause, RE_GRANT_TIME_SINCE);
   assert.match(clause, RE_GRANT_TIME_UNTIL);
-  assert.deepEqual(params, ["2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"]);
+  assert.deepEqual(params, ["1767225600000000", "1769904000000000"].map((ms) => String(BigInt(ms) / 1000n * 1001n)));
 });
