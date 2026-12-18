@@ -8,7 +8,7 @@ import { once } from "node:events"
 import { test } from "node:test"
 import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
-import { ownSceneStartupListeners } from "./stack.ts"
+import { ownSceneStartupListeners, teardownStack } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
 import { closeSceneBrowser, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
 
@@ -193,6 +193,58 @@ test("a browser release that never settles fails within its bound", { timeout: 3
   const targetClosed = { close: () => Promise.reject(new Error("Protocol error (Browser.close): Target closed")), process: hung.process }
   await assert.rejects(closeSceneBrowser(targetClosed, 100), /Target closed/)
   assert.equal(killSignal, "SIGKILL", "a Target closed protocol error still kills the browser process")
+})
+
+test("browser teardown captures the process first, waits for exit after SIGKILL, and records an unavailable process", { timeout: 3000 }, async () => {
+  // process() throwing / returning null on the failure path is
+  // recorded in the error, not silently no-kill.
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("close exploded")), process: () => { throw new Error("no process") } }, 50),
+    /close exploded; browser process unavailable \(process\(\) threw: Error: no process\)/
+  )
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("close exploded")), process: () => null }, 50),
+    /browser process unavailable \(process\(\) returned null\)/
+  )
+  // Close resolving while the process has not exited: bounded wait,
+  // then SIGKILL, then wait for the actual exit before reporting.
+  const proc: { kill(signal?: string): boolean; exitCode: number | null; signalCode: string | null } = {
+    exitCode: null, signalCode: null,
+    kill: (signal?: string) => { assert.equal(signal, "SIGKILL"); setTimeout(() => { proc.signalCode = "SIGKILL" }, 20); return true },
+  }
+  await assert.rejects(closeSceneBrowser({ close: async () => {}, process: () => proc }, 50), /had not exited; it was killed/)
+  assert.equal(proc.signalCode, "SIGKILL", "teardown waited for the killed process to exit")
+  // kill() returning false beside a non-exited process is recorded.
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("wedged")), process: () => ({ kill: () => false, exitCode: null, signalCode: null }) }, 50),
+    /wedged; kill\(SIGKILL\) returned false; browser process did not exit/
+  )
+  // A kill that exits promptly satisfies a failed close with the
+  // original error only.
+  const dying: typeof proc = { exitCode: null, signalCode: null, kill: () => { setTimeout(() => { dying.signalCode = "SIGKILL" }, 10); return true } }
+  await assert.rejects(
+    closeSceneBrowser({ close: () => Promise.reject(new Error("wedged")), process: () => dying }, 200),
+    /^Error: wedged$/
+  )
+  assert.equal(dying.signalCode, "SIGKILL")
+})
+
+test("shared stack teardown quarantines unsettled proxy ports and releases the rest", { timeout: 3000 }, async () => {
+  // Ports outside the scene range are not claimed, so release is a
+  // no-op for them; what matters is the helper maps proxies to
+  // ports[3..] and returns every close error. Quarantine itself is
+  // asserted through teardownSceneProxies above.
+  const errors = await teardownStack({
+    ports: [4201, 4202, 4203, 4204, 4205, 4206],
+    proxies: [
+      { server: { close: (cb: (error?: Error) => void) => cb(new Error("as proxy stuck")) } },
+      { server: { close: (cb: (error?: Error) => void) => cb() } },
+      { server: { close: () => {} } },
+    ],
+  }, 50)
+  assert.equal(errors.length, 2)
+  assert.match(String(errors[0]), /as proxy stuck/)
+  assert.match(String(errors[1]), /scene proxy close timed out/)
 })
 
 test("closing viewer contexts attempts every context and returns every error", { timeout: 3000 }, async () => {
@@ -552,10 +604,17 @@ test("proxy rewrites https/default-port/duplicate/list authorities to the upstre
     assert.equal(seen[2]!.origin, "http://localhost:443")
     assert.equal(seen[2]!.referer, "http://localhost:443/page")
     assert.equal(seen[2]!["x-forwarded-host"], "localhost:443, other.example")
-    // But :443 is the https default port, so an https Origin naming
-    // the proxy host still rewrites to the upstream http origin.
-    await get({ Host: "localhost:80", Origin: "https://localhost:443" })
-    assert.equal(seen[3]!.origin, `http://${upstreamHost}`)
+    // Effective ports decide, not bare hosts: https://localhost:443
+    // has effective port 443, never named this plain-http proxy on
+    // effective port 80, and is left untouched...
+    await get({ Host: "localhost:80", Origin: "https://localhost:443", Referer: "https://localhost:443/page" })
+    assert.equal(seen[3]!.origin, "https://localhost:443")
+    assert.equal(seen[3]!.referer, "https://localhost:443/page")
+    // ...while https://localhost:80 names the proxy by effective
+    // port and rewrites to the upstream origin.
+    await get({ Host: "localhost:80", Origin: "https://localhost:80", Referer: "https://localhost:80/page" })
+    assert.equal(seen[4]!.origin, `http://${upstreamHost}`)
+    assert.equal(seen[4]!.referer, `http://${upstreamHost}/page`)
   } finally {
     proxy.server.closeAllConnections()
     upstream.closeAllConnections()

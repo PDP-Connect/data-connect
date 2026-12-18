@@ -23,7 +23,7 @@ import { seededBy } from "./scene-types.ts"
 import { scenes } from "./scenes/index.ts"
 import { seedScene, signIn } from "./seed.ts"
 import { findChromium, type ShotRecord, type SceneFailure, SIZES, shoot, type SizeName, type Theme } from "./shoot.ts"
-import { consoleBuildId, PORT_RANGE, releasePorts, repoRoot, SceneError, startStack, takePorts } from "./stack.ts"
+import { consoleBuildId, PORT_RANGE, releasePorts, repoRoot, SceneError, startStack, takePorts, teardownStack } from "./stack.ts"
 import { DEFAULT_DIALS, DialError, type Dials, readDials, withDials, writeDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
 import { kindsOf } from "./world/kinds.ts"
@@ -472,8 +472,8 @@ async function facts() {
           emit(result, () => JSON.stringify(result, null, 2))
           await owner.close()
         } finally {
-          for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
-          releasePorts(stack.ports)
+          for (const error of await teardownStack(stack))
+            console.error(`scene proxy teardown failed: ${String(error)}`)
         }
         return 0
       },

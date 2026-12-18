@@ -11,7 +11,7 @@ import { runOwnedHarness } from "../harness.mjs"
 import { scenes } from "./scenes/index.ts"
 import { seedScene, signIn } from "./seed.ts"
 import { fillPath, findChromium, SIZES } from "./shoot.ts"
-import { releasePorts, startStack } from "./stack.ts"
+import { startStack, teardownStack } from "./stack.ts"
 
 // Match visible parts by purpose rather than DOM path. React and hosted HTML
 // use different markup for the same controls (for example, duration buttons
@@ -207,8 +207,9 @@ async function main() {
         const hostedScenePath = scene?.pages.find(page => page.name === pair.hostedPage)?.path
         if (!scene || !consolePath || !hostedScenePath) throw new Error(`Missing approval pair in ${pair.scene}`)
         const stack = await startStack({ launch, root: join(root, pair.name), signal })
-        const owner = await browser.newContext()
+        let owner!: Awaited<ReturnType<typeof browser.newContext>>
         try {
+          owner = await browser.newContext()
           await signIn(owner, stack)
           const seeded = await seedScene(scene, stack, owner)
           const url = stack.baseUrl + fillPath(consolePath, seeded)
@@ -237,9 +238,14 @@ async function main() {
             }
           }
         } finally {
-          await owner.close()
-          for (const proxy of stack.proxies) await new Promise<void>(done => proxy.server.close(() => done()))
-          releasePorts(stack.ports)
+          try {
+            if (owner) await owner.close()
+          } finally {
+            // Shared teardown: unsettled proxy ports are quarantined,
+            // never handed to the next pair's stack in this process.
+            for (const error of await teardownStack(stack))
+              console.error(`scene proxy teardown failed for ${pair.name}: ${String(error)}`)
+          }
         }
       }
       return 0

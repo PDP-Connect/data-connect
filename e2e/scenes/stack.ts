@@ -94,6 +94,68 @@ export function releasePorts(ports: readonly number[]) {
   for (const port of ports) releasePort(port)
 }
 
+/**
+ * Close every scene proxy with its own deadline, returning every error
+ * instead of throwing. Ports of proxies whose close did not settle
+ * cleanly are quarantined: passed to `releasePortsFn` as the
+ * quarantined list so the caller releases every other port but never
+ * returns a possibly-still-listening proxy port to the pool. Settled
+ * cleanly means the close callback fired with no error, or with a
+ * proven ERR_SERVER_NOT_RUNNING. Any other close error quarantines
+ * too (the delay proxy's internal deadline resolves its callback with
+ * a timeout error while the underlying close may still be pending).
+ * `port` is required: an unsettled proxy without one would silently
+ * drop out of quarantine and defeat the invariant. The default
+ * deadline (3000ms) sits above the delay proxy's internal 1500ms.
+ */
+export async function teardownSceneProxies(
+  proxies: readonly { port: number; server: { close(callback: (error?: Error) => void): unknown } }[],
+  releasePortsFn: (quarantinedPorts: readonly number[]) => void,
+  timeoutMs = 3_000
+): Promise<unknown[]> {
+  const settledCleanly = proxies.map(() => false)
+  const results = await Promise.allSettled(proxies.map((proxy, index) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    return Promise.race([
+      new Promise<void>((resolve, reject) => {
+        proxy.server.close(error => {
+          if (!error || (error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") {
+            settledCleanly[index] = true
+            resolve()
+          } else reject(error)
+        })
+      }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error(`scene proxy close timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
+      }),
+    ]).finally(() => clearTimeout(timer))
+  }))
+  const errors: unknown[] = results
+    .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+    .map(result => result.reason ?? new Error("scene proxy close rejected without a reason"))
+  const quarantined = proxies.flatMap((proxy, index) => settledCleanly[index] ? [] : [proxy.port])
+  try { releasePortsFn(quarantined) } catch (error) { errors.push(error) }
+  return errors
+}
+
+/**
+ * The one stack teardown every caller shares: close the stack's
+ * proxies (ports[3..], in proxy order) and release every port except
+ * quarantined ones whose proxy close did not settle cleanly. Returns
+ * close/release errors instead of throwing so callers can record them
+ * beside any primary error.
+ */
+export async function teardownStack(
+  stack: { ports: readonly number[]; proxies: readonly { server: { close(callback: (error?: Error) => void): unknown } }[] },
+  timeoutMs = 3_000
+): Promise<unknown[]> {
+  return teardownSceneProxies(
+    stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] as number })),
+    quarantined => releasePorts(stack.ports.filter(port => !quarantined.includes(port))),
+    timeoutMs
+  )
+}
+
 async function waitReady(url: string, child: ReturnType<Launch>, signal: AbortSignal): Promise<void> {
   for (let attempt = 0; attempt < 600; attempt++) {
     signal.throwIfAborted()
@@ -156,8 +218,19 @@ export async function ownSceneStartupListeners<T>(
     })
   } catch (error) {
     signal.removeEventListener("abort", onAbort)
-    const failures = (await closeAll()).filter(result => result.status === "rejected")
-    if (failures.length) throw new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`, { cause: error })
+    const serversList = [...servers]
+    const results = await Promise.allSettled(serversList.map(closeSceneListener))
+    const failures = results.filter(result => result.status === "rejected")
+    // Name the listeners whose close did not settle cleanly so the
+    // caller can quarantine exactly their ports instead of releasing
+    // a possibly-still-listening port to the next scene.
+    const failedServers = new Set(serversList.filter((_server, index) => results[index]?.status === "rejected"))
+    if (failures.length) {
+      const aggregate = new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`, { cause: error })
+      Object.assign(aggregate, { sceneListenerCleanupFailedServers: failedServers })
+      throw aggregate
+    }
+    if (error && typeof error === "object") Object.assign(error, { sceneListenerCleanupFailedServers: failedServers })
     throw error
   }
 }
@@ -170,8 +243,10 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
   try {
     return await startStackOn(ports, options, codeRoot)
   } catch (error) {
-    // The harness stops the processes; give the ports back for the next scene.
-    releasePorts(ports)
+    // The harness stops the processes; give the ports back for the next
+    // scene, unless startStackOn already released selectively
+    // (quarantining proxy ports whose listener close did not settle).
+    if (!(error as { scenePortsReleased?: boolean } | null)?.scenePortsReleased) releasePorts(ports)
     throw error
   }
 }
@@ -255,15 +330,19 @@ async function startStackOn(
     server = startServer({ ...base, ...bootEnvironment(next, worldDir) })
     await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, server, signal)
   }
-  return ownSceneStartupListeners(signal, async own => {
+  const proxyServers: { server: SceneListener["server"]; port: number }[] = []
+  try {
+    return await ownSceneStartupListeners(signal, async own => {
     // The console reaches the server through delay proxies so `--loading` can hold its reads.
-    const proxies = [
-      own(await startDelayProxy(asProxyPort, shared.PDPP_AS_URL)),
-      own(await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL)),
-    ]
+    const asProxy = own(await startDelayProxy(asProxyPort, shared.PDPP_AS_URL))
+    proxyServers.push({ server: asProxy.server, port: asProxyPort })
+    const rsProxy = own(await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL))
+    proxyServers.push({ server: rsProxy.server, port: rsProxyPort })
+    const proxies = [asProxy, rsProxy]
     // The fake remote browser. The scene connector registers its address for an interaction
     // (it reads the address from this file: a connector's environment is filtered).
     const fakeCdp = own(await startFakeCdp(cdpPort as number, worldDir))
+    proxyServers.push({ server: fakeCdp.server, port: cdpPort as number })
     await mkdir(join(dataDir, "scene-queue"), { recursive: true })
     await writeFile(join(dataDir, "scene-queue", "cdp-ws"), fakeCdp.wsUrl)
     proxies.push(fakeCdp as unknown as DelayProxy)
@@ -308,5 +387,12 @@ async function startStackOn(
       rsUrl: shared.PDPP_RS_URL,
       worldDir,
     }
-  })
+    })
+  } catch (error) {
+    const failed = (error as { sceneListenerCleanupFailedServers?: Set<SceneListener["server"]> } | null)?.sceneListenerCleanupFailedServers
+    const quarantined = proxyServers.filter(entry => failed?.has(entry.server)).map(entry => entry.port)
+    releasePorts(ports.filter(port => !quarantined.includes(port)))
+    if (error && typeof error === "object") Object.assign(error, { scenePortsReleased: true })
+    throw error
+  }
 }
