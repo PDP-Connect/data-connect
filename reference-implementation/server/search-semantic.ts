@@ -2580,6 +2580,36 @@ export async function semanticIndexDeleteByConnectorStream({
   deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
 }
 
+/**
+ * SQLite synchronous stream delete — see
+ * `lexicalIndexDeleteByConnectorStreamSync`. The SQLite index delete is
+ * already synchronous; this variant drops the awaits so a caller can run
+ * it inside a single write transaction with its fence check.
+ */
+export function semanticIndexDeleteByConnectorStreamSync({
+  connectorId,
+  connectorInstanceId,
+  stream,
+}: {
+  connectorId: string;
+  connectorInstanceId: string;
+  stream: string;
+}): void {
+  if (!backend) {
+    return;
+  }
+  const index = ensureVectorIndex();
+  if (!index) {
+    return;
+  }
+  index.deleteByConnectorStream({ connectorId, connectorInstanceId, stream });
+  execDynamicSqlAcknowledged("DELETE FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?", [
+    connectorInstanceId,
+    stream,
+  ]);
+  deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
+}
+
 // ─── Drift-detect + backfill ───────────────────────────────────────────────
 
 function semanticIdentityMatches(

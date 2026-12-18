@@ -6662,16 +6662,38 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
  * still on an old generation) can reuse this function's per-instance-fenced
  * deletion machinery without inheriting its connector-wide blast radius.
  */
-export async function deleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+/** Cumulative committed-delete progress, shared across contention retries. */
+export interface DeleteAllRecordsProgress {
+  deletedCount: number;
+  streams: string[];
+}
+
+function recordDeleteProgress(
+  progress: DeleteAllRecordsProgress | undefined,
+  deletedCount: number,
+  streams: readonly string[]
+): void {
+  if (!progress) return;
+  progress.deletedCount += deletedCount;
+  for (const stream of streams) {
+    if (!progress.streams.includes(stream)) progress.streams.push(stream);
+  }
+}
+
+export async function deleteAllRecordsForConnector(
+  connectorId: string,
+  instanceIdFilter?: ReadonlySet<string>,
+  progress?: DeleteAllRecordsProgress
+) {
   if (typeof connectorId !== "string" || !connectorId) {
-    return { deletedCount: 0, streams: [] };
+    return { deletedCount: progress?.deletedCount ?? 0, streams: progress?.streams ?? [] };
   }
   if (instanceIdFilter && instanceIdFilter.size === 0) {
-    return { deletedCount: 0, streams: [] };
+    return { deletedCount: progress?.deletedCount ?? 0, streams: progress?.streams ?? [] };
   }
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
-    return postgresDeleteAllRecordsForConnector(storageConnectorId, instanceIdFilter);
+    return postgresDeleteAllRecordsForConnector(storageConnectorId, instanceIdFilter, progress);
   }
   // Take exactly one instance fence at a time in stable id order.  The former
   // connector-wide transaction bypassed sibling instance coordination; this
@@ -6708,6 +6730,8 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
       if (!instanceStreams) {
         return;
       }
+      const instanceDeletedCount =
+        getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [connectorInstanceId])?.count ?? 0;
       crashPoint("connector-teardown:before-durable-delete");
       writeTransaction(() => {
         advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, instanceStreams);
@@ -6719,6 +6743,10 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
         }
         crashPoint("connector-teardown:before-commit");
       });
+      // Durable delete committed: bank it in the cumulative progress before
+      // any later step can fail, so a contention retry reports the total
+      // across attempts instead of only what the retry itself deleted.
+      recordDeleteProgress(progress, instanceDeletedCount, instanceStreams);
       crashPoint("connector-teardown:after-durable-delete");
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
         await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
@@ -6736,7 +6764,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
-  return { deletedCount, streams };
+  return progress ? { deletedCount: progress.deletedCount, streams: progress.streams } : { deletedCount, streams };
 }
 
 // Postgres equivalent of `deleteAllRecordsForConnector`. The reconcile loop
@@ -6754,7 +6782,11 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
 // version_counter, lexical/semantic search tables) and drop `blob_bindings`
 // separately, mirroring the SQLite per-connector path's extra fourth delete
 // vs. the per-stream owner-reset path.
-async function postgresDeleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+async function postgresDeleteAllRecordsForConnector(
+  connectorId: string,
+  instanceIdFilter?: ReadonlySet<string>,
+  progress?: DeleteAllRecordsProgress
+) {
   // Union of (instance, stream) pairs across `records`, `record_changes`,
   // `blob_bindings`, AND `version_counter` so a stream that has only
   // history rows, only surviving blob bindings (records already pruned), or
@@ -6818,7 +6850,12 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
         return;
       }
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
+        const streamCount = await postgresQuery<CountRow>(
+          "SELECT COUNT(*)::int AS count FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE",
+          [connectorInstanceId, stream]
+        );
         await postgresDeleteAllRecords(RECORD_MAINTENANCE_SCOPE, storageTarget, stream);
+        recordDeleteProgress(progress, Number(streamCount.rows[0]?.count ?? 0), [stream]);
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
@@ -6876,7 +6913,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
   );
   crashPoint("connector-teardown:after-instances");
 
-  return { deletedCount, streams };
+  return progress ? { deletedCount: progress.deletedCount, streams: progress.streams } : { deletedCount, streams };
 }
 
 /**
@@ -7180,10 +7217,17 @@ async function reconcileRecordIdentityUnderScope(
       if (stale) return { ...result, deletedCount: 0 };
       return result;
     }
-    // SQLite fence, mirroring Postgres: re-read marker+generation before
-    // each stream delete; on mismatch (a second process advanced) skip
-    // the remaining deletes and the clear, and zero the count whenever
-    // stale so the reconcile caller does not double-count.
+    // SQLite fence, mirroring Postgres: fence re-read and the deletes it
+    // guards run in ONE immediate write transaction with synchronous
+    // statements, so another process cannot advance to a newer
+    // generation (and rebuild its search rows) between the check and
+    // the deletes — the in-process gate alone cannot stop that. On
+    // mismatch skip the remaining deletes and the clear, and zero the
+    // count whenever stale so the reconcile caller does not double-count.
+    // Load the sync delete variants before opening any transaction: the
+    // dynamic import is the only await, and it happens outside the fence.
+    const lexicalSync = (await import(LEXICAL_INDEX_MODULE)).lexicalIndexDeleteByConnectorStreamSync;
+    const semanticSync = (await import(SEMANTIC_INDEX_MODULE)).semanticIndexDeleteByConnectorStreamSync;
     const sqliteFenceCurrent = () => {
       const row = getDb().prepare(
         "SELECT record_identity_generation, record_identity_pending_teardown FROM connector_instances WHERE connector_instance_id = ? AND connector_id = ?"
@@ -7193,41 +7237,47 @@ async function reconcileRecordIdentityUnderScope(
     };
     let sqliteStale = false;
     for (const stream of result.streams) {
-      // Re-acquire the gate per stream so the fence check and its
-      // deletes are atomic against same-process writers, while ingest
-      // is admitted between streams.
+      // Re-acquire the gate per stream so same-process writers are
+      // admitted between streams; cross-process atomicity comes from
+      // the write transaction inside.
       // biome-ignore lint/performance/noAwaitInLoops: chunked fenced deletes, in stable stream order.
-      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () => {
-        if (!sqliteFenceCurrent()) return true;
-        const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
-        await lexicalIndexDeleteByConnectorStream(scope);
-        crashPoint("connector-teardown:after-lexical-delete");
-        await semanticIndexDeleteByConnectorStream(scope);
-        crashPoint("connector-teardown:after-semantic-delete");
-        return false;
-      }, undefined, { purpose: "other" });
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
+        writeTransaction(() => {
+          if (!sqliteFenceCurrent()) return true;
+          const scope = { connectorId: storageConnectorId, connectorInstanceId, stream };
+          lexicalSync(scope);
+          crashPoint("connector-teardown:after-lexical-delete");
+          semanticSync(scope);
+          crashPoint("connector-teardown:after-semantic-delete");
+          return false;
+        }), undefined, { purpose: "other" });
       if (sqliteStale) break;
     }
     if (!sqliteStale) {
-      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () => {
-        if (!sqliteFenceCurrent()) return true;
-        // Marker retirement and search-dirty rearm in ONE write
-        // transaction under the same gate (mirrors Postgres): rows a
-        // reconciler rebuilt during the pending teardown were deleted
-        // above, so surviving records must be re-dirtied atomically.
+      sqliteStale = await withConnectorInstanceWrite(connectorInstanceId, async () =>
+        // Fence check, marker retirement and search-dirty rearm in ONE
+        // write transaction (mirrors Postgres): rows a reconciler
+        // rebuilt during the pending teardown were deleted above, so
+        // surviving records must be re-dirtied atomically with the
+        // clear. The UPDATE matches the exact instance, connector,
+        // generation and marker, so a coinciding marker from a newer
+        // generation can never be cleared by this stale teardown.
         writeTransaction(() => {
-          getDb().prepare(
-            "UPDATE connector_instances SET record_identity_pending_teardown = NULL WHERE connector_instance_id = ? AND record_identity_pending_teardown = ?"
-          ).run(connectorInstanceId, expectedMarker);
+          if (!sqliteFenceCurrent()) return true;
+          const retired = getDb().prepare(
+            `UPDATE connector_instances SET record_identity_pending_teardown = NULL
+              WHERE connector_instance_id = ? AND connector_id = ?
+                AND record_identity_generation = ? AND record_identity_pending_teardown = ?`
+          ).run(connectorInstanceId, storageConnectorId, expectedGeneration, expectedMarker);
+          if (retired.changes !== 1) return true;
           for (const stream of result.streams) {
             markSearchIndexDirtySqlite(
-              { connectorInstanceId, connectorId: storageConnectorId, stream },
+              { connectorId: storageConnectorId, connectorInstanceId, stream },
               new Date().toISOString()
             );
           }
-        });
-        return false;
-      }, undefined, { purpose: "other" });
+          return false;
+        }), undefined, { purpose: "other" });
     }
     if (sqliteStale) return { ...result, deletedCount: 0 };
     return result;

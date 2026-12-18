@@ -908,6 +908,25 @@ export async function lexicalIndexDeleteByConnectorStream({
   });
 }
 
+/**
+ * SQLite synchronous stream delete, for callers that must fence-check and
+ * delete inside one write transaction (no await between check and delete,
+ * so another process cannot advance the fence in between).
+ */
+export function lexicalIndexDeleteByConnectorStreamSync({
+  connectorId,
+  connectorInstanceId,
+  stream,
+}: {
+  connectorId: string;
+  connectorInstanceId?: string | null;
+  stream: string;
+}): void {
+  const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
+  exec(referenceQueries.searchIndexDeleteByStream, [resolvedConnectorInstanceId, stream]);
+  exec(referenceQueries.searchMetaDeleteByStream, [resolvedConnectorInstanceId, stream]);
+}
+
 // ─── Drift-detect + backfill ───────────────────────────────────────────────
 
 /**

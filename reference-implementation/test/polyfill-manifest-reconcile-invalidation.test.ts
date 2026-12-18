@@ -1443,3 +1443,128 @@ test(
     assert.equal(recordCount(CONNECTOR_ID), 0);
   })
 );
+
+test(
+  "retried invalidation reports the cumulative deleted count across attempts",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(referenceFixtureManifest());
+    for (const id of ["cin_cumulative_a", "cin_cumulative_b"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup.
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId: CONNECTOR_ID,
+        connectorInstanceId: id,
+        createdAt: "2026-06-01T00:00:00Z",
+        displayName: id,
+        ownerSubjectId: "owner-cumulative-test",
+        sourceBinding: { account_hint: `${id}@example.com` },
+        sourceBindingKey: `${id}@example.com`,
+        sourceKind: "account",
+        status: "active",
+        updatedAt: "2026-06-01T00:00:00Z",
+      });
+      // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup.
+      await ingestRecordForInstance(
+        { connector_id: CONNECTOR_ID, connector_instance_id: id },
+        {
+          data: { id: `artist:${id}`, name: id, source_updated_at: "2026-04-20T00:00:00Z" },
+          emitted_at: "2026-04-20T00:00:00Z",
+          key: `artist:${id}`,
+          stream: "top_artists",
+        }
+      );
+    }
+    assert.equal(recordCount(CONNECTOR_ID), 2);
+    const { __setCrashPointHookForTest } = await import("../server/crash-point.ts");
+    let durableDeletes = 0;
+    __setCrashPointHookForTest((point) => {
+      // First instance's durable delete has committed; contention here
+      // forces a retry that only deletes the second instance.
+      if (point === "connector-teardown:after-durable-delete" && ++durableDeletes === 1) {
+        throw Object.assign(new Error("fixture lock contention"), { code: "connector_instance_busy" });
+      }
+    });
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: () => {},
+      manifestsDir: writeManifestsDir(dir, "polyfill", { "seed-flip.json": shippedPolyfillManifest() }),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", { "seed-flip.json": referenceFixtureManifest() }),
+    }).finally(() => __setCrashPointHookForTest(null));
+    assert.equal(summary.errors, 0);
+    assert.equal(summary.invalidatedRecords, 2, "count includes the first attempt's committed delete");
+    assert.equal(summary.invalidatedConnectors, 1);
+    assert.equal(recordCount(CONNECTOR_ID), 0);
+  })
+);
+
+test(
+  "unchanged-manifest shipped-origin marking retries through writer contention and still reconciles behind instances",
+  withTmpDb(async ({ dir }) => {
+    await registerConnector(generationManifestV2());
+    await seedGenerationInstance("cin_gen_unchanged_busy", "unchanged-busy@example.com");
+    getDb().prepare("UPDATE connector_instances SET record_identity_generation = 0 WHERE connector_instance_id = ?")
+      .run("cin_gen_unchanged_busy");
+    await ingestOldGenerationItems({
+      connector_id: GENERATION_STORAGE_CONNECTOR_ID,
+      connector_instance_id: "cin_gen_unchanged_busy",
+    });
+    // A second process holding the SQLite write lock: the unchanged
+    // path's marking write meets SQLITE_BUSY and must retry, not fail
+    // the pass before generation reconcile runs.
+    const Database = (await import("better-sqlite3")).default;
+    const sibling = new Database(join(dir, "pdpp.sqlite"), { timeout: 0 });
+    try {
+      sibling.pragma("busy_timeout = 0");
+      sibling.prepare("BEGIN IMMEDIATE").run();
+      getDb().pragma("busy_timeout = 0");
+      setTimeout(() => {
+        try {
+          sibling.prepare("ROLLBACK").run();
+        } catch {
+          // Already rolled back.
+        }
+      }, 300);
+      const lines: string[] = [];
+      const summary = await reconcilePolyfillManifests({
+        enabled: true,
+        log: (line) => lines.push(line),
+        manifestsDir: writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() }),
+        referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+      });
+      assert.equal(summary.errors, 0, lines.join("\n"));
+      assert.equal(summary.unchanged, 1);
+      assert.ok(
+        lines.some((line) => line.includes("shipped-origin marking") && line.includes("retrying")),
+        lines.join("\n")
+      );
+      assert.equal(summary.invalidatedRecords, 2, "behind instance is still reconciled that pass");
+      assert.equal(recordIdentityGeneration("cin_gen_unchanged_busy"), 1);
+    } finally {
+      sibling.close();
+    }
+  })
+);
+
+test("registration retry is narrowed to the concurrent-insert unique violation", async () => {
+  const { isConcurrentRegistrationUniqueViolation } = await import("../server/polyfill-manifest-reconcile.ts");
+  assert.equal(
+    isConcurrentRegistrationUniqueViolation({ code: "23505", constraint: "connectors_pkey", table: "connectors" }),
+    true
+  );
+  assert.equal(
+    isConcurrentRegistrationUniqueViolation({
+      code: "23505",
+      message: 'duplicate key value violates unique constraint "connector_accepted_declarations_pkey"',
+    }),
+    true
+  );
+  assert.equal(
+    isConcurrentRegistrationUniqueViolation({
+      code: "23505",
+      constraint: "source_declarations_source_id_key",
+      table: "source_declarations",
+    }),
+    false,
+    "an unrelated unique violation surfaces immediately"
+  );
+  assert.equal(isConcurrentRegistrationUniqueViolation({ code: "23503", table: "connectors" }), false);
+});

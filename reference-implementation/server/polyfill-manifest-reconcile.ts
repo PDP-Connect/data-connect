@@ -69,7 +69,8 @@ type RegisterConnector = (
 ) => Promise<unknown>;
 type DeleteAllRecordsForConnector = (
   connectorId: string,
-  instanceIdFilter?: ReadonlySet<string>
+  instanceIdFilter?: ReadonlySet<string>,
+  progress?: { deletedCount: number; streams: string[] }
 ) => Promise<{ deletedCount: number; streams: string[] }>;
 
 const getConnectorManifestTyped: GetConnectorManifest = getConnectorManifest as GetConnectorManifest;
@@ -332,13 +333,41 @@ const CONTENTION_CODES = new Set([
 ]);
 const CONTENTION_MAX_ATTEMPTS = 8;
 
-function isContentionError(err: unknown, extraCodes?: ReadonlySet<string>): boolean {
+function isContentionError(err: unknown, extraRetryable?: (err: unknown) => boolean): boolean {
   const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === "string" && (
-    CONTENTION_CODES.has(code) ||
-    (extraCodes?.has(code) ?? false) ||
-    code.startsWith("SQLITE_BUSY") ||
-    code.startsWith("SQLITE_LOCKED")
+  return (
+    (typeof code === "string" &&
+      (CONTENTION_CODES.has(code) || code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"))) ||
+    (extraRetryable?.(err) ?? false)
+  );
+}
+
+/**
+ * The one unique violation a concurrent registration can legitimately
+ * lose: two processes inserting/updating the same connector's registry
+ * rows (the connector row itself, its accepted-declaration row, or its
+ * definition-origin row). Any other 23505 — e.g. a source-declaration
+ * constraint — is a real failure and must surface immediately, not after
+ * eight retries. Identified by the Postgres error's constraint/table
+ * fields, falling back to the constraint name in the message.
+ */
+const REGISTRATION_RACE_TABLES = new Set([
+  "connectors",
+  "connector_accepted_declarations",
+  "connector_definition_origins",
+]);
+export function isConcurrentRegistrationUniqueViolation(err: unknown): boolean {
+  const { code, constraint, table, message } = (err ?? {}) as {
+    code?: unknown;
+    constraint?: unknown;
+    message?: unknown;
+    table?: unknown;
+  };
+  if (code !== "23505") return false;
+  if (typeof table === "string" && REGISTRATION_RACE_TABLES.has(table)) return true;
+  const named = typeof constraint === "string" ? constraint : typeof message === "string" ? message : "";
+  return [...REGISTRATION_RACE_TABLES].some(
+    (name) => named.includes(`${name}_pkey`) || named.includes(`"${name}"`)
   );
 }
 
@@ -346,7 +375,7 @@ async function withContentionRetry<T>(
   step: () => Promise<T>,
   log: ReconcileLog,
   what: string,
-  extraCodes?: ReadonlySet<string>
+  extraRetryable?: (err: unknown) => boolean
 ): Promise<T> {
   const deadline = Date.now() + 15_000;
   for (let attempt = 1; ; attempt += 1) {
@@ -354,7 +383,7 @@ async function withContentionRetry<T>(
       // biome-ignore lint/performance/noAwaitInLoops: Retry attempts are intentionally sequential.
       return await step();
     } catch (err) {
-      if (attempt >= CONTENTION_MAX_ATTEMPTS || !isContentionError(err, extraCodes)) {
+      if (attempt >= CONTENTION_MAX_ATTEMPTS || !isContentionError(err, extraRetryable)) {
         throw err;
       }
       const delayMs = Math.min(100 * 2 ** (attempt - 1), 2000) + Math.floor(Math.random() * 100);
@@ -374,8 +403,13 @@ async function invalidatePriorRecords(
   instanceIdFilter?: ReadonlySet<string>
 ): Promise<{ ok: true; invalidatedConnectors: number; invalidatedRecords: number } | { ok: false }> {
   try {
+    // One progress object across attempts: deletes committed by an
+    // attempt that then hit contention are banked there, so the final
+    // count is cumulative and cannot underreport (or flip
+    // invalidatedConnectors to 0) when the retry deletes nothing.
+    const progress = { deletedCount: 0, streams: [] as string[] };
     const invalidation = await withContentionRetry(
-      () => deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter),
+      () => deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter, progress),
       log,
       `record invalidation for ${connectorId}`
     );
@@ -409,7 +443,7 @@ async function applyShippedManifest(
         registerConnectorTyped(storedManifest, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }),
       log,
       `registration for ${connectorId}`,
-      new Set(["23505"])
+      isConcurrentRegistrationUniqueViolation
     );
     log(`[manifest-reconcile] updated ${connectorId} from ${entryName}`);
     return { ok: true };
@@ -811,7 +845,11 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
   if (manifestsEqual(storedManifest, persisted)) {
     // Do not restamp a racing replacement, or re-register/repair unchanged data.
     try {
-      const marked = await markShippedConnectorDefinitionIfEqual(storageId, storedManifest);
+      const marked = await withContentionRetry(
+        () => markShippedConnectorDefinitionIfEqual(storageId, storedManifest),
+        ctx.log,
+        `shipped-origin marking for ${connectorId}`
+      );
       if (!marked) return { skipped: 1 };
     } catch (error) {
       ctx.log(`[manifest-reconcile] could not record shipped origin for ${connectorId}: ${errorMessage(error)}`);

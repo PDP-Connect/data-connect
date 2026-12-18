@@ -1,0 +1,140 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * SQLite pending-teardown fence: a stale teardown interleaved with a
+ * newer generation's checkpoint + search rebuild must not delete the
+ * newer generation's search rows or clear its marker. Mirror of the
+ * Postgres fence test; the fence check and deletes must be atomic
+ * across processes (one immediate write transaction), not just under
+ * the in-process instance gate.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { registerConnector as registerConnectorUntyped } from "../server/auth.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import {
+  __setPendingTeardownPauseHookForTest,
+  ingestRecord as ingestRecordUntyped,
+  reconcileInstanceRecordIdentity,
+} from "../server/records.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+
+const CONNECTOR_ID = "teardown-fence-sqlite";
+const INSTANCE = "cin_teardown_fence_sqlite";
+const registerConnector = registerConnectorUntyped as (manifest: never) => Promise<unknown>;
+const ingestRecord = ingestRecordUntyped as (
+  target: { connector_id: string; connector_instance_id: string },
+  record: { stream: string; key: string; data: Record<string, unknown>; emitted_at: string }
+) => Promise<unknown>;
+
+function withFixture(fn: () => Promise<void>): () => Promise<void> {
+  return async () => {
+    initDb(":memory:");
+    try {
+      const manifest = withFixtureSourceDeclaration({
+        connector_id: CONNECTOR_ID,
+        connector_key: CONNECTOR_ID,
+        display_name: "Teardown fence fixture",
+        manifest_uri: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}`,
+        protocol_version: "0.1.0",
+        runtime_requirements: { bindings: { filesystem: { required: true } } },
+        streams: [
+          {
+            name: "items",
+            primary_key: ["id"],
+            query: { search: { lexical_fields: ["content"] } },
+            schema: {
+              properties: { content: { type: "string" }, id: { type: "string" } },
+              required: ["id"],
+              type: "object",
+            },
+            selection: { fields: true, resources: true },
+            semantics: "append_only",
+          },
+        ],
+        version: "0.1.0",
+      });
+      await registerConnector(manifest as never);
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId: CONNECTOR_ID,
+        connectorInstanceId: INSTANCE,
+        createdAt: "2026-06-01T00:00:00Z",
+        displayName: INSTANCE,
+        ownerSubjectId: "owner-teardown-fence",
+        sourceBinding: { account_hint: "fence@example.com" },
+        sourceBindingKey: "fence@example.com",
+        sourceKind: "account",
+        status: "active",
+        updatedAt: "2026-06-01T00:00:00Z",
+      });
+      await fn();
+    } finally {
+      __setPendingTeardownPauseHookForTest(null);
+      closeDb();
+    }
+  };
+}
+
+function seedProjection(stream: string, key: string): void {
+  getDb()
+    .prepare(
+      "INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value) VALUES (?, ?, ?, ?, 'content', 'newer') ON CONFLICT DO NOTHING"
+    )
+    .run(CONNECTOR_ID, INSTANCE, stream, key);
+  getDb()
+    .prepare(
+      "INSERT INTO semantic_search_meta (connector_id, connector_instance_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at) VALUES (?, ?, ?, 'fp', 'model', 3, 'cosine', '2026-06-01T00:00:00Z') ON CONFLICT DO NOTHING"
+    )
+    .run(CONNECTOR_ID, INSTANCE, stream);
+}
+
+function projectionCount(stream: string): number {
+  const row = getDb()
+    .prepare(
+      "SELECT (SELECT COUNT(*) FROM lexical_search_index WHERE connector_instance_id = ? AND stream = ?) + (SELECT COUNT(*) FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?) AS n"
+    )
+    .get(INSTANCE, stream, INSTANCE, stream) as { n: number };
+  return row.n;
+}
+
+function marker(): string | null {
+  const row = getDb()
+    .prepare("SELECT record_identity_pending_teardown AS m FROM connector_instances WHERE connector_instance_id = ?")
+    .get(INSTANCE) as { m: string | null };
+  return row.m;
+}
+
+test(
+  "[sqlite] stale teardown interleaved with a newer generation leaves its search rows and marker intact",
+  withFixture(async () => {
+    await ingestRecord(
+      { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE },
+      { data: { content: "old", id: "old:0" }, emitted_at: "2026-06-05T09:15:22Z", key: "old:0", stream: "items" }
+    );
+    // Pause process A after its generation-1 checkpoint commit; process B
+    // then really advances to generation 2 and crashes after its own
+    // checkpoint, leaving its marker and the newer projection rows a
+    // reconciler rebuilt for generation 2.
+    __setPendingTeardownPauseHookForTest(async () => {
+      seedProjection("items", "new:0");
+      __setPendingTeardownPauseHookForTest(async () => {
+        __setPendingTeardownPauseHookForTest(null);
+        throw new Error("simulated crash after newer checkpoint");
+      });
+      await assert.rejects(reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 2), /simulated crash/);
+      // The newer generation's rebuild lands after B's checkpoint.
+      seedProjection("items", "new:0");
+    });
+    const stale = await reconcileInstanceRecordIdentity(CONNECTOR_ID, INSTANCE, 1);
+    assert.equal(stale.deletedCount, 0, "stale teardown reports deletedCount 0 so reconcile counting stays right");
+    assert.equal(projectionCount("items"), 2, "newer generation's lexical+semantic rows survive the stale teardown");
+    const surviving = marker();
+    assert.notEqual(surviving, null, "newer generation's marker is not cleared by the stale teardown");
+    assert.deepEqual((JSON.parse(surviving as string) as { streams: string[] }).streams, ["items"]);
+    const generation = getDb()
+      .prepare("SELECT record_identity_generation AS g FROM connector_instances WHERE connector_instance_id = ?")
+      .get(INSTANCE) as { g: number };
+    assert.equal(generation.g, 2, "checkpoint stays at the newer generation");
+  })
+);
