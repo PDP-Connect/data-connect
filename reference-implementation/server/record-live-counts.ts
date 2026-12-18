@@ -548,7 +548,10 @@ async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Pro
          FROM pg_trigger t
         WHERE t.tgrelid = 'records'::regclass AND t.tgname = ANY($1::text[]) AND NOT t.tgisinternal
        UNION ALL
-       SELECT 'function', p.proname::text, NULL, pg_get_functiondef(p.oid)
+       -- pg_get_functiondef rejects aggregates, so a same-name aggregate is fingerprinted by its kind and arguments.
+       SELECT 'function', p.proname::text, NULL,
+              CASE WHEN p.prokind = 'a' THEN 'aggregate(' || pg_catalog.oidvectortypes(p.proargtypes) || ')'
+                   ELSE pg_get_functiondef(p.oid) END
          FROM pg_proc p
         WHERE p.proname = ANY($2::text[]) AND p.pronamespace = to_regnamespace(current_schema())
      ) item`,
