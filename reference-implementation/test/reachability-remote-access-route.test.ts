@@ -1677,12 +1677,12 @@ test("Turn off is not blocked behind a hanging currentTarget in a retry attempt"
   });
   try {
     t.mock.timers.tick(250);
-    await flush();
+    await settle(world.route);
     assert.equal(targets, 3, "the retry attempt is pending in currentTarget");
     let offSettled = false;
     const stopping = world.route.stop().then((snapshot) => { offSettled = true; return snapshot; });
     t.mock.timers.tick(250);
-    await flush();
+    await settle(world.route);
     assert.equal(offSettled, true, "the bounded currentTarget ends the attempt so Turn off runs");
     assert.equal((await stopping).intent, "off");
     assert.equal(existsSync(world.file), false);
