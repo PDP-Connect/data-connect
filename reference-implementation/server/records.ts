@@ -6802,7 +6802,7 @@ export async function deleteAllRecordsForConnector(
         // publish stays deferred, and a retry re-discovers these streams
         // from the marker even if some projection rows are already gone.
         const existingRow = priorMarkerRow;
-        let existingMarker: PendingTeardown | null = null;
+        let existingMarker: PendingTeardown | null;
         let malformedMarker = false;
         try {
           existingMarker = parsePendingTeardown(existingRow?.record_identity_pending_teardown ?? null);
