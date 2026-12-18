@@ -470,17 +470,19 @@ export async function recordPairwiseAsInstanceAuthority(input: {
  * Moving a connector's source id moves its grants, its handles and the current authority row together, and a
  * version row is only ever recorded under the current source, so a version row that names another source can only
  * be one a move left behind before moves covered version rows. Such a row fails every grant for that instance on its
- * source check, so the app reading through the grant gets no instance bindings. The current and version rows also
- * share one alias set: the union of both rows' aliases and every version's accepted id, distinct, sorted and never
- * naming the current id, normalized even where the canonical ids already agree. Install-wide and idempotent;
- * returns how many version rows it changed.
+ * source check, so the app reading through the grant gets no instance bindings. A version row never gains an alias
+ * only another version accepted: each version row is normalized from its own aliases plus its own stale canonical
+ * id when that differs from the current canonical, distinct, sorted and never naming the current id. The current
+ * row is the instance-wide repair target and may gain every version row's canonical ids and aliases, normalized
+ * even where the canonical ids already agree. Install-wide and idempotent; returns how many current plus version
+ * rows it changed, so 0 means no write.
  */
 export async function alignPairwiseAuthorityVersionsWithCurrent(
 	scope: SystemScope,
 ): Promise<number> {
 	requireSystemScope(scope);
 	if (isPostgresStorageBackend()) {
-		await postgresQuery(
+		const currentResult = await postgresQuery(
 			`WITH merged AS (
 			   SELECT a.subject_id, a.internal_instance_id,
 					  (SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
@@ -512,7 +514,6 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 					  (SELECT COALESCE(jsonb_agg(DISTINCT alias ORDER BY alias), '[]'::jsonb)
 						 FROM jsonb_array_elements_text(
 						   v.accepted_legacy_source_aliases_json
-						   || a.accepted_legacy_source_aliases_json
 						   || to_jsonb(v.canonical_source_id)) AS alias
 						WHERE alias <> a.canonical_source_id) AS aliases
 				 FROM pairwise_as_instance_authority_versions v
@@ -528,7 +529,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 				AND (v.canonical_source_id <> m.canonical
 					 OR v.accepted_legacy_source_aliases_json IS DISTINCT FROM m.aliases)`,
 		);
-		return result.rowCount ?? 0;
+		return (currentResult.rowCount ?? 0) + (result.rowCount ?? 0);
 	}
 	const current = `SELECT a.canonical_source_id FROM pairwise_as_instance_authority a
 	  WHERE a.subject_id = v.subject_id AND a.internal_instance_id = v.internal_instance_id`;
@@ -544,7 +545,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 			   WHERE v.subject_id = a.subject_id AND v.internal_instance_id = a.internal_instance_id)
 			 WHERE value <> a.canonical_source_id
 			 ORDER BY value))`;
-	execDynamicSqlAcknowledged(
+	const currentResult = execDynamicSqlAcknowledged(
 		`UPDATE pairwise_as_instance_authority AS a
 			SET accepted_legacy_source_aliases_json = ${mergedCurrentAliases}
 		  WHERE a.accepted_legacy_source_aliases_json <> ${mergedCurrentAliases}`,
@@ -554,9 +555,6 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 		  SELECT json_group_array(value) FROM (
 			SELECT DISTINCT value FROM (
 			  SELECT value FROM json_each(v.accepted_legacy_source_aliases_json)
-			  UNION ALL
-			  SELECT je.value FROM pairwise_as_instance_authority a, json_each(a.accepted_legacy_source_aliases_json) je
-			   WHERE a.subject_id = v.subject_id AND a.internal_instance_id = v.internal_instance_id
 			  UNION ALL
 			  SELECT v.canonical_source_id AS value)
 			 WHERE value <> (${current})
@@ -571,7 +569,7 @@ export async function alignPairwiseAuthorityVersionsWithCurrent(
 				 OR v.accepted_legacy_source_aliases_json <> ${mergedVersionAliases})`,
 		[],
 	);
-	return result.changes;
+	return currentResult.changes + result.changes;
 }
 
 export async function readPairwiseAsInstanceAuthority(
