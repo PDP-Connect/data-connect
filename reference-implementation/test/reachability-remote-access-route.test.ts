@@ -368,6 +368,8 @@ test("a refused owner action does not disarm the boot conflict retry", async (t)
     await world.route.release(100);
   }
 
+  // The second world enables mock timers again, so restore the real ones first.
+  t.mock.timers.reset();
   const accepted = await bootConflict(t);
   try {
     await accepted.route.start({ need: "internet", way: WAY });
