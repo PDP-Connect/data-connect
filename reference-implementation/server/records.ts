@@ -12,7 +12,7 @@ import { getDb } from "./db.ts";
 import { placementSqlFor } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
 import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
 
@@ -7257,18 +7257,23 @@ export async function listStreams(
   grant: ReadGrant,
   manifest: ReadManifest | null = null
 ): Promise<StreamListEntry[]> {
-  // Authority is checked before either backend enumerates physical history.
-  // A stale grant is a closed rejection, never an empty filtered list.
-  assertGrantedManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, grant, null);
+  // Authority is checked before either backend enumerates physical history. A granted stream the current manifest
+  // no longer declares is left out; a grant with none left is a closed rejection, never an empty list.
+  const declaredGrant = {
+    ...grant,
+    streams: declaredGrantedStreams(manifest?.streams ? { streams: manifest.streams } : null, grant, null),
+  };
   if (isPostgresStorageBackend()) {
-    return requireStreamList(await Reflect.apply(postgresListStreams, undefined, [storageTarget, grant, manifest]));
+    return requireStreamList(
+      await Reflect.apply(postgresListStreams, undefined, [storageTarget, declaredGrant, manifest])
+    );
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const result: StreamListEntry[] = [];
 
-  for (const sg of grant.streams) {
+  for (const sg of declaredGrant.streams) {
     const rows = iterate<StreamVisibleRow>(referenceQueries.recordsListStreamVisibleCandidates, [
       connectorInstanceId,
       sg.name,
@@ -9048,7 +9053,7 @@ export async function listStreamsAcrossBindings(
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ): Promise<StreamListEntry[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredGrant = { ...grant, streams: declaredGrantedStreams(manifest, grant, null) };
   ensureBindingsOrThrow(defaultBindings, { connectorId: defaultBindings?.[0]?.connectorId });
 
   const resolveBindingsForStream =
@@ -9064,7 +9069,7 @@ export async function listStreamsAcrossBindings(
       fanInReadConcurrency(opts),
       async (binding) => {
         const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, grant, manifest);
+        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, declaredGrant, manifest);
         return perBinding.map((summary) => decorateStreamSummary(summary, binding));
       },
       fanInMapOptions(opts)
@@ -9075,7 +9080,7 @@ export async function listStreamsAcrossBindings(
     return summaries;
   }
 
-  return listStreamsByResolvedBindings(grant, manifest, resolveBindingsForStream, opts);
+  return listStreamsByResolvedBindings(declaredGrant, manifest, resolveBindingsForStream, opts);
 }
 
 /**
