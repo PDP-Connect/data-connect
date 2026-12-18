@@ -108,6 +108,9 @@ import {
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
+import { parseSearchHybridParams } from "../../operations/rs-search-hybrid/index.ts";
+import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/index.ts";
+import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
 import { parsePageOrder, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
@@ -821,6 +824,27 @@ function withClientSelector(
   }) as RouteRequest;
 }
 
+/**
+ * The request as sent, minus its instance selector, when the app sent one; null when it sent none. Used when the
+ * selector cannot be honoured: the request's own syntax is checked on this query, then the typed denial is sent
+ * before any read runs, so the selector is never rejected as an unsupported `instance_id` and nothing is read or
+ * recorded as served for a refused request.
+ */
+function sentQueryWithoutSelector(incoming: RouteRequest, res: RouteResponse): Record<string, unknown> | null {
+  const sent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? incoming.query;
+  if (!SELECTOR_QUERY_KEYS.some((key) => Object.hasOwn(sent, key))) return null;
+  const query: Record<string, unknown> = { ...sent };
+  for (const key of SELECTOR_QUERY_KEYS) delete query[key];
+  return query;
+}
+
+/** The request without the selector it sent, or the request unchanged when it sent none. */
+function withoutSentSelector(incoming: RouteRequest, res: RouteResponse): RouteRequest {
+  const unselected = sentQueryWithoutSelector(incoming, res);
+  if (!unselected) return incoming;
+  return Object.create(incoming, { query: { value: unselected, enumerable: true } }) as RouteRequest;
+}
+
 /** A search envelope: hits and links projected, then scanned. */
 function projectSearchEnvelope(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
   return projectClientPlainEnvelope(body, scope, (hit) => projectClientSearchHit(hit, scope));
@@ -833,9 +857,12 @@ function projectSearchEnvelope(body: Record<string, unknown>, scope: ClientReadS
  * so the request's own errors keep their place. Owner tokens run `handler` untouched.
  */
 function clientProjected(
+  ctx: MountRsReadContext,
   opts: {
     readonly project: (body: Record<string, unknown>, scope: ClientReadScope) => Record<string, unknown>;
     readonly stream?: boolean;
+    /** The route's own syntax check, run on the request as sent minus its selector before a selector is refused. */
+    readonly validateSyntax: (query: Record<string, unknown>) => void;
   },
   handler: RouteHandler
 ): RouteHandler {
@@ -856,6 +883,16 @@ function clientProjected(
     } catch (error) {
       invalid = error;
       scope = null;
+      const unselected = sentQueryWithoutSelector(incoming, res);
+      if (unselected) {
+        ctx.setReferenceTraceId(res, ctx.buildQueryActorContext(incoming.tokenInfo).traceId);
+        try {
+          opts.validateSyntax(unselected);
+        } catch (syntaxError) {
+          return ctx.handleError(res, safeClientListError(syntaxError, storedIds));
+        }
+        return ctx.handleError(res, safeClientListError(invalid, storedIds));
+      }
     }
     const projecting = Object.create(res, {
       json: {
@@ -1630,7 +1667,7 @@ function buildSchemaQueryData(selectors: SchemaRequestSelectors): Record<string,
 
 // GET /v1/schema — one-shot capability/schema discovery for the bearer
 export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
-  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected({ project: projectClientSchema }, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, validateSyntax: (query) => validateReadQueryKeys("schema", query) }, async (req: RouteRequest, res: RouteResponse) => {
     let queryContext: QueryContext | null = null;
     try {
       const { tokenInfo } = req;
@@ -2040,6 +2077,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
       let req = incoming;
       let scope: ClientReadScope | null = null;
       let scopeInvalid: unknown = null;
+      let unselectedQuery: Record<string, unknown> | null = null;
       try {
         if (incoming.tokenInfo.pdpp_token_kind === "client") {
           try {
@@ -2047,6 +2085,8 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
             req = withClientSelector(incoming, res, scope.all);
           } catch (invalid) {
             scopeInvalid = invalid;
+            unselectedQuery = sentQueryWithoutSelector(incoming, res);
+            req = withoutSentSelector(incoming, res);
           }
         }
         const { tokenInfo } = req;
@@ -2069,6 +2109,8 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
         };
 
         validateReadQueryKeys("streams", req.query);
+        // A selector the app cannot use is refused once the request's own syntax has passed, before anything is read.
+        if (unselectedQuery) throw scopeInvalid;
 
         const plan =
           tokenInfo.pdpp_token_kind === "owner"
@@ -2141,7 +2183,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
     settleListSelector(ctx),
-    clientProjected({ project: projectClientStreamMetadata, stream: true }, async (req: RouteRequest, res: RouteResponse) => {
+    clientProjected(ctx, { project: projectClientStreamMetadata, stream: true, validateSyntax: (query) => validateReadQueryKeys("stream", query) }, async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
@@ -2324,7 +2366,7 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected({ project: (body, scope) => projectClientPlainEnvelope(body, scope), stream: true }, async (req: RouteRequest, res: RouteResponse) => {
+    clientProjected(ctx, { project: (body, scope) => projectClientPlainEnvelope(body, scope), stream: true, validateSyntax: (query) => validateReadQueryKeys("aggregate", query) }, async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
@@ -2518,6 +2560,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
       let req = incoming;
       let clientRead: ClientListScope | null = null;
       let clientReadInvalid: unknown = null;
+      let unselectedQuery: Record<string, unknown> | null = null;
       try {
         // A token whose bindings cannot be read is refused when a reply would be sent, not before: the request's
         // own errors (an unsupported parameter, a stream outside the grant) keep their place.
@@ -2525,6 +2568,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           clientRead = clientListScope(incoming.tokenInfo, incoming.params.stream);
         } catch (invalid) {
           clientReadInvalid = invalid;
+          unselectedQuery = sentQueryWithoutSelector(incoming, res);
+          req = withoutSentSelector(incoming, res);
         }
         if (clientRead) {
           req = withClientSelector(incoming, res, clientRead.readMap);
@@ -2567,6 +2612,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         rejectMalformedListQuery(requestParams, tokenInfo.pdpp_token_kind === "client");
 
         validateClientListFilters(tokenInfo, req.params.stream as string, requestParams);
+        // A selector the app cannot use is refused once the request's own syntax has passed, before anything is read.
+        if (unselectedQuery) throw clientReadInvalid;
 
         // A 0.2.0 grant binds its cursors to the filters that produced them.
         const bindCursors = Boolean(frozenFilterStream(tokenInfo, req.params.stream as string));
@@ -3205,7 +3252,7 @@ export function mountRsSearchLexical(app: AppLike, ctx: MountRsReadContext): voi
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected({ project: projectSearchEnvelope }, (req: RouteRequest, res: RouteResponse) =>
+    clientProjected(ctx, { project: projectSearchEnvelope, validateSyntax: (query) => { rejectUnsupportedClientQuery("client", query); parseSearchLexicalParams(query); } }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search",
         runSearch: (args) => ctx.runLexicalSearch(args),
@@ -3233,7 +3280,7 @@ export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): vo
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected({ project: projectSearchEnvelope }, (req: RouteRequest, res: RouteResponse) =>
+    clientProjected(ctx, { project: projectSearchEnvelope, validateSyntax: (query) => { rejectUnsupportedClientQuery("client", query); parseSearchSemanticParams(query); } }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_semantic",
         runSearch: (args) => ctx.runSemanticSearch(args),
@@ -3263,7 +3310,7 @@ export function mountRsSearchHybrid(app: AppLike, ctx: MountRsReadContext): void
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     settleListSelector(ctx),
-    clientProjected({ project: projectSearchEnvelope }, (req: RouteRequest, res: RouteResponse) =>
+    clientProjected(ctx, { project: projectSearchEnvelope, validateSyntax: (query) => { rejectUnsupportedClientQuery("client", query); parseSearchHybridParams(query); } }, (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_hybrid",
         runSearch: (args) => ctx.runHybridSearch(args),
