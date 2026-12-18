@@ -462,16 +462,22 @@ async function facts() {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
         const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
+        let owner: Awaited<ReturnType<typeof browser.newContext>> | undefined
         try {
-          const owner = await browser.newContext()
+          owner = await browser.newContext()
           await signIn(owner, stack)
           const seeded = await seedScene(scene, stack, owner)
           await signIn(owner, stack, seeded.adminSignInName)
           const result = { facts: await worldFacts(stack, owner.request, seeded.connections), scene: scene.id }
           if (flag("out")) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") as string), `${JSON.stringify(result, null, 2)}\n`)
           emit(result, () => JSON.stringify(result, null, 2))
-          await closeSceneContext(owner)
         } finally {
+          // In the finally, beside teardownStack: a signIn/seed/
+          // worldFacts throw must not leak the context into the
+          // shared browser. A close failure is logged, not masking
+          // the primary error.
+          if (owner)
+            await closeSceneContext(owner).catch(error => console.error(`scene context close failed: ${String(error)}`))
           for (const error of await teardownStack(stack))
             console.error(`scene proxy teardown failed: ${String(error)}`)
         }

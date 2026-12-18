@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { createServer, request } from "node:http"
 import { connect } from "node:net"
 import { once } from "node:events"
@@ -742,4 +743,107 @@ test("a hung context close is bounded and stack teardown still runs", { timeout:
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
     releasePorts(ports)
   }
+})
+
+test("an abort after the last own() fails startup and closes the owned listener", { timeout: 3000 }, async () => {
+  const server = createServer()
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const controller = new AbortController()
+  try {
+    await assert.rejects(
+      ownSceneStartupListeners(controller.signal, async own => {
+        own({ server }, 4191)
+        // The abort lands after the final own(), while start() is
+        // still awaiting, and start() then resolves: startup must
+        // fail with the abort, not hand out the closing listener.
+        controller.abort()
+        return "started"
+      }),
+      /abort/i
+    )
+    assert.equal(server.listening, false, "the owned listener is closed, not handed out")
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+})
+
+test("a broken proxy-to-port mapping still closes every proxy and releases nothing", { timeout: 3000 }, async () => {
+  const ports = await takePorts(4)
+  const closed: string[] = []
+  try {
+    const errors = await teardownStack({
+      ports,
+      proxies: [
+        { server: { close: (cb: (error?: Error) => void) => { closed.push("first"); cb() } } },
+        { server: { close: (cb: (error?: Error) => void) => { closed.push("second"); cb(new Error("second proxy stuck")) } } },
+      ],
+    }, 50)
+    assert.deepEqual(closed, ["first", "second"], "every proxy close is attempted despite the broken mapping")
+    assert.equal(errors.length, 2, "the close error plus the mapping error")
+    assert.match(String(errors[0]), /second proxy stuck/)
+    assert.match(String(errors[1]), /2 proxies for 4 ports; ports quarantined/)
+    for (const port of ports)
+      assert.equal(claimPort(port), false, `port ${port} stays quarantined: nothing is released`)
+  } finally {
+    releasePorts(ports)
+  }
+})
+
+test("teardownSceneProxies twice releases once, by array and by server set", { timeout: 3000 }, async () => {
+  let closes = 0
+  let releases = 0
+  const proxies = [{ port: 4192, server: { close: (cb: (error?: Error) => void) => { closes++; cb() } } }]
+  assert.deepEqual(await teardownSceneProxies(proxies, () => { releases++ }, 50), [])
+  assert.deepEqual(await teardownSceneProxies(proxies, () => { releases++ }, 50), [], "same array: no second release")
+  assert.deepEqual(
+    await teardownSceneProxies([{ port: 4192, server: proxies[0]!.server }], () => { releases++ }, 50),
+    [],
+    "fresh array over the same server: no second release"
+  )
+  assert.equal(closes, 1)
+  assert.equal(releases, 1, "release runs exactly once, so re-claimed ports are never released by a repeat")
+})
+
+test("startup and teardown share one close: a pending close is joined, not reported settled", { timeout: 3000 }, async () => {
+  let closes = 0
+  let finishClose: (() => void) | undefined
+  const server = {
+    // Already not listening because a close is in flight elsewhere.
+    listening: false,
+    close: (cb: (error?: Error) => void) => {
+      closes++
+      finishClose = () => cb(Object.assign(new Error("Server is not running."), { code: "ERR_SERVER_NOT_RUNNING" }))
+    },
+    closeAllConnections: () => {},
+  }
+  let quarantined: readonly number[] | undefined
+  const startup = ownSceneStartupListeners(new AbortController().signal, async own => {
+    own({ server: server as never }, 4193)
+    throw new Error("fixture readiness failed")
+  })
+  const teardown = teardownSceneProxies([{ port: 4193, server }], ports => { quarantined = ports }, 1000)
+  let teardownSettled = false
+  void teardown.then(() => { teardownSettled = true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(teardownSettled, false, "teardown joins the pending close instead of settling on !listening")
+  assert.equal(closes, 1, "one close call across both paths")
+  finishClose!()
+  await assert.rejects(startup, /fixture readiness failed/)
+  assert.deepEqual(await teardown, [])
+  assert.deepEqual(quarantined, [], "the joined close settled cleanly, so the port is releasable")
+  assert.equal(closes, 1)
+})
+
+test("cli facts and hands host close their contexts in the finally beside teardownStack", () => {
+  const cli = readFileSync(new URL("./cli.ts", import.meta.url), "utf8")
+  const facts = cli.slice(cli.indexOf("async function facts()"), cli.indexOf("async function dial") > 0 ? cli.indexOf("async function dial") : undefined)
+  const cliFinally = facts.indexOf("} finally {")
+  assert.ok(cliFinally > 0 && facts.indexOf("closeSceneContext(owner)") > cliFinally, "cli facts closes owner in the finally, so a throw cannot leak it")
+  assert.ok(facts.indexOf("closeSceneContext(owner)") < facts.indexOf("teardownStack(stack)"), "beside teardownStack")
+  const host = readFileSync(new URL("./hands/host.ts", import.meta.url), "utf8")
+  const hostFinally = host.lastIndexOf("} finally {", host.indexOf("teardownStack(stack)"))
+  assert.ok(hostFinally > 0 && host.indexOf("closeSceneContexts(contexts)") > hostFinally, "hands host closes contexts in the finally, so a throw cannot leak them")
+  assert.ok(host.indexOf("closeSceneContexts(contexts)") < host.indexOf("teardownStack(stack)"), "beside teardownStack")
+  assert.ok(!host.includes("closeSceneContexts([person, owner])"), "no success-path-only context close remains")
 })
