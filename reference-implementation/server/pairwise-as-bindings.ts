@@ -201,6 +201,28 @@ export function createPairwiseBindingProducer(
       throw new PairwiseIdentityContextError(`The grant for source ${grant.sourceId} names an empty declaration version`);
     }
     const declarationVersion = grant?.sourceId === declared.sourceId ? grant.version : declared.declarationVersion;
+    // The install-wide align only repairs a version row a source move left stale, which is exactly the case where
+    // the current row already names the declared source. A genuine conflict (the current row names another source
+    // too) cannot be repaired by it, so it throws at once instead of paying a system-scope write scan on every
+    // request naming the instance.
+    const alignStaleVersionOrThrow = async (original: PairwiseIdentityContextError): Promise<boolean> => {
+      if (!alignOnMismatch || !sources.alignAuthorityVersions) {
+        return false;
+      }
+      const current = await readPairwiseAsInstanceAuthority(instance.connectorInstanceId, instance.ownerSubjectId);
+      if (current?.canonicalSourceId !== declared.sourceId) {
+        return false;
+      }
+      try {
+        await sources.alignAuthorityVersions();
+      } catch (alignError) {
+        const detail = alignError instanceof Error ? alignError.message : String(alignError);
+        throw new PairwiseIdentityContextError(
+          `Aligning retained declaration versions with the current authority failed (${detail}); original conflict: ${original.message}`
+        );
+      }
+      return true;
+    };
     const retained = await readPairwiseAsInstanceAuthority(
       instance.connectorInstanceId,
       instance.ownerSubjectId,
@@ -208,11 +230,13 @@ export function createPairwiseBindingProducer(
     );
     if (retained) {
       if (retained.canonicalSourceId !== declared.sourceId) {
-        if (alignOnMismatch && sources.alignAuthorityVersions) {
-          await sources.alignAuthorityVersions();
+        const conflict = new PairwiseIdentityContextError(
+          "Retained instance source authority conflicts with accepted declaration"
+        );
+        if (await alignStaleVersionOrThrow(conflict)) {
           return recordAuthority(instance, grant, false);
         }
-        throw new PairwiseIdentityContextError("Retained instance source authority conflicts with accepted declaration");
+        throw conflict;
       }
       return "recorded";
     }
@@ -233,12 +257,7 @@ export function createPairwiseBindingProducer(
         declarationVersion
       );
       if (winner?.canonicalSourceId !== declared.sourceId) {
-        if (
-          alignOnMismatch &&
-          sources.alignAuthorityVersions &&
-          error.message.includes("conflicts with accepted declaration")
-        ) {
-          await sources.alignAuthorityVersions();
+        if (await alignStaleVersionOrThrow(error)) {
           return recordAuthority(instance, grant, false);
         }
         throw error;
