@@ -1,0 +1,385 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Interleaving explorer for the remote access route: the real RemoteAccessRoute over scripted
+// library handles whose stop/release settle only when the schedule says so, under mock timers.
+// A fixed seed enumerates bounded-depth orderings of library events, cleanup outcomes, timer
+// ticks across the retry deadline, and owner actions. After each schedule the invariants in
+// `checkInvariants` must hold; a failure prints the schedule's full event sequence.
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import test from "node:test";
+import type { RouteSnapshot } from "@tnunamak/gozar";
+import { RemoteAccessRoute } from "../server/reachability/remote-access-route.ts";
+import { onAt, scriptedRouteLibrary, snapshotOf, type ScriptedRoute } from "./helpers/scripted-route-library.ts";
+
+const WAY = "fixture-way:session";
+const SEED = 1218;
+const DEPTH = 6;
+const SCHEDULES = 64;
+
+/** Deterministic PRNG (mulberry32) so every run explores the same schedules. */
+function rng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 40; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+const conflict = (): Partial<RouteSnapshot> => ({
+  error: { code: "route_conflict", message: "The earlier session is still settling" } as RouteSnapshot["error"],
+  exposure: "unknown",
+  intent: "on",
+  status: "off",
+});
+
+type Cleanup = "ok" | "hang" | "reject-once";
+type Boot = "conflict" | "starting" | "down" | "held";
+const EVENTS = [
+  "clear-conflict", "emit-conflict", "emit-starting", "emit-down", "emit-on",
+  "tick-250", "tick-1000", "tick-past-deadline",
+  "turn-off", "turn-on", "answer", "retry-owner",
+] as const;
+type Event = (typeof EVENTS)[number];
+
+test(`interleavings: ${SCHEDULES} seeded schedules of depth ${DEPTH} keep the route invariants`, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const random = rng(SEED);
+  for (let schedule = 0; schedule < SCHEDULES; schedule++) {
+    const boot: Boot = (["conflict", "starting", "down", "held"] as const)[Math.floor(random() * 4)]!;
+    const cleanup: Cleanup = (["ok", "hang", "reject-once"] as const)[Math.floor(random() * 3)]!;
+    const events: Event[] = Array.from({ length: DEPTH }, () => EVENTS[Math.floor(random() * EVENTS.length)]!);
+    await runSchedule(t, schedule, boot, cleanup, events);
+  }
+});
+
+async function runSchedule(
+  t: TestContext, schedule: number, boot: Boot, cleanup: Cleanup, events: Event[],
+): Promise<void> {
+  const where = `seed=${SEED} schedule=${schedule} boot=${boot} cleanup=${cleanup} events=[${events.join(", ")}]`;
+  const root = mkdtempSync(join(tmpdir(), "route-interleavings-"));
+  const file = join(root, "reachability", "remote-access-way.json");
+  let conflictActive = boot === "conflict";
+  let starts = 0;
+  const scripted = scriptedRouteLibrary({
+    settle: async () => snapshotOf(boot === "held" ? { intent: "off" } : { intent: "on", exposure: "unknown" }),
+    started: () => {
+      starts++;
+      if (conflictActive) return conflict();
+      if (starts > 1) return { intent: "on" as const, status: "needs-you" as const };
+      if (boot === "starting") return { intent: "on" as const, status: "starting" as const };
+      if (boot === "down") return { intent: "on" as const, status: "down" as const };
+      return { intent: "on" as const, status: "needs-you" as const };
+    },
+  });
+  // Scripted disposal: stop/release hang, reject once, or succeed, per schedule; concurrency counted.
+  const hangResolvers: (() => void)[] = [];
+  const disposal = new Map<ScriptedRoute, { active: number; maxActive: number; attempts: number }>();
+  const instrument = (handle: ScriptedRoute): void => {
+    if (disposal.has(handle)) return;
+    const record = { active: 0, attempts: 0, maxActive: 0 };
+    disposal.set(handle, record);
+    const wrap = (act: () => Promise<RouteSnapshot>) => async (): Promise<RouteSnapshot> => {
+      record.attempts++;
+      record.active++;
+      record.maxActive = Math.max(record.maxActive, record.active);
+      try {
+        if (cleanup === "hang") await new Promise<void>((resolve) => hangResolvers.push(resolve));
+        if (cleanup === "reject-once" && record.attempts === 1) throw new Error("cleanup still unconfirmed");
+        return await act();
+      } finally {
+        record.active--;
+      }
+    };
+    const stop = handle.route.stop.bind(handle.route);
+    const release = handle.route.release.bind(handle.route);
+    handle.route.stop = wrap(stop);
+    handle.route.release = wrap(() => release({ deadlineMs: 3000 }));
+  };
+  const instrumentAll = (): void => { for (const handle of scripted.routes) instrument(handle); };
+
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify({ address: null, held: boot === "held", need: "internet", way: WAY }));
+  const route = new RemoteAccessRoute(scripted.library, {
+    gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined },
+    owner: "fixture-owner",
+    wayFile: file,
+  });
+  const ownerActions: { name: string; settled: boolean }[] = [];
+  const track = (name: string, action: Promise<unknown>): void => {
+    const record = { name, settled: false };
+    ownerActions.push(record);
+    void action.then(() => { record.settled = true; }, () => { record.settled = true; });
+  };
+  const bootAt = Date.now();
+  let clearedAt: number | null = null;
+  let turnedOff = false;
+  let ownerActed = false;
+  let armed = boot !== "held";
+  let armedAtClear = false;
+  let handlesAtClear = 0;
+  let dirtyAfterClear = false;
+  try {
+    await route.boot();
+    instrumentAll();
+    await flush();
+    for (const event of events) {
+      const current = scripted.last();
+      switch (event) {
+        case "clear-conflict":
+          conflictActive = false;
+          dirtyAfterClear = false;
+          if (clearedAt === null) { armedAtClear = armed; handlesAtClear = scripted.routes.length; }
+          clearedAt ??= Date.now();
+          if (current && (current.route.snapshot().status === "starting" || current.route.snapshot().status === "down")) {
+            current.set(onAt("https://recovered.example.test"));
+            armed = false;
+          }
+          break;
+        case "emit-conflict":
+          conflictActive = true;
+          dirtyAfterClear = true;
+          clearedAt = null;
+          current?.set(conflict());
+          break;
+        case "emit-starting":
+          dirtyAfterClear = true;
+          current?.set({ error: null, intent: "on", status: "starting" });
+          break;
+        case "emit-down":
+          dirtyAfterClear = true;
+          current?.set({ error: null, intent: "on", status: "down" });
+          break;
+        case "emit-on":
+          conflictActive = false;
+          dirtyAfterClear = false;
+          if (clearedAt === null) { armedAtClear = true; handlesAtClear = scripted.routes.length; }
+          clearedAt ??= Date.now();
+          armed = false;
+          current?.set(onAt("https://recovered.example.test"));
+          break;
+        case "tick-250": t.mock.timers.tick(250); break;
+        case "tick-1000": t.mock.timers.tick(1000); break;
+        case "tick-past-deadline": t.mock.timers.tick(21_000); break;
+        case "turn-off":
+          ownerActed = true;
+          armed = false;
+          turnedOff = true;
+          track(event, route.stop());
+          break;
+        case "turn-on":
+          ownerActed = true;
+          armed = false;
+          track(event, route.start({ need: "internet", way: WAY }));
+          break;
+        case "answer":
+          ownerActed = true;
+          armed = false;
+          track(event, route.answer({ approve: true, generation: 1, stepId: "s", stepRevision: "r" }));
+          break;
+        case "retry-owner":
+          track(event, route.retry(route.snapshot()?.revision ?? 1));
+          break;
+      }
+      await flush();
+      instrumentAll();
+    }
+
+    // Drain: advance past every disposal bound and retry backoff, but not past a fresh deadline
+    // the schedule itself did not cross, then let file saves land.
+    for (const tick of [250, 500, 1000, 2000, 2000]) {
+      t.mock.timers.tick(tick);
+      await flush();
+      instrumentAll();
+    }
+
+    // (b) A Turn off settles within the disposal bound, even beside a hanging cleanup. Its
+    // bound timer may only be armed once queued file work lands, so advance bound by bound,
+    // event-driven, while it is still pending; a truly wedged Turn off still fails below.
+    if (turnedOff) {
+      const stop = ownerActions.filter((action) => action.name === "turn-off");
+      for (let i = 0; i < 200 && !stop.every((action) => action.settled); i++) {
+        t.mock.timers.tick(1000);
+        await flush();
+        instrumentAll();
+      }
+      assert.ok(stop.every((action) => action.settled),
+        `(b) Turn off left pending (actions=${ownerActions.map((a) => `${a.name}:${a.settled}`).join(",")} ` +
+        `status=${route.snapshot()?.status} stayOn=${route.stayOn().state} handles=${scripted.routes.length}): ${where}`);
+    }
+    // (c) No handle's stop/release ever ran twice concurrently.
+    for (const record of disposal.values()) {
+      assert.ok(record.maxActive <= 1, `(c) concurrent disposal of one handle: ${where}`);
+    }
+    // (a) Conflict cleared with a retry slot to spare before the deadline, owner did not turn
+    // it off or disarm recovery first: the route ends on or waiting for the owner.
+    if (!turnedOff && !ownerActed && !dirtyAfterClear && armedAtClear && handlesAtClear < 7 && clearedAt !== null && clearedAt - bootAt <= 15_000 && !conflictActive) {
+      const status = route.snapshot()?.status;
+      assert.ok(status === "on" || status === "needs-you",
+        `(a) cleared conflict did not bring the route back (status=${status}): ${where}`);
+    }
+    // (d) Held on disk equals held in memory once the queue has drained. The save's fsync can
+    // land after the rename is visible, so poll event-driven until the drain settles.
+    for (let i = 0; i < 200; i++) {
+      const disk = existsSync(file)
+        ? (JSON.parse(readFileSync(file, "utf8")) as { held?: boolean }).held === true
+        : false;
+      const statusNow = route.snapshot()?.status;
+      const state = route.stayOn().state;
+      const memory = disk ? state === "off-since" || state === "cleanup-unconfirmed" : state !== "off-since";
+      if (statusNow === "on" || statusNow === "needs-you" ? !disk : memory) break;
+      await flush();
+    }
+    const diskHeld = existsSync(file)
+      ? (JSON.parse(readFileSync(file, "utf8")) as { held?: boolean }).held === true
+      : false;
+    const stayOnState = route.stayOn().state;
+    // Held in memory reads off-since, or cleanup-unconfirmed while exposure is unknown.
+    const memoryHeld = stayOnState === "off-since" || (diskHeld && stayOnState === "cleanup-unconfirmed");
+    const status = route.snapshot()?.status;
+    if (status === "on" || status === "needs-you") {
+      assert.equal(diskHeld, false, `(d) recovered route still held on disk: ${where}`);
+    } else {
+      assert.equal(diskHeld, memoryHeld, `(d) held on disk (${diskHeld}) != held in memory (${memoryHeld}): ${where}`);
+    }
+    // (e) No owner action promise is left pending after the drain; release is bounded too.
+    const releasing = route.release(100);
+    let releaseSettled = false;
+    void releasing.then(() => { releaseSettled = true; }, () => { releaseSettled = true; });
+    t.mock.timers.tick(3000);
+    await flush();
+    t.mock.timers.tick(3000);
+    await flush();
+    assert.ok(releaseSettled, `(e) release left pending: ${where}`);
+    for (const resolve of hangResolvers.splice(0)) resolve();
+    await flush();
+    assert.ok(ownerActions.every((action) => action.settled),
+      `(e) owner action left pending (${ownerActions.filter((a) => !a.settled).map((a) => a.name).join(",")}): ${where}`);
+  } finally {
+    for (const resolve of hangResolvers.splice(0)) resolve();
+    rmSync(root, { force: true, recursive: true });
+  }
+}
+
+test("Turn off joins a hanging superseded release instead of stopping beside it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const root = mkdtempSync(join(tmpdir(), "route-interleavings-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const file = join(root, "reachability", "remote-access-way.json");
+  const scripted = scriptedRouteLibrary({
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: () => conflict(),
+  });
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  const route = new RemoteAccessRoute(scripted.library, {
+    gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined },
+    owner: "fixture-owner",
+    wayFile: file,
+  });
+  await route.boot();
+  let stops = 0;
+  let releases = 0;
+  const handle = scripted.last()!;
+  handle.route.stop = async () => { stops++; return handle.route.snapshot(); };
+  handle.route.release = () => { releases++; return new Promise<never>(() => {}); };
+  t.mock.timers.tick(250); // retry fires; its boundedDispose(release) hangs
+  await flush();
+  assert.equal(releases, 1);
+  let off: RouteSnapshot | null = null;
+  const stopping = route.stop().then((snapshot) => { off = snapshot; });
+  await flush();
+  t.mock.timers.tick(1000); // retry bound expires; Turn off joins the same attempt, bounded again
+  await flush();
+  t.mock.timers.tick(1000);
+  await flush();
+  await stopping;
+  assert.equal(stops, 0, "no second disposal ran beside the hanging release");
+  assert.equal(off!.intent, "off", "Turn off settled intent off within its bound");
+  assert.equal(existsSync(file), false);
+});
+
+test("an armed retry through starting exhausts into hold at the deadline with no further snapshot", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const root = mkdtempSync(join(tmpdir(), "route-interleavings-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const file = join(root, "reachability", "remote-access-way.json");
+  const scripted = scriptedRouteLibrary({
+    settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }),
+    started: () => ({ intent: "on" as const, status: "starting" as const }),
+  });
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  const route = new RemoteAccessRoute(scripted.library, {
+    gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined },
+    owner: "fixture-owner",
+    wayFile: file,
+  });
+  await route.boot();
+  assert.equal(route.stayOn().state, "checking", "armed-not-pending still reads as checking");
+  t.mock.timers.tick(21_000);
+  for (let i = 0; i < 200 && route.stayOn().state !== "off-since"; i++) await flush();
+  assert.equal((JSON.parse(readFileSync(file, "utf8")) as { held?: boolean }).held, true,
+    "the deadline timer exhausted the inert retry into a persisted hold");
+  assert.equal(route.stayOn().state, "off-since");
+});
+
+test("a held way recovered at boot is cleared on disk, not resurrected later", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "route-interleavings-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const file = join(root, "reachability", "remote-access-way.json");
+  const scripted = scriptedRouteLibrary({
+    settle: async () => snapshotOf({ intent: "off" }),
+    started: () => ({ intent: "on" as const, status: "needs-you" as const }),
+  });
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify({ address: null, held: true, need: "internet", way: WAY }));
+  const route = new RemoteAccessRoute(scripted.library, {
+    gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined },
+    owner: "fixture-owner",
+    wayFile: file,
+  });
+  await route.boot();
+  await flush();
+  assert.equal(route.snapshot()?.status, "needs-you");
+  assert.equal((JSON.parse(readFileSync(file, "utf8")) as { held?: boolean }).held, undefined,
+    "the unchanged save-skip must not leave held:true on disk after recovery");
+});
+
+test("an owner-supplied address whose save fails is not reported as kept", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "route-interleavings-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const file = join(root, "reachability", "remote-access-way.json");
+  const scripted = scriptedRouteLibrary();
+  const route = new RemoteAccessRoute(scripted.library, {
+    gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined },
+    owner: "fixture-owner",
+    wayFile: file,
+  });
+  await route.boot();
+  await route.start({ need: "internet", way: WAY });
+  scripted.last()!.set({
+    status: "needs-you",
+    step: {
+      format: "https-origin", generation: 1, id: "s", kind: "value", revision: 1,
+    } as unknown as RouteSnapshot["step"],
+  });
+  // Make the save fail: the way file's folder becomes a plain file.
+  rmSync(join(file, ".."), { force: true, recursive: true });
+  writeFileSync(join(file, ".."), "not a folder");
+  await assert.rejects(
+    route.answer({ generation: 1, stepId: "s", stepRevision: 1, value: "https://supplied.example.test" }),
+    "the persistence failure propagates instead of claiming the address is kept",
+  );
+});
