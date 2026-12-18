@@ -33,6 +33,7 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { LocalTransformerExecutorError } from "./local-transformer-executor.ts";
+import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresBulkTransaction } from "./postgres-storage.ts";
 import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
@@ -163,13 +164,17 @@ async function recordScopeRetainedEvidence(
  * step, see that function's doc comment) at a shallower nesting depth than
  * the manifest/stream resolution it runs after.
  */
+const SEARCH_RECONCILE_SCOPE = systemScope("rebuild one connection stream's search projections and clear its dirty flag");
+
 async function runScopeBackfills(
+  system: SystemScope,
   scope: DirtySearchIndexScope,
   manifest: Record<string, unknown>,
   targetStream: Record<string, unknown> | null,
   generation: number,
   signal?: AbortSignal
 ): Promise<ReconcileScopeResult> {
+  requireSystemScope(system);
   const { connectorId, connectorInstanceId, stream } = scope;
   // Narrowed to the ONE dirty stream, not the whole manifest: the
   // maintenance-sweep addendum flagged that the underlying backfill loops
@@ -420,7 +425,7 @@ async function reconcileSearchIndexDirtyScopeOnce(
       // so unavailable manifests cannot monopolize the oldest-first page.
       throw new Error("registered connector manifest is missing or unparseable; dirty flag retained");
     }
-    return await runScopeBackfills(scope, manifest, targetStream, generation, signal);
+    return await runScopeBackfills(SEARCH_RECONCILE_SCOPE, scope, manifest, targetStream, generation, signal);
   } catch (err) {
     if (err instanceof SemanticBackfillIncompleteError || signal?.aborted) {
       return { connectorId, connectorInstanceId, outcome: "incomplete", stream };

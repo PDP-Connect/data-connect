@@ -1911,7 +1911,7 @@ async function runDeferredRecordIndexes(
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
       await withIndexWork(async () => {
         if (unit.length === 1) {
-          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+          return maintainRecordIndexesWithinPermit(RECORD_MAINTENANCE_SCOPE, storageTarget, record, version, {}, scheduledGeneration);
         }
         const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
         const candidates = unit.map(({ record: item, version: plannedVersion }) => {
@@ -2615,7 +2615,7 @@ export async function maintainRecordIndexes(
   generation: number = currentStorageGeneration()
 ): Promise<void> {
   return await withIndexWork(
-    () => maintainRecordIndexesWithinPermit(storageTarget, record, expectedVersion, options, generation),
+    () => maintainRecordIndexesWithinPermit(RECORD_MAINTENANCE_SCOPE, storageTarget, record, expectedVersion, options, generation),
     generation
   );
 }
@@ -2898,12 +2898,14 @@ function isRecordStillCurrent(
  * no-ops — a newer writer's own publish is authoritative.
  */
 async function maintainRecordIndexesWithinPermit(
+  system: SystemScope,
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   expectedVersion: number,
   options: RecordIngestOptions,
   generation: number
 ): Promise<void> {
+  requireSystemScope(system);
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const { stream, key, data, op = "upsert" } = record;
@@ -6889,9 +6891,11 @@ export function __setPendingTeardownPauseHookForTest(hook: (() => Promise<void>)
 }
 
 async function postgresProjectionStreams(
+  system: SystemScope,
   query: (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
   connectorInstanceId: string
 ): Promise<string[]> {
+  requireSystemScope(system);
   const rows = await query(
     `SELECT stream FROM lexical_search_index WHERE connector_instance_id = $1
       UNION SELECT stream FROM lexical_search_meta WHERE connector_instance_id = $1
@@ -6917,7 +6921,8 @@ async function postgresProjectionStreams(
 }
 
 /** SQLite mirror of postgresProjectionStreams: projection-only streams. */
-function sqliteProjectionStreams(connectorInstanceId: string): string[] {
+function sqliteProjectionStreams(system: SystemScope, connectorInstanceId: string): string[] {
+  requireSystemScope(system);
   const rows = getDb().prepare(
     `SELECT stream FROM lexical_search_index WHERE connector_instance_id = ?
       UNION SELECT stream FROM lexical_search_meta WHERE connector_instance_id = ?
@@ -6977,6 +6982,7 @@ async function reconcileRecordIdentityUnderScope(
           // server may not list projection-only streams. Safe because
           // publish is deferred while the marker exists.
           const projectionStreams = await postgresProjectionStreams(
+            scope,
             (sql, params) => client.query(sql, params as never[]),
             connectorInstanceId
           );
@@ -7005,6 +7011,7 @@ async function reconcileRecordIdentityUnderScope(
       );
       await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, unbound.rows.map(row => row.blob_id)));
       const projectionStreams = await postgresProjectionStreams(
+        scope,
         (sql, params) => client.query(sql, params as never[]),
         connectorInstanceId
       );
@@ -7028,7 +7035,7 @@ async function reconcileRecordIdentityUnderScope(
           expectedMarker = current.record_identity_pending_teardown;
           expectedGeneration = current.record_identity_generation;
           // Union in projection streams for old markers (see Postgres).
-          const streams = [...new Set([...pending.streams, ...sqliteProjectionStreams(connectorInstanceId)])];
+          const streams = [...new Set([...pending.streams, ...sqliteProjectionStreams(scope, connectorInstanceId)])];
           return { ...unchanged, deletedCount: pending.deletedCount, streams, pendingTeardown: true };
         }
         return unchanged;
@@ -7046,7 +7053,7 @@ async function reconcileRecordIdentityUnderScope(
         deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
       }
       exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId, generation]);
-      const teardownStreams = [...new Set([...streams, ...sqliteProjectionStreams(connectorInstanceId), ...(pending?.streams ?? [])])];
+      const teardownStreams = [...new Set([...streams, ...sqliteProjectionStreams(scope, connectorInstanceId), ...(pending?.streams ?? [])])];
       expectedMarker = JSON.stringify({ streams: teardownStreams, deletedCount });
       expectedGeneration = generation;
       getDb().prepare("UPDATE connector_instances SET record_identity_pending_teardown = ? WHERE connector_instance_id = ?").run(expectedMarker, connectorInstanceId);

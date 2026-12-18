@@ -200,6 +200,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/reconcile-active-summary-evidence-oracle.test.ts",
   "test/reconcile-schedule-and-lifecycle-checkpoints.test.ts",
   "test/reconcile-summary-evidence-failure-persistence-postgres.test.ts",
+  // Postgres is a fixture for the pending-teardown fence; schema bootstrap is not the subject.
+  "test/reconcile-teardown-fence-postgres.test.ts",
   "test/record-expand-instance-authorization.test.ts",
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",

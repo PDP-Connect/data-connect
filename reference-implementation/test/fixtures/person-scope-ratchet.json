@@ -530,6 +530,7 @@
     "server/routes/rs-read.ts#mountRsRecordFieldWindow.app.get(callback)": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
+    "server/search-index-reconcile.ts#(module)": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
   "serverWorkOwnerScopes": {
@@ -692,7 +693,7 @@
     "server/postgres-search.ts#postgresReadSemanticStartupProof": 1,
     "server/postgres-search.ts#postgresSemanticDeleteCandidatesWithClient": 1,
     "server/postgres-search.ts#postgresSemanticIndexCandidatesPage": 1,
-    "server/postgres-search.ts#postgresSemanticIndexDeleteByConnectorStream": 3,
+    "server/postgres-search.ts#postgresSemanticIndexDeleteByConnectorStreamWithClient": 3,
     "server/postgres-search.ts#postgresSemanticIndexInsertManyGuarded": 1,
     "server/postgres-search.ts#postgresSemanticIndexPublishWithClient": 1,
     "server/postgres-search.ts#postgresSemanticRecordsPage": 1,
@@ -961,7 +962,6 @@
     "server/records.ts#fetchVisibleRecordRowsPaginated": 1,
     "server/records.ts#getPrunedRecordChangeCount": 1,
     "server/records.ts#getPrunedRecordChangeJsonBytes": 1,
-    "server/records.ts#maintainRecordIndexesWithinPermit.withPostgresTransaction(callback)": 1,
     "server/records.ts#postgresDeleteAllRecordsForConnector": 3,
     "server/records.ts#postgresDeleteAllRecordsForConnector.mapWithConcurrency(callback).withConnectorInstanceWrite(callback).mapWithConcurrency(callback).withPostgresTransaction(callback)": 1,
     "server/records.ts#pruneRecordChangeHistory": 1,
