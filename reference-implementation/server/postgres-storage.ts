@@ -968,63 +968,350 @@ function assertBarePostgresTableName(table: string): void {
 }
 
 /**
- * Resolve a bare table name once, through search_path, to the schema that
- * actually holds it. Catalog reads and ALTER targets both use this identity,
- * so a table living in a non-public schema on search_path is read and altered
- * as the same relation even when current_schema() names another schema.
+ * The known bootstrap index batch shape: a top-level
+ * `CREATE [UNIQUE] INDEX IF NOT EXISTS <bare name> ON [ONLY] <bare table>(...)`
+ * statement. Anything else (CONCURRENTLY, quoted or schema-qualified names, a
+ * CREATE INDEX inside a comment, string literal or DO body) is not a known
+ * shape and is left byte-for-byte untouched rather than mangled by a
+ * SQL-unaware regex. The scanner below tokenizes strings, quoted identifiers,
+ * comments and dollar-quoted bodies, so a semicolon inside a string literal
+ * or comment neither ends nor splits a statement.
  */
-const BOOTSTRAP_INDEX_STATEMENT =
-  /CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+([a-z_][a-z0-9_]*)\s+ON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\b[^;]*;?/giu;
+interface BootstrapIndexStatement {
+  end: number;
+  indexName: string;
+  keyColumns: string[] | null;
+  predicate: string | null;
+  start: number;
+  tableName: string;
+  unique: boolean;
+}
+
+const BOOTSTRAP_INDEX_HEAD =
+  /^CREATE\s+(UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+([a-z_][a-z0-9_]*)\s+ON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\s*\(/iu;
+
+/** End index (exclusive) of the quoted/comment/dollar token starting at `i`, or null. */
+function postgresSqlTokenEnd(sql: string, i: number): number | null {
+  const ch = sql[i];
+  if (ch === "-" && sql[i + 1] === "-") {
+    const newline = sql.indexOf("\n", i);
+    return newline === -1 ? sql.length : newline;
+  }
+  if (ch === "/" && sql[i + 1] === "*") {
+    let depth = 1;
+    let j = i + 2;
+    while (j < sql.length && depth > 0) {
+      if (sql[j] === "/" && sql[j + 1] === "*") depth += 1;
+      else if (sql[j] === "*" && sql[j + 1] === "/") depth -= 1;
+      j += 1;
+    }
+    return j;
+  }
+  if (ch === "'" || ch === '"') {
+    const escapeString =
+      ch === "'" && (sql[i - 1] === "E" || sql[i - 1] === "e") && !/[A-Za-z0-9_$]/u.test(sql[i - 2] ?? "");
+    let j = i + 1;
+    while (j < sql.length) {
+      if (escapeString && sql[j] === "\\") {
+        j += 2;
+        continue;
+      }
+      if (sql[j] === ch) {
+        if (sql[j + 1] === ch) {
+          j += 2;
+          continue;
+        }
+        return j + 1;
+      }
+      j += 1;
+    }
+    return sql.length;
+  }
+  if (ch === "$") {
+    const tag = /^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/u.exec(sql.slice(i))?.[0];
+    if (tag) {
+      const close = sql.indexOf(tag, i + tag.length);
+      return close === -1 ? sql.length : close + tag.length;
+    }
+  }
+  return null;
+}
+
+/** Split on commas that are not inside parentheses, strings or comments. */
+function splitPostgresTopLevel(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const tokenEnd = postgresSqlTokenEnd(text, i);
+    if (tokenEnd !== null) {
+      i = tokenEnd - 1;
+      continue;
+    }
+    if (text[i] === "(") depth += 1;
+    else if (text[i] === ")") depth -= 1;
+    else if (text[i] === "," && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
 
 /**
- * Drop the `CREATE INDEX IF NOT EXISTS` statements of one bootstrap batch whose
- * index already exists. Such a statement takes a SHARE lock on its table before
- * it checks the name, so on a current database it would still wait behind any
- * sync holding an open write. An index counts as existing when its name is
- * taken in its table's schema, the same rule IF NOT EXISTS applies. Statements
- * whose table is created earlier in the same batch stay, because the table is
- * not in the catalog yet.
+ * Normalize a predicate or index definition for comparison with what
+ * pg_get_expr / pg_get_indexdef renders: case and whitespace outside string
+ * literals, redundant parentheses, type casts, `IN`/`NOT IN` versus
+ * `= ANY (ARRAY[...])` / `<> ALL (ARRAY[...])`, and the schema qualifier and
+ * default `USING btree` pg_get_indexdef adds. String literal contents keep
+ * their case.
+ */
+function normalizePostgresDefinitionForCompare(text: string): string {
+  return text
+    .split(/('(?:''|[^'])*')/gu)
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      return part
+        .toLowerCase()
+        .replace(/--[^\n]*/gu, " ")
+        .replace(/::[a-z_][a-z0-9_ ]*?(?=[,)\s]|$)/gu, "")
+        .replace(/\b([a-z_][a-z0-9_.]*)\s+not\s+in\s*\(([^()]*)\)/gu, "$1 <> all array[$2]")
+        .replace(/\b([a-z_][a-z0-9_.]*)\s+in\s*\(([^()]*)\)/gu, "$1 = any array[$2]")
+        .replace(/\busing\s+btree\b/gu, "")
+        .replace(/\bon\s+(?:"[^"]+"|[a-z_][a-z0-9_]*)\./gu, "on ")
+        .replace(/!=/gu, "<>")
+        .replace(/[()]/gu, " ")
+        .replace(/\s+/gu, " ")
+        .replace(/\s*([,=<>+|])\s*/gu, "$1")
+        .trim();
+    })
+    .join("");
+}
+
+function scanBootstrapIndexStatements(sql: string): BootstrapIndexStatement[] {
+  const statements: BootstrapIndexStatement[] = [];
+  let atBoundary = true;
+  let i = 0;
+  while (i < sql.length) {
+    const tokenEnd = postgresSqlTokenEnd(sql, i);
+    if (tokenEnd !== null) {
+      // Comments do not end a statement boundary; strings and quoted
+      // identifiers are statement content.
+      if (!(sql[i] === "-" || sql[i] === "/")) atBoundary = false;
+      i = tokenEnd;
+      continue;
+    }
+    const ch = sql[i] ?? "";
+    if (ch === ";") {
+      atBoundary = true;
+      i += 1;
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (atBoundary) {
+      const head = BOOTSTRAP_INDEX_HEAD.exec(sql.slice(i));
+      if (head) {
+        // Find the terminating semicolon outside strings/comments/bodies.
+        let end = sql.length;
+        for (let j = i; j < sql.length; j += 1) {
+          const inner = postgresSqlTokenEnd(sql, j);
+          if (inner !== null) {
+            j = inner - 1;
+            continue;
+          }
+          if (sql[j] === ";") {
+            end = j + 1;
+            break;
+          }
+        }
+        const text = sql.slice(i, end);
+        const openParen = text.indexOf("(", head[0].length - 1);
+        let depth = 0;
+        let closeParen = -1;
+        for (let j = openParen; j < text.length; j += 1) {
+          const inner = postgresSqlTokenEnd(text, j);
+          if (inner !== null) {
+            j = inner - 1;
+            continue;
+          }
+          if (text[j] === "(") depth += 1;
+          else if (text[j] === ")") {
+            depth -= 1;
+            if (depth === 0) {
+              closeParen = j;
+              break;
+            }
+          }
+        }
+        const keyParts = closeParen === -1 ? [] : splitPostgresTopLevel(text.slice(openParen + 1, closeParen));
+        const bareColumns = keyParts.map((part) =>
+          part
+            .trim()
+            .replace(/\s+(?:asc|desc)(?:\s+nulls\s+(?:first|last))?$/iu, "")
+            .replace(/\s+nulls\s+(?:first|last)$/iu, "")
+            .toLowerCase()
+        );
+        const rest = closeParen === -1 ? "" : text.slice(closeParen + 1).replace(/;\s*$/u, "");
+        const whereMatch = /\bWHERE\b/iu.exec(rest);
+        statements.push({
+          end,
+          indexName: (head[2] ?? "").toLowerCase(),
+          keyColumns: bareColumns.every((column) => /^[a-z_][a-z0-9_]*$/u.test(column)) ? bareColumns : null,
+          predicate: whereMatch ? rest.slice(whereMatch.index + whereMatch[0].length).trim() : null,
+          start: i,
+          tableName: (head[3] ?? "").toLowerCase(),
+          unique: head[1] !== undefined,
+        });
+        i = end;
+        atBoundary = true;
+        continue;
+      }
+    }
+    atBoundary = false;
+    i += 1;
+  }
+  return statements;
+}
+
+/**
+ * Drop the known-shape `CREATE INDEX IF NOT EXISTS` statements of one
+ * bootstrap batch whose index already exists correctly. Such a statement
+ * takes a SHARE lock on its table before it checks the name, so on a current
+ * database it would still wait behind any sync holding an open write.
+ *
+ * An index counts as present only when it is valid and ready
+ * (indisvalid/indisready), sits on the resolved table (pg_index.indrelid,
+ * not merely a same-name index in the schema), has the statement's
+ * uniqueness, and — for a unique index, where the definition is an
+ * invariant — the same key columns and predicate. A same-name index that
+ * fails any of that (hand-replaced non-unique or partial, left INVALID by a
+ * failed concurrent build, or taken by another table in the schema) is
+ * dropped and the CREATE statement stays, so the invariant is repaired at
+ * startup instead of stripped forever. Statements whose table is created
+ * earlier in the same batch stay, because the table is not in the catalog
+ * yet. Identity is keyed by schema + index name, so the same index name on
+ * tables in different schemas is decided per schema.
  */
 export async function withoutExistingPostgresIndexes(
   client: Pick<PoolClient, "query">,
   sql: string
 ): Promise<string> {
-  const statements = [...sql.matchAll(BOOTSTRAP_INDEX_STATEMENT)];
+  const statements = scanBootstrapIndexStatements(sql);
   if (statements.length === 0) {
     return sql;
   }
-  const existing = await client.query<{ index_name: string }>(
-    `SELECT x.index_name
+  const existing = await client.query<{
+    index_name: string;
+    index_oid: string | null;
+    index_table_oid: string | null;
+    is_unique: boolean | null;
+    key_columns: (string | null)[] | null;
+    predicate: string | null;
+    ready: boolean | null;
+    schema: string;
+    table_name: string;
+    table_oid: string;
+    valid: boolean | null;
+  }>(
+    `SELECT x.index_name, x.table_name, t.oid::text AS table_oid, ns.nspname AS schema,
+            idx.oid::text AS index_oid, ix.indrelid::text AS index_table_oid,
+            ix.indisvalid AS valid, ix.indisready AS ready, ix.indisunique AS is_unique,
+            pg_get_expr(ix.indpred, ix.indrelid) AS predicate,
+            (SELECT array_agg(
+                      CASE WHEN k.attnum = 0 THEN NULL
+                           ELSE (SELECT a.attname::text FROM pg_attribute a
+                                  WHERE a.attrelid = ix.indrelid AND a.attnum = k.attnum) END
+                      ORDER BY k.ord)
+               FROM unnest(string_to_array(ix.indkey::text, ' ')::smallint[])
+                      WITH ORDINALITY AS k(attnum, ord)
+              WHERE k.ord <= ix.indnkeyatts) AS key_columns
        FROM unnest($1::text[], $2::text[]) AS x(index_name, table_name)
        JOIN pg_class t ON t.oid = to_regclass(x.table_name)
-       JOIN pg_class i ON i.relname = x.index_name
-                      AND i.relnamespace = t.relnamespace
-                      AND i.relkind IN ('i', 'I')`,
-    [statements.map((match) => match[1]?.toLowerCase()), statements.map((match) => match[2]?.toLowerCase())]
+       JOIN pg_namespace ns ON ns.oid = t.relnamespace
+       LEFT JOIN pg_class idx ON idx.relname = x.index_name
+                              AND idx.relnamespace = t.relnamespace
+                              AND idx.relkind IN ('i', 'I')
+       LEFT JOIN pg_index ix ON ix.indexrelid = idx.oid`,
+    [statements.map((statement) => statement.indexName), statements.map((statement) => statement.tableName)]
   );
-  const present = new Set(existing.rows.map((row) => row.index_name));
-  if (present.size === 0) {
+  const bySchemaAndName = new Map(existing.rows.map((row) => [`${row.schema}.${row.index_name}`, row]));
+  const byTableAndName = new Map(existing.rows.map((row) => [`${row.table_name}.${row.index_name}`, row]));
+  const strip = new Set<BootstrapIndexStatement>();
+  const repaired = new Set<string>();
+  for (const statement of statements) {
+    const row = byTableAndName.get(`${statement.tableName}.${statement.indexName}`);
+    if (!row || row.index_oid === null) {
+      continue;
+    }
+    const present =
+      row.index_table_oid === row.table_oid &&
+      row.valid === true &&
+      row.ready === true &&
+      row.is_unique === statement.unique &&
+      (!statement.unique ||
+        (normalizePostgresDefinitionForCompare(row.predicate ?? "") ===
+          normalizePostgresDefinitionForCompare(statement.predicate ?? "") &&
+          (statement.keyColumns === null ||
+            JSON.stringify(row.key_columns) === JSON.stringify(statement.keyColumns))));
+    if (present) {
+      strip.add(statement);
+      continue;
+    }
+    const identity = `${row.schema}.${row.index_name}`;
+    if (bySchemaAndName.has(identity) && !repaired.has(identity)) {
+      repaired.add(identity);
+      // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
+      await client.query(
+        `DROP INDEX ${quotePostgresIdentifier(row.schema)}.${quotePostgresIdentifier(row.index_name)}`
+      );
+    }
+  }
+  if (strip.size === 0) {
     return sql;
   }
-  return sql.replace(BOOTSTRAP_INDEX_STATEMENT, (statement, indexName: string) =>
-    present.has(indexName.toLowerCase()) ? "" : statement
-  );
+  let result = "";
+  let cursor = 0;
+  for (const statement of statements) {
+    if (!strip.has(statement)) continue;
+    result += sql.slice(cursor, statement.start);
+    cursor = statement.end;
+  }
+  return result + sql.slice(cursor);
 }
 
 /**
- * The bootstrap's client, with each parameterless batch passed through
- * withoutExistingPostgresIndexes. A batch left with no statements is not sent.
+ * The bootstrap's client, with each batch passed through
+ * withoutExistingPostgresIndexes, in every pg query form: plain text,
+ * parameterized, config object and callback. A batch left with no
+ * statements is not sent. Stripping a parameterless index statement cannot
+ * renumber the batch's $n placeholders, which keep their numbers.
  */
 function bootstrapClientSkippingExistingIndexes(connection: PoolClient): PoolClient {
   const query = async (sql: unknown, ...rest: unknown[]) => {
-    if (typeof sql !== "string" || rest.length > 0 || !/INDEX\s+IF\s+NOT\s+EXISTS/iu.test(sql)) {
-      return (connection.query as (...args: unknown[]) => unknown)(sql, ...rest);
+    const send = connection.query.bind(connection) as (...args: unknown[]) => unknown;
+    const config =
+      typeof sql === "object" && sql !== null && typeof (sql as { text?: unknown }).text === "string"
+        ? (sql as { text: string })
+        : null;
+    const text = typeof sql === "string" ? sql : config?.text;
+    if (text === undefined || !/INDEX\s+IF\s+NOT\s+EXISTS/iu.test(text)) {
+      return send(sql, ...rest);
     }
-    const remaining = await withoutExistingPostgresIndexes(connection, sql);
+    const remaining = await withoutExistingPostgresIndexes(connection, text);
     if (remaining.replace(/--[^\n]*/gu, "").trim() === "") {
-      return { command: "", fields: [], oid: 0, rowCount: 0, rows: [] };
+      const empty = { command: "", fields: [], oid: 0, rowCount: 0, rows: [] };
+      const callback = rest.at(-1);
+      if (typeof callback === "function") {
+        (callback as (error: null, result: typeof empty) => void)(null, empty);
+        return undefined;
+      }
+      return empty;
     }
-    return connection.query(remaining);
+    return config ? send({ ...config, text: remaining }, ...rest) : send(remaining, ...rest);
   };
   return new Proxy(connection, {
     get(target, property, receiver) {
@@ -1037,8 +1324,14 @@ function bootstrapClientSkippingExistingIndexes(connection: PoolClient): PoolCli
   });
 }
 
+/**
+ * Resolve a bare table name once, through search_path, to the schema that
+ * actually holds it. Catalog reads and ALTER targets both use this identity,
+ * so a table living in a non-public schema on search_path is read and altered
+ * as the same relation even when current_schema() names another schema.
+ */
 async function resolvePostgresTable(
-  client: PoolClient,
+  client: Pick<PoolClient, "query">,
   table: string
 ): Promise<{ oid: string; qualified: string; schema: string }> {
   assertBarePostgresTableName(table);
@@ -1107,31 +1400,99 @@ export async function ensurePostgresCheckConstraint(
   rendered: string
 ): Promise<boolean> {
   const resolved = await resolvePostgresTable(client, table);
-  const existing = await client.query<{ contype: string; convalidated: boolean; definition: string }>(
-    `SELECT contype, convalidated, pg_get_constraintdef(oid) AS definition FROM pg_constraint
-      WHERE conrelid = $1::oid AND conname = $2`,
+  const existing = await client.query<{
+    columns: string[] | null;
+    conname: string;
+    contype: string;
+    convalidated: boolean;
+    definition: string;
+  }>(
+    `SELECT conname, contype, convalidated, pg_get_constraintdef(oid) AS definition,
+            (SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+               FROM pg_attribute a
+              WHERE a.attrelid = conrelid AND a.attnum = ANY(conkey)) AS columns
+       FROM pg_constraint
+      WHERE conrelid = $1::oid AND (contype = 'c' OR conname = $2)`,
     [resolved.oid, name]
   );
-  const row = existing.rows[0];
+  const row = existing.rows.find((candidate) => candidate.conname === name);
   const target = resolved.qualified;
   const constraint = quotePostgresIdentifier(name);
-  if (row === undefined) {
-    await client.query(`ALTER TABLE ${target} ADD CONSTRAINT ${constraint} ${definition}`);
-    return true;
-  }
-  if (row.contype !== "c") {
+  if (row !== undefined && row.contype !== "c") {
     throw new Error(
       `${table} has a constraint named ${name} of type ${row.contype}, not a CHECK; refusing to replace it`
     );
   }
+  // A differently-named legacy CHECK over exactly the same columns (the
+  // narrower check a widening migration replaced) would keep rejecting the
+  // widened values beside the new constraint forever, so it is dropped with
+  // the repair. A sibling CHECK over a different column set is a different
+  // invariant and is left alone.
+  const tableColumns = await client.query<{ attname: string }>(
+    `SELECT attname FROM pg_attribute
+      WHERE attrelid = $1::oid AND attnum > 0 AND NOT attisdropped`,
+    [resolved.oid]
+  );
+  const columnNames = new Set(tableColumns.rows.map((column) => column.attname));
+  const referencedColumns = [
+    ...new Set(
+      [...definition.replace(/'(?:''|[^'])*'/gu, " ").matchAll(/[a-z_][a-z0-9_]*/giu)]
+        .map((match) => match[0].toLowerCase())
+        .filter((identifier) => columnNames.has(identifier))
+    ),
+  ].sort();
+  const legacy =
+    referencedColumns.length === 0
+      ? []
+      : existing.rows.filter(
+          (candidate) =>
+            candidate.conname !== name &&
+            candidate.contype === "c" &&
+            JSON.stringify([...(candidate.columns ?? [])].sort()) === JSON.stringify(referencedColumns)
+        );
+  const dropLegacy = legacy.map((candidate) => `DROP CONSTRAINT ${quotePostgresIdentifier(candidate.conname)}`);
+  if (row === undefined) {
+    await client.query(
+      `ALTER TABLE ${target} ${[...dropLegacy, `ADD CONSTRAINT ${constraint} ${definition}`].join(", ")}`
+    );
+    return true;
+  }
   const current = row.convalidated ? row.definition : row.definition.replace(/ NOT VALID$/u, "");
-  if (current === rendered) {
-    if (row.convalidated) return false;
+  // Exact text cannot compare a regrouped, widened or recast check as equal,
+  // but the hard-coded rendering can drift from how this server deparses the
+  // same check (version, column type, collation), which would DROP+ADD under
+  // ACCESS EXCLUSIVE on every restart. On a mismatch, ask the server itself
+  // how it renders `definition` — on a LIKE copy in pg_temp, which takes no
+  // lock on the real table — and accept that rendering. A genuinely
+  // different check still differs from both renderings and is repaired once;
+  // the repaired check then matches the server rendering on later restarts.
+  let expected = rendered;
+  if (current !== rendered) {
+    await client.query("DROP TABLE IF EXISTS pg_temp.pdpp_check_render");
+    try {
+      await client.query(`CREATE TEMP TABLE pdpp_check_render (LIKE ${target})`);
+      await client.query(`ALTER TABLE pg_temp.pdpp_check_render ADD CONSTRAINT pdpp_check_render_check ${definition}`);
+      const serverRendered = await client.query<{ definition: string }>(
+        `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+          WHERE conrelid = 'pg_temp.pdpp_check_render'::regclass AND conname = 'pdpp_check_render_check'`
+      );
+      expected = serverRendered.rows[0]?.definition ?? rendered;
+    } finally {
+      await client.query("DROP TABLE IF EXISTS pg_temp.pdpp_check_render").catch(() => undefined);
+    }
+  }
+  if (current === expected) {
+    if (dropLegacy.length > 0) {
+      await client.query(`ALTER TABLE ${target} ${dropLegacy.join(", ")}`);
+    }
+    if (row.convalidated) return dropLegacy.length > 0;
     await client.query(`ALTER TABLE ${target} VALIDATE CONSTRAINT ${constraint}`);
     return true;
   }
   // One statement, so a failed ADD cannot leave the table without the check.
-  await client.query(`ALTER TABLE ${target} DROP CONSTRAINT ${constraint}, ADD CONSTRAINT ${constraint} ${definition}`);
+  await client.query(
+    `ALTER TABLE ${target} ${[...dropLegacy, `DROP CONSTRAINT ${constraint}`, `ADD CONSTRAINT ${constraint} ${definition}`].join(", ")}`
+  );
   return true;
 }
 
@@ -1182,8 +1543,11 @@ export interface PostgresFunctionSpec {
  * FUNCTION lands), argument types and names, return type, language, body
  * (prosrc, verbatim) and the attributes CREATE OR REPLACE would reset.
  * A hand-altered body or a missing function is replaced; a current one
- * issues no CREATE FUNCTION at startup. Extra overloads of the name also
- * count as drift, so the replace runs and any resulting error surfaces.
+ * issues no CREATE FUNCTION at startup. Extra overloads of the name are
+ * dropped (by identity arguments, in current_schema()), so a hand-added
+ * overload is removed once instead of making every restart re-run CREATE
+ * FUNCTION forever; a dependent object on an extra overload fails the drop
+ * loudly, naming that object, rather than being cascaded away.
  */
 export async function ensurePostgresFunction(client: PoolClient, spec: PostgresFunctionSpec): Promise<boolean> {
   const existing = await client.query<{
@@ -1196,7 +1560,9 @@ export async function ensurePostgresFunction(client: PoolClient, spec: PostgresF
     language: string;
     leakproof: boolean;
     parallel: string;
+    identity_args: string;
     return_matches: boolean;
+    schema: string;
     security_definer: boolean;
     strict: boolean;
     volatility: string;
@@ -1217,13 +1583,17 @@ export async function ensurePostgresFunction(client: PoolClient, spec: PostgresF
             p.proretset AS returns_set,
             p.proargmodes AS arg_modes,
             p.proargdefaults AS arg_defaults,
-            p.pronargdefaults AS arg_default_count
+            p.pronargdefaults AS arg_default_count,
+            pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
+            current_schema() AS schema
        FROM pg_proc p
        JOIN pg_language l ON l.oid = p.prolang
       WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = $1`,
     [spec.name, spec.returnType]
   );
-  const row = existing.rows[0] as
+  const row = existing.rows.find(
+    (candidate) => candidate.args === spec.identityArgs && candidate.kind === "f"
+  ) as
     | (typeof existing.rows)[number] & {
         arg_default_count: number;
         arg_defaults: unknown;
@@ -1232,7 +1602,6 @@ export async function ensurePostgresFunction(client: PoolClient, spec: PostgresF
       }
     | undefined;
   const current =
-    existing.rows.length === 1 &&
     row !== undefined &&
     row.body === spec.body &&
     row.args === spec.identityArgs &&
@@ -1251,8 +1620,19 @@ export async function ensurePostgresFunction(client: PoolClient, spec: PostgresF
     row.arg_defaults === null &&
     row.arg_default_count === 0 &&
     JSON.stringify(row.arg_names) === JSON.stringify(spec.argNames);
+  const extras = existing.rows.filter(
+    (candidate) => candidate.args !== spec.identityArgs || candidate.kind !== "f"
+  );
+  for (const extra of extras) {
+    const dropKind = extra.kind === "a" ? "AGGREGATE" : extra.kind === "p" ? "PROCEDURE" : "FUNCTION";
+    const identity = extra.kind === "a" && extra.identity_args === "" ? "*" : extra.identity_args;
+    // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
+    await client.query(
+      `DROP ${dropKind} ${quotePostgresIdentifier(extra.schema)}.${quotePostgresIdentifier(spec.name)}(${identity})`
+    );
+  }
   if (current) {
-    return false;
+    return extras.length > 0;
   }
   await client.query(spec.createSql);
   return true;
@@ -1271,7 +1651,9 @@ export interface PostgresTriggerSpec {
 /**
  * Install a trigger only when pg_trigger does not already hold exactly this
  * definition on the resolved table: same name, timing/events (tgtype),
- * UPDATE OF columns, function, enabled for ordinary sessions, and no WHEN
+ * UPDATE OF columns, function (by oid namespace: the copy in
+ * current_schema() that ensurePostgresFunction maintains, not a same-named
+ * function in another schema), enabled for ordinary sessions, and no WHEN
  * clause, arguments, constraint or transition tables. A dropped or altered
  * trigger is recreated; a current one issues no DROP/CREATE TRIGGER.
  */
@@ -1283,6 +1665,7 @@ export async function ensurePostgresTrigger(client: PoolClient, spec: PostgresTr
     constraint_oid: string;
     enabled: string;
     function_arg_count: number;
+    function_in_current_schema: boolean;
     function_name: string;
     new_table: string | null;
     no_qual: boolean;
@@ -1298,6 +1681,7 @@ export async function ensurePostgresTrigger(client: PoolClient, spec: PostgresTr
             t.tgnewtable AS new_table,
             p.proname AS function_name,
             p.pronargs AS function_arg_count,
+            p.pronamespace = to_regnamespace(current_schema()) AS function_in_current_schema,
             ARRAY(
               SELECT a.attname::text FROM pg_attribute a
                WHERE a.attrelid = t.tgrelid AND a.attnum = ANY(t.tgattr::smallint[])
@@ -1320,6 +1704,7 @@ export async function ensurePostgresTrigger(client: PoolClient, spec: PostgresTr
     row.old_table === null &&
     row.new_table === null &&
     row.function_name === spec.functionName &&
+    row.function_in_current_schema &&
     row.function_arg_count === 0 &&
     JSON.stringify(row.columns) === JSON.stringify(expectedColumns);
   if (current) {
@@ -1353,7 +1738,12 @@ async function dropPostgresColumnsIfPresent(
   await client.query(`ALTER TABLE ${resolved.qualified} ${drops}`);
 }
 
-/** Drop only the named indexes that actually exist in the resolved table's schema. */
+/**
+ * Drop only the named indexes that actually exist on the resolved table
+ * (pg_index.indrelid = the table's oid). A same-name index on a different
+ * table in the same schema — hand-created, or left by a table rebuild — is
+ * that table's index, not this one's, and is left alone.
+ */
 async function dropPostgresIndexesIfPresent(
   client: PoolClient,
   table: string,
@@ -1363,9 +1753,9 @@ async function dropPostgresIndexesIfPresent(
   const existing = await client.query<{ relname: string }>(
     `SELECT idx.relname
        FROM pg_class idx
-       JOIN pg_namespace ns ON ns.oid = idx.relnamespace
-      WHERE ns.nspname = $1 AND idx.relname = ANY($2::text[]) AND idx.relkind = 'i'`,
-    [resolved.schema, [...indexNames]]
+       JOIN pg_index ix ON ix.indexrelid = idx.oid
+      WHERE ix.indrelid = $1::oid AND idx.relname = ANY($2::text[]) AND idx.relkind IN ('i', 'I')`,
+    [resolved.oid, [...indexNames]]
   );
   for (const row of existing.rows) {
     // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
@@ -7286,7 +7676,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
         // Retiring a redundant index is optional maintenance, never a boot gate.
         await client.query("SET lock_timeout = '2s'");
         await client.query("SET statement_timeout = '15s'");
-        const primary = await readPostgresIndexDefinition(client, "semantic_search_blob_pkey");
+        const primary = await readPostgresIndexDefinition(client, "semantic_search_blob", "semantic_search_blob_pkey");
         if (primary?.valid && primary.ready &&
           normalizePostgresIndexDefinition(primary.definition).includes(
             normalizePostgresIndexDefinition("semantic_search_blob USING btree (connector_instance_id, scope_key, record_key)")
@@ -7712,8 +8102,8 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
   // hold the current definitions the unique identity index itself proves no
   // duplicates exist, so the drop/dedupe/recreate cycle is skipped entirely:
   // a steady-state restart issues no DROP/CREATE INDEX here.
-  const gapIndexes = await client.query<{ definition: string; index_name: string; valid: boolean }>(
-    `SELECT idx.relname AS index_name, pg_get_indexdef(idx.oid) AS definition, ix.indisvalid AS valid
+  const gapIndexes = await client.query<{ definition: string; index_name: string; ready: boolean; valid: boolean }>(
+    `SELECT idx.relname AS index_name, pg_get_indexdef(idx.oid) AS definition, ix.indisvalid AS valid, ix.indisready AS ready
        FROM pg_class idx
        JOIN pg_namespace ns ON ns.oid = idx.relnamespace
        JOIN pg_index ix ON ix.indexrelid = idx.oid
@@ -7724,15 +8114,25 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
   const gapIndexByName = new Map(gapIndexes.rows.map((row) => [row.index_name, row]));
   const identityIndex = gapIndexByName.get("uniq_pg_connector_detail_gaps_identity");
   const pendingIndex = gapIndexByName.get("idx_pg_connector_detail_gaps_pending");
+  // Exact definition comparison (normalized only for rendering: schema
+  // qualifier, USING btree, casts, redundant parentheses), including the
+  // absence of a predicate. Substring matching let a partial unique index,
+  // a COALESCE(grant_id, 'x') variant, a missing parent_stream/loc branch or
+  // extra key columns pass as current forever, skipping the dedupe below.
   const identityCurrent =
     identityIndex?.valid === true &&
-    /create unique index/i.test(identityIndex.definition) &&
-    identityIndex.definition.includes("connector_instance_id") &&
-    identityIndex.definition.includes("COALESCE(grant_id") &&
-    identityIndex.definition.includes("NULLIF(record_key");
+    identityIndex.ready === true &&
+    normalizePostgresDefinitionForCompare(identityIndex.definition) ===
+      normalizePostgresDefinitionForCompare(
+        "CREATE UNIQUE INDEX uniq_pg_connector_detail_gaps_identity ON connector_detail_gaps(connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''), (CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END))"
+      );
   const pendingCurrent =
     pendingIndex?.valid === true &&
-    pendingIndex.definition.includes("(connector_instance_id, grant_id, status, stream, next_attempt_after)");
+    pendingIndex.ready === true &&
+    normalizePostgresDefinitionForCompare(pendingIndex.definition) ===
+      normalizePostgresDefinitionForCompare(
+        "CREATE INDEX idx_pg_connector_detail_gaps_pending ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after)"
+      );
   await client.query("BEGIN");
   try {
     if (!(identityCurrent && pendingCurrent)) {
@@ -8890,20 +9290,24 @@ interface PostgresIndexDefinition {
   valid: boolean;
 }
 
+/**
+ * The named index on the resolved table only (pg_index.indrelid = the
+ * table's oid). A same-name index on a stale table in another search_path
+ * schema is not this table's index and must not satisfy the check.
+ */
 async function readPostgresIndexDefinition(
   client: Pick<PoolClient, "query">,
+  table: string,
   indexName: string
 ): Promise<PostgresIndexDefinition | null> {
+  const resolved = await resolvePostgresTable(client, table);
   const existing = await client.query<PostgresIndexDefinition>(
     `SELECT pg_get_indexdef(idx.oid) AS definition, ix.indisvalid AS valid, ix.indisready AS ready
        FROM pg_class idx
-       JOIN pg_namespace ns ON ns.oid = idx.relnamespace
        JOIN pg_index ix ON ix.indexrelid = idx.oid
-      WHERE ns.nspname = ANY(current_schemas(false))
-        AND idx.relname = $1
-      ORDER BY array_position(current_schemas(false), ns.nspname)
-      LIMIT 1`,
-    [indexName]
+      WHERE ix.indrelid = $1::oid
+        AND idx.relname = $2`,
+    [resolved.oid, indexName]
   );
   return existing.rows[0] ?? null;
 }
@@ -8913,7 +9317,12 @@ async function ensurePostgresIndexDefinition(
   { name, createSql, expectedFragments }: { name: string; createSql: string; expectedFragments: readonly string[] }
 ): Promise<void> {
   assertSafePostgresIndexName(name);
-  const existing = await readPostgresIndexDefinition(client, name);
+  const table = /\bON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\s*\(/iu.exec(createSql)?.[1];
+  if (!table) {
+    throw new Error(`ensurePostgresIndexDefinition: cannot resolve table from ${JSON.stringify(createSql)}`);
+  }
+  const resolved = await resolvePostgresTable(client, table);
+  const existing = await readPostgresIndexDefinition(client, table, name);
   const normalizedDefinition = normalizePostgresIndexDefinition(existing?.definition);
   const matchesExpected =
     existing?.valid === true &&
@@ -8923,8 +9332,22 @@ async function ensurePostgresIndexDefinition(
   if (matchesExpected) {
     return;
   }
-  if (existing) {
-    await client.query(`DROP INDEX IF EXISTS ${name}`);
+  // Drop the wrong index on this table, or a same-name index elsewhere in
+  // this table's schema that would make CREATE INDEX IF NOT EXISTS skip by
+  // name. A same-name index in another schema does not block creation in
+  // this schema and is left alone.
+  const blocking = await client.query<{ relname: string }>(
+    `SELECT idx.relname
+       FROM pg_class idx
+      WHERE idx.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = $1::oid)
+        AND idx.relname = $2 AND idx.relkind IN ('i', 'I')`,
+    [resolved.oid, name]
+  );
+  for (const row of blocking.rows) {
+    // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
+    await client.query(
+      `DROP INDEX ${quotePostgresIdentifier(resolved.schema)}.${quotePostgresIdentifier(row.relname)}`
+    );
   }
   await client.query(createSql);
 }
@@ -9013,18 +9436,24 @@ const SEMANTIC_PROOF_TRIGGERS = [
  * definition differs. Dropping and re-creating all four on every bootstrap
  * took a SHARE ROW EXCLUSIVE lock on semantic_search_blob four times per
  * restart; an unchanged second bootstrap now issues no DROP/CREATE TRIGGER.
+ * The definition pattern alone accepts any schema qualifier, so the bound
+ * function's namespace is also checked by oid: it must be the copy in
+ * current_schema() that ensurePostgresFunction maintains, not a same-named
+ * no-op in another schema.
  */
 export async function ensurePostgresSemanticProofTriggers(
   scope: SystemScope,
   client: Pick<PoolClient, "query">
 ): Promise<void> {
   requireSystemScope(scope);
-  const existing = await client.query<{ tgname: string; definition: string; tgenabled: string }>(
-    `SELECT tgname, pg_get_triggerdef(oid) AS definition, tgenabled
-       FROM pg_trigger
-      WHERE tgrelid = 'semantic_search_blob'::regclass
-        AND NOT tgisinternal
-        AND tgname = ANY($1)`,
+  const existing = await client.query<{ tgname: string; definition: string; function_in_current_schema: boolean; tgenabled: string }>(
+    `SELECT t.tgname, pg_get_triggerdef(t.oid) AS definition, t.tgenabled,
+            p.pronamespace = to_regnamespace(current_schema()) AS function_in_current_schema
+       FROM pg_trigger t
+       JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgrelid = 'semantic_search_blob'::regclass
+        AND NOT t.tgisinternal
+        AND t.tgname = ANY($1)`,
     [SEMANTIC_PROOF_TRIGGERS.map((trigger) => trigger.name)]
   );
   const byName = new Map(existing.rows.map((row) => [row.tgname, row]));
@@ -9039,6 +9468,7 @@ export async function ensurePostgresSemanticProofTriggers(
     return (
       normalized === undefined ||
       (row?.tgenabled !== "O" && row?.tgenabled !== "A") ||
+      row?.function_in_current_schema !== true ||
       !trigger.definitionPattern.test(normalized)
     );
   });
