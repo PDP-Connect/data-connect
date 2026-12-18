@@ -1222,7 +1222,11 @@ export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, t
     processUnavailable = `process() threw: ${String(error)}`
   }
   const exited = () => proc !== undefined && (proc.exitCode != null || proc.signalCode != null)
-  const killReserveMs = proc && !exited() ? Math.min(1_000, Math.ceil(timeoutMs / 2)) : 0
+  // Reserve a fixed slice for SIGKILL plus the exit wait (a killed
+  // process still takes a few to tens of ms to be reaped). Capped at
+  // 250ms so a real close bound keeps nearly all of its graceful time;
+  // only a tiny bound gives up half.
+  const killReserveMs = proc && !exited() ? Math.min(250, Math.ceil(timeoutMs / 2)) : 0
   const waitForExitUntil = async (until: number): Promise<boolean> => {
     if (!proc || exited()) return exited()
     return new Promise<boolean>(resolve => {

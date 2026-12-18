@@ -59,12 +59,20 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   // default port from .host/.port, so Origin/Referer effective ports
   // come from the scheme when .port is empty.
   const authorityKey = (authority: string, scheme: "http" | "https"): string => {
-    const value = authority.trim().toLowerCase()
-    const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(value)
-    const plain = bracketed ? null : /^(.+?):(\d+)$/.exec(value)
-    const host = bracketed?.[1] ?? plain?.[1] ?? value
-    const port = bracketed?.[2] ?? plain?.[2] ?? (scheme === "https" ? "443" : "80")
-    return `${host}:${Number(port)}`
+    // Canonicalise through URL on both sides: "[0:0::1]:p" and
+    // "[::ffff:127.0.0.1]:p" must key the same as the URL-normalised
+    // "[::1]:p" / "[::ffff:7f00:1]:p" an Origin carries.
+    try {
+      const raw = authority.trim()
+      // Read an explicit port from the raw text: URL drops ":80" under
+      // http:, so "https://host:80" would otherwise key as host:443.
+      const explicit = /^(?:\[[^\]]*\]|[^:]*):(\d+)$/.exec(raw)?.[1]
+      const parsed = new URL(`http://${raw}`)
+      const port = explicit ? Number(explicit) : scheme === "https" ? 443 : 80
+      return `${parsed.hostname.toLowerCase()}:${port}`
+    } catch {
+      return authority.trim().toLowerCase()
+    }
   }
   const rewriteAuthority = (name: string, value: string, proxyHost: string | undefined): string => {
     const lower = name.toLowerCase()
@@ -79,11 +87,11 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
     return value.split(/,\s*(?=https?:\/\/)/i).map(entry => {
       try {
         const parsed = new URL(entry.trim())
+        // Only http/https entries name a web origin; a foreign scheme
+        // (ftp://localhost:80) is left untouched, never coerced.
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return entry.trim()
         const scheme = parsed.protocol === "https:" ? "https" : "http"
-        // URL.hostname keeps IPv6 brackets ("[::1]") while
-        // authorityKey strips them from Host; compare unbracketed
-        // or an IPv6 Origin/Referer never matches the proxy.
-        const effective = `${parsed.hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1")}:${parsed.port ? Number(parsed.port) : scheme === "https" ? 443 : 80}`
+        const effective = authorityKey(parsed.host, scheme)
         if (effective !== proxy) return entry.trim()
         parsed.protocol = upstream.protocol
         parsed.host = upstream.host

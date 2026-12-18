@@ -10,7 +10,7 @@ import { chromium, type BrowserContext, type Page } from "playwright"
 import { runOwnedHarness } from "../harness.mjs"
 import { scenes } from "./scenes/index.ts"
 import { seedScene, signIn } from "./seed.ts"
-import { fillPath, findChromium, SIZES } from "./shoot.ts"
+import { closeSceneContext, fillPath, findChromium, SIZES } from "./shoot.ts"
 import { startStack, teardownStack } from "./stack.ts"
 
 // Match visible parts by purpose rather than DOM path. React and hosted HTML
@@ -239,7 +239,7 @@ async function main() {
           }
         } finally {
           try {
-            if (owner) await owner.close()
+            if (owner) await closeSceneContext(owner)
           } finally {
             // Shared teardown: unsettled proxy ports are quarantined,
             // never handed to the next pair's stack in this process.

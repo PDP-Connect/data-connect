@@ -108,6 +108,37 @@ export function releasePorts(ports: readonly number[]) {
  * drop out of quarantine and defeat the invariant. The default
  * deadline (3000ms) sits above the delay proxy's internal 1500ms.
  */
+/** Out-of-band startup-failure state: never mutate a thrown error. */
+const startupFailures = new WeakMap<object, { failedPorts: number[]; portsReleased: boolean }>()
+export function sceneListenerCleanupFailedPorts(error: unknown): number[] {
+  return (error && typeof error === "object" ? startupFailures.get(error)?.failedPorts : undefined) ?? []
+}
+function recordStartupFailure(error: unknown, failedPorts: number[]): object {
+  const key = error && (typeof error === "object" || typeof error === "function")
+    ? error as object
+    : new Error(String(error), { cause: error })
+  startupFailures.set(key, { failedPorts, portsReleased: startupFailures.get(key)?.portsReleased ?? false })
+  return key
+}
+
+/** Each listener is closed at most once; the verdict is memoized. */
+const proxyCloses = new WeakMap<object, Promise<void>>()
+function closeProxyOnce(server: { close(callback: (error?: Error) => void): unknown }): Promise<void> {
+  const existing = proxyCloses.get(server)
+  if (existing) return existing
+  const closing = new Promise<void>((resolve, reject) => {
+    server.close(error => {
+      // NOT_RUNNING on the first (only) close means it was never
+      // running: settled cleanly. A second close can never reach
+      // the server, so it can never mask a pending first close.
+      if (!error || (error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") resolve()
+      else reject(error)
+    })
+  })
+  proxyCloses.set(server, closing)
+  return closing
+}
+
 export async function teardownSceneProxies(
   proxies: readonly { port: number; server: { close(callback: (error?: Error) => void): unknown } }[],
   releasePortsFn: (quarantinedPorts: readonly number[]) => void,
@@ -117,14 +148,7 @@ export async function teardownSceneProxies(
   const results = await Promise.allSettled(proxies.map((proxy, index) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     return Promise.race([
-      new Promise<void>((resolve, reject) => {
-        proxy.server.close(error => {
-          if (!error || (error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") {
-            settledCleanly[index] = true
-            resolve()
-          } else reject(error)
-        })
-      }),
+      closeProxyOnce(proxy.server).then(() => { settledCleanly[index] = true }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(Object.assign(new Error(`scene proxy close timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
       }),
@@ -145,15 +169,27 @@ export async function teardownSceneProxies(
  * close/release errors instead of throwing so callers can record them
  * beside any primary error.
  */
+const stackTeardowns = new WeakMap<object, Promise<unknown[]>>()
 export async function teardownStack(
   stack: { ports: readonly number[]; proxies: readonly { server: { close(callback: (error?: Error) => void): unknown } }[] },
   timeoutMs = 3_000
 ): Promise<unknown[]> {
-  return teardownSceneProxies(
-    stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] as number })),
-    quarantined => releasePorts(stack.ports.filter(port => !quarantined.includes(port))),
-    timeoutMs
-  )
+  const existing = stackTeardowns.get(stack)
+  if (existing) return existing
+  const teardown = (async (): Promise<unknown[]> => {
+    if (stack.proxies.length > stack.ports.length - 3) {
+      // Mapping is broken: an extra proxy's port is unknown, so no
+      // port can be proven safe to release. Quarantine them all.
+      return [new Error(`teardownStack: ${stack.proxies.length} proxies for ${stack.ports.length} ports; ports quarantined`)]
+    }
+    return teardownSceneProxies(
+      stack.proxies.map((proxy, index) => ({ server: proxy.server, port: stack.ports[3 + index] as number })),
+      quarantined => releasePorts(stack.ports.filter(port => !quarantined.includes(port))),
+      timeoutMs
+    )
+  })()
+  stackTeardowns.set(stack, teardown)
+  return teardown
 }
 
 async function waitReady(url: string, child: ReturnType<Launch>, signal: AbortSignal): Promise<void> {
@@ -224,7 +260,6 @@ export async function ownSceneStartupListeners<T>(
       return listener
     })
   } catch (error) {
-    signal.removeEventListener("abort", onAbort)
     const serversList = [...servers]
     const results = await Promise.allSettled(serversList.map(closeSceneListener))
     const failures = results.filter(result => result.status === "rejected")
@@ -238,12 +273,13 @@ export async function ownSceneStartupListeners<T>(
     })
     if (failures.length) {
       const aggregate = new AggregateError([error, ...failures.map(failure => failure.reason)], `${String(error)}; scene listener cleanup failed`, { cause: error })
-      Object.assign(aggregate, { sceneListenerCleanupFailedServers: failedServers, sceneListenerCleanupFailedPorts: failedPorts })
-      throw aggregate
+      throw recordStartupFailure(aggregate, failedPorts)
     }
-    if (error && typeof error === "object")
-      Object.assign(error, { sceneListenerCleanupFailedServers: failedServers, sceneListenerCleanupFailedPorts: failedPorts })
-    throw error
+    throw recordStartupFailure(error, failedPorts)
+  } finally {
+    // Ownership transfers to the caller on success: a later abort
+    // must not close listeners out from under the running stack.
+    signal.removeEventListener("abort", onAbort)
   }
 }
 
@@ -258,7 +294,7 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
     // The harness stops the processes; give the ports back for the next
     // scene, unless startStackOn already released selectively
     // (quarantining proxy ports whose listener close did not settle).
-    if (!(error as { scenePortsReleased?: boolean } | null)?.scenePortsReleased) releasePorts(ports)
+    if (!(error && typeof error === "object" && startupFailures.get(error)?.portsReleased)) releasePorts(ports)
     throw error
   }
 }
@@ -397,9 +433,10 @@ async function startStackOn(
     }
     })
   } catch (error) {
-    const quarantined = (error as { sceneListenerCleanupFailedPorts?: number[] } | null)?.sceneListenerCleanupFailedPorts ?? []
+    const quarantined = sceneListenerCleanupFailedPorts(error)
     releasePorts(ports.filter(port => !quarantined.includes(port)))
-    if (error && typeof error === "object") Object.assign(error, { scenePortsReleased: true })
-    throw error
+    const key = recordStartupFailure(error, quarantined)
+    startupFailures.get(key)!.portsReleased = true
+    throw key
   }
 }

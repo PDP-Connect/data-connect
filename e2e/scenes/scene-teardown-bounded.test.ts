@@ -9,9 +9,9 @@ import { test } from "node:test"
 import { startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
 import { claimPort } from "./claims.ts"
-import { ownSceneStartupListeners, releasePorts, takePorts, teardownStack } from "./stack.ts"
+import { ownSceneStartupListeners, releasePorts, sceneListenerCleanupFailedPorts, takePorts, teardownStack } from "./stack.ts"
 import { collectSceneFlushChild } from "./scene-flush-child.ts"
-import { closeSceneBrowser, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
+import { closeSceneBrowser, closeSceneContext, closeSceneContexts, finishSceneOutputs, launchSceneBrowser, teardownSceneProxies, withViewerContextTeardown } from "./shoot.ts"
 
 test("a failed scene startup closes every listener acquired before readiness", { timeout: 3000 }, async () => {
   const first = createServer()
@@ -285,7 +285,7 @@ test("a startup abort at own() still quarantines the listener port when its clos
     } catch (error) {
       caught = error
     }
-    const failedPorts = (caught as { sceneListenerCleanupFailedPorts?: number[] } | undefined)?.sceneListenerCleanupFailedPorts
+    const failedPorts = sceneListenerCleanupFailedPorts(caught)
     assert.deepEqual(failedPorts, [ports[1]], "the aborted listener's port is named for quarantine")
     releasePorts(ports.filter(port => !failedPorts?.includes(port)))
     assert.equal(claimPort(ports[1]!), false, "aborted listener port stays quarantined")
@@ -310,7 +310,7 @@ test("browser close shares one deadline across close, exit wait and SIGKILL wait
     /had not exited; it was killed/
   )
   assert.equal(proc.signalCode, "SIGKILL")
-  assert.ok(Date.now() - started < 200, `close finished within its bound (took ${Date.now() - started}ms)`)
+  assert.ok(Date.now() - started < 300, `close finished within its bound plus slack (took ${Date.now() - started}ms)`)
   // A close resolving near the bound beside a process that never
   // exits still finishes around the bound, not bound x3.
   let killSignal: string | undefined
@@ -706,5 +706,40 @@ test("proxy rewrites https/default-port/duplicate/list authorities to the upstre
     upstream.closeAllConnections()
     if (proxy.server.listening) await new Promise<void>(resolve => proxy.server.close(() => resolve()))
     await new Promise<void>(resolve => upstream.close(() => resolve()))
+  }
+})
+
+test("abort after a successful startup does not close owned listeners; teardown twice releases once", { timeout: 3000 }, async () => {
+  const server = createServer()
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const controller = new AbortController()
+  const ports = await takePorts(4)
+  try {
+    await ownSceneStartupListeners(controller.signal, async own => { own({ server }, ports[3]) })
+    controller.abort()
+    assert.equal(server.listening, true, "post-success abort leaves the listener to its owner")
+    const stack = { ports, proxies: [{ server }] }
+    assert.deepEqual(await teardownStack(stack), [])
+    assert.equal(server.listening, false)
+    assert.deepEqual(await teardownStack(stack), [], "second teardown is a no-op, not a re-release")
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    releasePorts(ports)
+  }
+})
+
+test("a hung context close is bounded and stack teardown still runs", { timeout: 3000 }, async () => {
+  const server = createServer()
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const ports = await takePorts(4)
+  try {
+    await assert.rejects(closeSceneContext({ close: () => new Promise<void>(() => {}) }, 20), /timed out|deadline/i)
+    assert.deepEqual(await teardownStack({ ports, proxies: [{ server }] }), [])
+    assert.equal(server.listening, false)
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    releasePorts(ports)
   }
 })

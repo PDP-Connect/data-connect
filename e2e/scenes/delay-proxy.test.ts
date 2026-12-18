@@ -248,6 +248,7 @@ test("forwarded HTTP requests rewrite a proxy-named Origin/Referer/X-Forwarded-H
       })
       await send({ Origin: proxyOrigin, Referer: `${proxyOrigin}/page`, "X-Forwarded-Host": new URL(proxyOrigin).host })
       await send({ Origin: "http://foreign.example:1234" })
+      await send({ Origin: `ftp://${new URL(proxyOrigin).host}` })
       // IPv6 authority: Host/Origin/Referer/X-Forwarded-Host all name
       // the proxy as [::1]:port and must all rewrite to the upstream.
       const proxyAddress = proxy.server.address()
@@ -258,13 +259,22 @@ test("forwarded HTTP requests rewrite a proxy-named Origin/Referer/X-Forwarded-H
         Referer: `http://[::1]:${proxyAddress.port}/page`,
         "X-Forwarded-Host": `[::1]:${proxyAddress.port}`,
       }, false)
+      // Non-canonical spellings of the same loopback name the proxy too.
+      await send({
+        Host: `[0:0::1]:${proxyAddress.port}`,
+        Origin: `http://[0:0::1]:${proxyAddress.port}`,
+        Referer: `http://[::ffff:127.0.0.1]:${proxyAddress.port}/page`,
+        "X-Forwarded-Host": `[0:0::1]:${proxyAddress.port}`,
+      }, false)
       const address = upstream.address()
       assert.ok(address && typeof address !== "string")
       const upstreamHost = `127.0.0.1:${address.port}`
       assert.deepEqual(seen, [
         { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://${upstreamHost}/page`, xfh: upstreamHost },
         { host: upstreamHost, origin: "http://foreign.example:1234", referer: undefined, xfh: undefined },
+        { host: upstreamHost, origin: `ftp://${new URL(proxyOrigin).host}`, referer: undefined, xfh: undefined },
         { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://${upstreamHost}/page`, xfh: upstreamHost },
+        { host: upstreamHost, origin: `http://${upstreamHost}`, referer: `http://[::ffff:127.0.0.1]:${proxyAddress.port}/page`, xfh: upstreamHost },
       ])
     } finally {
       await new Promise<void>(resolve => proxy.server.close(() => resolve()))
