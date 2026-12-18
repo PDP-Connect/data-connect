@@ -44,6 +44,9 @@ const ROUTES = [
 	{ label: "schema", path: (selector: string) => `/v1/schema?stream=top_artists&${selector}` },
 	{ label: "search", path: (selector: string) => `/v1/search?q=application&${selector}` },
 	{ label: "records-list", path: (selector: string) => `/v1/streams/top_artists/records?${selector}` },
+	{ label: "streams-list", path: (selector: string) => `/v1/streams?${selector}` },
+	{ label: "stream-detail", path: (selector: string) => `/v1/streams/top_artists?${selector}` },
+	{ label: "aggregate", path: (selector: string) => `/v1/streams/top_artists/aggregate?metric=count&${selector}` },
 ] as const;
 
 test("selecting a connection with no usable binding returns the typed denial on schema, search and records-list", async (t) => {
