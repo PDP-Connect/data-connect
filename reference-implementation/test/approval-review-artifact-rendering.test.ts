@@ -162,11 +162,12 @@ function sourceManifest(tuple: ApprovalTuple = TUPLE_A) {
     freshness_strategy: _freshnessStrategy,
     incremental: _incremental,
     query,
-    relationships: _relationships,
     ...declarationStream
   } = topArtists;
+  delete (declarationStream as Record<string, unknown>).relationships;
   // Each synthetic declaration contains one stream; don't carry expansions into an omitted stream.
-  const { expand: _expand, ...localQuery } = (query ?? {}) as Record<string, unknown>;
+  const { ...localQuery } = (query ?? {}) as Record<string, unknown>;
+  delete localQuery.expand;
   const connectorKey = canonicalConnectorKey(tuple.connectorId);
   assert.ok(connectorKey);
   return {
