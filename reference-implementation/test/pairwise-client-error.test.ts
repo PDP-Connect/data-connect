@@ -82,3 +82,25 @@ test("safeClientListError always rebuilds and checks unchecked members", () => {
 	assert.equal(ok.connector_id, "spotify");
 	assert.equal(ok.connectorId, "spotify");
 });
+
+test("client error rebuild keeps dotted codes and a controller error's camelCase recovery timing", () => {
+	const dotted = sanitizeErrorBody(
+		{ error: { code: "source.authorization_details_invalid", message: "bad details" } },
+		[stored],
+		handles,
+	) as { error: Record<string, unknown> };
+	assert.equal(dotted.error.code, "source.authorization_details_invalid");
+
+	const controllerError = Object.assign(new Error("cooling down"), {
+		code: "run_admission_refused",
+		recoveryAdmissionReason: "cooldown",
+		nextEligibleAt: "2026-12-18T12:00:00Z",
+		pendingPressureGapCount: 2,
+	});
+	const rebuilt = safeClientListError(controllerError, [stored], handles) as Record<string, unknown>;
+	assert.equal(rebuilt.code, "run_admission_refused");
+	assert.equal(rebuilt.recoveryAdmissionReason, "cooldown");
+	assert.equal(rebuilt.nextEligibleAt, "2026-12-18T12:00:00Z");
+	assert.equal(rebuilt.pendingPressureGapCount, 2);
+	assert.equal(rebuilt.recovery_admission_reason, "cooldown");
+});

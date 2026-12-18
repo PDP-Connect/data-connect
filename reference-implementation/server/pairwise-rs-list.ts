@@ -171,7 +171,8 @@ function buildClientError(
 			? source.message
 			: FIXED_ERROR_MESSAGE;
 	const out: Record<string, unknown> = {
-		code: safeErrorToken(source.code, /^[A-Za-z0-9][A-Za-z0-9_]{0,63}$/, storedIds, allowedHandles) ?? "api_error",
+		// Dotted codes (e.g. source.authorization_details_invalid) are real codes with their own status.
+		code: safeErrorToken(source.code, /^[A-Za-z0-9][A-Za-z0-9_]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_]{0,63}){0,3}$/, storedIds, allowedHandles) ?? "api_error",
 		message,
 	};
 	const type = safeErrorToken(source.type, /^[A-Za-z][A-Za-z0-9_]{0,63}$/, storedIds, allowedHandles);
@@ -186,11 +187,14 @@ function buildClientError(
 	// Typed members pdppError/PdppErrorBody emit, each shape- and stored-id-checked.
 	const connectorId = safeErrorToken(source.connector_id ?? source.connectorId, /^[^\s]{1,512}$/, storedIds, allowedHandles);
 	if (connectorId) out.connector_id = connectorId;
-	for (const key of ["active_run_id", "trace_id", "recovery_admission_reason"] as const) {
+	for (const key of ["active_run_id", "trace_id"] as const) {
 		const value = safeErrorToken(source[key], /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, storedIds, allowedHandles);
 		if (value) out[key] = value;
 	}
-	const nextEligibleAt = safeErrorToken(source.next_eligible_at, /^[0-9][0-9TZ:.+-]{0,63}$/, storedIds, allowedHandles);
+	// Recovery admission members arrive snake_case in a body and camelCase on a controller Error.
+	const recoveryReason = safeErrorToken(source.recovery_admission_reason ?? source.recoveryAdmissionReason, /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, storedIds, allowedHandles);
+	if (recoveryReason) out.recovery_admission_reason = recoveryReason;
+	const nextEligibleAt = safeErrorToken(source.next_eligible_at ?? source.nextEligibleAt, /^[0-9][0-9TZ:.+-]{0,63}$/, storedIds, allowedHandles);
 	if (nextEligibleAt) out.next_eligible_at = nextEligibleAt;
 	if (typeof source.next_step === "string" && source.next_step.length <= 512 && !holdsAnyStoredIdOrShape(source.next_step, storedIds, allowedHandles)) {
 		out.next_step = source.next_step;
@@ -201,8 +205,9 @@ function buildClientError(
 			if (url.protocol === "https:" || url.protocol === "http:") out.resource_metadata = source.resource_metadata;
 		} catch { /* not a URL: dropped */ }
 	}
-	if (typeof source.pending_pressure_gap_count === "number" && Number.isFinite(source.pending_pressure_gap_count) && source.pending_pressure_gap_count >= 0) {
-		out.pending_pressure_gap_count = source.pending_pressure_gap_count;
+	const gapCount = source.pending_pressure_gap_count ?? source.pendingPressureGapCount;
+	if (typeof gapCount === "number" && Number.isFinite(gapCount) && gapCount >= 0) {
+		out.pending_pressure_gap_count = gapCount;
 	}
 	if (Array.isArray(source.available_connections)) {
 		out.available_connections = source.available_connections
@@ -594,9 +599,9 @@ export function safeClientListError(
 			connector_id: source?.connector_id,
 			connectorId: source?.connectorId,
 			active_run_id: source?.active_run_id,
-			recovery_admission_reason: source?.recovery_admission_reason,
-			next_eligible_at: source?.next_eligible_at,
-			pending_pressure_gap_count: source?.pending_pressure_gap_count,
+			recovery_admission_reason: source?.recovery_admission_reason ?? source?.recoveryAdmissionReason,
+			next_eligible_at: source?.next_eligible_at ?? source?.nextEligibleAt,
+			pending_pressure_gap_count: source?.pending_pressure_gap_count ?? source?.pendingPressureGapCount,
 			resource_metadata: source?.resource_metadata,
 			next_step: source?.next_step,
 			trace_id: source?.trace_id,
@@ -612,6 +617,10 @@ export function safeClientListError(
 	return Object.assign(new Error(fixedText ?? (built.message as string)), {
 		...built,
 		...(typeof built.connector_id === "string" ? { connectorId: built.connector_id } : {}),
+		// The wire projector (recoveryAdmissionExtrasForWire) reads these camelCase off the Error.
+		...(typeof built.recovery_admission_reason === "string" ? { recoveryAdmissionReason: built.recovery_admission_reason } : {}),
+		...(typeof built.next_eligible_at === "string" ? { nextEligibleAt: built.next_eligible_at } : {}),
+		...(typeof built.pending_pressure_gap_count === "number" ? { pendingPressureGapCount: built.pending_pressure_gap_count } : {}),
 		code: fixedText ? code : built.code,
 		message: fixedText ?? built.message,
 		...status,
