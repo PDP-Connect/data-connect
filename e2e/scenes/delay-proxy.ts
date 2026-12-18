@@ -48,17 +48,24 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
   // would reject a handshake that previously matched. Rewrite those
   // authorities (and X-Forwarded-Host) to the upstream when they name the
   // proxy host the client used; leave foreign origins untouched.
-  // Authorities compare normalised: case-insensitive, default ports
-  // stripped (URL parsing already drops :80/:443 from Origin/Referer, so
-  // a raw Host of "127.0.0.1:80" must normalise the same way).
-  const normaliseAuthority = (authority: string): string =>
-    authority.trim().toLowerCase().replace(/:(?:80|443)$/, "")
+  // Authorities compare normalised: case-insensitive, with only the
+  // relevant scheme's default port stripped (80 for http, 443 for
+  // https). Stripping both scheme-blind would conflate distinct
+  // authorities: with Host "localhost:80", a foreign Origin
+  // "http://localhost:443" never named this plain-http proxy and must
+  // not be rewritten. Host and X-Forwarded-Host are plain-http
+  // comparisons here, so their :443 is never stripped; Origin/Referer
+  // normalise by their own scheme (URL parsing already drops the
+  // default port for that scheme, so a raw Host of "127.0.0.1:80" must
+  // normalise the same way as an http Origin without a port).
+  const normaliseAuthority = (authority: string, scheme: "http" | "https"): string =>
+    authority.trim().toLowerCase().replace(scheme === "https" ? /:443$/ : /:80$/, "")
   const rewriteAuthority = (name: string, value: string, proxyHost: string | undefined): string => {
     const lower = name.toLowerCase()
     if (!proxyHost) return value
-    const proxy = normaliseAuthority(proxyHost)
+    const proxy = normaliseAuthority(proxyHost, "http")
     if (lower === "x-forwarded-host")
-      return value.split(",").map(entry => normaliseAuthority(entry) === proxy ? upstream.host : entry.trim()).join(", ")
+      return value.split(",").map(entry => normaliseAuthority(entry, "http") === proxy ? upstream.host : entry.trim()).join(", ")
     if (lower !== "origin" && lower !== "referer") return value
     // Duplicate headers arrive comma-joined on the HTTP path; rewrite each
     // proxy-named entry. Split only before a scheme so a comma inside a
@@ -66,7 +73,7 @@ export async function startDelayProxy(port: number, target: string): Promise<Del
     return value.split(/,\s*(?=https?:\/\/)/i).map(entry => {
       try {
         const parsed = new URL(entry.trim())
-        if (normaliseAuthority(parsed.host) !== proxy) return entry.trim()
+        if (normaliseAuthority(parsed.host, parsed.protocol === "https:" ? "https" : "http") !== proxy) return entry.trim()
         parsed.protocol = upstream.protocol
         parsed.host = upstream.host
         return lower === "origin" ? parsed.origin : parsed.href

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createServer, request } from "node:http"
+import { connect } from "node:net"
 import { once } from "node:events"
 import { test } from "node:test"
 import { startDelayProxy } from "./delay-proxy.ts"
@@ -164,11 +165,24 @@ test("a browser release that never settles fails within its bound", { timeout: 3
   await assert.rejects(closeSceneBrowser(hung, 100), /scene browser close timed out/)
   assert.equal(killSignal, "SIGKILL", "a hung close kills the browser process")
   await closeSceneBrowser(undefined, 100)
-  // A close that rejects at once (already closed) must not earn a kill.
+  // A close that rejects at once (already closed) beside a process
+  // that positively exited must not earn a kill.
   killSignal = undefined
-  const benign = { close: () => Promise.reject(new Error("browser already closed")), process: hung.process }
+  const benign = {
+    close: () => Promise.reject(new Error("browser already closed")),
+    process: () => ({ kill: (signal?: string) => { killSignal = signal; return true }, exitCode: 0, signalCode: null }),
+  }
   await assert.rejects(closeSceneBrowser(benign, 100), /browser already closed/)
-  assert.equal(killSignal, undefined, "a benign close rejection does not kill the process")
+  assert.equal(killSignal, undefined, "a benign close rejection does not kill an exited process")
+  // The same already-closed rejection beside a present process whose
+  // exit state is unknown (exitCode/signalCode undefined) does not
+  // prove the browser is gone, so it is killed.
+  const unknownExit = {
+    close: () => Promise.reject(new Error("browser already closed")),
+    process: () => ({ kill: (signal?: string) => { killSignal = signal; return true }, exitCode: undefined, signalCode: undefined }),
+  }
+  await assert.rejects(closeSceneBrowser(unknownExit, 100), /browser already closed/)
+  assert.equal(killSignal, "SIGKILL", "unknown exit state on a present process is treated as alive")
   // A non-deadline, non-benign rejection (protocol/transport error while
   // the process is still alive and wedged) must still kill it.
   const wedged = { close: () => Promise.reject(new Error("Protocol error (Browser.close): Connection reset")), process: hung.process }
@@ -421,7 +435,7 @@ test("proxy teardown bounds a hung proxy, attempts the rest, and quarantines uns
     proxy("good", 4104, cb => cb()),
   ], ports => { quarantined = ports }, 50)
   assert.deepEqual(closed, ["hung", "throws", "errors", "good"], "every proxy close is attempted")
-  assert.deepEqual(quarantined, [4101, 4102], "ports whose close never settled are quarantined, settled ports are releasable")
+  assert.deepEqual(quarantined, [4101, 4102, 4103], "ports whose close never settled or settled with an error are quarantined; only a clean close is releasable")
   assert.equal(errors.length, 3)
   assert.match(String(errors[0]), /scene proxy close timed out/)
   assert.match(String(errors[1]), /close threw/)
@@ -433,6 +447,46 @@ test("proxy teardown bounds a hung proxy, attempts the rest, and quarantines uns
   assert.equal(releaseErrors.length, 2)
   assert.match(String(releaseErrors[0]), /close errored/)
   assert.match(String(releaseErrors[1]), /release exploded/)
+  // A proven ERR_SERVER_NOT_RUNNING is a clean settle: the server was
+  // never listening, so its port is releasable and no error is kept.
+  let notRunningQuarantined: readonly number[] | undefined
+  const notRunning = Object.assign(new Error("Server is not running."), { code: "ERR_SERVER_NOT_RUNNING" })
+  const notRunningErrors = await teardownSceneProxies(
+    [proxy("not-running", 4106, cb => cb(notRunning))],
+    ports => { notRunningQuarantined = ports }, 50)
+  assert.deepEqual(notRunningQuarantined, [], "ERR_SERVER_NOT_RUNNING does not quarantine the port")
+  assert.deepEqual(notRunningErrors, [])
+})
+
+test("a real delay proxy whose close deadline fires quarantines its port", { timeout: 5000 }, async () => {
+  const proxy = await startDelayProxy(0, "http://127.0.0.1:9")
+  const local = proxy.server.address()
+  assert.ok(local && typeof local === "object")
+  // Hold a connection open and wedge it: destroying the server-side
+  // socket has no effect, so the underlying server close stays
+  // pending past the proxy's internal 1500ms deadline, which then
+  // resolves the close callback with a timeout error while the
+  // server may still be listening. Waits are event-driven only.
+  const accepted = once(proxy.server, "connection")
+  const client = connect(local.port, "127.0.0.1")
+  client.on("error", () => {})
+  const [serverSocket] = await accepted
+  const destroyServerSocket = serverSocket.destroy.bind(serverSocket)
+  serverSocket.destroy = (() => serverSocket) as typeof serverSocket.destroy
+  try {
+    let quarantined: readonly number[] | undefined
+    const errors = await teardownSceneProxies(
+      [{ port: local.port, server: proxy.server }],
+      ports => { quarantined = ports })
+    assert.deepEqual(quarantined, [local.port], "a proxy close that errors on its internal deadline quarantines its port")
+    assert.equal(errors.length, 1)
+    assert.match(String(errors[0]), /scene proxy close timed out/)
+  } finally {
+    const closed = once(proxy.server, "close")
+    client.destroy()
+    destroyServerSocket()
+    await closed
+  }
 })
 
 test("a browser-close failure refreshes outputs even after an output error, at run level", { timeout: 3000 }, async () => {
@@ -489,6 +543,19 @@ test("proxy rewrites https/default-port/duplicate/list authorities to the upstre
     await get({ Host: "LOCALHOST:80", Origin: "http://localhost", "X-Forwarded-Host": "LocalHost:80, other.example" })
     assert.equal(seen[1]!.origin, `http://${upstreamHost}`)
     assert.equal(seen[1]!["x-forwarded-host"], `${upstreamHost}, other.example`)
+    // Scheme-blind stripping must not conflate authorities: with Host
+    // "localhost:80", an http Origin/Referer or X-Forwarded-Host
+    // naming localhost:443 never named this plain-http proxy, so
+    // none of them is rewritten to the upstream.
+    await get({ Host: "localhost:80", Origin: "http://localhost:443",
+      Referer: "http://localhost:443/page", "X-Forwarded-Host": "localhost:443, other.example" })
+    assert.equal(seen[2]!.origin, "http://localhost:443")
+    assert.equal(seen[2]!.referer, "http://localhost:443/page")
+    assert.equal(seen[2]!["x-forwarded-host"], "localhost:443, other.example")
+    // But :443 is the https default port, so an https Origin naming
+    // the proxy host still rewrites to the upstream http origin.
+    await get({ Host: "localhost:80", Origin: "https://localhost:443" })
+    assert.equal(seen[3]!.origin, `http://${upstreamHost}`)
   } finally {
     proxy.server.closeAllConnections()
     upstream.closeAllConnections()
