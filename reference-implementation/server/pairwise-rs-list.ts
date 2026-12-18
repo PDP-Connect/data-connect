@@ -606,11 +606,14 @@ export function safeClientListError(
 	);
 	const status = typeof source?.status === "number" ? { status: source.status } : {};
 	const statusCode = typeof source?.statusCode === "number" ? { statusCode: source.statusCode } : {};
-	return Object.assign(new Error(CODE_TEXT[code] ?? (built.message as string)), {
+	// The code's fixed text replaces a message only when that message named a stored id; ordinary text
+	// (e.g. "Unknown source: <provider>") stays as the route wrote it.
+	const fixedText = built.message !== message ? CODE_TEXT[code] : undefined;
+	return Object.assign(new Error(fixedText ?? (built.message as string)), {
 		...built,
 		...(typeof built.connector_id === "string" ? { connectorId: built.connector_id } : {}),
-		code: CODE_TEXT[code] ? code : built.code,
-		message: CODE_TEXT[code] ?? built.message,
+		code: fixedText ? code : built.code,
+		message: fixedText ?? built.message,
 		...status,
 		...statusCode,
 	});
