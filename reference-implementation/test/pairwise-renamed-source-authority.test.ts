@@ -828,7 +828,12 @@ test("SQLite: an already-unioned legacy current row materializes only its own ve
  * ?::jsonb for alias JSON, so one scenario drives SQLite and PostgreSQL.
  */
 async function assertSharedAliasHeal(
-  exec: (sql: string, params?: unknown[]) => Promise<void>
+  exec: (sql: string, params?: unknown[]) => Promise<void>,
+  options: {
+    isPostgres: boolean;
+    installInsertRaceTrigger: () => Promise<void>;
+    dropInsertRaceTrigger: () => Promise<void>;
+  }
 ) {
   const seed = async (currentAliases: unknown[]) => {
     await exec("DELETE FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_gmail'");
@@ -899,12 +904,73 @@ async function assertSharedAliasHeal(
   await recordV1([PRE, OLD, EXTRA]);
   assert.deepEqual(await readV1(), [PRE, OLD, EXTRA], "post-union EXTRA heals from the guess (bounded rule)");
 
-  // Malformed stored aliases: a numeric and an empty-string alias in the current row are never
-  // materialized (no coerced "123", no ""), matching parseVersionAuthorityAliases. The current row
-  // itself stays malformed for readers; only the guessed version row is asserted.
-  await seed([PRE, OLD, 123, ""]);
-  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 2, "materialized v1 plus unioned current");
-  assert.deepEqual(await readV1(), [PRE], "malformed aliases are filtered from the materialized row");
+  // Concurrent heal writers: two v1 recordings declaring different sets over the post-union guess
+  // [PRE] must not both succeed; the CAS rewrite lets exactly one win and the loser conflicts.
+  await seed([PRE, OLD, EXTRA]);
+  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 1, "only the materialized v1 row");
+  assert.deepEqual(await readV1(), [PRE], "post-union guess before the concurrent heals");
+  const outcomes = await Promise.allSettled([recordV1([PRE, OLD]), recordV1([PRE, EXTRA])]);
+  const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
+  const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
+  assert.equal(fulfilled.length, 1, "exactly one concurrent heal succeeds");
+  assert.equal(rejected.length, 1, "the other concurrent heal conflicts");
+  assert.match(String((rejected[0] as PromiseRejectedResult).reason), /conflicts with accepted declaration/);
+  assert.deepEqual(
+    await readV1(),
+    outcomes[0]?.status === "fulfilled" ? [PRE, OLD] : [PRE, EXTRA],
+    "the stored row is the winning writer's declared set"
+  );
+
+  // Malformed sibling row: numeric/empty aliases in the v2 row are skipped by the derivation exactly
+  // as the materialize inserts skip them, so they do not block healing v1's guess.
+  await seed([PRE, OLD, EXTRA]);
+  assert.equal(await alignPairwiseAuthorityVersionsWithCurrent(SCOPE), 1, "only the materialized v1 row");
+  await exec(
+    "UPDATE pairwise_as_instance_authority_versions SET accepted_legacy_source_aliases_json = ?::jsonb WHERE internal_instance_id = 'cin_gmail' AND declaration_version = '2'",
+    [JSON.stringify([OLD, EXTRA, 123, ""])]
+  );
+  await recordV1([PRE, OLD]);
+  assert.deepEqual(await readV1(), [PRE, OLD], "a malformed sibling row does not block the heal");
+
+  // Post-insert race heal: the repair materializes its guess after the record check reads no v1 row
+  // but before the record insert lands (a trigger stands in for that interleaving deterministically),
+  // so the insert loses to the guess and only the post-insert heal can record the declaration.
+  await seed([PRE, OLD, EXTRA]);
+  await options.installInsertRaceTrigger();
+  try {
+    await recordV1([PRE, OLD]);
+  } finally {
+    await options.dropInsertRaceTrigger();
+  }
+  assert.deepEqual(await readV1(), [PRE, OLD], "the post-insert race heal records the declared set");
+
+  // Malformed stored aliases, split so neither masks the other: a numeric-only and an empty-only
+  // alias in the current row are never materialized into the guessed row and never cemented into the
+  // current row. PostgreSQL filters them out of the union/normalize inputs, so its current row reads
+  // clean without a coerced "123" or ""; SQLite preserves the malformed value, so its current row
+  // still throws malformed for readers instead of accepting it as a source id.
+  for (const malformed of [123, ""] as const) {
+    await seed([PRE, OLD, malformed]);
+    assert.equal(
+      await alignPairwiseAuthorityVersionsWithCurrent(SCOPE),
+      2,
+      "materialized v1 plus unioned current"
+    );
+    assert.deepEqual(await readV1(), [PRE], "malformed aliases are filtered from the materialized row");
+    if (options.isPostgres) {
+      assert.deepEqual(
+        (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+        [PRE, OLD, EXTRA],
+        "the PostgreSQL union drops the malformed alias instead of coercing it"
+      );
+    } else {
+      await assert.rejects(
+        readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"),
+        /malformed/i,
+        "the SQLite current row stays malformed rather than accepting the malformed alias"
+      );
+    }
+  }
 }
 
 test("SQLite: a shared alias dropped by the repair heals on re-recording its version", async () => {
@@ -917,9 +983,33 @@ test("SQLite: a shared alias dropped by the repair heals on re-recording its ver
       internalInstanceId: "cin_gmail",
       subjectId: "owner-a",
     });
-    await assertSharedAliasHeal(async (sql, params = []) => {
-      getDb().prepare(sql.replaceAll("::jsonb", "")).run(...(params as never[]));
-    });
+    await assertSharedAliasHeal(
+      async (sql, params = []) => {
+        getDb().prepare(sql.replaceAll("::jsonb", "")).run(...(params as never[]));
+      },
+      {
+        isPostgres: false,
+        installInsertRaceTrigger: async () => {
+          getDb()
+            .prepare(
+              `CREATE TRIGGER pairwise_test_insert_race BEFORE INSERT ON pairwise_as_instance_authority_versions
+                WHEN NEW.declaration_version = '1'
+                  AND NEW.accepted_legacy_source_aliases_json <> '${JSON.stringify([PRE])}'
+                BEGIN
+                  INSERT INTO pairwise_as_instance_authority_versions(
+                    subject_id, internal_instance_id, canonical_source_id, declaration_version,
+                    accepted_legacy_source_aliases_json
+                  ) VALUES(NEW.subject_id, NEW.internal_instance_id, NEW.canonical_source_id, '1', '${JSON.stringify([PRE])}')
+                  ON CONFLICT(subject_id, internal_instance_id, declaration_version) DO NOTHING;
+                END`
+            )
+            .run();
+        },
+        dropInsertRaceTrigger: async () => {
+          getDb().prepare("DROP TRIGGER IF EXISTS pairwise_test_insert_race").run();
+        },
+      }
+    );
   } finally {
     closeDb();
   }
@@ -947,10 +1037,112 @@ test(
             internalInstanceId: "cin_gmail",
             subjectId: "owner-a",
           });
-          await assertSharedAliasHeal(async (sql, params = []) => {
-            let index = 0;
-            await postgresQuery(sql.replaceAll("?", () => `$${++index}`), params);
+          await assertSharedAliasHeal(
+            async (sql, params = []) => {
+              let index = 0;
+              await postgresQuery(sql.replaceAll("?", () => `$${++index}`), params);
+            },
+            {
+              isPostgres: true,
+              installInsertRaceTrigger: async () => {
+                await postgresQuery(
+                  `CREATE OR REPLACE FUNCTION pairwise_test_insert_race() RETURNS trigger AS $$
+                   BEGIN
+                     INSERT INTO pairwise_as_instance_authority_versions(
+                       subject_id, internal_instance_id, canonical_source_id, declaration_version,
+                       accepted_legacy_source_aliases_json
+                     ) VALUES(NEW.subject_id, NEW.internal_instance_id, NEW.canonical_source_id, '1', '${JSON.stringify([PRE])}'::jsonb)
+                     ON CONFLICT(subject_id, internal_instance_id, declaration_version) DO NOTHING;
+                     RETURN NEW;
+                   END;
+                   $$ LANGUAGE plpgsql`
+                );
+                await postgresQuery(
+                  `CREATE TRIGGER pairwise_test_insert_race BEFORE INSERT ON pairwise_as_instance_authority_versions
+                     FOR EACH ROW
+                     WHEN (NEW.declaration_version = '1'
+                       AND NEW.accepted_legacy_source_aliases_json <> '${JSON.stringify([PRE])}'::jsonb)
+                     EXECUTE FUNCTION pairwise_test_insert_race()`
+                );
+              },
+              dropInsertRaceTrigger: async () => {
+                await postgresQuery(
+                  "DROP TRIGGER IF EXISTS pairwise_test_insert_race ON pairwise_as_instance_authority_versions"
+                );
+                await postgresQuery("DROP FUNCTION IF EXISTS pairwise_test_insert_race()");
+              },
+            }
+          );
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
+
+test(
+  "PostgreSQL: the second current-row union picks up a version row recorded during the align",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30000 },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl,
+        databaseName: `pdpp_test_pairwise_reunion_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await recordPairwiseAsInstanceAuthority({
+            acceptedLegacySourceAliases: [PRE],
+            canonicalSourceId: NEW,
+            declarationVersion: "1",
+            internalInstanceId: "cin_gmail",
+            subjectId: "owner-a",
           });
+          // A stale v1 row the normalize step must rewrite; a trigger records a v2 row with alias
+          // OTHER as that rewrite lands, standing in for a concurrent record after the first union.
+          // Only the second union can bring OTHER into the current row within this align.
+          await postgresQuery(
+            `UPDATE pairwise_as_instance_authority_versions
+                SET canonical_source_id = $1, accepted_legacy_source_aliases_json = $2::jsonb
+              WHERE internal_instance_id = 'cin_gmail' AND declaration_version = '1'`,
+            [OLD, JSON.stringify([PRE])]
+          );
+          await postgresQuery(
+            `CREATE OR REPLACE FUNCTION pairwise_test_reunion() RETURNS trigger AS $$
+             BEGIN
+               INSERT INTO pairwise_as_instance_authority_versions(
+                 subject_id, internal_instance_id, canonical_source_id, declaration_version,
+                 accepted_legacy_source_aliases_json
+               ) VALUES('owner-a', 'cin_gmail', '${NEW}', '2', '${JSON.stringify([OTHER])}'::jsonb)
+               ON CONFLICT(subject_id, internal_instance_id, declaration_version) DO NOTHING;
+               RETURN NEW;
+             END;
+             $$ LANGUAGE plpgsql`
+          );
+          await postgresQuery(
+            `CREATE TRIGGER pairwise_test_reunion AFTER UPDATE ON pairwise_as_instance_authority_versions
+               FOR EACH ROW WHEN (NEW.declaration_version = '1')
+               EXECUTE FUNCTION pairwise_test_reunion()`
+          );
+          try {
+            await alignPairwiseAuthorityVersionsWithCurrent(SCOPE);
+          } finally {
+            await postgresQuery(
+              "DROP TRIGGER IF EXISTS pairwise_test_reunion ON pairwise_as_instance_authority_versions"
+            );
+            await postgresQuery("DROP FUNCTION IF EXISTS pairwise_test_reunion()");
+          }
+          assert.deepEqual(
+            (await readPairwiseAsInstanceAuthority("cin_gmail", "owner-a"))?.acceptedLegacySourceAliases,
+            [PRE, OLD, OTHER],
+            "the second union brings the concurrently recorded version's alias into the current row"
+          );
         } finally {
           await closePostgresStorage();
           closeDb();
