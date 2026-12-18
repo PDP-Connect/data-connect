@@ -1,11 +1,11 @@
 # Deploy a PDPP Core node on Fly.io
 
-This runbook describes how an operator runs the PDPP reference implementation as
+This runbook describes how an operator runs the DataConnect server as
 a Core node on Fly.io: one public Core app, one durable Postgres database, owner
 gating, and an authenticated query over public HTTPS.
 
 This is operator documentation for someone running their own instance. The
-reference implementation is forkable and self-hostable; there is no hosted PDPP
+DataConnect server is forkable and self-hostable; there is no hosted PDPP
 service you sign up for.
 
 Scope of this first slice:

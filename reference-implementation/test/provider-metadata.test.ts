@@ -1111,7 +1111,7 @@ test("provider metadata routes expose current honest capability set", async () =
     assert.equal(protectedResource.body.resource_name, "DataConnect Resource Server");
     assert.deepEqual(protectedResource.body.authorization_servers, [asUrl]);
     assert.deepEqual(protectedResource.body.bearer_methods_supported, ["header"]);
-    assert.equal(protectedResource.body.pdpp_provider_connect_version, "draft-2026-04-16");
+    assert.equal(protectedResource.body.pdpp_provider_connect_version, "0.1");
     assert.equal(protectedResource.body.pdpp_self_export_supported, true);
     assert.deepEqual(protectedResource.body.pdpp_token_kinds_supported, ["owner", "client"]);
     assert.equal(protectedResource.body.pdpp_core_query_base, `${rsUrl}/v1`);
@@ -1173,17 +1173,24 @@ test("reference revision header is distinct reference metadata across AS, RS, an
     const { resp: rsMetadata } = await fetchJsonResponse(`${rsUrl}/.well-known/oauth-protected-resource`);
     assert.equal(rsMetadata.status, 200);
     expectReferenceRevisionHeader(rsMetadata, referenceRevision);
-    assert.equal(rsMetadata.headers.get("PDPP-Version"), "2026-04-06");
+    assert.equal(rsMetadata.headers.get("PDPP-Version"), null);
+
+    const { resp: mcpMetadata } = await fetchJsonResponse(`${rsUrl}/.well-known/oauth-protected-resource/mcp`);
+    assert.equal(mcpMetadata.status, 200);
+    assert.equal(mcpMetadata.headers.get("PDPP-Version"), null);
 
     const refSurface = await fetch(`${asUrl}/_ref/connectors?limit=1`);
     assert.equal(refSurface.status, 200);
     expectReferenceRevisionHeader(refSurface, referenceRevision);
     assert.equal(refSurface.headers.get("PDPP-Version"), null);
+    await refSurface.arrayBuffer();
 
     const hostedAsset = await fetch(`${asUrl}/__pdpp/hosted-ui.css`);
     assert.equal(hostedAsset.status, 200);
     expectReferenceRevisionHeader(hostedAsset, referenceRevision);
     assert.equal(hostedAsset.headers.get("PDPP-Version"), null);
+    // Finish reading the stylesheet before teardown closes its connection.
+    await hostedAsset.arrayBuffer();
   } finally {
     await closeServer(server);
   }
@@ -1747,6 +1754,7 @@ test("RS root exposes an unauthenticated discovery index pointing at well-known,
   assert.equal(resp.status, 200);
   assert.equal(body.object, "pdpp_discovery_index");
   assert.equal(body.role, "resource_server");
+  assert.equal(resp.headers.get("PDPP-Version"), null);
   assert.equal(body.links.well_known, "/.well-known/oauth-protected-resource");
   assert.equal(body.links.schema, "/v1/schema");
   assert.equal(body.links.core_query_base, "/v1");

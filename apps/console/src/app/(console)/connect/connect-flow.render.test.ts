@@ -36,6 +36,6 @@ test("opening keeps its step line inside the shared header, below the heading", 
   const { LaunchPresentation } = await launchModule;
   const html = renderToStaticMarkup(React.createElement(LaunchPresentation, { connectorId: "northwind", displayName: "Northwind", onRetry() {}, state: { starting: true, networkLost: false, error: null } }));
   const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
-  assert.ok(header.indexOf("</h1>") < header.indexOf("Step 1 of 2: sign in"));
-  assert.match(header, /Step 1 of 2: sign in/);
+  assert.ok(header.indexOf("</h1>") < header.indexOf("Step 1 of 2: Sign in"));
+  assert.match(header, /Step 1 of 2: Sign in/);
 });

@@ -29,6 +29,8 @@ export interface ExplorerConnectionFacet {
   connectorId: string;
   /** Display name; falls back to `connector_display_name` then `connector_id`. */
   displayName: string;
+  /** The two lines of a name that uses an added-date or unnamed-account caption. */
+  sourceAccount?: { name: string; account: string };
   /** The manifest's own words for a kind, by stream name; a stream with none is absent. */
   streamLabels?: Readonly<Record<string, string>> | undefined;
   /** Streams visible on this connection, used to build the stream facet line. */

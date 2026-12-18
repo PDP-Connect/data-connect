@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decideViewportPost } from "./stream-viewport-post-policy";
+import { createViewportPostQueue } from "./stream-viewport-writer.ts";
 
 const portrait = { height: 797, width: 390 };
 const portraitAddressBarHidden = { height: 853, width: 390 };
@@ -22,6 +23,33 @@ test("a phone is not resized when only its height changes (address bar, keyboard
 test("a phone is resized on a real orientation change", () => {
   assert.equal(decideViewportPost({ ...base, mobile: true, next: landscape, previous: portrait }).action, "post");
   assert.equal(decideViewportPost({ ...base, mobile: true, next: portrait, previous: landscape }).action, "post");
+});
+
+test("settled mobile widths have the same requested viewport as a direct resize", () => {
+  const small = { width: 320, height: 680 };
+  const big = { width: 560, height: 880 };
+  const medium = { width: 390, height: 790 };
+  let last: typeof medium | null = null;
+  for (const next of [small, big, small, medium]) {
+    if (decideViewportPost({ ...base, mobile: true, next, previous: last }).action === "post") last = next;
+  }
+  assert.equal(decideViewportPost({ ...base, mobile: true, next: medium, previous: null }).action, "post");
+  assert.deepEqual(last, medium);
+});
+
+test("waits for the first resize then sends only the last queued viewport", async () => {
+  const queue = createViewportPostQueue();
+  const sent: number[] = [];
+  let complete!: () => void;
+  const reply = new Promise<void>(resolve => { complete = resolve; });
+  queue(() => { sent.push(320); return reply; });
+  queue(() => { sent.push(560); });
+  queue(() => { sent.push(320); });
+  queue(() => { sent.push(390); });
+  assert.deepEqual(sent, [320]);
+  complete();
+  await reply;
+  assert.deepEqual(sent, [320, 390]);
 });
 
 test("a forced post (start of a stream) is never suppressed", () => {

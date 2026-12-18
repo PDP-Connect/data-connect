@@ -32,7 +32,7 @@ test("with Developer mode off the Grant packages page says it is for developers 
   const { default: Page } = await import("./page.tsx");
   const html = renderToStaticMarkup(await Page());
   assert.match(html, /This page is for developers/);
-  assert.match(html, /href="\/settings\/for-developers#developer-mode"/);
+  assert.match(html, /href="\/settings#early-feature-development-sources"/);
   assert.doesNotMatch(html, /pkg_one/);
   assert.doesNotMatch(html, /Packages \(/);
 });
@@ -40,28 +40,27 @@ test("with Developer mode off the Grant packages page says it is for developers 
 test("with Developer mode on the page lists the packages, and the link to it appears only then", async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/apps/grant-packages" });
   Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.window.document, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true });
-  const { DeveloperModePackagesLink } = await import("../developer-mode-gate.tsx");
-  const { setDeveloperMode } = await import("../../lib/source-setup-development.ts");
+  const { DeveloperModeAccessTools } = await import("../developer-mode-gate.tsx");
+  const { EarlyFeaturesProvider } = await import("../../lib/early-features-context.tsx");
   const { default: Page } = await import("./page.tsx");
   const container = dom.window.document.querySelector("#root")!;
   const root = createRoot(container);
   try {
-    const draw = async () => {
+    const draw = async (developmentSources: boolean) => {
       await act(async () => root.render(
-        <>
-          <nav><DeveloperModePackagesLink /></nav>
+        <EarlyFeaturesProvider flags={{ chat: false, developmentSources, deviceSources: false }}>
+          <DeveloperModeAccessTools />
           {await Page()}
-        </>,
+        </EarlyFeaturesProvider>,
       ));
-      return { link: container.querySelector('nav a[href="/apps/grant-packages"]'), text: container.textContent ?? "" };
+      return { tools: container.querySelector('nav[aria-label="Developer tools"]'), link: container.querySelector('nav a[href="/apps/grant-packages"]'), text: container.textContent ?? "" };
     };
-    setDeveloperMode(false);
-    let drawn = await draw();
-    assert.equal(drawn.link, null, "no link while the switch is off");
+    let drawn = await draw(false);
+    assert.equal(drawn.tools, null, "no tools or separating rule while the switch is off");
     assert.doesNotMatch(drawn.text, /pkg_one/);
-    await act(async () => setDeveloperMode(true));
-    drawn = await draw();
+    drawn = await draw(true);
     assert.equal(drawn.link?.textContent, "Packages");
+    assert.ok(drawn.tools?.querySelector('a[href="/apps/request"]'));
     assert.match(drawn.text, /Packages \(1\)/);
     assert.match(drawn.text, /pkg_one/);
   } finally {

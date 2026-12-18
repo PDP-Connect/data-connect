@@ -24,6 +24,7 @@ async function withSetting(
   name: string | null,
   save: (name: string) => Promise<SaveYourNameResult>,
   check: (root: HTMLElement, dom: JSDOM, rechecks: () => number) => Promise<void>,
+  service?: { nameSource: string; serviceName: string; serviceLabel: string; restoreServiceName: () => Promise<SaveYourNameResult> },
 ) {
   let rechecks = 0
   const counted = () => {
@@ -35,7 +36,7 @@ async function withSetting(
   const [{ createRoot }, { YourNameSetting }] = await loaded
   const root = createRoot(container)
   try {
-    await act(async () => root.render(<YourNameSetting name={name} save={save} />))
+    await act(async () => root.render(<YourNameSetting name={name} save={save} {...service} />))
     await check(container, dom, () => rechecks)
   } finally {
     await act(async () => root.unmount())
@@ -112,5 +113,36 @@ test("the name cannot be edited or sent again while a save is on its way", async
     await act(async () => finish({ ok: true }))
     assert.equal(input.readOnly, false)
     assert.equal(root.querySelector('[role="status"]')?.textContent, "Saved.")
+  })
+})
+
+test("a typed name offers the service's name, and using it follows the service again", async () => {
+  let used = 0
+  await withSetting("Mom", async () => ({ ok: true }), async (root, dom, rechecks) => {
+    assert.match(root.textContent ?? "", /Vivid Fish calls you Maya Rivera\./)
+    const button = [...root.querySelectorAll("button")].find((candidate) => candidate.textContent === "Use that name")
+    assert.ok(button)
+    await act(async () => button.click())
+    assert.equal(used, 1)
+    assert.equal(root.querySelector<HTMLInputElement>("input#your-name-field")?.value, "Maya Rivera")
+    assert.match(root.textContent ?? "", /From Vivid Fish\. It changes when you change it there\./)
+    assert.equal(rechecks(), 1)
+  }, {
+    nameSource: "typed",
+    serviceName: "Maya Rivera",
+    serviceLabel: "Vivid Fish",
+    restoreServiceName: async () => { used += 1; return { ok: true } },
+  })
+})
+
+test("a name that follows the service says where it comes from", async () => {
+  await withSetting("Maya Rivera", async () => ({ ok: true }), async (root) => {
+    assert.match(root.textContent ?? "", /From Vivid Fish\. It changes when you change it there\./)
+    assert.equal([...root.querySelectorAll("button")].some((candidate) => candidate.textContent === "Use that name"), false)
+  }, {
+    nameSource: "provider",
+    serviceName: "Maya Rivera",
+    serviceLabel: "Vivid Fish",
+    restoreServiceName: async () => ({ ok: true }),
   })
 })

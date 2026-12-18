@@ -102,7 +102,7 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
   // The recovery-code way, as ruled: what to do above the form, the new password's rule under its field, and what a
   // reset does before the button. Each is said once.
-  const instruction = html.indexOf("<p>Enter your recovery code and choose a new password.</p>");
+  const instruction = html.indexOf('<p class="pdpp-body">Enter your recovery code and choose a new password.</p>');
   const field = html.indexOf('id="r-pw"');
   const rule = html.indexOf('<span id="r-pw-hint">At least 15 characters.</span>');
   const effect = html.indexOf("This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.");
@@ -125,8 +125,15 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   );
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
-  // No sign-in service is set up here, so it is not offered. Admin help is #1418's way (people-sign-in-help.test.ts).
-  assert.doesNotMatch(html, /Sign in with|Let an admin/u);
+  // The recovery code is the only way this page can submit. Admin help requires an admin to send a link.
+  assert.doesNotMatch(html, /Sign in with/u);
+  const forms = html.match(/<form\b[^>]*>/gu) ?? [];
+  assert.equal(forms.length, 1, "only the recovery code form is offered");
+  assert.match(forms[0]!, /\saction="\/owner\/recover"/u);
+  assert.match(
+    html,
+    /<p class="pdpp-body">If you turned on “Let an admin help me get back in”, ask your admin for a link to choose a new password\.<\/p>/u,
+  );
   assert.doesNotMatch(html, /download/iu, "no download is offered: there is none to offer");
 });
 

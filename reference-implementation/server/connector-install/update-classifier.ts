@@ -18,6 +18,7 @@
  * The caller passes the exact manifest of the candidate digest it is about to install.
  */
 import { isDeepStrictEqual } from "node:util";
+import { publicListingTierError } from "../public-listing-tier.ts";
 
 export type UpdateHoldReason =
   /** The update changes how the owner signs in. */
@@ -118,10 +119,18 @@ function streamChangedBeyondAllowList(before: Json, after: Json): boolean {
   return false;
 }
 
-function withoutAuth(capabilities: unknown): unknown {
+function withoutAuthAndListingTier(capabilities: unknown): unknown {
   if (!isRecord(capabilities)) return capabilities;
   const rest = { ...capabilities };
   Reflect.deleteProperty(rest, "auth");
+  const listing = rest.public_listing;
+  // A known release tier changes discovery, not the rights or setup of an existing connection.
+  // An invalid listing keeps the conservative hold path.
+  if (isRecord(listing) && publicListingTierError(listing) === null) {
+    const remainingListing = { ...listing };
+    Reflect.deleteProperty(remainingListing, "tier");
+    rest.public_listing = remainingListing;
+  }
   return rest;
 }
 
@@ -148,7 +157,9 @@ export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
         isRecord(after.capabilities) ? after.capabilities.auth : undefined)) {
         reasons.add("sign_in");
       }
-      if (!isDeepStrictEqual(withoutAuth(before.capabilities), withoutAuth(after.capabilities))) reasons.add("unknown");
+      if (!isDeepStrictEqual(withoutAuthAndListingTier(before.capabilities), withoutAuthAndListingTier(after.capabilities))) {
+        reasons.add("unknown");
+      }
     } else if (!isDeepStrictEqual(before[key], after[key])) {
       reasons.add("unknown");
     }

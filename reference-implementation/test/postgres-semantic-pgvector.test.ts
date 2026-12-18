@@ -271,7 +271,7 @@ if (POSTGRES_URL) {
               AND indexname = 'idx_pg_semantic_search_embedding_hnsw'`,
           [schema]
         );
-        assert.equal(indexAfterMaintenance.rowCount, 1, "post-readiness maintenance builds HNSW");
+        assert.equal(indexAfterMaintenance.rowCount, 0, "post-readiness maintenance no longer builds the global HNSW index");
 
         // Idempotence: a second bootstrap over the migrated schema is a no-op.
         await bootstrapPostgresSchema();
@@ -714,7 +714,7 @@ if (POSTGRES_URL) {
     }
   });
 
-  // Same starvation shape, but after the canonical HNSW index exists, so the
+  // Same starvation shape, but after this connection's own HNSW index exists, so the
   // candidate window is actually permitted. The truncation probe must still
   // fall back to the exact scoped scan rather than trusting a starved window.
   test("a rare authorized scope survives the candidate window once HNSW is built", async () => {
@@ -729,6 +729,8 @@ if (POSTGRES_URL) {
     const previousExactMaxRows = process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS;
     process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_CANDIDATE_LIMIT = "1";
     process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS = "1";
+    const previousHotMinRows = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+    process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "1";
     const adminPool = new pg.Pool({ connectionString: POSTGRES_URL });
     try {
       const admin = await adminPool.connect();
@@ -766,9 +768,10 @@ if (POSTGRES_URL) {
       const built = await postgresQuery<{ definition: string }>(
         `SELECT pg_get_indexdef(idx.oid) AS definition
            FROM pg_class idx JOIN pg_namespace ns ON ns.oid = idx.relnamespace
-          WHERE ns.nspname = current_schema() AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
+          WHERE ns.nspname = current_schema() AND idx.relname LIKE 'idx\\_pg\\_semantic\\_hnsw\\_hot\\_%'`
       );
-      assert.equal(built.rowCount, 1, "the canonical HNSW index exists for this case");
+      assert.equal(built.rowCount, 1, "this connection's own HNSW index exists for this case");
+      assert.ok(built.rows[0]?.definition.includes(connectorInstanceId), "the index is pinned to this connection");
 
       const hits = await postgresSemanticSearch({
         connectorId,
@@ -785,6 +788,11 @@ if (POSTGRES_URL) {
         "an indexed candidate window still cannot drop the authorized row"
       );
     } finally {
+      if (previousHotMinRows === undefined) {
+        delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      } else {
+        process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = previousHotMinRows;
+      }
       if (previousCandidateLimit === undefined) {
         delete process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_CANDIDATE_LIMIT;
       } else {

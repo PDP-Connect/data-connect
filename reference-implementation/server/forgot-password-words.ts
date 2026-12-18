@@ -17,6 +17,8 @@ export function adminName(name?: string | null, start = false): string {
 	return start ? "An admin" : "an admin";
 }
 
+export const ADMIN_HELP_SETTING_LABEL = "Let an admin help me get back in";
+
 export const FORGOT_PASSWORD_WORDS = {
 	title: "Forgot password?",
 	stillSignedIn: "A device that is still signed in keeps working. It can’t set a new password without the old one.",

@@ -75,3 +75,33 @@ export function unknownFieldMessage(unknown: readonly string[], readable: readon
 export function fieldsNotInGrantMessage(readable: readonly string[]): string {
   return `Fields are not in this grant.${readableFieldsHint(readable)}`;
 }
+
+/**
+ * Core "Effective projection": a client `fields` request that names anything outside the grant is refused whole with
+ * 403 `field_not_granted`, `param: fields`, and a message that names exactly the requested names the grant lacks.
+ * The comparison uses the request and the grant alone, so the answer is the same whether a name exists in the
+ * stream's schema or was invented. Returns null for a request that is well formed and fully granted, and for a
+ * request whose syntax is not a list of names (its own error is raised where the syntax is checked).
+ */
+export function ungrantedFieldsError(
+  requested: unknown,
+  granted: readonly string[]
+): (Error & { code: string; param: string }) | null {
+  const raw = Array.isArray(requested) ? requested : typeof requested === "string" ? [requested] : null;
+  if (raw === null || !raw.every((item) => typeof item === "string")) {
+    return null;
+  }
+  const names = raw
+    .flatMap((item) => String(item).split(","))
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const allowed = new Set(granted);
+  const denied = [...new Set(names.filter((name) => !allowed.has(name)))];
+  if (denied.length === 0) {
+    return null;
+  }
+  return Object.assign(new Error(`Fields are not in this grant: ${denied.join(", ")}.`), {
+    code: "field_not_granted",
+    param: "fields",
+  });
+}

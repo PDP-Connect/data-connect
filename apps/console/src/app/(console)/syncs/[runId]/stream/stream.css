@@ -188,7 +188,7 @@ html:has(.pdpp-stream-dialog) {
   pointer-events: auto;
   outline: none;
   background: color-mix(in oklch, var(--background) 90%, transparent);
-  border: var(--scale-1) solid color-mix(in oklch, var(--border) 70%, transparent);
+  border: var(--scale-1) solid var(--control-border);
   border-radius: var(--pill);
   box-shadow: 0 var(--scale-1) var(--scale-2) color-mix(in oklch, var(--foreground) 12%, transparent);
   backdrop-filter: blur(var(--scale-8));
@@ -293,9 +293,33 @@ html:has(.pdpp-stream-dialog) {
   --pdpp-stream-toast-offset: 4rem;
 }
 
+/*
+ * The sign-in helper is in flow, never an overlay: the stage is a flex
+ * column, so this panel takes its own height below the remote page and the
+ * surface (flex-1, min-h-0) re-measures into the space above it. The page
+ * therefore fits above the panel instead of running under it. The bottom
+ * padding reserves the strip the corner controls sit in on phone/coarse
+ * pointers (and grows via --pdpp-stream-toast-offset when More wraps to a
+ * second row), so the controls never cover the panel either.
+ */
 .pdpp-stream-toast-zone[data-slot="interaction"] {
-  --pdpp-stream-toast-offset: 4rem;
+  --pdpp-stream-toast-offset: 0.75rem;
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  inline-size: 100%;
   max-inline-size: min(34rem, 100vw);
+  padding-block-start: 0.75rem;
+  padding-block-end: calc(
+    env(safe-area-inset-bottom) +
+    var(--pdpp-stream-toast-offset)
+  );
+}
+
+@media (max-width: 40rem), (pointer: coarse) {
+  .pdpp-stream-toast-zone[data-slot="interaction"] {
+    --pdpp-stream-toast-offset: 4rem;
+  }
 }
 
 /* The helper's text scrolls inside the panel rather than growing past the screen. */
@@ -305,19 +329,34 @@ html:has(.pdpp-stream-dialog) {
   overscroll-behavior: contain;
 }
 
-/* At the top the panel sits under the location bar, clear of the bottom controls. */
+/*
+ * Moved to the top, the panel stays in flow and the surface is ordered
+ * below it, so the page fits in the space under the panel instead. The
+ * way-back bar keeps the very top either way.
+ */
+.pdpp-stream-stage > [data-testid="stream-way-back"] {
+  order: -1;
+}
+
+.pdpp-stream-stage:has(
+    > .pdpp-stream-toast-zone[data-slot="interaction"][data-position="top"]
+  )
+  > .pdpp-stream-surface {
+  order: 1;
+}
+
 .pdpp-stream-toast-zone[data-slot="interaction"][data-position="top"] {
-  inset-block-end: auto;
-  inset-block-start: calc(env(safe-area-inset-top) + 3.5rem);
+  padding-block-start: calc(env(safe-area-inset-top) + 0.75rem);
+  padding-block-end: 0.75rem;
 }
 
 /* Hidden, the helper is a small pill at the edge, not a full-width strip. */
 .pdpp-stream-toast-zone[data-slot="interaction"][data-collapsed="true"] {
-  inset-inline: auto;
-  inset-inline-start: 0.75rem;
-  max-inline-size: none;
+  align-self: flex-start;
+  inline-size: auto;
+  max-inline-size: calc(100vw - 1.5rem);
   padding-inline: 0;
-  margin-inline: 0;
+  margin-inline: 0.75rem;
 }
 
 /* The mid-interaction close-confirmation rides above the interaction dock so
@@ -478,6 +517,10 @@ html:has(.pdpp-stream-dialog) {
   display: flex;
   justify-content: center;
   gap: var(--scale-8);
+}
+
+.pdpp-stream-notice-button {
+  border: var(--scale-1) solid var(--control-border);
 }
 
 /*

@@ -24,6 +24,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 @import "../../../../reference-implementation/vendor/brand/styles/tokens/approval-type.css";
+@import "../../../../reference-implementation/vendor/brand/styles/approval-page.css";
 
 :root {
   --font-sans: var(--approval-font-family);

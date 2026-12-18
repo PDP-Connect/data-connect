@@ -4,9 +4,10 @@
 import { countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
+import { shortestAccountLabel } from "./source-presentation-name.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
-import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+import { personDate, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
 
@@ -75,8 +76,12 @@ export const approvalCheckDates = "Check the dates you limited.";
 export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
 /** When Allow is pressed on a page drawn before the person's data sources changed: nothing was approved. */
 export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
+/** The result of sending the decision is unknown, so the requester needs to start again. */
+export const approvalSubmissionInterrupted = "This request could not be completed.";
+export const approvalTryAgainFromApp = "Go back to the app that asked and try again.";
+export const approvalSubmissionRetry = `${approvalSubmissionInterrupted} Try again.`;
 /** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
-export const approvalNotCompleted = "This request could not be completed. Nothing was shared.";
+export const approvalNotCompleted = `${approvalSubmissionInterrupted} Nothing was shared.`;
 
 export interface ConnectionAccount {
   id: string;
@@ -126,15 +131,6 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
   return "";
 }
 
-function preferredAccountLabel(account: ConnectionAccount): string {
-  const stated = statedConnectionAccount(account);
-  if (stated) return stated;
-  // The year is left off by passing the stored time itself as "now": the date is always in its own year.
-  const stored = account.addedAt?.trim();
-  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
-  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
-}
-
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
   const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
   return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -146,22 +142,13 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
-  // The date only tells two connections of one service apart. A service with one live connection needs none,
-  // and a recovered archive is no second connection, so it does not count.
-  const perService = new Map<string, Set<string>>();
-  for (const account of accounts) {
-    if (account.archived) continue;
-    const ids = perService.get(account.service) ?? new Set<string>();
-    perService.set(account.service, ids.add(account.id));
-  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
     if (account.archived) {
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const stated = statedConnectionAccount(account);
-    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
+    const label = statedConnectionAccount(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
@@ -169,6 +156,31 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
     const matches = groups.get(key) ?? [];
     matches.push(account);
     groups.set(key, matches);
+  }
+  // A joined account label keeps both parts only when neither part alone tells
+  // two accounts of the service apart; a list with room then shows the shorter
+  // form on its second line, as the Data sources page does.
+  const statedLabels = new Map(result);
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const label = statedLabels.get(account.id) ?? "";
+    if (!label) continue;
+    const siblings = accounts
+      .filter(other => other.id !== account.id && other.service === account.service && !other.archived)
+      .map(other => statedLabels.get(other.id) ?? "")
+      .filter(Boolean);
+    result.set(account.id, shortestAccountLabel(label, siblings));
+  }
+  // Shortening can make two labels read the same; regroup before numbering.
+  for (const [service, groups] of services) {
+    groups.clear();
+    for (const account of accounts) {
+      if (account.archived || account.service !== service) continue;
+      const key = labelKey(result.get(account.id) ?? "");
+      const matches = groups.get(key) ?? [];
+      matches.push(account);
+      groups.set(key, matches);
+    }
   }
   for (const groups of services.values()) {
     const used = new Set(groups.keys());
@@ -299,6 +311,12 @@ export function approvalHeadline(name: string | null | undefined, sources: reado
   return `${app} wants to read ${target}`;
 }
 
+/** A finished review names the service if it can. The data-source count belongs in the decision bar. */
+export function approvalReviewHeadline(name: string | null | undefined, sources: readonly string[]): string {
+  const services = [...new Set(sources)];
+  return approvalHeadline(name, services.length === 1 ? services : []);
+}
+
 export function approvalAllowed(app: string, source = "your data"): string {
   return `You allowed ${app} to read ${source}.`;
 }
@@ -418,8 +436,8 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
 
 function registeredAppReturn(host: string): string {
   return host === "this computer"
-    ? "After you approve, it goes back to an address on this computer."
-    : `After you approve, it goes back to ${host}.`;
+    ? "When you approved it, it went back to an address on this computer."
+    : `When you approved it, it went back to ${host}.`;
 }
 
 /**
@@ -481,6 +499,8 @@ export const approvalEndDateLabel = "End date";
 export const approvalEndDateLabelUtc = "End date (UTC)";
 /** Why Allow is greyed while "Pick a date" is chosen without a date the server accepts. */
 export const approvalChooseEndDate = "Choose an end date first.";
+/** The line under "Pick a date" once a day is picked: the field holds the date, so the line does not repeat it. */
+export const approvalCustomEndLine = "Access ends at the end of that day.";
 
 export const approvalDurationWords = {
   ongoing: "Until you remove it.",
@@ -521,7 +541,7 @@ export interface ApprovalClock {
 
 /**
  * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
- * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 14:05" under two days
+ * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 2:05 PM" under two days
  * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
  * for no end; anything unreadable gives "".
  *
@@ -539,11 +559,12 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const shown = new Intl.DateTimeFormat(clock.language ?? "en-US", {
     day: "numeric",
     month: "short",
-    ...(showTime ? (clock.language === undefined ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }) : {}),
+    ...(showTime ? { hour: "numeric", minute: "2-digit" } : {}),
     ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
-  return `until ${shown}`;
+  // A date never breaks across lines (the summary above Allow, on a phone): its spaces do not break.
+  return `until ${shown.replace(/ /gu, "\u00a0")}`;
 }
 
 /**
@@ -560,7 +581,7 @@ export function approvalEndOfDay(day: string, inUtc: boolean): string {
   const shown = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   if (!Number.isFinite(shown.getTime()) || shown.toISOString().slice(0, 10) !== day) return "";
   const date = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
-  return `Until the end of ${date}${inUtc ? ", UTC time" : ""}.`;
+  return `Until the end of ${date.replace(/ /gu, "\u00a0")}${inUtc ? ", UTC time" : ""}.`;
 }
 
 /**
@@ -707,7 +728,6 @@ export function approvalHeldDataDisclosure(clientName: string, retentionSentence
 
 const RETENTION_DAYS = /^P(\d+)D$/;
 const RETENTION_HOURS = /^PT(\d+)H$/;
-const LINE_BREAK = /[\r\n]/u;
 
 export function approvalRetention(
   app: string,
@@ -723,11 +743,10 @@ export function approvalRetention(
   return `${app} ${promise}. DataConnect cannot enforce this promise.`;
 }
 
-export function approvalTypeLabel(name: string, label?: string | null, description?: string | null): string {
-  const shortDescription = description?.trim();
-  return label?.trim() || (shortDescription && shortDescription.length <= 60 && !LINE_BREAK.test(shortDescription)
-    ? shortDescription
-    : humanizeFieldLabel(name));
+export function approvalTypeLabel(name: string, label?: string | null): string {
+  // display.label names the type; the stream description is engineers'
+  // documentation and never names or describes a type to a person.
+  return label?.trim() || humanizeFieldLabel(name);
 }
 
 export function approvalBreadth(count: number): string {

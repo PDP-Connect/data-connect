@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { HistoryInputError, historyBounds, historyLimit, type HistoryInput } from "../../lib/history-query.ts";
 import { readSyncHistory } from "../../lib/sync-history.ts";
+import { readScheduledOwnerWaits } from "../../lib/scheduled-owner-waits.ts";
 import { ownPersonScope } from "../person-scope.ts";
 import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
@@ -34,6 +35,17 @@ export interface SyncHistoryRouteContext extends HistoryRouteContext {
   requireReadAuthority: MiddlewareHandler;
 }
 export function mountRefSyncHistory(app: HistoryRouteApp, ctx: SyncHistoryRouteContext): void {
+  app.get("/_ref/sync-history/scheduled-waits", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: HistoryRequest, res: HistoryResponse) => {
+    try {
+      const raw = req.query?.connections;
+      if (typeof raw !== "string" || raw.length > 16_384) return ctx.pdppError(res, 400, "invalid_request", "Supply up to 100 connections");
+      const connections = raw.split(",").filter(Boolean);
+      if (connections.length > 100) return ctx.pdppError(res, 400, "invalid_request", "Supply up to 100 connections");
+      return res.json({ connection_ids: await readScheduledOwnerWaits(ownPersonScope(req), connections) });
+    } catch (error) {
+      return ctx.handleError(res, error);
+    }
+  });
   app.get("/_ref/sync-history", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: HistoryRequest, res: HistoryResponse) => {
     try {
       const input = parseHistoryInput(req.query ?? {});

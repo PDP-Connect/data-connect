@@ -61,6 +61,7 @@ import {
   testDatabaseAdmissionRequired,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
+import { hasPostgresSemanticCKeyIndex, POSTGRES_SEMANTIC_FRESH_TABLE_SQL } from "./postgres-semantic-key-index.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
@@ -144,7 +145,7 @@ let activeDatabaseUrl: string | null = null;
  * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
  * in the process, so the process holds at most 8 + 3 + 1 + 4.
  */
-const POSTGRES_INTERACTIVE_POOL_MAX = 8;
+export const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
 
 /**
@@ -290,8 +291,9 @@ interface SemanticHnswIndexShape {
  * Select the structural shape of a same-name index. Returns at most one row;
  * no row means no index of that name exists in the current schema.
  */
-const SEMANTIC_HNSW_INDEX_SHAPE_QUERY = `
-  SELECT ix.indisvalid AS valid,
+const SEMANTIC_HNSW_INDEX_SHAPE_SELECT = `
+  SELECT idx.relname AS index_name,
+         ix.indisvalid AS valid,
          ix.indisready AS ready,
          am.amname AS access_method,
          tbl.relname AS table_name,
@@ -305,8 +307,12 @@ const SEMANTIC_HNSW_INDEX_SHAPE_QUERY = `
     JOIN pg_index ix ON ix.indexrelid = idx.oid
     JOIN pg_am am ON am.oid = idx.relam
     JOIN pg_class tbl ON tbl.oid = ix.indrelid
-   WHERE ns.nspname = current_schema() AND idx.relname = $1
-   LIMIT 1`;
+   WHERE ns.nspname = current_schema()`;
+const SEMANTIC_HNSW_INDEX_SHAPE_QUERY = `${SEMANTIC_HNSW_INDEX_SHAPE_SELECT} AND idx.relname = $1 LIMIT 1`;
+
+// Any hot index (by name prefix) whose predicate is exactly this connection's, whatever its full name.
+const SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY = `${SEMANTIC_HNSW_INDEX_SHAPE_SELECT}
+     AND left(idx.relname, length($1)) = $1 AND pg_get_expr(ix.indpred, ix.indrelid) = $2`;
 
 /** Keep SQL NULL distinct from the empty string: a missing predicate is not "". */
 function nullableCatalogText(value: unknown): string | null {
@@ -357,42 +363,6 @@ function isSemanticHnswIndexUsable(shape: SemanticHnswIndexShape | null, expecte
   );
 }
 
-/**
- * Name the first field that makes an existing index unusable, so the drop log
- * says why the index is being rebuilt instead of only that it was.
- */
-function describeSemanticHnswIndexMismatch(shape: SemanticHnswIndexShape, expectedPredicate: string): string {
-  if (!shape.valid) {
-    return "not valid";
-  }
-  if (!shape.ready) {
-    return "not ready";
-  }
-  if (shape.accessMethod !== "hnsw") {
-    return `access method ${shape.accessMethod || "unknown"}, expected hnsw`;
-  }
-  if (shape.tableName !== "semantic_search_blob") {
-    return `table ${shape.tableName || "unknown"}, expected semantic_search_blob`;
-  }
-  if (shape.keyColumnCount !== 1 || shape.totalColumnCount !== 1) {
-    return `${shape.totalColumnCount} indexed columns, expected 1`;
-  }
-  if (shape.operatorClass !== SEMANTIC_HNSW_CANONICAL_OPERATOR_CLASS) {
-    return `operator class ${shape.operatorClass ?? "none"}, expected ${SEMANTIC_HNSW_CANONICAL_OPERATOR_CLASS}`;
-  }
-  if (shape.indexExpression !== SEMANTIC_HNSW_CANONICAL_EXPRESSION) {
-    return `expression ${shape.indexExpression ?? "none"}, expected ${SEMANTIC_HNSW_CANONICAL_EXPRESSION}`;
-  }
-  if (shape.indexPredicate !== expectedPredicate) {
-    return `predicate ${shape.indexPredicate ?? "none"}, expected ${expectedPredicate}`;
-  }
-  return "definition mismatch";
-}
-
-/** Required partial predicate for the global (all-connectors) HNSW index. */
-function semanticGlobalHnswPredicate(): string {
-  return SEMANTIC_HNSW_DIMENSION_PREDICATE;
-}
 
 /**
  * Required partial predicate for one hot-source HNSW index. `pg_get_expr`
@@ -555,19 +525,17 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS = 15_000;
 const RECORDS_BLOB_SEARCH_INDEX_LOCK_ID = "8022352479012001";
 const POSTGRES_DIRECT_PRIORITY_IN = /^CHECK \(\(?priority_class IN \([^)]*\)\)?\)$/i;
 const POSTGRES_DIRECT_PRIORITY_ANY = /^CHECK \(\(?priority_class = ANY \(ARRAY\[[^\]]*\]\)\)?\)$/i;
-const POSTGRES_WORK_MEM_LITERAL = /^\d+(kB|MB|GB)$/;
-const CONNECTOR_INSTANCE_PREFIX = /^cin_/;
-const CONNECTOR_INSTANCE_SAFE_CHARS = /[^a-zA-Z0-9]/g;
+
 const POSTGRES_INDEX_NAME = /^[a-z][a-z0-9_]*$/;
-const SEMANTIC_CONNECTOR_SAFE_CHARS = /[^a-z0-9]+/g;
-const SEMANTIC_CONNECTOR_TRIM = /^_+|_+$/g;
+
+/** The operator's explicit build timeout, or null when unset: an explicit value caps every build. */
+export function configuredPostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}): number | null {
+  const configured = Number(env[POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV]);
+  return Number.isInteger(configured) && configured > 0 ? Math.min(configured, POSTGRES_SEMANTIC_HNSW_BUILD_HARD_MAX_TIMEOUT_MS) : null;
+}
 
 export function resolvePostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}) {
-  const configured = Number(env[POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV]);
-  if (Number.isInteger(configured) && configured > 0) {
-    return Math.min(configured, POSTGRES_SEMANTIC_HNSW_BUILD_HARD_MAX_TIMEOUT_MS);
-  }
-  return POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS;
+  return configuredPostgresSemanticHnswBuildTimeoutMs({ env }) ?? POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS;
 }
 
 async function sequentially<T>(items: readonly T[], visit: (item: T) => Promise<void>): Promise<void> {
@@ -585,10 +553,88 @@ async function sequentially<T>(items: readonly T[], visit: (item: T) => Promise<
  * autovacuum defaults. Include each table's TOAST relation: JSONB and BYTEA
  * payload churn otherwise leaves the largest dead tuples behind.
  */
-async function enforcePostgresBloatControlAutovacuumPolicy(client: PoolClient): Promise<void> {
-  await sequentially(POSTGRES_BLOAT_CONTROL_TABLES, async (table) => {
-    await client.query(`ALTER TABLE ${table} SET (${POSTGRES_BLOAT_CONTROL_RELATION_OPTIONS})`);
+const POSTGRES_BLOAT_CONTROL_EXPECTED_RELOPTIONS: Record<string, string> = {
+  autovacuum_enabled: "true",
+  autovacuum_vacuum_threshold: "1",
+  autovacuum_vacuum_scale_factor: "0.01",
+  autovacuum_vacuum_insert_threshold: "50",
+  autovacuum_vacuum_insert_scale_factor: "0.02",
+  autovacuum_analyze_threshold: "50",
+  autovacuum_analyze_scale_factor: "0.02",
+};
+// toast.* options are stored on the TOAST relation's reloptions, without the
+// toast. prefix.
+const POSTGRES_BLOAT_CONTROL_EXPECTED_TOAST_RELOPTIONS: Record<string, string> = {
+  autovacuum_enabled: "true",
+  autovacuum_vacuum_threshold: "1",
+  autovacuum_vacuum_scale_factor: "0.01",
+  autovacuum_vacuum_insert_threshold: "50",
+  autovacuum_vacuum_insert_scale_factor: "0.02",
+};
+
+function postgresReloptionsCurrent(actual: string[] | null, expected: Record<string, string>): boolean {
+  const values = new Map(
+    (actual ?? []).map((entry) => {
+      const separator = entry.indexOf("=");
+      return [entry.slice(0, separator), entry.slice(separator + 1)] as const;
+    })
+  );
+  return Object.entries(expected).every(([key, expectedValue]) => {
+    const actualValue = values.get(key);
+    if (actualValue === undefined) {
+      return false;
+    }
+    const actualNumber = Number(actualValue);
+    const expectedNumber = Number(expectedValue);
+    return Number.isNaN(actualNumber) || Number.isNaN(expectedNumber)
+      ? actualValue === expectedValue
+      : actualNumber === expectedNumber;
   });
+}
+
+export async function enforcePostgresBloatControlAutovacuumPolicy(
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  // Check before altering: ALTER TABLE ... SET takes ACCESS EXCLUSIVE even
+  // when every option already matches, so a steady-state boot must not issue
+  // it. One catalog read covers each table and its TOAST relation.
+  const current = await client.query<{
+    table_name: string;
+    reloptions: string[] | null;
+    toast_reloptions: string[] | null;
+  }>(
+    `SELECT c.relname AS table_name, c.reloptions, t.reloptions AS toast_reloptions
+       FROM pg_class c
+       LEFT JOIN pg_class t ON t.oid = c.reltoastrelid
+      WHERE c.relname = ANY($1::text[]) AND c.relnamespace = current_schema()::regnamespace`,
+    [[...POSTGRES_BLOAT_CONTROL_TABLES]]
+  );
+  const byTable = new Map(current.rows.map((row) => [row.table_name, row]));
+  const stale = POSTGRES_BLOAT_CONTROL_TABLES.filter((table) => {
+    const row = byTable.get(table);
+    return !(
+      row &&
+      postgresReloptionsCurrent(row.reloptions, POSTGRES_BLOAT_CONTROL_EXPECTED_RELOPTIONS) &&
+      postgresReloptionsCurrent(row.toast_reloptions, POSTGRES_BLOAT_CONTROL_EXPECTED_TOAST_RELOPTIONS)
+    );
+  });
+  if (stale.length === 0) {
+    return;
+  }
+  // Commit each table before waiting on the next table's lock.
+  const timeouts = { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 };
+  await sequentially(stale, (table) =>
+    retryPostgresRunHistoryMigrationTimeout(
+      "bloat-control autovacuum policy",
+      timeouts,
+      log,
+      () => withPostgresMigrationTimeouts(client, timeouts, async () => {
+        await client.query(`ALTER TABLE ${table} SET (${POSTGRES_BLOAT_CONTROL_RELATION_OPTIONS})`);
+      }),
+      { data: "the bloat-control autovacuum policy", tables: table, lockOnly: true }
+    )
+  );
 }
 
 async function ensurePostgresDerivedIndexMaintenanceReceiptTable(client: PoolClient): Promise<void> {
@@ -599,6 +645,11 @@ async function ensurePostgresDerivedIndexMaintenanceReceiptTable(client: PoolCli
       started_at TIMESTAMPTZ NOT NULL,
       completed_at TIMESTAMPTZ,
       error_text TEXT
+    );
+    CREATE TABLE IF NOT EXISTS postgres_relation_key_probe_memory (
+      id SMALLINT PRIMARY KEY CHECK (id = 1),
+      signature TEXT NOT NULL,
+      fields JSONB NOT NULL
     )
   `);
 }
@@ -613,18 +664,6 @@ function semanticHotHnswMinRows() {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 10_000;
 }
 
-function semanticHotHnswMaxIndexes() {
-  const parsed = Number.parseInt(process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS || "", 10);
-  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 32) : 8;
-}
-
-function semanticHotHnswMaxTableShare() {
-  const parsed = Number.parseFloat(process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_TABLE_SHARE || "");
-  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 1) {
-    return parsed;
-  }
-  return 0.1;
-}
 
 export function isPostgresSemanticVectorEmbedding() {
   return activeBackend === "postgres" && semanticEmbeddingColumnMode === "vector";
@@ -1688,6 +1727,8 @@ export async function withPostgresTransaction<T>(
     lockConnectorInstanceIds?: readonly string[];
     /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
     bounds?: PostgresTransactionBounds | undefined;
+    /** Reports that a failed COMMIT may have persisted the writes. */
+    commitInDoubt?: (cause: unknown) => Error;
   }
 ): Promise<T> {
   // Inside a connector-instance write the transaction shares that write's liveness bound (see
@@ -1695,6 +1736,7 @@ export async function withPostgresTransaction<T>(
   const writeSignal = currentConnectorInstanceWriteSignal();
   return await runPostgresTransaction(getPostgresPool(), fn, {
     bounds: options?.bounds,
+    commitInDoubt: options?.commitInDoubt,
     liveness: writeSignal
       ? {
           boundMs: connectorInstanceWriteHoldLimitMs(),
@@ -2052,7 +2094,7 @@ export async function closePostgresStorage() {
   semanticIterativeScanSupported = false;
   // The verified-index cache describes the database being closed, not whatever
   // database a later initPostgresStorage() attaches.
-  semanticGlobalHnswVerifiedUsable = false;
+  semanticInstanceHnswVerifiedUsable.clear();
   readPathIndexValidity.clear();
   resetReadPathIndexProbe();
   lexicalPgSearchAvailability = "unavailable";
@@ -2844,6 +2886,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         package_id TEXT,
         refresh_family_id TEXT,
         owner_session_id_hash TEXT,
+        internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -3011,12 +3054,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- Preserve unbound Console bearers for local-open mode; authenticated
       -- introspection rejects this credential family without a session.
       ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
+      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS internal_owner_bearer BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
         ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS issuer TEXT;
+      ALTER TABLE oauth_authorization_codes
+        ADD COLUMN IF NOT EXISTS pushed_request_claimed_at TEXT;
       ALTER TABLE oauth_refresh_tokens
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens
@@ -3220,10 +3266,18 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         client_id TEXT,
         contact TEXT,
+        picture_url TEXT,
+        picture_content_type TEXT,
+        picture_base64 TEXT,
+        name TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
       ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_url TEXT;
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_content_type TEXT;
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_base64 TEXT;
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS name TEXT;
 
       -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
 -- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
@@ -4119,15 +4173,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       );
       ALTER TABLE lexical_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
 
-      CREATE TABLE IF NOT EXISTS semantic_search_blob (
-        connector_id TEXT NOT NULL,
-        connector_instance_id TEXT NOT NULL,
-        scope_key TEXT NOT NULL,
-        record_key TEXT NOT NULL,
-        embedding JSONB NOT NULL,
-        input_identity TEXT,
-        PRIMARY KEY(connector_instance_id, scope_key, record_key)
-      );
+      ${POSTGRES_SEMANTIC_FRESH_TABLE_SQL}
       ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
@@ -4160,6 +4206,61 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL,
         PRIMARY KEY(connector_instance_id, stream)
       );
+
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_through_version BIGINT;
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_dirty_revision BIGINT;
+
+      -- Known canonical scope keys invalidate just their stream. Unknown or
+      -- malformed spellings invalidate the whole instance, as full proof does.
+      CREATE OR REPLACE FUNCTION pdpp_semantic_proof_scope_stream(raw_key text) RETURNS text AS $$
+      DECLARE
+        key_parts jsonb;
+        stream_name text;
+        field_name text;
+      BEGIN
+        key_parts := raw_key::jsonb;
+        IF jsonb_typeof(key_parts) <> 'array' THEN RETURN NULL; END IF;
+        IF jsonb_array_length(key_parts) <> 2 OR jsonb_typeof(key_parts->0) <> 'string'
+           OR jsonb_typeof(key_parts->1) <> 'string' THEN RETURN NULL; END IF;
+        stream_name := key_parts->>0;
+        field_name := key_parts->>1;
+        IF stream_name = '' OR field_name = '' OR raw_key COLLATE "C" <>
+           ('[' || to_json(stream_name)::text || ',' || to_json(field_name)::text || ']') COLLATE "C" THEN
+          RETURN NULL;
+        END IF;
+        RETURN stream_name;
+      EXCEPTION WHEN invalid_text_representation OR untranslatable_character THEN
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql IMMUTABLE STRICT;
+
+      CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
+      BEGIN
+        IF TG_OP = 'INSERT' THEN
+          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
+           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
+                   FROM semantic_new_rows) changed
+           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
+        ELSIF TG_OP = 'UPDATE' THEN
+          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
+           FROM (SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_new_rows
+                 UNION SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_old_rows) changed
+           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
+        ELSIF TG_OP = 'DELETE' THEN
+          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
+           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
+                   FROM semantic_old_rows) changed
+           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
+        ELSE
+          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL;
+        END IF;
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql;
+      -- The four semantic_proof_after_* triggers on semantic_search_blob are
+      -- installed by ensurePostgresSemanticProofTriggers after this batch:
+      -- dropping and re-creating them here took a SHARE ROW EXCLUSIVE lock
+      -- four times on every restart, stalling writes for no change.
 
       -- One durable optional-maintenance job for the global and hot-source
       -- HNSW catalog indexes. The row is scheduling/diagnostic state only;
@@ -4662,6 +4763,21 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE INDEX IF NOT EXISTS idx_pg_spine_events_instance_seq
         ON spine_events(connector_instance_id, event_seq)
         WHERE connector_instance_id IS NOT NULL;
+      -- One connection's newest runs (scanRecentCorrelationRows with a
+      -- connection scope, lib/postgres-spine.ts) read that connection's
+      -- events newest first. Without this index the planner either walks
+      -- idx_pg_spine_events_source past every other connection of the same
+      -- connector or reads the connection's whole history: 2-9 s per scan
+      -- on connections with 360k-580k events. The included columns let the
+      -- scan answer from the index alone: with only the key columns, a
+      -- 25,600-row scan still lost to a bitmap read of the whole history.
+      -- idx_pg_spine_events_instance_run_newest is built by
+      -- ensurePostgresSpineEventsRunNewestIndex after this batch with
+      -- CREATE INDEX CONCURRENTLY (outside any transaction): a plain build
+      -- here blocks writes to spine_events for the whole build on tables
+      -- with hundreds of thousands of rows per connection, and the old
+      -- idx_pg_spine_events_instance_run_recent is dropped only once the
+      -- new index is valid.
       -- Backfill connector_instance_id for pre-existing TERMINAL rows whose
       -- identity already lives in data_json (Sol fourth-verdict P1.1): the
       -- scoped fold filters exclusively on the new column, so a legacy
@@ -4759,6 +4875,14 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ON client_event_attempts(queue_id, attempt_id);
     `);
 
+    // Online DDL that must not run inside the multi-statement batch above
+    // (an implicit transaction): the semantic-proof triggers are created
+    // only when missing or changed, and the newest-runs spine index is
+    // built CONCURRENTLY so restarting a large instance does not stall
+    // sync writes while the schema is brought up to date.
+    await ensurePostgresSemanticProofTriggers(scope, client);
+    await ensurePostgresSpineEventsRunNewestIndex(client, log);
+
     // Deployment-scoped provider app config (e.g. a shared OAuth client
     // id/secret), keyed generically by (identity_group, logical_key) --
     // never by an env-var literal. Mirrors the SQLite `provider_app_config`
@@ -4805,12 +4929,24 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await migratePostgresConnectorSyncStateInstanceColumns(scope, client);
     await migratePostgresConnectorDetailGapInstanceColumns(scope, client);
     await migratePostgresSchedulerInstanceColumns(scope, client);
-    await migratePostgresRunHistoryRename(scope, client);
-    await migratePostgresRunHistoryCompletedAtNullable(client);
+    await retryPostgresRunHistoryMigrationTimeout(
+      "legacy scheduler run history rename",
+      { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
+      log,
+      () => migratePostgresRunHistoryRename(scope, client, log),
+      { data: "legacy scheduler run history", tables: "run_history, scheduler_run_history", lockOnly: true }
+    );
+    await migratePostgresRunHistoryCompletedAtNullable(client, log);
     await migratePostgresRunHistorySchedulerManagedDefault(client, { log });
     await migratePostgresConnectorMaintenanceCursorNameCheck(client);
     await ensurePostgresRecordsPlacementColumns(client, { log });
-    await migratePostgresRecordsBlobSearchInstanceColumns(scope, client);
+    await retryPostgresRunHistoryMigrationTimeout(
+      "record and blob search instance columns",
+      { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
+      log,
+      () => migratePostgresRecordsBlobSearchInstanceColumns(scope, client, log),
+      { data: "record and blob search instance columns", tables: "records, blobs, version_counter", lockOnly: true }
+    );
     // Legacy blob tables gain connector_instance_id in the migration above.
     await client.query(`CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id
       ON blobs(connector_instance_id, blob_id)`);
@@ -4859,9 +4995,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
-    await ensurePostgresConnectorSummarySourceRevisionPrimitive(client);
-    await installPostgresRecordLiveCounts(scope, client);
-    await enforcePostgresBloatControlAutovacuumPolicy(client);
+    await ensurePostgresConnectorSummarySourceRevisionPrimitive(scope, client, log);
+    await retryPostgresRunHistoryMigrationTimeout(
+      "record live counts",
+      { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
+      log,
+      () => installPostgresRecordLiveCounts(scope, client),
+      { data: "record live counts", tables: "records", lockOnly: true }
+    );
+    await enforcePostgresBloatControlAutovacuumPolicy(client, log);
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {
     try {
@@ -4955,61 +5097,33 @@ export async function bootstrapPostgresSchema({
  * receipt; evidence invalidation remains best effort and cannot reject the
  * canonical write that caused it.
  */
-async function ensurePostgresConnectorSummarySourceRevisionPrimitive(client: PoolClient): Promise<void> {
-  const sourceTables = [
-    "records",
-    "version_counter",
-    "connector_schedules",
-    "controller_active_runs",
-    // Spine rows are append/delete lifecycle facts. The terminal manifest
-    // stamp is an internal INSERT-time correction, so UPDATE is excluded to
-    // keep it from double-touching the receipt (SQLite has the same boundary).
-    "spine_events",
-    "retained_size_connection",
-    "retained_size_stream",
-    "manifest_write_violations",
-  ] as const;
-  const legacySourceTables = [
-    "record_changes",
-    "blobs",
-    "blob_bindings",
-    "run_history",
-    "retained_size_record_family",
-    "retained_size_top_rows",
-  ] as const;
-  await client.query("BEGIN");
-  try {
-    await client.query(`
-      LOCK TABLE
-        connector_instances,
-        connector_summary_evidence,
-        connectors,
-        records,
-        version_counter,
-        connector_schedules,
-        controller_active_runs,
-        spine_events,
-        retained_size_connection,
-        retained_size_stream,
-        manifest_write_violations
-      IN ACCESS EXCLUSIVE MODE;
+export async function ensurePostgresConnectorSummarySourceRevisionPrimitive(
+  scope: SystemScope,
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  requireSystemScope(scope);
+  // Steady state: already-current catalog -> no BEGIN/LOCK/DDL at boot.
+  if (await postgresConnectorSummarySourceRevisionCurrent(scope, client)) {
+    return;
+  }
+  // A change is needed: bound lock acquisition (retrying lock_timeout) so a
+  // long-running query cannot hang startup; statement_timeout stays large
+  // because a legitimate install on a big table may run long.
+  const timeouts = { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 };
+  await retryPostgresRunHistoryMigrationTimeout(
+    "connector summary source-revision primitive",
+    timeouts,
+    log,
+    () => installPostgresConnectorSummarySourceRevisionPrimitive(scope, client),
+    { data: "the connector summary source-revision primitive", tables: "records, connector_instances", lockOnly: true }
+  );
+}
 
-      ALTER TABLE connector_instances
-        ADD COLUMN IF NOT EXISTS source_revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE connector_summary_evidence
-        ADD COLUMN IF NOT EXISTS source_revision BIGINT;
-      UPDATE connector_instances SET source_revision = 0 WHERE source_revision IS NULL;
-    `);
-    const markerPath = process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH;
-    if (markerPath) {
-      writeFileSync(markerPath, `${process.pid}\n`, "utf8");
-    }
-
-    await client.query(`
-      CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
-      RETURNS VOID
-      LANGUAGE plpgsql
-      AS $function$
+// Exact function bodies this release installs; the steady-state check
+// compares pg_proc.prosrc to these verbatim, so any older or partly
+// upgraded body is replaced rather than reported current.
+const SOURCE_REVISION_ADVANCE_BODY = `
       BEGIN
         IF target_id IS NULL OR target_id = '' THEN
           RETURN;
@@ -5022,12 +5136,8 @@ async function ensurePostgresConnectorSummarySourceRevisionPrimitive(client: Poo
            END
          WHERE connector_instance_id = target_id;
       END;
-      $function$;
-
-      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_source_row()
-      RETURNS TRIGGER
-      LANGUAGE plpgsql
-      AS $function$
+      `;
+const SOURCE_REVISION_SOURCE_ROW_BODY = `
       DECLARE
         new_id TEXT;
         old_id TEXT;
@@ -5091,22 +5201,14 @@ async function ensurePostgresConnectorSummarySourceRevisionPrimitive(client: Poo
         END IF;
         RETURN NEW;
       END;
-      $function$;
-
-      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_instance()
-      RETURNS TRIGGER
-      LANGUAGE plpgsql
-      AS $function$
+      `;
+const SOURCE_REVISION_INSTANCE_BODY = `
       BEGIN
         PERFORM pdpp_advance_connector_summary_source_revision(NEW.connector_instance_id);
         RETURN NEW;
       END;
-      $function$;
-
-      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_manifest()
-      RETURNS TRIGGER
-      LANGUAGE plpgsql
-      AS $function$
+      `;
+const SOURCE_REVISION_MANIFEST_BODY = `
       DECLARE
         instance_id TEXT;
       BEGIN
@@ -5135,7 +5237,296 @@ async function ensurePostgresConnectorSummarySourceRevisionPrimitive(client: Poo
         END IF;
         RETURN NEW;
       END;
-      $function$;
+      `;
+
+/**
+ * Catalog-only steady-state check by exact function and trigger identity, definition and schema.
+ * Function ACL, owner and support function (proacl/proowner/prosupport) are
+ * intentionally out of scope for this check and for install.
+ * Trigger flags are PostgreSQL pg_trigger bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
+ * Any doubt -> false, and the caller falls through to the locked install.
+ */
+async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope, client: PoolClient): Promise<boolean> {
+  const result = await client.query<{ current: boolean }>(`
+    SELECT (
+      EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'connector_instances'
+                 AND column_name = 'source_revision' AND data_type = 'bigint'
+                 AND is_nullable = 'NO' AND column_default IN ('0', '0::bigint', '(0)::bigint'))
+      AND EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'connector_summary_evidence'
+                 AND column_name = 'source_revision' AND data_type = 'bigint' AND is_nullable = 'YES')
+      AND (SELECT count(*) FROM pg_proc p
+            WHERE p.pronamespace = to_regnamespace(current_schema())
+              AND p.proname IN ('pdpp_advance_connector_summary_source_revision',
+                                'pdpp_touch_connector_summary_source_row',
+                                'pdpp_touch_connector_summary_instance',
+                                'pdpp_touch_connector_summary_manifest')) = 4
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('pdpp_advance_connector_summary_source_revision', 'text', 'void', 'plpgsql',
+            ARRAY['target_id']::text[], $1::text),
+          ('pdpp_touch_connector_summary_source_row', '', 'trigger', 'plpgsql', NULL::text[], $2::text),
+          ('pdpp_touch_connector_summary_instance', '', 'trigger', 'plpgsql', NULL::text[], $3::text),
+          ('pdpp_touch_connector_summary_manifest', '', 'trigger', 'plpgsql', NULL::text[], $4::text)
+        ) AS expected(name, args, return_type, language, arg_names, body)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_proc p
+          WHERE p.pronamespace = to_regnamespace(current_schema()) AND p.proname = expected.name
+            AND pg_catalog.oidvectortypes(p.proargtypes) = expected.args
+            AND p.prorettype = to_regtype(expected.return_type)
+            AND p.prosrc = expected.body
+            AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = expected.language)
+            AND p.proconfig IS NULL AND NOT p.prosecdef AND p.provolatile = 'v' AND NOT p.proisstrict
+            AND p.proargnames IS NOT DISTINCT FROM expected.arg_names
+            AND p.proargdefaults IS NULL AND p.pronargdefaults = 0
+            AND p.prokind = 'f' AND NOT p.proretset AND p.proargmodes IS NULL
+            AND p.proparallel = 'u' AND p.procost = 100 AND p.prorows = 0 AND NOT p.proleakproof
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('connector_instances', 'pdpp_source_revision_connector_instances_update', 'pdpp_touch_connector_summary_instance', 17,
+            ARRAY['connector_id','created_at','display_name','manifest_generation','owner_subject_id','record_identity_generation',
+                  'record_reset_generation','revoked_at','source_binding_json','source_binding_key','source_kind','status','updated_at']::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_update', 'pdpp_touch_connector_summary_manifest', 17, ARRAY['connector_id','manifest']::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_insert', 'pdpp_touch_connector_summary_manifest', 5, ARRAY[]::text[]),
+          ('connectors', 'pdpp_source_revision_connectors_delete', 'pdpp_touch_connector_summary_manifest', 9, ARRAY[]::text[]),
+          ('records', 'pdpp_source_revision_records', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('version_counter', 'pdpp_source_revision_version_counter', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('connector_schedules', 'pdpp_source_revision_connector_schedules', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('controller_active_runs', 'pdpp_source_revision_controller_active_runs', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('retained_size_connection', 'pdpp_source_revision_retained_size_connection', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('retained_size_stream', 'pdpp_source_revision_retained_size_stream', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
+          ('spine_events', 'pdpp_source_revision_spine_events', 'pdpp_touch_connector_summary_source_row', 15, ARRAY[]::text[])
+        ) AS expected(relation, name, function_name, trigger_type, column_names)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_trigger t
+          JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_proc p ON p.oid = t.tgfoid
+          WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = expected.relation
+            AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
+            AND t.tgtype = expected.trigger_type AND t.tgqual IS NULL AND t.tgnargs = 0
+            AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
+            AND p.pronamespace = c.relnamespace AND p.proname = expected.function_name AND p.pronargs = 0
+            AND ARRAY(
+              SELECT a.attname::text FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attnum = ANY(t.tgattr::smallint[])
+              ORDER BY a.attname::text COLLATE "C"
+            ) = expected.column_names
+        )
+      )
+      AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                       WHERE NOT t.tgisinternal AND c.relnamespace = to_regnamespace(current_schema())
+                         AND c.relname IN ('record_changes','blobs','blob_bindings','run_history',
+                                           'retained_size_record_family','retained_size_top_rows')
+                         AND t.tgname = 'pdpp_source_revision_' || c.relname)
+    ) AS current`, [SOURCE_REVISION_ADVANCE_BODY, SOURCE_REVISION_SOURCE_ROW_BODY, SOURCE_REVISION_INSTANCE_BODY, SOURCE_REVISION_MANIFEST_BODY]);
+  return result.rows[0]?.current === true;
+}
+
+async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: SystemScope, client: PoolClient): Promise<void> {
+  // The repair advances every connection's source revision, which is install-wide work.
+  requireSystemScope(scope);
+  const sourceTables = [
+    "records",
+    "version_counter",
+    "connector_schedules",
+    "controller_active_runs",
+    // Spine rows are append/delete lifecycle facts. The terminal manifest
+    // stamp is an internal INSERT-time correction, so UPDATE is excluded to
+    // keep it from double-touching the receipt (SQLite has the same boundary).
+    "spine_events",
+    "retained_size_connection",
+    "retained_size_stream",
+    "manifest_write_violations",
+  ] as const;
+  const legacySourceTables = [
+    "record_changes",
+    "blobs",
+    "blob_bindings",
+    "run_history",
+    "retained_size_record_family",
+    "retained_size_top_rows",
+  ] as const;
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30min'");
+    await client.query(`
+      LOCK TABLE
+        connector_instances,
+        connector_summary_evidence,
+        connectors,
+        records,
+        version_counter,
+        connector_schedules,
+        controller_active_runs,
+        spine_events,
+        retained_size_connection,
+        retained_size_stream,
+        manifest_write_violations
+      IN ACCESS EXCLUSIVE MODE;
+
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS source_revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_summary_evidence
+        ADD COLUMN IF NOT EXISTS source_revision BIGINT;
+      UPDATE connector_instances SET source_revision = 0 WHERE source_revision IS NULL;
+    `);
+    const markerPath = process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH;
+    if (markerPath) {
+      writeFileSync(markerPath, `${process.pid}\n`, "utf8");
+    }
+
+    await client.query(`
+      DO $do$
+      DECLARE
+        extra record;
+        dependent text;
+        drop_kind text;
+        trig record;
+      BEGIN
+        -- Repair every pg_proc row carrying an expected name. Extra overloads
+        -- are dropped by prokind; an expected-signature row whose argument
+        -- names/defaults/modes or return type drifted cannot be repaired by
+        -- CREATE OR REPLACE, so it is dropped (after this install's own
+        -- dependent triggers, recreated below) and created fresh. No CASCADE:
+        -- any other dependent object fails the install naming that object.
+        FOR extra IN
+          SELECT p.oid, p.proname, p.prokind,
+                 pg_catalog.oidvectortypes(p.proargtypes) AS args,
+                 pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
+                 (pg_catalog.oidvectortypes(p.proargtypes) = expected.args) AS is_expected_signature,
+                 (p.prokind <> 'f'
+                  OR p.prorettype <> to_regtype(expected.return_type)
+                  OR p.proretset
+                  OR p.proargnames IS DISTINCT FROM expected.arg_names
+                  OR p.proargmodes IS NOT NULL
+                  OR p.proargdefaults IS NOT NULL
+                  OR p.pronargdefaults <> 0) AS signature_drifted
+            FROM pg_proc p
+            JOIN (VALUES
+              ('pdpp_advance_connector_summary_source_revision', 'text', 'void', ARRAY['target_id']::text[]),
+              ('pdpp_touch_connector_summary_source_row', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_instance', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_manifest', '', 'trigger', NULL::text[])
+            ) AS expected(name, args, return_type, arg_names) ON expected.name = p.proname
+           WHERE p.pronamespace = to_regnamespace(current_schema())
+             AND (pg_catalog.oidvectortypes(p.proargtypes) <> expected.args
+                  OR p.prokind <> 'f'
+                  OR p.prorettype <> to_regtype(expected.return_type)
+                  OR p.proretset
+                  OR p.proargnames IS DISTINCT FROM expected.arg_names
+                  OR p.proargmodes IS NOT NULL
+                  OR p.proargdefaults IS NOT NULL
+                  OR p.pronargdefaults <> 0)
+        LOOP
+          SELECT found.dependent INTO dependent FROM (
+            SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
+              FROM pg_depend d
+             WHERE d.refclassid = 'pg_proc'::regclass
+               AND d.refobjid = extra.oid
+               AND d.deptype IN ('n', 'e', 'a')
+               AND NOT (d.classid = 'pg_proc'::regclass AND d.objid = extra.oid)
+               AND NOT (d.classid = 'pg_trigger'::regclass AND EXISTS (
+                 SELECT 1 FROM pg_trigger t
+                   JOIN pg_class c ON c.oid = t.tgrelid
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE t.oid = d.objid AND n.nspname = current_schema()
+                    AND (c.relname, t.tgname) IN (('connector_instances', 'pdpp_source_revision_connector_instances_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_insert'),
+                                                ('connectors', 'pdpp_source_revision_connectors_delete'),
+                                                ('records', 'pdpp_source_revision_records'),
+                                                ('version_counter', 'pdpp_source_revision_version_counter'),
+                                                ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
+                                                ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
+                                                ('retained_size_connection', 'pdpp_source_revision_retained_size_connection'),
+                                                ('retained_size_stream', 'pdpp_source_revision_retained_size_stream'),
+                                                ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations'),
+                                                ('spine_events', 'pdpp_source_revision_spine_events'))))
+            UNION ALL
+            SELECT 'extension ' || e.extname
+              FROM pg_depend d
+              JOIN pg_extension e ON e.oid = d.refobjid
+             WHERE d.classid = 'pg_proc'::regclass AND d.objid = extra.oid
+               AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+          ) found
+           LIMIT 1;
+          IF dependent IS NOT NULL THEN
+            RAISE EXCEPTION 'cannot repair drifted function %(%) in schema %: dependent object % must be removed first',
+              extra.proname, extra.args, current_schema(), dependent;
+          END IF;
+          IF extra.is_expected_signature AND extra.signature_drifted THEN
+            -- Drop only this install's own triggers on the drifted function;
+            -- they are recreated below in this same transaction.
+            BEGIN
+              FOR trig IN
+                SELECT t.tgname, c.relname, n.nspname AS schema_name
+                  FROM pg_trigger t
+                  JOIN pg_class c ON c.oid = t.tgrelid
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
+                   AND n.nspname = current_schema()
+                   AND (c.relname, t.tgname) IN (('connector_instances', 'pdpp_source_revision_connector_instances_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_update'),
+                                                ('connectors', 'pdpp_source_revision_connectors_insert'),
+                                                ('connectors', 'pdpp_source_revision_connectors_delete'),
+                                                ('records', 'pdpp_source_revision_records'),
+                                                ('version_counter', 'pdpp_source_revision_version_counter'),
+                                                ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
+                                                ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
+                                                ('retained_size_connection', 'pdpp_source_revision_retained_size_connection'),
+                                                ('retained_size_stream', 'pdpp_source_revision_retained_size_stream'),
+                                                ('manifest_write_violations', 'pdpp_source_revision_manifest_write_violations'),
+                                                ('spine_events', 'pdpp_source_revision_spine_events'))
+              LOOP
+                EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, trig.schema_name, trig.relname);
+              END LOOP;
+            END;
+          END IF;
+          drop_kind := CASE extra.prokind
+            WHEN 'a' THEN 'AGGREGATE'
+            WHEN 'p' THEN 'PROCEDURE'
+            ELSE 'FUNCTION'
+          END;
+          EXECUTE format('DROP %s %I.%I(%s)', drop_kind, current_schema(), extra.proname,
+          -- A zero-argument aggregate has an empty identity, and DROP AGGREGATE spells it (*).
+          CASE WHEN extra.prokind = 'a' AND extra.identity_args = '' THEN '*' ELSE extra.identity_args END);
+        END LOOP;
+      END
+      $do$;
+
+      CREATE OR REPLACE FUNCTION pdpp_advance_connector_summary_source_revision(target_id TEXT)
+      RETURNS VOID
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_ADVANCE_BODY}$function$;
+
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_source_row()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_SOURCE_ROW_BODY}$function$;
+
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_instance()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_INSTANCE_BODY}$function$;
+
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_manifest()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_MANIFEST_BODY}$function$;
+
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() RESET ALL;
     `);
 
     // Trigger names intentionally enumerate the source boundary. The instance
@@ -5185,6 +5576,20 @@ async function ensurePostgresConnectorSummarySourceRevisionPrimitive(client: Poo
     // A complete reinstall is itself a knowledge boundary. Existing evidence
     // must be rebuilt after the last trigger is present; otherwise a writer
     // could have landed in an installation gap and left a clean-looking row.
+    // This install only runs when the steady-state check found drift, so
+    // advancing every instance here (saturating like the advance function)
+    // invalidates evidence computed while a touch/advance function or
+    // trigger was broken, without touching revisions on a steady-state boot.
+    // source_revision is excluded from the instance trigger's column list,
+    // so this update does not re-enter the touch function.
+    await client.query(`
+      UPDATE connector_instances
+         SET source_revision = CASE
+           WHEN source_revision IS NULL THEN 0
+           WHEN source_revision < 9223372036854775807::bigint THEN source_revision + 1
+           ELSE 9223372036854775807::bigint
+         END
+    `);
     await client.query("COMMIT");
   } catch (error) {
     try {
@@ -5428,56 +5833,138 @@ async function setSemanticHnswStatementTimeout(client: PoolClient, deadline: num
   await client.query(`SET statement_timeout = ${remainingMs}`);
 }
 
-async function ensureSemanticEmbeddingHnswIndex(client: PoolClient, log: StorageLog, deadline: number): Promise<void> {
-  const existing = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
-  const shape = readSemanticHnswIndexShape(existing.rows[0]);
-  if (isSemanticHnswIndexUsable(shape, semanticGlobalHnswPredicate())) {
+async function retireGlobalSemanticEmbeddingHnswIndex(
+  client: PoolClient,
+  log: StorageLog,
+  metadataBudgetMs: number,
+  initialRowsPerSecond: number | null
+): Promise<void> {
+  let deadline = Date.now() + metadataBudgetMs;
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const current = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
+  const global = readSemanticHnswIndexShape(current.rows[0]);
+  if (!global) return; // A fresh database never builds the global index, or pays for this inventory.
+  if (global.tableName !== "semantic_search_blob") {
+    throw new Error("global semantic index name belongs to another table; left unchanged");
+  }
+  if (process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS?.trim() === "0") {
+    log("[PDPP] Semantic index maintenance: kept global index because the per-connection builder is disabled");
     return;
   }
-  // The index is about to be absent or replaced; searches must fall back to
-  // the exact scoped scan until a rebuilt index is verified canonical again.
-  semanticGlobalHnswVerifiedUsable = false;
-  if (shape !== null) {
-    log(
-      `[PDPP] Semantic index maintenance: dropping unusable HNSW index ${SEMANTIC_HNSW_INDEX_NAME} (${describeSemanticHnswIndexMismatch(shape, semanticGlobalHnswPredicate())})`
-    );
+
+  const inventory = () => client.query<{ connector_instance_id: string; indexed_rows: string }>(
+    `SELECT connector_instance_id, COUNT(*)::text AS indexed_rows FROM semantic_search_blob
+      WHERE vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}
+      GROUP BY connector_instance_id HAVING COUNT(*) >= $1::bigint
+      ORDER BY connector_instance_id`,
+    [semanticHotHnswMinRows()]
+  );
+  // The builder uses a retention estimate. Retire only after an exact vector
+  // inventory check, not because the estimate and build receipts looked good.
+  // The estimate can also miss an eligible connection entirely (its size rows
+  // say 0 while its vectors are real), and the builder runs once per startup,
+  // so a missing partial found here is built here, through the same
+  // per-connection build the candidate loop uses, with the exact count as the
+  // size estimate. The exact inventory stays the authority: retirement still
+  // requires every connection it names to verify afterwards.
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const before = (await inventory()).rows;
+  const missing: typeof before = [];
+  await before.reduce(async (previous, row) => {
+    await previous;
     await setSemanticHnswStatementTimeout(client, deadline);
-    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(SEMANTIC_HNSW_INDEX_NAME)}`);
+    const predicate = semanticHotHnswPredicate(row.connector_instance_id);
+    const indexes = await client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+    if (!indexes.rows.some((index) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(index), predicate))) {
+      missing.push(row);
+    }
+  }, Promise.resolve());
+
+  let after: string[];
+  if (missing.length > 0) {
+    log(
+      `[PDPP] Semantic index maintenance: building missing per-connection indexes before retiring the global index: ${missing
+        .map((row) => row.connector_instance_id)
+        .join(", ")}`
+    );
+    const names = new Map<string, number>();
+    for (const row of before) {
+      const name = semanticHotHnswIndexName(row.connector_instance_id);
+      names.set(name, (names.get(name) ?? 0) + 1);
+    }
+    // Builds run one at a time on this client, under the maintenance advisory
+    // lock the caller holds, outside any transaction (CREATE INDEX
+    // CONCURRENTLY requires that). The session lock_timeout bounds each lock
+    // wait; each build gets the candidate budget for its exact row count
+    // rather than whatever is left of the inventory deadline, and each
+    // metadata phase gets a fresh metadata deadline, as in the candidate loop.
+    let rowsPerSecond = initialRowsPerSecond;
+    const failures: { instance: string; error: unknown }[] = [];
+    await missing.reduce(async (previous, row) => {
+      await previous;
+      try {
+        rowsPerSecond = await ensureSemanticHotHnswIndex(client, log, {
+          instance: row.connector_instance_id,
+          estimatedRows: row.indexed_rows,
+          metadataBudgetMs,
+          rowsPerSecond,
+          nameCollision: (names.get(semanticHotHnswIndexName(row.connector_instance_id)) ?? 0) > 1,
+        });
+      } catch (error) {
+        failures.push({ instance: row.connector_instance_id, error });
+        log(
+          `[PDPP] Semantic index maintenance: hot-source index ${semanticHotHnswIndexName(row.connector_instance_id)} pending retry: ${postgresMaintenanceErrorMessage(error)}`
+        );
+      }
+    }, Promise.resolve());
+
+    deadline = Date.now() + metadataBudgetMs;
+    await setSemanticHnswStatementTimeout(client, deadline);
+    const afterRows = (await inventory()).rows;
+    after = afterRows.map((row) => row.connector_instance_id);
+    const stillMissing: string[] = [];
+    await afterRows.reduce(async (previous, row) => {
+      await previous;
+      await setSemanticHnswStatementTimeout(client, deadline);
+      const predicate = semanticHotHnswPredicate(row.connector_instance_id);
+      const indexes = await client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+      if (!indexes.rows.some((index) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(index), predicate))) {
+        stillMissing.push(row.connector_instance_id);
+      }
+    }, Promise.resolve());
+    if (stillMissing.length > 0) {
+      const firstFailure = failures[0]
+        ? `; first build failure (${failures[0].instance}): ${postgresMaintenanceErrorMessage(failures[0].error)}`
+        : "";
+      log(
+        `[PDPP] Semantic index maintenance: kept global index; eligible connections still lack a verified partial: ${stillMissing.join(", ")}`
+      );
+      throw new Error(
+        `kept global semantic index because an eligible connection lacks a verified partial: ${stillMissing.join(", ")}${firstFailure}`
+      );
+    }
+  } else {
+    await setSemanticHnswStatementTimeout(client, deadline);
+    after = (await inventory()).rows.map((row) => row.connector_instance_id);
   }
 
-  // HNSW builds want the graph in maintenance_work_mem; the Postgres default
-  // (64MB) forces a much slower build at the live table size. SET values
-  // cannot be bound parameters; the value is validated against a strict
-  // size-literal pattern before interpolation.
-  const workMem = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM || "256MB";
-  const workMemValid = POSTGRES_WORK_MEM_LITERAL.test(workMem);
-  try {
-    if (workMemValid) {
-      await client.query(`SET maintenance_work_mem = '${workMem}'`);
-    }
-    // Parallel HNSW builds allocate dynamic shared memory proportional to
-    // maintenance_work_mem; containerized Postgres commonly runs with the 64MB
-    // /dev/shm default. Build serially so this optional job is safe in the
-    // smallest supported container.
-    await client.query("SET max_parallel_maintenance_workers = 0");
+  const beforeIds = before.map((row) => row.connector_instance_id);
+  const changed = [
+    ...beforeIds.filter((instance) => !after.includes(instance)),
+    ...after.filter((instance) => !beforeIds.includes(instance)),
+  ];
+  if (changed.length > 0) {
     log(
-      `[PDPP] Semantic index maintenance: building HNSW index ${SEMANTIC_HNSW_INDEX_NAME} (cosine, ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS} dims${workMemValid ? `, maintenance_work_mem=${workMem}` : ""}, serial build)`
+      `[PDPP] Semantic index maintenance: kept global index; eligible connections changed during verification: ${changed.join(", ")}`
     );
-    const startedAt = Date.now();
-    await setSemanticHnswStatementTimeout(client, deadline);
-    await client.query(
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${SEMANTIC_HNSW_INDEX_NAME}
-         ON semantic_search_blob
-         USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
-         WHERE (vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})`
+    throw new Error(
+      `kept global semantic index because eligible connections changed during verification: ${changed.join(", ")}`
     );
-    log(`[PDPP] Semantic index maintenance: HNSW index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
-  } finally {
-    await client.query("RESET max_parallel_maintenance_workers").catch(() => undefined);
-    if (workMemValid) {
-      await client.query("RESET maintenance_work_mem").catch(() => undefined);
-    }
   }
+
+  await setSemanticHnswStatementTimeout(client, deadline);
+  await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(SEMANTIC_HNSW_INDEX_NAME)}`);
+  log(`[PDPP] Semantic index maintenance: retired the global index after verifying ${after.length} connection indexes`);
 }
 
 function sqlIdentifier(value: string): string {
@@ -5488,97 +5975,188 @@ function sqlLiteral(value: string): string {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
 
-function semanticHotHnswIndexName(connectorId: string, connectorInstanceId: string): string {
-  const connector =
-    String(connectorId || "connector")
-      .toLowerCase()
-      .replace(SEMANTIC_CONNECTOR_SAFE_CHARS, "_")
-      .replace(SEMANTIC_CONNECTOR_TRIM, "")
-      .slice(0, 24) || "connector";
-  const instance =
-    String(connectorInstanceId || "")
-      .replace(CONNECTOR_INSTANCE_PREFIX, "")
-      .replace(CONNECTOR_INSTANCE_SAFE_CHARS, "")
-      .slice(0, 8) ||
-    createHash("sha256")
-      .update(String(connectorInstanceId || ""))
-      .digest("hex")
-      .slice(0, 8);
-  return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${connector}_${instance}`.slice(0, 63);
+function semanticHotHnswIndexName(connectorInstanceId: string): string {
+  return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${createHash("md5").update(connectorInstanceId).digest("hex").slice(0, 16)}`;
+}
+
+function semanticHotWorkMemKiB(rows: number): number {
+  const rawCeiling = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM ?? "1GB";
+  const match = /^(\d+)(kB|MB|GB)$/.exec(rawCeiling);
+  const unit = match?.[2] === "GB" ? 1024 * 1024 : match?.[2] === "MB" ? 1024 : 1;
+  const configured = match ? Number(match[1]) * unit : 1024 * 1024;
+  // PostgreSQL caps maintenance_work_mem at 2147483647 kB.
+  const ceiling = configured > 2_147_483_647 ? 2_147_483_647 : configured > 0 ? configured : 1024 * 1024;
+  // Budget 1.7 kB per vector plus 20%, rounding to KiB. Aim for at least 256 MiB without exceeding the explicit ceiling.
+  const estimate = Math.ceil((rows * 2040) / 1024);
+  return Math.min(Math.max(estimate, 256 * 1024), ceiling);
+}
+
+export function semanticHnswCandidateBudgetMs(rows: number, measured: number | null, floor: number): number {
+  const rate = measured !== null && Number.isFinite(measured) && measured > 0 ? Math.max(1, measured) : 400;
+  return Math.min(12 * 60 * 60 * 1_000, Math.max(floor, Math.ceil((Math.max(0, rows) / rate) * 2_000)));
+}
+
+/**
+ * Build (or verify) one connection's partial HNSW index. This is the single
+ * build path for both callers: the candidate loop, which sizes candidates
+ * from the retention estimate, and the global-index retirer, which sizes the
+ * connections its exact inventory found missing from that exact count.
+ * Returns the updated measured build rate.
+ */
+async function ensureSemanticHotHnswIndex(
+  client: PoolClient,
+  log: StorageLog,
+  {
+    instance,
+    estimatedRows,
+    metadataBudgetMs,
+    rowsPerSecond,
+    nameCollision,
+  }: {
+    instance: string;
+    estimatedRows: string;
+    metadataBudgetMs: number;
+    rowsPerSecond: number | null;
+    nameCollision: boolean;
+  }
+): Promise<number | null> {
+  const indexName = semanticHotHnswIndexName(instance);
+  const predicate = semanticHotHnswPredicate(instance);
+  const estimated = Number(estimatedRows);
+  let deadline = Date.now() + metadataBudgetMs;
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const readMatching = () => client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+  const candidates = await readMatching();
+  if (candidates.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
+    return rowsPerSecond; // A verified old name is already enough.
+  }
+  if (nameCollision) {
+    throw new Error(`hot index name collision at ${indexName}; existing indexes left unchanged`);
+  }
+  const expectedByName = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [indexName]);
+  const existing = readSemanticHnswIndexShape(expectedByName.rows[0]);
+  if (existing && existing.tableName !== "semantic_search_blob") {
+    throw new Error(`index name ${indexName} is already used by another table; it was not dropped`);
+  }
+  const leftovers = new Set<string>();
+  if (existing) leftovers.add(indexName);
+  for (const item of candidates.rows) {
+    const shape = readSemanticHnswIndexShape(item);
+    const name = item.index_name;
+    if (shape?.tableName === "semantic_search_blob" && typeof name === "string" && name.startsWith(SEMANTIC_HOT_HNSW_INDEX_PREFIX)) {
+      leftovers.add(name);
+    }
+  }
+  if (leftovers.size) {
+    await [...leftovers].reduce(async (preceding, name) => {
+      await preceding;
+      await setSemanticHnswStatementTimeout(client, deadline);
+      log(`[PDPP] Semantic index maintenance: dropping unusable hot-source index ${name} (shape or predicate mismatch)`);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(name)}`);
+    }, Promise.resolve());
+  }
+  const workMem = semanticHotWorkMemKiB(estimated);
+  log(`[PDPP] Semantic index maintenance: building hot-source index ${indexName} (${estimatedRows} rows, maintenance_work_mem=${workMem}kB)`);
+  let buildError: unknown;
+  let buildElapsed = 0;
+  try {
+    await client.query(`SET maintenance_work_mem = '${workMem}kB'`);
+    await client.query("SET max_parallel_maintenance_workers = 0");
+    const buildStarted = Date.now();
+    await setSemanticHnswStatementTimeout(client, buildStarted + (configuredPostgresSemanticHnswBuildTimeoutMs() ?? semanticHnswCandidateBudgetMs(estimated, rowsPerSecond, metadataBudgetMs)));
+    await client.query(
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
+         ON semantic_search_blob
+         USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
+         WHERE connector_instance_id = ${sqlLiteral(instance)}
+           AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
+    );
+    buildElapsed = Math.max(1, Date.now() - buildStarted);
+  } catch (error) {
+    buildError = error;
+  } finally {
+    try {
+      await client.query("RESET max_parallel_maintenance_workers");
+    } finally {
+      await client.query("RESET maintenance_work_mem");
+    }
+  }
+  deadline = Date.now() + metadataBudgetMs;
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const built = await readMatching();
+  if (!built.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
+    const unusable = built.rows.some((r) => r.index_name === indexName && r.table_name === "semantic_search_blob");
+    if (unusable) {
+      await setSemanticHnswStatementTimeout(client, deadline);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(indexName)}`);
+    }
+    throw buildError ?? new Error(`hot-source index ${indexName} did not pass the read gate after build`);
+  }
+  if (buildElapsed > 0 && estimated > 0 && Number.isFinite(estimated)) {
+    const measured = estimated / (buildElapsed / 1_000);
+    // Keep the slower observed rate; a tiny build must not reset the
+    // budget for a candidate large enough to spill to disk.
+    const updatedRowsPerSecond = rowsPerSecond === null ? measured : Math.min(rowsPerSecond, measured);
+    await client.query("UPDATE semantic_hnsw_index_build SET build_rows_per_second = $1 WHERE build_key = 'semantic_hnsw'", [updatedRowsPerSecond]);
+    log(`[PDPP] Semantic index maintenance: completed ${indexName}: ~${estimated} rows in ${(buildElapsed / 1_000).toFixed(1)}s (~${measured.toFixed(1)} rows/s)`);
+    return updatedRowsPerSecond;
+  }
+  return rowsPerSecond;
 }
 
 async function ensureSemanticHotHnswIndexes(
   scope: SystemScope,
   client: PoolClient,
   log: StorageLog,
-  deadline: number
-): Promise<void> {
+  metadataBudgetMs: number,
+  initialRowsPerSecond: number | null
+): Promise<number | null> {
   requireSystemScope(scope);
-  if (!(await hasPgvectorExtension(client))) {
-    return;
+  // An explicit zero is the off setting. A positive legacy count cap no longer limits coverage.
+  if (process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS?.trim() === "0" || !(await hasPgvectorExtension(client))) {
+    return initialRowsPerSecond;
   }
-  const minRows = semanticHotHnswMinRows();
-  const maxIndexes = semanticHotHnswMaxIndexes();
-  if (maxIndexes <= 0) {
-    return;
-  }
-  const totalResult = await client.query(
-    `SELECT COUNT(*)::bigint AS n
-       FROM semantic_search_blob
-      WHERE vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
-  );
-  const totalRows = Number(totalResult.rows[0]?.n || 0);
-  if (totalRows <= 0) {
-    return;
-  }
-  const maxRows = Math.max(minRows, Math.floor(totalRows * semanticHotHnswMaxTableShare()));
-  const hot = await client.query(
-    `SELECT connector_id, connector_instance_id, SUM(record_count)::bigint AS indexed_rows
+  let rowsPerSecond = initialRowsPerSecond;
+  const deadline = Date.now() + metadataBudgetMs;
+  await setSemanticHnswStatementTimeout(client, deadline);
+  // Candidates come from the per-stream size table, not a count over
+  // semantic_search_blob: that count reads the whole vector table on every boot.
+  // Record counts bound the embedding rows, so they are a safe size estimate.
+  // A connection this estimate misses is still caught by the retirer's exact
+  // inventory when a global index remains to retire.
+  const hot = await client.query<{ connector_instance_id: string; indexed_rows: string }>(
+    `SELECT connector_instance_id, SUM(record_count)::text AS indexed_rows
        FROM retained_size_stream
-      WHERE dirty = 0
-      GROUP BY connector_id, connector_instance_id
-     HAVING SUM(record_count) >= $1
-        AND SUM(record_count) <= $2
-      ORDER BY SUM(record_count) DESC, connector_id ASC, connector_instance_id ASC
-      LIMIT $3`,
-    [minRows, maxRows, maxIndexes]
+      GROUP BY connector_instance_id
+     HAVING SUM(record_count) >= $1::bigint
+      ORDER BY SUM(record_count) ASC, connector_instance_id ASC`,
+    [semanticHotHnswMinRows()]
   );
-  if (hot.rowCount === 0) {
-    return;
+  const names = new Map<string, number>();
+  for (const row of hot.rows) {
+    const name = semanticHotHnswIndexName(row.connector_instance_id);
+    names.set(name, (names.get(name) ?? 0) + 1);
   }
+  const failures: unknown[] = [];
   await hot.rows.reduce(async (previous, row) => {
     await previous;
-    const indexName = semanticHotHnswIndexName(row.connector_id, row.connector_instance_id);
-    log(
-      `[PDPP] Semantic index migration: ensuring hot-source HNSW index ${indexName} (${row.connector_id}, ${row.indexed_rows} rows)`
-    );
-    const existing = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [indexName]);
-    const shape = readSemanticHnswIndexShape(existing.rows[0]);
-    const expectedPredicate = semanticHotHnswPredicate(String(row.connector_instance_id));
-    if (isSemanticHnswIndexUsable(shape, expectedPredicate)) {
-      return;
-    }
-    if (shape !== null) {
-      log(
-        `[PDPP] Semantic index maintenance: dropping unusable hot-source index ${indexName} (${describeSemanticHnswIndexMismatch(shape, expectedPredicate)})`
-      );
-      await setSemanticHnswStatementTimeout(client, deadline);
-      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(indexName)}`);
-    }
-    await client.query("SET max_parallel_maintenance_workers = 0");
     try {
-      await setSemanticHnswStatementTimeout(client, deadline);
-      await client.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
-           ON semantic_search_blob
-           USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
-           WHERE connector_instance_id = ${sqlLiteral(row.connector_instance_id)}
-             AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
-      );
-    } finally {
-      await client.query("RESET max_parallel_maintenance_workers");
+      rowsPerSecond = await ensureSemanticHotHnswIndex(client, log, {
+        instance: row.connector_instance_id,
+        estimatedRows: row.indexed_rows,
+        metadataBudgetMs,
+        rowsPerSecond,
+        nameCollision: (names.get(semanticHotHnswIndexName(row.connector_instance_id)) ?? 0) > 1,
+      });
+    } catch (error) {
+      failures.push(error);
+      log(`[PDPP] Semantic index maintenance: hot-source index ${semanticHotHnswIndexName(row.connector_instance_id)} pending retry: ${postgresMaintenanceErrorMessage(error)}`);
     }
   }, Promise.resolve());
+  if (failures.length > 0) {
+    throw new Error(`${failures.length} hot-source index checks failed; first: ${postgresMaintenanceErrorMessage(failures[0])}`);
+  }
+  return rowsPerSecond;
 }
 
 interface PostgresSemanticHnswMaintenanceOptions {
@@ -5655,12 +6233,15 @@ export async function runPostgresSemanticHnswMaintenance({
     }
 
     const timeoutMs = resolvePostgresSemanticHnswBuildTimeoutMs();
-    const deadline = Date.now() + timeoutMs;
     await client.query(`SET statement_timeout = ${timeoutMs}`);
     sessionSettingsApplied = true;
     await client.query(`SET lock_timeout = ${POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS}`);
-    await ensureSemanticEmbeddingHnswIndex(client, log, deadline);
-    await ensureSemanticHotHnswIndexes(scope, client, log, deadline);
+    const vectorTable = await client.query("SELECT to_regclass('semantic_search_blob') IS NOT NULL AS available");
+    if (vectorTable.rows[0]?.available !== true) throw new Error("relation semantic_search_blob does not exist");
+    await client.query("ALTER TABLE semantic_hnsw_index_build ADD COLUMN IF NOT EXISTS build_rows_per_second DOUBLE PRECISION");
+    const measured = await client.query<{ build_rows_per_second: number | null }>("SELECT build_rows_per_second FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'");
+    const rowsPerSecond = await ensureSemanticHotHnswIndexes(scope, client, log, timeoutMs, measured.rows[0]?.build_rows_per_second ?? null);
+    await retireGlobalSemanticEmbeddingHnswIndex(client, log, timeoutMs, rowsPerSecond);
     await updateSemanticHnswBuildState(client, {
       completedAt: new Date().toISOString(),
       lastError: null,
@@ -5688,41 +6269,29 @@ export async function runPostgresSemanticHnswMaintenance({
 }
 
 /**
- * Whether the global semantic HNSW index is present in the catalog with the
- * canonical shape. The search path uses this to decide whether it may take the
- * bounded ANN candidate window; while the answer is false it must stay on the
- * exact scoped scan, which is slower but cannot under-return.
- *
- * Only the positive answer is cached. A verified-canonical index is dropped
- * only by this module's own maintenance (which clears the cache), so caching
- * `true` cannot outlive the index. A negative answer is never cached, so a
- * search issued while the builder is still running picks the index up on the
- * first call after the build commits.
+ * Positive cache for isPostgresSemanticInstanceHnswUsable. A verified partial
+ * is dropped only by this module's maintenance, so caching `true` cannot
+ * outlive the index; a negative answer is never cached, so a search issued
+ * while the builder runs picks the index up after the build commits.
  */
-let semanticGlobalHnswVerifiedUsable = false;
+const semanticInstanceHnswVerifiedUsable = new Set<string>();
 
 export function __resetPostgresSemanticHnswReadinessCacheForTest(): void {
-  semanticGlobalHnswVerifiedUsable = false;
+  semanticInstanceHnswVerifiedUsable.clear();
 }
 
-export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
-  if (!isPostgresStorageBackend()) {
-    return false;
-  }
-  if (semanticGlobalHnswVerifiedUsable) {
-    return true;
-  }
+/** A same-dimension, ready partial for this exact connection, even with no global index. */
+export async function isPostgresSemanticInstanceHnswUsable(connectorInstanceId: string): Promise<boolean> {
+  if (!isPostgresStorageBackend()) return false;
+  if (semanticInstanceHnswVerifiedUsable.has(connectorInstanceId)) return true;
+  const predicate = semanticHotHnswPredicate(connectorInstanceId);
   try {
-    const existing = await postgresQuery(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
-    const usable = isSemanticHnswIndexUsable(
-      readSemanticHnswIndexShape(existing.rows[0] as Record<string, unknown> | undefined),
-      semanticGlobalHnswPredicate()
-    );
-    semanticGlobalHnswVerifiedUsable = usable;
+    const result = await postgresQuery(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+    const usable = result.rows.some((row) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(row), predicate));
+    if (usable) semanticInstanceHnswVerifiedUsable.add(connectorInstanceId);
     return usable;
   } catch {
-    // A catalog read failure must not upgrade the read path to the
-    // possibly-truncating candidate window.
+    // As for the global index: a catalog read failure keeps the exact path.
     return false;
   }
 }
@@ -6164,6 +6733,26 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     if (!bootstrapExclusionHeld) {
       log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;
+    }
+    if (!handle.requested) {
+      try {
+        // Retiring a redundant index is optional maintenance, never a boot gate.
+        await client.query("SET lock_timeout = '2s'");
+        await client.query("SET statement_timeout = '15s'");
+        const primary = await readPostgresIndexDefinition(client, "semantic_search_blob_pkey");
+        if (primary?.valid && primary.ready &&
+          normalizePostgresIndexDefinition(primary.definition).includes(
+            normalizePostgresIndexDefinition("semantic_search_blob USING btree (connector_instance_id, scope_key, record_key)")
+          )) {
+          await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_semantic_search_scope");
+        }
+      } catch (error) {
+        if (handle.requested) throw error;
+        log(`[PDPP] Redundant semantic scope index cleanup will retry on next start: ${postgresMaintenanceErrorMessage(error)}`);
+      } finally {
+        await client.query("RESET lock_timeout");
+        await client.query("SET statement_timeout = 0");
+      }
     }
     for (const index of READ_PATH_INDEXES) {
       if (handle.requested) {
@@ -6922,7 +7511,7 @@ async function reconcilePostgresLegacySchedulerRunHistory(scope: SystemScope, cl
   }
 }
 
-async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolClient): Promise<void> {
+async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolClient, log: StorageLog): Promise<void> {
   requireSystemScope(scope);
   const legacyExists = await hasPostgresTable(client, "scheduler_run_history");
   if (!legacyExists) {
@@ -6931,6 +7520,9 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
 
   await client.query("BEGIN");
   try {
+    // Bound lock acquisition only; the merge/rename may legitimately run long.
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30min'");
     const runHistoryExists = await hasPostgresTable(client, "run_history");
     if (runHistoryExists) {
       const countResult = await client.query<{ n: string }>("SELECT COUNT(*)::text AS n FROM run_history");
@@ -7007,9 +7599,22 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
   // (the same connection's same run recorded twice under different
   // rows), which must fail the migration loudly rather than leave the
   // writer's ON CONFLICT target unindexed and silently degraded.
-  await client.query("DROP INDEX IF EXISTS uniq_pg_run_history_run_id");
-  await client.query(
-    "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pg_run_history_run_id_instance ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL"
+  // Bound lock acquisition (retrying lock_timeout) so a long-running query
+  // cannot hang startup behind the index drop/build; statement_timeout stays
+  // large because building the index on a big table may legitimately run long.
+  const timeouts = { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 };
+  await retryPostgresRunHistoryMigrationTimeout(
+    "run_history run_id instance unique index",
+    timeouts,
+    log,
+    () =>
+      withPostgresMigrationTimeouts(client, timeouts, async () => {
+        await client.query("DROP INDEX IF EXISTS uniq_pg_run_history_run_id");
+        await client.query(
+          "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pg_run_history_run_id_instance ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL"
+        );
+      }),
+    { data: "the run_history run_id instance unique index", tables: "run_history", lockOnly: true }
   );
 }
 
@@ -7029,7 +7634,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
 // second run finds completed_at already nullable and no-ops); a no-op on
 // fresh installs (run_history is created nullable from the start, so the
 // `information_schema` check below is false immediately).
-async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient): Promise<void> {
+async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient, log: StorageLog): Promise<void> {
   const runHistoryExists = await hasPostgresTable(client, "run_history");
   if (!runHistoryExists) {
     return;
@@ -7045,7 +7650,19 @@ async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient):
     // rather than throw on an unexpected shape) — nothing to repair.
     return;
   }
-  await client.query("ALTER TABLE run_history ALTER COLUMN completed_at DROP NOT NULL");
+  // Bound the ACCESS EXCLUSIVE lock wait (retrying lock_timeout) so a
+  // long-running query cannot hang startup; statement_timeout stays large.
+  const timeouts = { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 };
+  await retryPostgresRunHistoryMigrationTimeout(
+    "run_history completed_at nullable",
+    timeouts,
+    log,
+    () =>
+      withPostgresMigrationTimeouts(client, timeouts, async () => {
+        await client.query("ALTER TABLE run_history ALTER COLUMN completed_at DROP NOT NULL");
+      }),
+    { data: "the run_history completed_at repair", tables: "run_history", lockOnly: true }
+  );
 }
 
 // `run_history.scheduler_managed` is false for every row the spine-driven
@@ -7125,14 +7742,14 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
   timeouts: PostgresMigrationTimeouts,
   log: StorageLog,
   operation: () => Promise<T>,
-  blocked: { readonly data: string; readonly tables: string } = { data: "run_history ownership data", tables: "run_history or spine_events" }
+  blocked: { readonly data: string; readonly tables: string; readonly lockOnly?: boolean } = { data: "run_history ownership data", tables: "run_history or spine_events" }
 ): Promise<T> {
   for (let attempt = 1; attempt <= PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS; attempt += 1) {
     try {
       return await operation();
     } catch (err) {
       const timeoutKind = postgresMigrationTimeoutKind(err);
-      if (!timeoutKind) {
+      if (!timeoutKind || (blocked.lockOnly && timeoutKind !== "lock_timeout")) {
         throw err;
       }
       if (attempt === PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS) {
@@ -7352,7 +7969,7 @@ async function migratePostgresConnectorMaintenanceCursorNameCheck(client: PoolCl
   );
 }
 
-async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScope, client: PoolClient, log: StorageLog): Promise<void> {
   requireSystemScope(scope);
   const checks: boolean[] = [];
   await sequentially(
@@ -7372,7 +7989,23 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScop
       checks.push(await hasPostgresColumn(client, table, "connector_instance_id"));
     }
   );
-  await client.query("ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS fields_fingerprint TEXT");
+  // Check before ALTER: ADD COLUMN IF NOT EXISTS still takes an unbounded
+  // ACCESS EXCLUSIVE lock on every steady-state boot.
+  if (!(await hasPostgresColumn(client, "semantic_search_backfill_progress", "fields_fingerprint"))) {
+    const timeouts = { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 };
+    await retryPostgresRunHistoryMigrationTimeout(
+      "semantic_search_backfill_progress fields_fingerprint column",
+      timeouts,
+      log,
+      () =>
+        withPostgresMigrationTimeouts(client, timeouts, async () => {
+          await client.query(
+            "ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS fields_fingerprint TEXT"
+          );
+        }),
+      { data: "the semantic search backfill fields_fingerprint column", tables: "semantic_search_backfill_progress", lockOnly: true }
+    );
+  }
   if (checks.every(Boolean)) {
     await ensurePostgresChangesFloor(scope, client);
     await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
@@ -7381,6 +8014,9 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScop
 
   await client.query("BEGIN");
   try {
+    // Bound lock acquisition only; backfills may legitimately run long.
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30min'");
     const instanceIds = new Map();
     const resolveInstanceId = async (connectorId: string): Promise<string> => {
       if (!instanceIds.has(connectorId)) {
@@ -7528,6 +8164,8 @@ async function ensurePostgresChangesFloor(scope: SystemScope, client: PoolClient
   }
   await client.query("BEGIN");
   try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30min'");
     // Serialize concurrent starters: the loser re-checks after the winner commits.
     await client.query("LOCK TABLE version_counter IN ACCESS EXCLUSIVE MODE");
     if (!(await hasPostgresColumn(client, "version_counter", "changes_floor"))) {
@@ -7622,20 +8260,17 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
       expectedFragments: ["blob_bindings USING btree (connector_instance_id, stream, record_key)"],
       name: "idx_pg_blob_bindings_record",
     });
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
-        "CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope ON semantic_search_blob(connector_instance_id, scope_key)",
-      expectedFragments: ["semantic_search_blob USING btree (connector_instance_id, scope_key)"],
-      name: "idx_pg_semantic_search_scope",
-    });
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
-        'CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope_c ON semantic_search_blob(connector_instance_id, (scope_key COLLATE "C"), (record_key COLLATE "C"))',
-      expectedFragments: [
-        'semantic_search_blob USING btree (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C")',
-      ],
-      name: "idx_pg_semantic_search_scope_c",
-    });
+    // Do not resurrect the old byte-ordered index after cutover.
+    if (!(await hasPostgresSemanticCKeyIndex(client))) {
+      await ensurePostgresIndexDefinition(client, {
+        createSql:
+          'CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope_c ON semantic_search_blob(connector_instance_id, (scope_key COLLATE "C"), (record_key COLLATE "C"))',
+        expectedFragments: [
+          'semantic_search_blob USING btree (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C")',
+        ],
+        name: "idx_pg_semantic_search_scope_c",
+      });
+    }
   });
 }
 
@@ -7674,7 +8309,7 @@ interface PostgresIndexDefinition {
 }
 
 async function readPostgresIndexDefinition(
-  client: PoolClient,
+  client: Pick<PoolClient, "query">,
   indexName: string
 ): Promise<PostgresIndexDefinition | null> {
   const existing = await client.query<PostgresIndexDefinition>(
@@ -7750,6 +8385,230 @@ async function ensurePostgresLexicalScopedGinIndex(
        USING GIN (connector_instance_id, stream, document)`
   );
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+}
+
+/**
+ * The semantic-proof invalidation triggers on semantic_search_blob. Each
+ * definition pattern matches what pg_get_triggerdef renders for the wanted
+ * trigger (allowing a schema qualifier on the table/function), so an
+ * unchanged trigger is recognised exactly and left alone.
+ */
+const SEMANTIC_PROOF_TRIGGERS = [
+  {
+    name: "semantic_proof_after_insert",
+    createSql: `CREATE TRIGGER semantic_proof_after_insert AFTER INSERT ON semantic_search_blob
+      REFERENCING NEW TABLE AS semantic_new_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_insert after insert on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing new table as semantic_new_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+  {
+    name: "semantic_proof_after_update",
+    createSql: `CREATE TRIGGER semantic_proof_after_update AFTER UPDATE ON semantic_search_blob
+      REFERENCING OLD TABLE AS semantic_old_rows NEW TABLE AS semantic_new_rows
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_update after update on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing old table as semantic_old_rows new table as semantic_new_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+  {
+    name: "semantic_proof_after_delete",
+    createSql: `CREATE TRIGGER semantic_proof_after_delete AFTER DELETE ON semantic_search_blob
+      REFERENCING OLD TABLE AS semantic_old_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_delete after delete on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? referencing old table as semantic_old_rows for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+  {
+    name: "semantic_proof_after_truncate",
+    createSql: `CREATE TRIGGER semantic_proof_after_truncate AFTER TRUNCATE ON semantic_search_blob
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof()`,
+    definitionPattern:
+      /^create trigger semantic_proof_after_truncate after truncate on (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?semantic_search_blob"? for each statement execute function (?:(?:"[^"]+"|[a-z_][a-z0-9_]*)\.)?"?pdpp_invalidate_semantic_proof"?\(\)$/,
+  },
+] as const;
+
+/**
+ * Create each semantic-proof trigger only when it is missing or its
+ * definition differs. Dropping and re-creating all four on every bootstrap
+ * took a SHARE ROW EXCLUSIVE lock on semantic_search_blob four times per
+ * restart; an unchanged second bootstrap now issues no DROP/CREATE TRIGGER.
+ */
+export async function ensurePostgresSemanticProofTriggers(
+  scope: SystemScope,
+  client: Pick<PoolClient, "query">
+): Promise<void> {
+  requireSystemScope(scope);
+  const existing = await client.query<{ tgname: string; definition: string; tgenabled: string }>(
+    `SELECT tgname, pg_get_triggerdef(oid) AS definition, tgenabled
+       FROM pg_trigger
+      WHERE tgrelid = 'semantic_search_blob'::regclass
+        AND NOT tgisinternal
+        AND tgname = ANY($1)`,
+    [SEMANTIC_PROOF_TRIGGERS.map((trigger) => trigger.name)]
+  );
+  const byName = new Map(existing.rows.map((row) => [row.tgname, row]));
+  const changed = SEMANTIC_PROOF_TRIGGERS.filter((trigger) => {
+    const row = byName.get(trigger.name);
+    const normalized = row?.definition.trim().toLowerCase().replace(/\s+/g, " ").replace(/;$/, "");
+    // A trigger that does not fire in an ordinary session is changed even
+    // when its definition matches, or proofs go stale across every restart:
+    // 'D' (disabled for maintenance, a restore, or a bulk load) and 'R'
+    // (fires only under session_replication_role = replica). 'O' and 'A'
+    // (always) both fire, so an operator's 'A' is kept.
+    return (
+      normalized === undefined ||
+      (row?.tgenabled !== "O" && row?.tgenabled !== "A") ||
+      !trigger.definitionPattern.test(normalized)
+    );
+  });
+  if (changed.length === 0) {
+    return;
+  }
+  // Drop+create in one explicit transaction so no write can slip between a
+  // DROP and its CREATE (or past a crash in that gap) without firing the
+  // invalidation; clearing verified proof in the same transaction covers
+  // writes that landed while a trigger was missing, changed, or disabled.
+  await client.query("BEGIN");
+  try {
+    for (const trigger of changed) {
+      if (byName.has(trigger.name)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
+        await client.query(`DROP TRIGGER IF EXISTS ${trigger.name} ON semantic_search_blob`);
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: one client, sequential DDL under the bootstrap lock.
+      await client.query(trigger.createSql);
+    }
+    await client.query(
+      `UPDATE semantic_search_meta
+          SET verified_through_version = NULL, verified_dirty_revision = NULL
+        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL`
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  }
+}
+
+const SPINE_RUN_NEWEST_INDEX = "idx_pg_spine_events_instance_run_newest";
+const SPINE_RUN_RECENT_INDEX = "idx_pg_spine_events_instance_run_recent";
+
+/** pg_get_indexdef after " USING ", which names neither the schema nor the table. */
+const SPINE_RUN_NEWEST_INDEX_BODY =
+  "btree (connector_instance_id, occurred_at desc, event_seq desc) include (run_id, source_kind, source_id) where ((run_id is not null) and (connector_instance_id is not null))";
+/** The same for the index it supersedes, as #1800 created it. */
+const SPINE_RUN_RECENT_INDEX_BODY =
+  "btree (connector_instance_id, occurred_at desc, event_seq desc) where ((run_id is not null) and (connector_instance_id is not null))";
+
+/**
+ * Build idx_pg_spine_events_instance_run_newest without blocking writes:
+ * CREATE INDEX CONCURRENTLY as its own statement (never inside a
+ * transaction or the multi-statement bootstrap batch), and drop the
+ * superseded idx_pg_spine_events_instance_run_recent only after the new
+ * index is verified, so reads keep an index throughout the upgrade.
+ *
+ * Only an INVALID leftover on spine_events (an interrupted concurrent
+ * build) is ever dropped and rebuilt. A valid same-named index that is not
+ * the intended one (another table, other columns, UNIQUE, another
+ * predicate) is left alone and reported: dropping it could remove the only
+ * index a deployment has, so that needs a person. One attempt per boot; a
+ * build that ends invalid is retried on the next restart, with the
+ * predecessor kept meanwhile.
+ */
+export async function ensurePostgresSpineEventsRunNewestIndex(
+  client: Pick<PoolClient, "query">,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  interface IndexState {
+    valid: boolean;
+    /** On spine_events, not unique, and the exact definition this server builds under that name. */
+    knownShape: boolean;
+    intended: boolean;
+  }
+  const readState = async (): Promise<Map<string, IndexState>> => {
+    const result = await client.query<{
+      relname: string;
+      valid: boolean;
+      definition: string;
+      on_spine_events: boolean;
+      is_unique?: boolean;
+    }>(
+      `SELECT idx.relname, (ix.indisvalid AND ix.indisready AND ix.indislive) AS valid,
+              pg_get_indexdef(idx.oid) AS definition, ix.indisunique AS is_unique,
+              (ix.indrelid = 'spine_events'::regclass) AS on_spine_events
+         FROM pg_class idx
+         JOIN pg_namespace ns ON ns.oid = idx.relnamespace
+         JOIN pg_index ix ON ix.indexrelid = idx.oid
+        WHERE ns.nspname = current_schema()
+          AND idx.relname = ANY($1)`,
+      [[SPINE_RUN_NEWEST_INDEX, SPINE_RUN_RECENT_INDEX]]
+    );
+    return new Map(
+      result.rows.map((row) => {
+        const body = (row.definition ?? "").split(" USING ").slice(1).join(" USING ").trim().toLowerCase().replace(/\s+/g, " ");
+        const valid = row.valid === true;
+        const knownShape =
+          row.on_spine_events === true &&
+          row.is_unique !== true &&
+          body === (row.relname === SPINE_RUN_RECENT_INDEX ? SPINE_RUN_RECENT_INDEX_BODY : SPINE_RUN_NEWEST_INDEX_BODY);
+        return [
+          row.relname,
+          { valid, knownShape, intended: valid && knownShape },
+        ];
+      })
+    );
+  };
+  let state = await readState();
+  let newest = state.get(SPINE_RUN_NEWEST_INDEX);
+  if (newest && !newest.intended) {
+    if (!newest.knownShape) {
+      log(
+        `[PDPP] Spine migration: ${SPINE_RUN_NEWEST_INDEX} exists but is not the expected index on spine_events; ` +
+          "leaving it and the previous index in place. Drop it by hand to let the server rebuild it."
+      );
+      return;
+    }
+    log("[PDPP] Spine migration: dropping invalid newest-runs index before rebuild");
+    if (!(await dropIndexOrLog(client, SPINE_RUN_NEWEST_INDEX, log))) {
+      return;
+    }
+    newest = undefined;
+  }
+  if (!newest) {
+    log("[PDPP] Spine migration: building newest-runs index concurrently");
+    const startedAt = Date.now();
+    await client.query(
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${SPINE_RUN_NEWEST_INDEX}
+         ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
+         INCLUDE (run_id, source_kind, source_id)
+         WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL`
+    );
+    state = await readState();
+    if (!state.get(SPINE_RUN_NEWEST_INDEX)?.intended) {
+      log("[PDPP] Spine migration: newest-runs index is not valid yet; keeping the previous index until the next restart");
+      return;
+    }
+    log(`[PDPP] Spine migration: newest-runs index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  }
+  const recent = state.get(SPINE_RUN_RECENT_INDEX);
+  if (recent?.knownShape) {
+    await dropIndexOrLog(client, SPINE_RUN_RECENT_INDEX, log);
+  } else if (recent) {
+    log(`[PDPP] Spine migration: ${SPINE_RUN_RECENT_INDEX} is not the index this server built; leaving it in place`);
+  }
+}
+
+/**
+ * Drop an index this migration owns. If something else depends on it (a
+ * constraint an operator added, say), leave it and log instead of failing
+ * every boot: the server works with or without it.
+ */
+async function dropIndexOrLog(client: Pick<PoolClient, "query">, name: string, log: StorageLog): Promise<boolean> {
+  try {
+    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+    return true;
+  } catch (error) {
+    log(`[PDPP] Spine migration: could not drop ${name}, leaving it in place: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
 }
 
 /** Build without blocking writes to an existing, potentially large spine. */

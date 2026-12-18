@@ -108,31 +108,36 @@ function change(page: BatchPage, box: PageElement, checked: boolean) {
   box.dispatchEvent(new page.document.defaultView.Event("change", { bubbles: true }));
 }
 
-// The review screen's "What it can read" caption says how many data sources the person is still
-// sharing. The page script hides the sources they untick; the caption has to follow it.
-test("batch review: the data-source count follows the sources still selected, down to none", async () => {
+// The count stands once, in the foot summary line: no caption above the rows repeats it.
+// The page script hides the type list under each source they untick; the foot count has to follow it.
+test("batch review: the foot data-source count follows the sources still selected, down to none", async () => {
   await withBatchPage(async (page) => {
     const { document } = page;
     const caption = () => document.querySelector("[data-approval-source-count]");
+    const foot = () => document.querySelector("[data-approval-summary]");
     const shown = () => [...document.querySelectorAll("[data-approval-source]")].filter((group) => !group.hidden).length;
     const boxes = [...document.querySelectorAll('input[name="approved_source_indexes"]')];
     assert.equal(boxes.length, 3);
-    assert.equal(caption()?.textContent, "3 data sources");
+    assert.equal(document.querySelector(".hosted-ui-consent-kinds"), null, "one list: no second kinds list");
+    assert.equal(caption(), null, "no count above the rows");
+    assert.match(foot()?.textContent ?? "", /^3 data sources/);
 
     change(page, boxes[0]!, false);
     change(page, boxes[1]!, false);
     assert.equal(shown(), 1);
-    assert.equal(caption()?.hidden, false);
-    assert.equal(caption()?.textContent, "1 data source", "two of three offers unticked says one data source");
+    assert.equal(caption(), null, "still no count above the rows");
+    assert.match(foot()?.textContent ?? "", /^1 data source\b/);
 
     change(page, boxes[2]!, false);
     assert.equal(shown(), 0);
-    assert.equal(caption()?.hidden, true, "with nothing selected the count is gone and only the empty message remains");
+    assert.equal(foot()?.hidden, true, "with nothing selected the foot count is gone and only the empty message remains");
     assert.equal(document.querySelector("[data-hosted-consent-summary]")?.hidden, false);
 
     change(page, boxes[1]!, true);
-    assert.equal(caption()?.hidden, false);
-    assert.equal(caption()?.textContent, "1 data source");
+    assert.match(foot()?.textContent ?? "", /^1 data source\b/, "one again, in the foot only");
+    change(page, boxes[0]!, true);
+    assert.equal(caption(), null);
+    assert.match(foot()?.textContent ?? "", /^2 data sources/);
   });
 });
 
@@ -148,7 +153,8 @@ test("batch review: a source with its last type unticked is left out of the revi
     assert.equal(document.querySelector('input[name="approved_source_indexes"][value="0"]')?.checked, true);
     for (const box of typeBoxes) change(page, box, false);
     assert.equal(shown(), 2, "the page counts two sources once the first has no type left");
-    assert.equal(document.querySelector("[data-approval-source-count]")?.textContent, "2 data sources");
+    assert.equal(document.querySelector("[data-approval-source-count]"), null, "no count above the rows");
+    assert.match(document.querySelector("[data-approval-summary]")?.textContent ?? "", /^2 data sources/);
 
     // This assertion reads the JSON review API, not the hosted page's affirmative form action.
     const posted: Record<string, string | string[]> = {};

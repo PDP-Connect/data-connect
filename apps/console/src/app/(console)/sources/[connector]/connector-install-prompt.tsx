@@ -25,6 +25,8 @@ interface Props {
    * `inline`: the compact form the Sync button shows after a refused run.
    */
   variant: "inline" | "notice";
+  /** An inline repair can take over the action it replaces; otherwise it is secondary. */
+  actionTone?: "filled" | "outlined" | undefined;
   /** Called after a successful install, so a parent holding this prompt can drop it. */
   onInstalled?: () => void;
 }
@@ -36,7 +38,7 @@ type Feedback = { message: string; rawDetails?: string; tone: "error" | "success
  * action that fixes it. Installing is the owner's decision, so nothing runs
  * until the button is pressed; afterwards the page re-reads its state.
  */
-export function ConnectorInstallPrompt({ actionLabel, showSentence = false, installedFilesInvalid = false, connectorKey, displayName, onInstalled, routeId, variant }: Props) {
+export function ConnectorInstallPrompt({ actionLabel, showSentence = false, installedFilesInvalid = false, connectorKey, displayName, onInstalled, routeId, variant, actionTone }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -56,6 +58,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, inst
   }, [connectorKey, onInstalled, routeId, router]);
 
   const notice = variant === "notice";
+  const buttonTone = actionTone ?? (notice ? "filled" : "outlined");
   return (
     <div
       className={
@@ -74,7 +77,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, inst
         <p className="pdpp-caption min-w-0 break-words text-muted-foreground">{recordsKept("en-US")}</p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Button tone="filled"
+        <Button tone={buttonTone}
           data-testid="connector-install-action"
           disabled={isPending}
           onClick={install}

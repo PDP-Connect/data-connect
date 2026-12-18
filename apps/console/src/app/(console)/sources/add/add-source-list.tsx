@@ -24,6 +24,7 @@ import { SourceSetupLink } from "./source-setup-link.tsx";
 import { isUncheckedDefinition } from "../../lib/connector-definition.ts";
 import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
+import { useDeviceSources } from "../../lib/early-features-context.tsx";
 import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
 /**
@@ -42,10 +43,10 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
   const way = row.collisionWay ?? (name && wayTitle ? { title: wayTitle, accessibleName: `${shownName}, ${wayTitle.toLowerCase()}` } : undefined);
   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const grouped = Boolean(name);
-  // A data source's ways are separate connectors: their counts cannot be added into one true total, so
-  // a way shows none and is a plain link.
-  const accountCount = grouped ? 0 : row.accountCount;
-  const isSimpleLink = action && !block && accountCount === 0;
+  // Each way links to its own accounts rather than claiming a total for the whole service.
+  const accountCount = row.accountHref ? row.accountCount : 0;
+  const accountLink = accountCount > 0 || row.accountHref !== action?.href ? row.accountHref : undefined;
+  const isSimpleLink = action && !block && !accountLink;
   const accessibleName = extraLabel ? `${way?.accessibleName ?? shownName}, ${extraLabel}` : way?.accessibleName;
   const method = block ? null : row.method;
   const matchedWay = grouped ? undefined : wayTitle;
@@ -53,13 +54,13 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
     <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
         aria-label={isSimpleLink ? accessibleName : undefined}
-        action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
+        action={!isSimpleLink && action && action.href !== accountLink ? <SourceSetupLink link={action} tone="plain" /> : undefined}
         className={!isSimpleLink && action ? "rr-g-add-way" : undefined}
         href={isSimpleLink ? action.href : undefined}
-        mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
+        mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} tileSize="subject" />}
         name={shownName}
         prefetch={false}
-        second={way || method || matchedWay || extraLabel || accountCount > 0 || isUncheckedDefinition(row.definition?.origin) ? (
+        second={way || method || matchedWay || extraLabel || accountLink || isUncheckedDefinition(row.definition?.origin) ? (
           <>
             {way ? <>
               <span className="block">{way.title}</span>
@@ -68,7 +69,11 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
               {matchedWay && matchedWay !== method ? <span className="block">{matchedWay}</span> : null}
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
-            {accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}
+            {accountLink ? (
+              <Link className="block tabular-nums underline underline-offset-4" href={accountLink}>
+                {accountCount > 0 ? connectedAccountCountWords(accountCount) : ADD_SOURCE_COPY.viewAccount}
+              </Link>
+            ) : null}
             <DefinitionOriginNote definition={row.definition} />
           </>
         ) : undefined}
@@ -166,12 +171,13 @@ export function AddSourceList({
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
-  const result = searchAddSourceList(model, searchText, developerMode);
+  const deviceSources = useDeviceSources();
+  const result = searchAddSourceList(model, searchText, developerMode, deviceSources);
   const searchNeedle = searchText.trim().toLowerCase();
-  const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
   const shownRows = result.kind === "rows" ? result.rows : [];
   const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
   const shownBlocked = result.kind === "rows" ? result.blocked : [];
+  const nothingToSearch = !searchNeedle && shownRows.length === 0 && shownBlocked.length === 0;
   const joinsService = (row: AddSourceRow) => row.serviceId && shownServiceIds.has(row.serviceId);
   const allServicesBlocked = !searchNeedle && shownRows.length === 0 && shownBlocked.length > 0;
   const groups = groupAddSourceWays([...shownRows, ...shownBlocked.filter(joinsService)]);

@@ -151,10 +151,13 @@ export function missingRowReason(reason: string | null | undefined): string {
 /**
  * What a "Not copied this time" row says under its name: what was set aside, else the cause recorded for this kind,
  * unless the sync's own sentence (`said`) already gave it. A kind with no recorded cause says DataConnect does not know
- * why, except on a sync that did not finish: its sentence above is the one place the run's cause is said.
+ * why, except on a failed sync: its sentence above is the one place the run's cause is said. On a stopped sync a named
+ * kind keeps the cause recorded for it before the stop; only the aggregate "records" row (no kind) carries no second
+ * reason, because the sentence above already says what happened to the run as a whole.
  */
-export function notCopiedRowSecond(outcome: OneSyncModel["outcome"], row: { reason?: string | null | undefined }, setAside: string | null, said: string | null): string | undefined {
+export function notCopiedRowSecond(outcome: OneSyncModel["outcome"], row: { kind?: string | null | undefined; reason?: string | null | undefined }, setAside: string | null, said: string | null): string | undefined {
   if (setAside !== null) return setAside;
+  if (outcome === "stopped" && !row.kind) return undefined;
   if (row.reason) return row.reason === said ? undefined : row.reason;
   return outcome === "failed" ? undefined : missingRowReason(row.reason);
 }
@@ -226,7 +229,7 @@ export function runCountSentence(outcome: OneSyncModel["outcome"], count: number
 
 const classOrder: Record<SourceGapClass, number> = { needs_person: 3, not_retried: 2, automatic_retry: 1, informational: 0 };
 export function oneSyncSections(m: OneSyncModel) {
-  type Row = { kind: string | null; name: string; count: number; gap?: SourceGapClass; reason?: string; action?: string; canRetry?: boolean; setAside?: string[] };
+  type Row = { kind: string | null; name: string; count: number; gap?: SourceGapClass; reason?: string; action?: string; canRetry?: boolean; canRetryOnLaterSync?: boolean; setAside?: string[] };
   const items = new Map<string | null, Row>();
   const names = new Map<string, string>();
   for (const item of m.kinds ?? []) {
@@ -256,6 +259,12 @@ export function oneSyncSections(m: OneSyncModel) {
         ...(cause?.known && !(cause.stop && isUnknownStop(cause.stop)) ? { reason: cause.sentence } : {}),
         ...(cause?.action ? { action: cause.action } : {}),
         canRetry: gap.recovery_hint?.retryable === true,
+        // The runtime holds the checkpoint for a skipped stream without a continuation.
+        // A transient skip can be copied on a later run that includes the stream.
+        // A missing connector hint is stored with the action "unknown".
+        canRetryOnLaterSync: gap.kind === "skip_result" && kind !== null &&
+          (gap.recovery_hint?.action ?? "unknown") === "unknown" && gap.recovery_hint?.retryable !== true &&
+          (gap.reason === "rate_limited" || gap.reason === "upstream_pressure"),
       } : {}),
     });
   }

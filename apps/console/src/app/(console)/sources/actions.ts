@@ -4,9 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
-import { CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError } from "../lib/connector-implementation.ts";
-import { runConnectionNow, runConnectorNow } from "../lib/operator-runs.ts";
-import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 
 /**
  * Where a failed run-start stopped.
@@ -56,6 +53,11 @@ export async function runConnectorNowAction(
   connectionId?: string | null,
   options: RunConnectorNowOptions = {}
 ): Promise<RunNowResult> {
+  // Loaded here, not at the top: Home and the source pages import this file for the button, and the
+  // server-only modules below must not load wherever that button is rendered outside Next (tests).
+  const { CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError } = await import("../lib/connector-implementation.ts");
+  const { runConnectionNow, runConnectorNow } = await import("../lib/operator-runs.ts");
+  const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
   try {
     const runOptions = { force: options.force === true };
     const body = (await (connectionId

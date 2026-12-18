@@ -40,5 +40,3 @@ export function isClosedPipeWriteError(err: unknown): boolean {
   }
   return true;
 }
-
-export const CLOSED_PIPE_ERROR_CODES: ReadonlySet<string> = CLOSED_PIPE_CODES;

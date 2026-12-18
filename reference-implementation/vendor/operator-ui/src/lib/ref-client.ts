@@ -326,6 +326,8 @@ export interface RefConnectorSummary {
 export interface RefConnectorIdentitySummary {
   connection_id: string;
   connection_account_label?: string | undefined;
+  connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;

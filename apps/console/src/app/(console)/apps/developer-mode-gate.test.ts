@@ -12,10 +12,13 @@ import { DeveloperModeGate } from "./developer-mode-gate.tsx";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 test("developer tool is hidden until Developer mode is on and links to its setting", () => {
-  const html = renderToStaticMarkup(React.createElement(DeveloperModeGate, null, React.createElement("span", null, "Developer controls")));
+  const html = renderToStaticMarkup(React.createElement(DeveloperModeGate, { title: "Grant packages", children: React.createElement("span", null, "Developer controls") }));
   // RAISE-RULES 1: the request tool is available only behind Developer mode.
   assert.match(html, /This page is for developers/);
-  assert.match(html, /href="\/settings\/for-developers#developer-mode"/);
+  assert.match(html, /Grant packages/);
+  assert.match(html, /Data sources still in development/);
+  assert.match(html, /Open Early features/);
+  assert.match(html, /href="\/settings#early-feature-development-sources"/);
   assert.doesNotMatch(html, /Developer controls/);
 });
 
@@ -27,7 +30,7 @@ test("request tool actions require confirmation before approval or denial", asyn
   assert.match(page, /lets the app read the requested data/);
   assert.match(page, /will not get access to the requested data/);
   assert.match(actions, /decision_confirmation/);
-  assert.match(page, /<DeveloperModeGate>/);
+  assert.match(page, /<DeveloperModeGate title=/);
 });
 
 test("developer request errors keep raw details folded", async () => {
@@ -42,10 +45,12 @@ test("developer request errors keep raw details folded", async () => {
 test("the gate's link target exists: the page it points to draws the anchor it names", async () => {
   const { DEVELOPER_MODE_HREF } = await import("../settings/developer-mode-target.ts");
   const [path, anchor] = DEVELOPER_MODE_HREF.split("#");
-  assert.equal(path, "/settings/for-developers");
-  const page = await readFile(`${HERE}..${path}/page.tsx`, "utf8");
-  assert.match(page, /<DeveloperModeSetting \/>/);
-  const { DeveloperModeSetting } = await import("../settings/developer-mode-setting.tsx");
-  const html = renderToStaticMarkup(React.createElement(DeveloperModeSetting));
-  assert.match(html, new RegExp(`id="${anchor}"`));
+  assert.equal(path, "/settings");
+  assert.match(await readFile(`${HERE}../settings/page.tsx`, "utf8"), /<EarlyFeatureRows /);
+  assert.match(await readFile(`${HERE}../settings/early-feature-rows.tsx`, "utf8"), new RegExp(`id="${anchor}"`));
+  // The "Open Early features" link names the switch row itself; that row must keep its id.
+  const { DEVELOPER_SWITCH_HREF } = await import("./developer-mode-gate.tsx");
+  const [switchPath, switchAnchor] = DEVELOPER_SWITCH_HREF.split("#");
+  assert.equal(switchPath, "/settings");
+  assert.match(await readFile(`${HERE}../settings/early-feature-rows.tsx`, "utf8"), new RegExp(`id=[{][^}]*"${switchAnchor}"`));
 });

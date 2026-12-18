@@ -28,6 +28,12 @@
   gap: var(--group-gap, var(--scale-32));
   color: var(--foreground);
 }
+/* Opened on its own (no side menu, no review inside the console), the page centres its
+   task column the way the invitation pages centre theirs, instead of starting the
+   narrower task measure at the left of the full page width (sweep 12-14 row 16). */
+.page:not([data-review]) {
+  max-width: calc(var(--page-width-task) + 2 * var(--page-margin, var(--scale-16)));
+}
 .unavailable {
   display: flex;
   width: min(calc(100% - 2rem), 34rem);
@@ -239,6 +245,7 @@
 }
 .sourceLabel > input,
 .streamRow > input,
+.confirmTick > input,
 .fieldOption input,
 .noEndDate input {
   width: var(--scale-18);
@@ -578,13 +585,12 @@
 .page :global(summary), .page :global(a) { align-content: center; }
 .page :global(input), .page :global(summary), .page :global(button), .page :global(a), .sourceLabel { scroll-margin-block: var(--scale-16); }
 .identity { display: flex; flex-direction: column; gap: var(--scale-8); }
-.identityWarning { font-size: var(--text-body); color: var(--foreground); }
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
 .decision > p { font-size: var(--text-body); margin: 0; }
 .confirmTick { align-items: center; display: flex; font-size: var(--text-body); gap: var(--scale-8); min-height: var(--scale-44); }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
 .decision form { display: contents; }
-.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: var(--scale-3); color: var(--primary); }
+.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; align-self: flex-start; margin-top: var(--scale-2); color: var(--primary); }
 .reviewKind { margin: 0; min-width: 0; }
 .decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
@@ -688,11 +694,7 @@
 .hiddenTicked { display: flex; align-items: center; flex-wrap: wrap; gap: var(--scale-8); font-size: var(--text-body); }
 .hiddenTicked > button { min-height: var(--scale-44); }
 
-.identity > p:not(:global(.rr-g-second)):not(.identityWarning) {
-  font-size: var(--approval-intro-size);
-  font-weight: var(--approval-intro-weight);
-  line-height: var(--approval-intro-leading);
-}
+
 .page :global(.pdpp-btn) {
   text-rendering: var(--approval-control-rendering);
 }
@@ -710,6 +712,7 @@
 .chevron[data-open=true] { transform: rotate(45deg); }
 .sourceHead { align-items: flex-start; cursor: default; }
 .sourceLabel .sourceCount { grid-column: 2; white-space: normal; margin: 0; }
+.sourcePreview { grid-column: 2; color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); overflow-wrap: anywhere; }
 .streamList { border-left: var(--scale-1) solid var(--border); margin-left: 38px; padding-left: var(--scale-16); }
 .streamList[hidden] { display: none; }
 /* Before the page's scripts run, nothing can open a list of types of data, yet Allow posts every type of a ticked

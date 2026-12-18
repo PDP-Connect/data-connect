@@ -57,6 +57,12 @@ export interface PairwiseBindingSources {
    * instances, so no caller passes a raw subject id around.
    */
   listInstanceOwners(): Promise<readonly PairwiseBackfillOwner[]>;
+  /**
+   * Install-wide repair run at the start of each backfill pass: point retained declaration versions at the source
+   * their instance's current authority names (see alignPairwiseAuthorityVersionsWithCurrent). Absent in tests that
+   * have no storage.
+   */
+  alignAuthorityVersions?(): Promise<number>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -73,6 +79,12 @@ export interface PairwiseBindingProducer {
    * `onAttachError` is told. The resource side reads absent bindings as `grant_invalid`.
    */
   attach(info: IntrospectionInfo): Promise<IntrospectionInfo>;
+  /**
+   * The grant of an active client token as its app may see it: the subject, grantors and instances named by the
+   * app's own pairwise identifiers, never a stored id. Returns null when it cannot be built, for any reason, and
+   * `onAttachError` is told; the caller then leaves the grant out rather than showing a stored id.
+   */
+  clientGrant(info: IntrospectionInfo): Promise<ResolvedGrant | null>;
   /**
    * Record the instance authority every existing instance needs. Each owner and each instance is tried on its own, so
    * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry. When
@@ -178,7 +190,8 @@ export function createPairwiseBindingProducer(
    */
   async function recordAuthority(
     instance: PairwiseBindingInstance,
-    grant?: { sourceId: string; version: string }
+    grant?: { sourceId: string; version: string },
+    alignOnMismatch = false
   ): Promise<"recorded" | "undeclared"> {
     const declared = await declaredFor(instance.connectorId);
     if (!declared) {
@@ -188,6 +201,40 @@ export function createPairwiseBindingProducer(
       throw new PairwiseIdentityContextError(`The grant for source ${grant.sourceId} names an empty declaration version`);
     }
     const declarationVersion = grant?.sourceId === declared.sourceId ? grant.version : declared.declarationVersion;
+    // The install-wide align only repairs a version row a source move left stale, which is exactly the case where
+    // the current row already names the declared source. A genuine conflict (the current row names another source
+    // too) cannot be repaired by it, so it throws at once instead of paying a system-scope write scan on every
+    // request naming the instance.
+    // Every repair step that can fail reports its own failure with the conflict that triggered the repair appended,
+    // so the reported attach error never loses that conflict to a later read or align failure.
+    const repairFailure = (action: string, error: unknown, original: PairwiseIdentityContextError) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      return new PairwiseIdentityContextError(`${action} failed (${detail}); original conflict: ${original.message}`);
+    };
+    const alignStaleVersionOrThrow = async (original: PairwiseIdentityContextError): Promise<boolean> => {
+      if (!alignOnMismatch || !sources.alignAuthorityVersions) {
+        return false;
+      }
+      let current: Awaited<ReturnType<typeof readPairwiseAsInstanceAuthority>>;
+      try {
+        current = await readPairwiseAsInstanceAuthority(instance.connectorInstanceId, instance.ownerSubjectId);
+      } catch (readError) {
+        throw repairFailure(
+          "Reading the current authority before aligning retained declaration versions",
+          readError,
+          original
+        );
+      }
+      if (current?.canonicalSourceId !== declared.sourceId) {
+        return false;
+      }
+      try {
+        await sources.alignAuthorityVersions();
+      } catch (alignError) {
+        throw repairFailure("Aligning retained declaration versions with the current authority", alignError, original);
+      }
+      return true;
+    };
     const retained = await readPairwiseAsInstanceAuthority(
       instance.connectorInstanceId,
       instance.ownerSubjectId,
@@ -195,7 +242,13 @@ export function createPairwiseBindingProducer(
     );
     if (retained) {
       if (retained.canonicalSourceId !== declared.sourceId) {
-        throw new PairwiseIdentityContextError("Retained instance source authority conflicts with accepted declaration");
+        const conflict = new PairwiseIdentityContextError(
+          "Retained instance source authority conflicts with accepted declaration"
+        );
+        if (await alignStaleVersionOrThrow(conflict)) {
+          return recordAuthority(instance, grant, false);
+        }
+        throw conflict;
       }
       return "recorded";
     }
@@ -210,12 +263,20 @@ export function createPairwiseBindingProducer(
       if (!(error instanceof PairwiseIdentityContextError)) {
         throw error;
       }
-      const winner = await readPairwiseAsInstanceAuthority(
-        instance.connectorInstanceId,
-        instance.ownerSubjectId,
-        declarationVersion
-      );
+      let winner: Awaited<ReturnType<typeof readPairwiseAsInstanceAuthority>>;
+      try {
+        winner = await readPairwiseAsInstanceAuthority(
+          instance.connectorInstanceId,
+          instance.ownerSubjectId,
+          declarationVersion
+        );
+      } catch (readError) {
+        throw repairFailure("Re-reading the retained authority after a record failure", readError, error);
+      }
       if (winner?.canonicalSourceId !== declared.sourceId) {
+        if (await alignStaleVersionOrThrow(error)) {
+          return recordAuthority(instance, grant, false);
+        }
         throw error;
       }
     }
@@ -247,7 +308,7 @@ export function createPairwiseBindingProducer(
           continue;
         }
         connectorId = instance.connectorId;
-        await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
+        await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version }, true);
       } catch (error) {
         reportAttachError(info, error, { connectorId, stage: "client_authority" });
       }
@@ -326,6 +387,19 @@ export function createPairwiseBindingProducer(
   }
 
   return {
+    async clientGrant(info) {
+      if (info.active !== true || info.pdpp_token_kind !== "client") {
+        return null;
+      }
+      try {
+        await context.ensureClientSector(info.client_id as string);
+        await repairAuthorityForGrant(info);
+        return await projectPairwiseGrant(info.grant as ResolvedGrant, info.subject_id as string, context);
+      } catch (error) {
+        reportAttachError(info, error, { stage: "attach" });
+        return null;
+      }
+    },
     async attach(info) {
       if (info.active !== true) {
         return info;
@@ -350,12 +424,18 @@ export function createPairwiseBindingProducer(
       if (signal?.aborted) {
         return { failures, undeclared };
       }
+      try {
+        await sources.alignAuthorityVersions?.();
+      } catch (error) {
+        failures += 1;
+        reportBackfillError({}, error);
+      }
       let owners: readonly PairwiseBackfillOwner[];
       try {
         owners = await sources.listInstanceOwners();
       } catch (error) {
         reportBackfillError({}, error);
-        return { failures: 1, undeclared };
+        return { failures: failures + 1, undeclared };
       }
       let ownerOrdinal = 0;
       for (const owner of owners) {

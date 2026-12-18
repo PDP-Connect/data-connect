@@ -23,6 +23,7 @@ import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
+import { sourceRecordCount } from "./source-record-count.ts";
 import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
 
 /**
@@ -163,6 +164,21 @@ function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
   return source.rendered_verdict?.required_actions.find((item) => item.audience === "owner") ?? null;
 }
 
+function pendingProviderCodeRunId(source: RefConnectorSummary): string | null {
+  const required = ownerAction(source);
+  if (source.owner_state?.resolver !== "needs_owner" || required?.surface?.kind !== "provider_interaction" ||
+      required.target?.kind !== "sync") return null;
+  const needsCode = source.connection_health.conditions?.some(condition =>
+    condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true");
+  return needsCode ? required.target.run_id : null;
+}
+
+export function activePendingCodeRunId(source: RefConnectorSummary): string | null {
+  const target = pendingProviderCodeRunId(source);
+  const running = source.last_run;
+  return target && running?.run_id === target && isActiveRunStatus(running.status) ? target : null;
+}
+
 /**
  * The server refused a manual start (`manual_start.admitted === false`: a provider-pressure cooldown, a run already
  * going, a connector it cannot run). It is that fact and no other: no stop, hint or retry schedule decides it.
@@ -260,9 +276,11 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
  * ("Sign in again") is not a stop row, so it never comes through here.
  */
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
-  const words = finishedSyncWords(source, options);
-  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
-  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
+  const sentence = finishedSyncWords(source, options);
+  // The row's status line carries no full stop (the healthy path's "Synced {when}"); the source page's sentence keeps it.
+  const words = sentence.replace(/\.$/u, "");
+  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: sentence, slot: null } };
+  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: sentence, slot: null }, problem: notCopiedSentences(source, options).length > 0 };
 }
 
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
@@ -272,7 +290,7 @@ export function sourceNeverConnected(source: RefConnectorSummary): boolean {
 // These are the two exact CTAs authored only by the unmeasured-completeness
 // branch in runtime/rendered-verdict.ts. Unknown or changed server copy stays
 // on the maintainer path; never infer this exception from code_fix alone.
-function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
+export function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
   const actions = source.rendered_verdict?.required_actions ?? [];
   const item = actions[0];
   return Boolean(lastSuccessfulSync(source)) &&
@@ -280,13 +298,13 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
     actions.length === 1 &&
     item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
     item.satisfied_when.kind === "none" && item.surface?.kind === "maintainer" &&
-    (item.cta === "Some data from this source isn’t being measured yet" ||
+    (item.cta.replaceAll(/'/gu, "’") === "Some data from this source isn’t being measured yet" ||
       item.cta === "Some data from this source ended before it could be measured, and this one-time import will not run again");
 }
 
 /** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
 /** The cause of a failure is unknown. */
-export const UNKNOWN_CAUSE = "DataConnect doesn’t know why.";
+export const UNKNOWN_CAUSE = "DataConnect couldn’t tell why.";
 export const UNMEASURED_CAVEAT = "DataConnect can’t yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
@@ -393,12 +411,8 @@ function lifecycleRow(
   const activeRun = lastRun && isActiveRunStatus(lastRun.status);
   const requiredAction = ownerAction(source);
   // The server names the pending step in the health conditions (AttentionClear
-  // with reason otp_required). A code is a step for the person, not a failure.
-  const waitingForCode = resolver === "needs_owner" && requiredAction?.surface?.kind === "provider_interaction" &&
-    requiredAction.target?.kind === "sync" &&
-    Boolean(source.connection_health.conditions?.some(condition =>
-      condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
-  const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
+  const waitingForCode = pendingProviderCodeRunId(source) !== null;
+  const waitingOnActiveRun = activePendingCodeRunId(source) !== null;
   if (!projection.paused && activeRun && !waitingOnActiveRun) {
     return syncingStatus(lastRun.started_at ?? null, options, Boolean(lastRun.waiting_for_save));
   }
@@ -594,8 +608,8 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   if (olderItems) {
     // A small backlog is in Details once; the line says only when it last synced.
     const synced = formatWhen(lastSuccessfulSync(source), options);
-    const words = synced ? `Last synced ${synced}.` : "Synced.";
-    return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+    const sentence = synced ? `Last synced ${synced}.` : "Synced.";
+    return { row: 12, words: sentence.slice(0, -1), tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: false };
   }
   const when = formatWhen(lastSuccessfulSync(source), options);
   const sentence = backoffSentence(source, options, name, cause);
@@ -764,9 +778,14 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const savedKey = savedKeyRejected(source, options, cause);
-  const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
+  // A connection that has never completed a run was never signed in, so a rejected
+  // credential is wrong details to check, not a sign-in to redo.
+  const neverCompleted = (cause.credentialRejected === true || cause.newSignInAsked === true) && source.source_binding_kind === "static_secret" &&
+    !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0;
+  const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false, cause.credentialRejected === true) : null;
+  const sentence = wrongDetails ? wrongDetails.sentence : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
-  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
+  const label = wrongDetails ? wrongDetails.action : savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
@@ -927,7 +946,7 @@ function smallUnattendedBacklog(source: RefConnectorSummary, name: string): bool
 function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const synced = formatWhen(lastSuccessfulSync(source), options);
   const text = synced ? `Last synced ${synced}.` : "Synced.";
-  return { row: 20, words: text, tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
+  return { row: 20, words: text.slice(0, -1), tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
 }
 
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
@@ -1033,7 +1052,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if (options.pendingDetails || source.connection_health.detail_gap_backlog?.pending || source.collection_report?.some(entry=>entry.pending_detail_gaps>0)) {
       // Items still waiting are in the Details fold, once; the line says only when it last synced.
       const text=when ? `Last synced ${when}.` : "Synced.";
-      return {row:20,words:text,tone:"plain",action:null,sentence:{text,slot:null},problem:false};
+      return {row:20,words:text.slice(0,-1),tone:"plain",action:null,sentence:{text,slot:null},problem:false};
     }
     if (code === "import_complete") {
       return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
@@ -1153,7 +1172,7 @@ export const firstSyncWords = {
   partial: (name: string | null) => name ? `Some ${name} records were copied.` : "Some records were copied.",
   nothingCopied: (name: string | null) => name ? `Nothing was copied from ${name}.` : "Nothing was copied.",
   incomplete: (name: string | null) => name ? `Some ${name} records may be missing.` : "Some records may be missing.",
-  signInStep: "Step 1 of 2: sign in",
+  signInStep: "Step 1 of 2: Sign in",
   copying: (name: string | null) => name ? `Syncing ${name}.` : "Syncing.",
   queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
   noneConfirmedBeforeStop: "No records were confirmed before the sync stopped.",
@@ -1171,6 +1190,7 @@ export const firstSyncWords = {
   rejectedSignIn: (name: string | null) => name ? `${name} didn’t accept the sign-in.` : "The service didn’t accept the sign-in.",
   checkKey: "Check that all of the key was copied and that it has not expired.",
   checkSignIn: "Check the username and password.",
+  checkAndTryAgain: "Check and try again",
   pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,
   disconnectedNote: `Nothing syncs until you set it up again. ${recordsKept(DEFAULT_LANGUAGE)}`,
   unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result right now.` : "We couldn’t show the result right now.",
@@ -1220,6 +1240,33 @@ export const firstSyncWords = {
   connectApp: "Connect an app",
   unknownStop: "DataConnect doesn’t know why it stopped.",
 } as const;
+
+/**
+ * The one place that words a sign-in stop on a static-secret connection. A connection
+ * that worked before and later lost its sign-in is asked for a new one. A connection
+ * that has never completed a run was never signed in: the details just entered did
+ * not work, named with the form's own fields, and the action returns to that filled
+ * form. Only a refusal the service reported says it "didn't accept" them, in the
+ * existing rejectedKey / rejectedSignIn words; a plain ask for a new sign-in says
+ * only that the sign-in did not work.
+ */
+export function rejectedCredentialWords(
+  name: string | null,
+  credentialKind: string | null | undefined,
+  everCompleted: boolean,
+  rejected = false,
+): { sentence: string; action: string } {
+  const subject = name ?? "The service";
+  if (everCompleted) {
+    return { sentence: `${subject} asked for a new sign-in.`, action: firstSyncWords.signInAgain };
+  }
+  const isKey = credentialKind !== "username_password";
+  if (rejected) {
+    return { sentence: isKey ? firstSyncWords.rejectedKey(name) : firstSyncWords.rejectedSignIn(name), action: firstSyncWords.checkAndTryAgain };
+  }
+  const details = isKey ? "the key" : "the username and password";
+  return { sentence: `${subject} couldn’t sign in with ${details}.`, action: firstSyncWords.checkAndTryAgain };
+}
 export function sourcesNeedsLabel(count: number | null): string {
   return count === null ? NEEDS_YOU : `${NEEDS_YOU} · ${formatCount(count, DEFAULT_LANGUAGE)}`;
 }

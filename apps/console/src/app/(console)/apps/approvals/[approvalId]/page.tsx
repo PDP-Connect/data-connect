@@ -76,14 +76,18 @@ export default async function ApprovalReviewPage({
     // in these sentences on the same terms as the headline: only when that address was verified.
     const vouchedName = approvalHeadlineName({ name: outcome.name ? pendingApprovalAppName(outcome.name, "") : null, verifiedHost: outcome.address });
     if (outcome.state === "expired") {
-      return <ConsentUnavailable kind="expired" expiredReview={{ appName: vouchedName ?? "the app" }} />;
+      // An expired request names the app it still knows; the generic words stay only when the name is gone.
+      const knownName = outcome.name ? pendingApprovalAppName(outcome.name, "") || null : null;
+      return <ConsentUnavailable kind="expired" expiredReview={{ appName: knownName }} />;
     }
     const allowed = outcome.state === "approved";
     const refusedByOwner = outcome.refusedByOwner === true;
     return <ConsentFinished allowed={allowed} appName={vouchedName} reopened={{ refusedByOwner }} />;
   }
+  // Bind the refusal type to the same request that the owner opened, even on the special no-record page.
+  const denialKind = listed?.approval_id === approvalId ? listed.kind : detail.approval_id === approvalId ? detail.kind : undefined;
   // Allow was pressed for an app the server has no record of: there is nothing to approve, only to remove.
-  if (detail.kind === "consent" && query.approval_error && noRecordOfApp(query.approval_error)) {
+  if (detail.kind === "consent" && denialKind === "consent" && query.approval_error && noRecordOfApp(query.approval_error)) {
     return (
       <RecordroomShellWithPalette>
         <NoRecordRequestPage approvalId={approvalId} denyAction={denyPendingApprovalAction} serverAnswer={query.approval_error} />
@@ -91,12 +95,16 @@ export default async function ApprovalReviewPage({
     );
   }
   const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
-  const connectorIcons = Object.fromEntries(
-    connectorManifests.flatMap((manifest) => [
-      [manifest.connector_id, manifest.icon] as const,
-      ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
-    ])
-  );
+  const manifestsByIconId = new Map<string, (typeof connectorManifests)[number] | null>();
+  for (const manifest of connectorManifests) {
+    for (const id of new Set([manifest.connector_id, manifest.source?.id, manifest.connector_key])) {
+      if (!id) continue;
+      // A source ID can be declared by several connectors. Leave an ambiguous
+      // mark to the source resolver instead of picking an installed logo by order.
+      manifestsByIconId.set(id, manifestsByIconId.has(id) ? null : manifest);
+    }
+  }
+  const connectorIcons = Object.fromEntries([...manifestsByIconId].map(([id, manifest]) => [id, manifest?.icon ?? null]));
   // The page was asked for one request. What it found from the exact lookup and from the pending list must be
   // that same request, of the same kind, before an owner-device request can be allowed here.
   // `listed === null` (the list is unavailable, or has no row for this id) is the exact-lookup fallback: the
@@ -132,6 +140,8 @@ export default async function ApprovalReviewPage({
         error={query.approval_error}
         technical={query.technical === "1"}
         canAllow={requestsAgree}
+        requestedApprovalId={approvalId}
+        listedRequest={listed}
         nameSource={appSourceNamer(connectorManifests)}
         person={person}
         now={now}

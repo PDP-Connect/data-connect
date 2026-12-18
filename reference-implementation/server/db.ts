@@ -21,6 +21,7 @@
  * call sites to hoist statements to module scope.
  */
 
+import { parseRecordInstantKeyBigInt } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -1054,6 +1055,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   package_id    TEXT,
   refresh_family_id TEXT,
   owner_session_id_hash TEXT,
+  internal_owner_bearer INTEGER NOT NULL DEFAULT 0,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -1287,6 +1289,14 @@ CREATE TABLE IF NOT EXISTS people_oidc_identities (
   client_id TEXT,
   -- The service's email for this person, else its username. Shown under their name in People.
   contact TEXT,
+  -- The person's picture from the service: the claim URL it came from, its image type, and the bytes (base64,
+  -- so the same column serves both storage backends). Kept when the claim disappears or a fetch fails.
+  picture_url TEXT,
+  picture_content_type TEXT,
+  picture_base64 TEXT,
+  -- The service's latest name for this person, kept even while their own typed name is shown, so they can
+  -- go back to it. Null until a sign-in through the service gives one.
+  name TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -1993,7 +2003,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
   consumed_at           TEXT,
-  issuer                TEXT
+  issuer                TEXT,
+  pushed_request_claimed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -3135,6 +3146,8 @@ function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
  */
 function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
+  // A pushed authorization request's request_uri is usable once at the authorization endpoint; this marks the use.
+  addColumnIfMissing(raw, "oauth_authorization_codes", "pushed_request_claimed_at", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -7186,6 +7199,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // Preserve unbound Console bearers for local-open mode; authenticated
   // introspection rejects this credential family without a session.
   addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  addColumnIfMissing(raw, "tokens", "internal_owner_bearer", "INTEGER NOT NULL DEFAULT 0");
   raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
     ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(
@@ -7339,6 +7353,10 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_url", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_content_type", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_base64", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "name", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the
@@ -7852,6 +7870,23 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
+    // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
+    // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
+    // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
+    // comparison against a four-digit-year bound.
+    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) => {
+      if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
+        return null;
+      }
+      const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
+      if (key === null) {
+        return null;
+      }
+      const int64Max = BigInt("9223372036854775807");
+      const int64Min = BigInt("-9223372036854775808");
+      return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
+    });
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);

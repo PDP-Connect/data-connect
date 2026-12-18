@@ -556,7 +556,8 @@ test("a local app is named as such without an identity warning", () => {
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   const row = html.match(new RegExp(`<a[^>]+href="/apps/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
   assert.ok(row);
-  assert.ok(row.includes("ChatGPT on this computer"));
+  assert.ok(row.includes(">ChatGPT<"));
+  assert.ok(row.includes("Returns to this computer"));
   assert.ok(!row.includes("Identity not verified"));
   assert.ok(!row.includes("not verified"));
 });
@@ -618,7 +619,8 @@ test("an internet assistant keeps its address guidance and links to the local ch
   assert.match(named, /Connect ChatGPT/);
   assert.match(named, /Get an address ChatGPT can reach/);
   assert.match(named, /ChatGPT runs on the internet\. It cannot reach an address that works only on this computer\./);
-  assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\. If someone else runs this server, ask them\./);
+  assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\./);
+  assert.doesNotMatch(named, /If someone else runs this server, ask them\.|Ask an admin\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);
   assert.ok(named.includes('href="/connect-an-app">Apps on this computer can connect now.</a>'));
@@ -674,6 +676,10 @@ test("the unavailable address step is a heading that explains the wait and canno
       assert.equal(step?.getAttribute("data-state"), "later");
       assert.equal(step?.querySelector("p")?.textContent, `The address to paste appears here once step ${prerequisite} is done.`);
       assert.equal(step?.querySelector("a,button,[role=button],[tabindex],summary,input"), null);
+      const readingStep = [...document.querySelectorAll("h2")].find((node) => node.textContent === "Choose what ChatGPT may read")?.closest("li");
+      assert.equal(readingStep?.getAttribute("data-state"), "later");
+      assert.match(readingStep?.querySelector("p")?.textContent ?? "", /Add DataConnect in ChatGPT first/);
+      assert.equal(readingStep?.querySelector("a,button,input"), null);
       assert.equal(heading.tabIndex, -1);
       heading.focus();
       assert.equal(document.activeElement, document.body);

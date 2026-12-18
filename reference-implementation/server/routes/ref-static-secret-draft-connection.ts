@@ -390,7 +390,8 @@ function createDraftConnection(
     staticSecretDraftIdentityBindingKey(input.ownerSubjectId, input.connectorId, idValue ?? "") ||
     `draft_${randomBytes(24).toString("hex")}`;
   const fallbackDisplayName = idValue
-    ? `${displayNameForConnector(input.connectorId, input.manifest)} - ${idValue}`
+    // A data source joined with its account reads with a middle dot, as everywhere.
+    ? `${displayNameForConnector(input.connectorId, input.manifest)} · ${idValue}`
     : displayNameForConnector(input.connectorId, input.manifest);
   const displayName = input.displayName ?? fallbackDisplayName;
   const instance = store.upsert({

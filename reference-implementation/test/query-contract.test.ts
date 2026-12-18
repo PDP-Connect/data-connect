@@ -17,6 +17,7 @@
  *   - loud failure for unsupported query shapes
  */
 
+import { clientBlobUrl } from "./helpers/client-blob-url.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -260,6 +261,17 @@ function addTestRefreshPolicy(manifest: JsonObject, overrides: JsonObject = {}):
       ...overrides,
     },
   };
+}
+
+/** What an app is shown for a success: its hour (an app sees success times cut to the declared granularity). */
+function hourStart(isoTime: string): string {
+  return new Date(Math.floor(Date.parse(isoTime) / 3_600_000) * 3_600_000).toISOString();
+}
+
+/** `freshness` on a stream list row or stream metadata is one entry per instance: { instance_id, last_success_at, … }. */
+function freshnessEntries(holder: JsonObject | undefined): JsonObject[] {
+  assert.ok(holder && Array.isArray(holder.freshness), `freshness must be an array: ${JSON.stringify(holder?.freshness)}`);
+  return holder.freshness as JsonObject[];
 }
 
 async function emitSyntheticRun({
@@ -1157,12 +1169,15 @@ test("stream metadata includes freshness when records exist", async () => {
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(status, 200);
-    assert.ok(body.freshness, "freshness should be present");
-    // Direct ingest path (no runtime run.batch_ingested event) surfaces a
-    // captured_at but status: 'unknown' per spec §8 freshness honesty rules —
-    // the reference doesn't claim `current` without a runtime-observed capture.
-    assert.ok(["current", "unknown"].includes(body.freshness.status));
-    assert.ok(body.freshness.captured_at);
+    // Direct ingest has no collection run, so there is no reportable success time: the entry says null (Core,
+    // "Freshness metadata": null means only that the server has no timestamp to report).
+    const entries = freshnessEntries(body);
+    assert.ok(entries.length > 0, "one entry for each instance of the stream");
+    for (const entry of entries) {
+      assert.equal(typeof entry.instance_id, "string");
+      assert.equal(entry.last_success_at, null);
+      assert.equal(entry.last_failure_at, null);
+    }
   });
 });
 
@@ -1205,9 +1220,12 @@ test("schema discovery and stream list derive current freshness from connector r
       });
       assert.equal(listResp.status, 200);
       const listStream = listResp.body.data.find((stream: JsonObject) => stream.name === "top_artists");
-      assert.equal(listStream.freshness.status, "current");
-      assert.equal(listStream.freshness.captured_at, runAt);
-      assert.equal(listStream.freshness.last_attempted_at, runAt);
+      // The owner list names each instance with its exact last success (no run failed).
+      const listEntries = freshnessEntries(listStream);
+      assert.deepEqual(
+        listEntries.map((entry: JsonObject) => [entry.instance_id, entry.last_success_at, entry.last_failure_at]),
+        [["cin_query_contract_spotify", runAt, null]]
+      );
     },
     { mutateManifest: addTestRefreshPolicy }
   );
@@ -1226,8 +1244,9 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       ] as const) {
         await materializeConnection({ connectorId, connectorInstanceId, displayName, ownerSubjectId: ownerSubject });
       }
-      const bAt = new Date(Date.now() - 120_000).toISOString();
-      const aAt = new Date(Date.now() - 60_000).toISOString();
+      // Hours old, so the hour that holds each run has ended and an app is shown it.
+      const bAt = new Date(Date.now() - 5 * 3_600_000).toISOString();
+      const aAt = new Date(Date.now() - 4 * 3_600_000).toISOString();
       await emitSyntheticRun({
         connectorId,
         connectorInstanceId: connectionB,
@@ -1253,6 +1272,9 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         });
       const attempted = (rows: JsonObject[], name: string) =>
         rows.find((row) => row.name === name)?.freshness?.last_attempted_at;
+      // An app's stream list and metadata: one entry per granted instance, success cut to the hour, once it has ended.
+      const shownSuccesses = (holder: JsonObject | undefined) =>
+        freshnessEntries(holder).map((entry: JsonObject) => entry.last_success_at);
 
       // Different connections per stream: top_artists only on B, saved_tracks only on A.
       const split = await grantFor([
@@ -1262,8 +1284,8 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       assert.ok(split.token, JSON.stringify(split));
       const list = await fetchJson(`${rsUrl}/v1/streams`, { headers: { Authorization: `Bearer ${split.token}` } });
       assert.equal(list.status, 200);
-      assert.equal(attempted(list.body.data, "top_artists"), bAt);
-      assert.equal(attempted(list.body.data, "saved_tracks"), aAt);
+      assert.deepEqual(shownSuccesses(list.body.data.find((row: JsonObject) => row.name === "top_artists")), [hourStart(bAt)]);
+      assert.deepEqual(shownSuccesses(list.body.data.find((row: JsonObject) => row.name === "saved_tracks")), [hourStart(aAt)]);
       const discovery = await fetchJson(`${rsUrl}/v1/connectors`, {
         headers: { Authorization: `Bearer ${split.token}` },
       });
@@ -1274,7 +1296,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         headers: { Authorization: `Bearer ${split.token}` },
       });
       assert.equal(detail.status, 200);
-      assert.equal(detail.body.freshness.last_attempted_at, bAt);
+      assert.deepEqual(shownSuccesses(detail.body), [hourStart(bAt)]);
 
       // Request-time connection_id narrows a stream granted on both connections.
       const both = await grantFor([{ fields: ["id", "name"], instance_ids: [connectionA, connectionB], name: "top_artists" }]);
@@ -1283,7 +1305,18 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         headers: { Authorization: `Bearer ${both.token}` },
       });
       assert.equal(narrowed.status, 200);
-      assert.equal(attempted(narrowed.body.data, "top_artists"), bAt);
+      // The selector narrows the rows, not the array: it still names every instance the grant lists, each with its own success.
+      const narrowedRow = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
+      const bothEntries = freshnessEntries(narrowedRow);
+      assert.equal(bothEntries.length, 2);
+      assert.equal(
+        bothEntries.find((entry: JsonObject) => entry.instance_id === narrowedRow.instance_id)?.last_success_at,
+        hourStart(bAt)
+      );
+      assert.deepEqual(
+        bothEntries.map((entry: JsonObject) => entry.last_success_at).sort(),
+        [hourStart(aAt), hourStart(bAt)].sort()
+      );
 
       // The schema applies its connection selector before computing freshness.
       const schema = await fetchJson(`${rsUrl}/v1/schema?connection_id=${connectionB}`, {
@@ -1296,7 +1329,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
   );
 });
 
-test("an owner list narrowed to one connection shows that connection's last sync, not a sibling's newer one", async () => {
+test("an owner list narrowed to one connection still lists every instance, each with its own last sync", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
@@ -1333,21 +1366,32 @@ test("an owner list narrowed to one connection shows that connection's last sync
       const narrowed = await list(`&connection_id=${connectionB}`);
       assert.equal(narrowed.status, 200);
       const narrowedStream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
-      assert.equal(narrowedStream.freshness.last_attempted_at, bAt);
+      // Narrowed to B the page holds B's row only, but the array still lists every instance of the stream (Core
+      // "Freshness metadata": whatever the page contains), each with its own last success and never a sibling's.
+      assert.deepEqual(
+        Object.fromEntries(
+          freshnessEntries(narrowedStream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
+        ),
+        { [connectionA]: aAt, [connectionB]: bAt }
+      );
 
-      // Without narrowing the owner list stays owner-wide: the newest run of any connection.
+      // Without narrowing the owner list names every instance, each with its own last success (never a sibling's).
       const wide = await list("");
       assert.equal(wide.status, 200);
-      const wideTimes = wide.body.data
-        .filter((row: JsonObject) => row.name === "top_artists")
-        .map((row: JsonObject) => row.freshness.last_attempted_at);
-      assert.ok(wideTimes.length > 0 && wideTimes.every((at: string) => at === aAt), JSON.stringify(wideTimes));
+      const wideRows = wide.body.data.filter((row: JsonObject) => row.name === "top_artists");
+      assert.ok(wideRows.length > 0);
+      for (const row of wideRows) {
+        const byInstance = Object.fromEntries(
+          freshnessEntries(row).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
+        );
+        assert.deepEqual(byInstance, { [connectionA]: aAt, [connectionB]: bAt });
+      }
     },
     { mutateManifest: addTestRefreshPolicy }
   );
 });
 
-test("a native source's owner list narrowed to one connection shows that connection's last sync", async () => {
+test("a native source's owner list narrowed to one connection still lists every instance's last sync", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
@@ -1381,27 +1425,36 @@ test("a native source's owner list narrowed to one connection shows that connect
       });
       assert.equal(narrowed.status, 200, JSON.stringify(narrowed.body));
       const stream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
-      assert.equal(stream.freshness.last_attempted_at, bAt);
+      // The page is narrowed to B; the array still names both instances, each with its own last success.
+      assert.deepEqual(
+        Object.fromEntries(
+          freshnessEntries(stream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
+        ),
+        { [connectionA]: aAt, [connectionB]: bAt }
+      );
     },
     { mutateManifest: addTestRefreshPolicy, native: true }
   );
 });
 
-test("stream metadata marks stale freshness when the latest connector attempt failed", async () => {
+test("stream metadata gives an owner each instance's last success and last failure", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
       const connectorId = spotifyManifest.connector_id;
       const successAt = new Date(Date.now() - 10 * 60_000).toISOString();
       const failedAt = new Date(Date.now() - 60_000).toISOString();
+      await materializeSpotifyConnection(connectorId);
       await emitSyntheticRun({
         connectorId,
+        connectorInstanceId: "cin_query_contract_spotify",
         occurredAt: successAt,
         runId: "run_freshness_detail_success",
         status: "succeeded",
       });
       await emitSyntheticRun({
         connectorId,
+        connectorInstanceId: "cin_query_contract_spotify",
         occurredAt: failedAt,
         runId: "run_freshness_detail_failed",
         status: "failed",
@@ -1412,15 +1465,15 @@ test("stream metadata marks stale freshness when the latest connector attempt fa
         { headers: { Authorization: `Bearer ${ownerToken}` } }
       );
       assert.equal(status, 200);
-      assert.equal(body.freshness.status, "stale");
-      assert.equal(body.freshness.captured_at, successAt);
-      assert.equal(body.freshness.last_attempted_at, failedAt);
+      assert.deepEqual(freshnessEntries(body), [
+        { instance_id: "cin_query_contract_spotify", last_failure_at: failedAt, last_success_at: successAt },
+      ]);
     },
     { mutateManifest: addTestRefreshPolicy }
   );
 });
 
-test("stream list publishes freshness with unknown status when empty", async () => {
+test("stream list publishes a freshness entry with no success time when nothing was collected", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
@@ -1440,10 +1493,9 @@ test("stream list publishes freshness with unknown status when empty", async () 
     });
     const top = body2.data.find((s: JsonObject) => s.name === "top_artists");
     assert.ok(top, "top_artists should appear after ingest");
-    assert.ok(top.freshness, "stream list entries carry freshness");
-    // See note in previous test: direct ingest without runtime events yields
-    // status: 'unknown' with captured_at, rather than 'current'.
-    assert.ok(["current", "unknown"].includes(top.freshness.status));
+    // Direct ingest, no collection run: the entry exists (one per instance) and its success time is null.
+    assert.ok(freshnessEntries(top).length > 0, "stream list entries carry freshness");
+    assert.ok(freshnessEntries(top).every((entry: JsonObject) => entry.last_success_at === null));
   });
 });
 
@@ -1607,16 +1659,21 @@ test("a wrong field name gets an error that lists only the fields this caller ma
       return Object.keys(body.field_capabilities);
     };
 
-    // A parameter name used as a field: the grant's two fields, and the same two the schema lists.
+    // A parameter name used as a field is refused like any name outside the grant: Core's
+    // field_not_granted, naming only what was asked, so an invented name reveals nothing.
     const unknown = await read(approved.token, "sort%3F,expand%3F");
-    assert.equal(unknown.body.error.code, "unknown_field", JSON.stringify(unknown.body));
-    assert.deepEqual(listedReadableFields(unknown.body.error.message), ["id", "name"]);
-    assert.deepEqual(listedReadableFields(unknown.body.error.message), await schemaFields(approved.token));
+    assert.equal(unknown.status, 403, JSON.stringify(unknown.body));
+    assert.equal(unknown.body.error.code, "field_not_granted", JSON.stringify(unknown.body));
+    assert.equal(unknown.body.error.param, "fields");
+    assert.equal(unknown.body.error.message, "Fields are not in this grant: sort?, expand?.");
 
-    // A real field outside the grant is not offered back.
+    // A real field outside the grant gets the same answer and the same wording.
     const denied = await read(approved.token, "popularity");
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
     assert.equal(denied.body.error.code, "field_not_granted", JSON.stringify(denied.body));
-    assert.deepEqual(listedReadableFields(denied.body.error.message), ["id", "name"]);
+    assert.equal(denied.body.error.param, "fields");
+    assert.equal(denied.body.error.message, "Fields are not in this grant: popularity.");
+    assert.ok(await schemaFields(approved.token));
 
     // The owner is offered the declared fields, the same ones the owner's schema lists.
     const ownerUnknown = await read(ownerToken, "sort%3F", ownerScope);
@@ -1669,17 +1726,16 @@ test("fields projection on a manifest-unknown field is rejected under a restrict
     });
     assert.ok(approved.token, `expected grant token, got ${JSON.stringify(approved)}`);
 
-    // `not_a_real_field` is not declared by the manifest at all — this must be
-    // `unknown_field` (manifest validation), distinct from the grant-scope
-    // `field_not_granted` signal for a real-but-ungranted field.
+    // `not_a_real_field` is not declared at all. A client cannot tell that from a real field
+    // outside its grant (Core 449), so both get 403 `field_not_granted` naming the field.
     const url = `${rsUrl}/v1/streams/top_artists/records?fields=id,not_a_real_field`;
     const { status, body } = await fetchJson(url, {
       headers: { Authorization: `Bearer ${approved.token}` },
     });
-    assert.equal(status, 400);
-    assert.equal(body.error.code, "unknown_field");
-    // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
-    assert.match(body.error.message || "", /Unknown field: not_a_real_field/);
+    assert.equal(status, 403);
+    assert.equal(body.error.code, "field_not_granted");
+    assert.equal(body.error.param, "fields");
+    assert.equal(body.error.message, "Fields are not in this grant: not_a_real_field.");
   }, { ownerSubjectId: "restricted_fields_owner" });
 });
 
@@ -1833,7 +1889,7 @@ test("changes_since=beginning starts incremental sync and returns a bookmark", a
   });
 });
 
-test("changes_since=beginning paginates with next_cursor and still returns next_changes_since", async () => {
+test("changes_since=beginning paginates with next_cursor and returns next_changes_since on the terminal page only", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
@@ -1856,7 +1912,8 @@ test("changes_since=beginning paginates with next_cursor and still returns next_
       ["page_a", "page_b"]
     );
     assert.ok(typeof first.body.next_cursor === "string" && first.body.next_cursor.length > 0);
-    assert.ok(typeof first.body.next_changes_since === "string" && first.body.next_changes_since.length > 0);
+    // Core: the next session's token is on the terminal page and on no other.
+    assert.equal(Object.hasOwn(first.body, "next_changes_since"), false);
 
     const pageCursor = JSON.parse(Buffer.from(first.body.next_cursor, "base64").toString("utf8"));
     assert.equal(pageCursor.kind, "page");
@@ -1875,7 +1932,6 @@ test("changes_since=beginning paginates with next_cursor and still returns next_
       ["page_c"]
     );
     assert.ok(typeof second.body.next_changes_since === "string" && second.body.next_changes_since.length > 0);
-    assert.equal(second.body.next_changes_since, first.body.next_changes_since);
     assert.ok(!second.body.next_cursor);
   });
 });
@@ -2398,11 +2454,11 @@ test("owner Gmail message reads expand hydrated attachments with blob fetch_url"
     const message = expanded.body.data.find((record: JsonObject) => record.id === "msg-blob");
     const attachment = message?.expanded?.attachments?.data?.[0];
     assert.ok(attachment, "expanded attachment should be present");
-    assert.equal(attachment.data.blob_ref.fetch_url, `/v1/blobs/${blob.body.blob_id}`);
+    assert.match(attachment.data.blob_ref.fetch_url, new RegExp(`^/v1/blobs/${blob.body.blob_id}\\?instance_id=cin_`));
     assert.equal(attachment.data.content_sha256, blob.body.sha256);
     assert.equal(attachment.data.hydration_status, "hydrated");
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/${blob.body.blob_id}`, {
+    const blobResp = await fetch(await clientBlobUrl(rsUrl, approved.token, blob.body.blob_id), {
       headers: { Authorization: `Bearer ${approved.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3278,9 +3334,13 @@ test("blob upload is content-addressed, idempotent, and fetch-safe through visib
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(recordResp.status, 200);
-    assert.equal(recordResp.body.data?.[0]?.data?.blob_ref?.fetch_url, `/v1/blobs/${first.body.blob_id}`);
+    assert.match(
+      recordResp.body.data?.[0]?.data?.blob_ref?.fetch_url,
+      new RegExp(`^/v1/blobs/${first.body.blob_id}\\?instance_id=`)
+    );
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/${first.body.blob_id}`, {
+    // The app follows the link its own record gave it.
+    const blobResp = await fetch(`${rsUrl}${recordResp.body.data[0].data.blob_ref.fetch_url}`, {
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3373,9 +3433,9 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
     assert.equal(recordResp.status, 200);
     const blobRef = recordResp.body.data?.[0]?.data?.blob_ref;
     assert.ok(blobRef?.fetch_url, "blob_ref should gain a fetch_url at read time");
-    assert.equal(blobRef.fetch_url, "/v1/blobs/blob_track_art");
+    assert.match(blobRef.fetch_url, /^\/v1\/blobs\/blob_track_art\?instance_id=/);
 
-    const blobResp = await fetch(`${rsUrl}/v1/blobs/blob_track_art`, {
+    const blobResp = await fetch(`${rsUrl}${blobRef.fetch_url}`, {
       headers: { Authorization: `Bearer ${visibleGrant.token}` },
     });
     assert.equal(blobResp.status, 200);
@@ -3392,7 +3452,7 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
       streams: [{ fields: ["id", "name", "saved_at"], name: "saved_tracks" }],
     });
 
-    const hiddenBlobResp = await fetchJson(`${rsUrl}/v1/blobs/blob_track_art`, {
+    const hiddenBlobResp = await fetchJson(await clientBlobUrl(rsUrl, hiddenGrant.token, "blob_track_art"), {
       headers: { Authorization: `Bearer ${hiddenGrant.token}` },
     });
     assert.equal(hiddenBlobResp.status, 404);

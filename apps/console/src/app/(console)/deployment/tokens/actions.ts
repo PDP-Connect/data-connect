@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import {
   approveOwnerBootstrapFlow,
@@ -12,8 +12,7 @@ import {
   setOwnerBootstrapFlowError,
   startOwnerBootstrapFlow,
 } from "../../lib/operator-bootstrap.ts";
-import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
-import { revokeOwnerClientToken, updateOwnerClientName } from "../../lib/ref-client.ts";
+import { listOwnerIssuedClients, revokeOwnerClientToken, updateOwnerClientName } from "../../lib/ref-client.ts";
 
 const DEFAULT_SUBJECT_ID = process.env.PDPP_OWNER_SUBJECT_ID || "owner_local";
 
@@ -112,11 +111,7 @@ export async function revokeOwnerClientTokenAction(formData: FormData) {
   redirect(target);
 }
 
-/**
- * RFC 7592 client deletion. Cascade-revokes the bound bearer on the AS side.
- * The dashboard never holds the bearer string in process memory after issuance,
- * so the only thing to clean up here is the AS state.
- */
+/** End the client’s live full access without ending any of its approvals. */
 export async function revokeOwnerTokenAction(formData: FormData) {
   await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
@@ -125,18 +120,15 @@ export async function revokeOwnerTokenAction(formData: FormData) {
   }
   let target = "/server-checks/access-for-scripts-and-tools?notice=revoked";
   try {
-    const url = `${getAsInternalUrl()}/oauth/register/${encodeURIComponent(clientId)}`;
-    const res = await referenceFetch(
-      url,
-      await withOwnerSessionCookie({
-        cache: "no-store",
-        method: "DELETE",
-      })
-    );
-    if (res.status !== 204 && res.status !== 404) {
-      target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(`revoke failed (${res.status})`)}`;
-    }
+    const inventory = await listOwnerIssuedClients();
+    const client = inventory.data.find((candidate) => candidate.client_id === clientId);
+    const tokens = client?.full_access_tokens;
+    if (!tokens?.length) throw new Error("Couldn’t find full access for this credential.");
+    const results = await Promise.allSettled(tokens.map((token) => revokeOwnerClientToken(clientId, token.id)));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
   } catch (err) {
+    unstable_rethrow(err);
     target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(errorMessage(err))}`;
   }
   redirect(target);

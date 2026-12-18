@@ -149,7 +149,7 @@ export default async function DeploymentPage({
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
       <TechnicalPage
-        intro="For whoever runs this server: storage, search and notification details behind the server checks."
+        intro="For admins: storage, search and notification details behind the server checks."
        
         title="Technical details for server checks"
         trail={developersTrail({ href: "/server-checks", label: "Server checks" }, { label: "Technical details" })}

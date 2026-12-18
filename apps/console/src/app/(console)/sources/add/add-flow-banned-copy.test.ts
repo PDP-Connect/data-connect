@@ -179,7 +179,8 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   const notReady = visibleText(notReadyHtml).replace(/\s+/g, " ");
   // Repair brief 2: explain the block and link to the instructions that resolve it.
   assert.match(notReady, /This server is not set up to store sign-in keys yet\./);
-  assert.match(notReady, /Whoever runs this server needs to turn it on\. The install guide shows how\./);
+  assert.match(notReady, /If someone else runs this server, ask them\. The install guide shows how\./);
+  assert.doesNotMatch(notReady, /Whoever runs this server/);
   assert.match(notReadyHtml, /href="https:\/\/github.com\/PDP-Connect\/data-connect\/blob\/main\/deploy\/docker\/README.md"[^>]*>install guide<\/a>/);
   // The setting names sit behind "Technical details", never in the main text.
   const [notReadyMain = "", notReadyFold = ""] = notReadyHtml.split("<details");

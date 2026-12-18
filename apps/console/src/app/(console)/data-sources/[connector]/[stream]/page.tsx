@@ -57,10 +57,8 @@ import {
   stringifyCell,
   truncate,
 } from "../../../lib/rs-client.ts";
-import {
-  connectorInstanceIdForConnection,
-  resolveConnectionForRecordsRoute,
-} from "../../../sources/connection-route.ts";
+import { connectorInstanceIdForConnection } from "../../../sources/connection-id.ts";
+import { resolveConnectionForRecordsRoute } from "../../../sources/connection-route.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";

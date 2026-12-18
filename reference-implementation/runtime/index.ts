@@ -1653,10 +1653,12 @@ function validateStartScopeTimeRange(streamScope: StreamScope): void {
   }
   const { since, until } = streamScope.time_range;
   if (
-    (!isNullish(since) && (typeof since !== "string" || !since.trim())) ||
-    (!isNullish(until) && (typeof until !== "string" || !until.trim()))
+    (!isNullish(since) && (typeof since !== "string" || !since.trim() || Number.isNaN(new Date(since).getTime()))) ||
+    (!isNullish(until) && (typeof until !== "string" || !until.trim() || Number.isNaN(new Date(until).getTime())))
   ) {
-    throw new Error(`START.scope stream '${streamScope.name}' time_range bounds must be non-empty strings`);
+    throw new Error(
+      `START.scope stream '${streamScope.name}' time_range bounds must be non-empty parseable date strings`
+    );
   }
 }
 
@@ -1808,17 +1810,38 @@ function passesTimeRange(
   if (!value) {
     return false;
   }
-  const timestamp = new Date(value as string).getTime();
-  if (Number.isNaN(timestamp)) {
+  // A numeric epoch reads as ingest reads it: seconds below 1e12, milliseconds at or above; a value within a day
+  // of the epoch is the "no date" sentinel. A wholly-numeric string is the same epoch as the number would be.
+  const numericValue =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^[+-]?\d+(\.\d+)?$/.test(value.trim())
+        ? Number(value.trim())
+        : null;
+  const timestamp =
+    numericValue !== null
+      ? Math.trunc(numericValue >= 1e12 ? numericValue : numericValue * 1000)
+      : new Date(value as string).getTime();
+  if (numericValue !== null && !(numericValue > 0 && timestamp > 24 * 60 * 60 * 1000)) {
     return false;
   }
-  if (timeRange.since && timestamp < new Date(timeRange.since).getTime()) {
+  if (!Number.isFinite(timestamp)) {
     return false;
   }
-  if (timeRange.until && timestamp >= new Date(timeRange.until).getTime()) {
+  // An unparseable bound is never "no bound": fail closed, as record-filters.ts does.
+  const sinceMs = timeRange.since ? new Date(timeRange.since).getTime() : null;
+  const untilMs = timeRange.until ? new Date(timeRange.until).getTime() : null;
+  if ((sinceMs !== null && (Number.isNaN(sinceMs) || timestamp < sinceMs)) ||
+      (untilMs !== null && (Number.isNaN(untilMs) || timestamp >= untilMs))) {
     return false;
   }
   return true;
+}
+
+// Test seams for the runtime reader's time-range gate, mirroring __buildPostgresGrantVisibilityForTest.
+export const __passesTimeRangeForTest = passesTimeRange;
+export function __validateStartScopeTimeRangeForTest(streamScope: StreamScope): void {
+  validateStartScopeTimeRange(streamScope);
 }
 
 function requireOptionalNonEmptyString(value: unknown, fieldName: string): void {

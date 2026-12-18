@@ -390,14 +390,14 @@ test("coerceComparableValue strict refuses a calendar day that does not exist in
       (err: unknown) => isQueryError(err) && TOP_LEVEL_REGEX_6.test(err.message),
       value
     );
-    const lenient = Date.parse(value);
-    assert.equal(
-      coerceComparableValue(value, DATE_TIME_SCHEMA),
-      Number.isNaN(lenient) ? null : lenient,
-      `${value} non-strict is unchanged`
-    );
+    // The shared strict reader withholds a day that does not exist on every path, strict or not.
+    assert.equal(coerceComparableValue(value, DATE_TIME_SCHEMA), null, `${value} non-strict is unreadable`);
   }
-  for (const value of ["2024-02-29", "2024-04-01", "2024-02-29T23:30:00.125-05:00", " 2024-03-01", "Mar 1 2024"]) {
+  for (const value of ["2024-02-29", "2024-04-01", "2024-02-29T23:30:00.125-05:00"]) {
     assert.equal(coerceComparableValue(value, DATE_TIME_SCHEMA, { strict: true }), Date.parse(value), value);
   }
+  // Edge whitespace is ignored and a date is its UTC midnight in any process zone.
+  assert.equal(coerceComparableValue(" 2024-03-01", DATE_TIME_SCHEMA, { strict: true }), Date.UTC(2024, 2, 1));
+  // Text that is not ISO is no longer read by the engine's own parser.
+  assert.throws(() => coerceComparableValue("Mar 1 2024", DATE_TIME_SCHEMA, { strict: true }), isQueryError);
 });

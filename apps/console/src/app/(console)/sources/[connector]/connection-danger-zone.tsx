@@ -10,7 +10,7 @@ import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, use, useId, useState, useTransition, type ReactNode } from "react";
+import { Suspense, use, useEffect, useId, useRef, useState, useTransition, type ReactNode, type Ref } from "react";
 import { WentWrong } from "../add/connect-parts.tsx";
 import { keptSecretWord } from "../../lib/saved-secret-words.ts";
 import {
@@ -43,6 +43,8 @@ interface Props {
 	connectionId: string | null;
 	displayName: string;
   serviceName?: string;
+  firstCopy?: boolean;
+  removeName?: string;
   /** What the source saved ("username_password", a key…): the noun in "Your records and <noun> are kept". */
   credentialKind?: string | null;
 	error?: string;
@@ -56,12 +58,12 @@ interface Props {
 }
 
 export const sourceRemovalCopy = {
-	reset: (name: string, credentialKind?: string | null) =>
-		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
+	reset: (name: string, credentialKind?: string | null, firstCopy = false) =>
+		`${firstCopy ? `Copies all of ${name} for the first time.` : `Starts over and copies all of ${name} again.`} Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string, appNames: readonly string[] | null, language = "en-US") => {
 		const kept = `Stops syncing and signs DataConnect out of ${name}. ${recordsKept(language)} `;
 		if (appNames === null) return `${kept}Apps that can read them still can.`;
-		if (appNames.length === 0) return `${kept}No app can read them.`;
+		if (appNames.length === 0) return `${kept}Apps can no longer read them from DataConnect.`;
 		const readers = appNames.length <= 2 ? appNames.join(" and ") : `${formatCount(appNames.length, language)} apps`;
 		return <>{kept}{readers} can still read them. You can end that under <Link className="text-primary hover:underline" href="/apps">Apps</Link>.</>;
 	},
@@ -77,6 +79,8 @@ export function ConnectionDangerZone({
 	connectionId,
 	displayName,
   serviceName = displayName,
+  firstCopy = false,
+  removeName = displayName,
   credentialKind,
 	error,
 	message,
@@ -97,12 +101,13 @@ export function ConnectionDangerZone({
 	// GRAMMAR.md 4: "Copy everything again" is a row in Manage; Remove is its own group, last, its
 	// rows in the danger colour where they erase something, each with its consequence as the second line.
 	const reset = setupFailed || inactive ? null : connectorNotInstalled ? (
-		<p className="rr-g-second">Copying everything again needs {serviceName} to be installed again first.</p>
+		<p className="rr-g-second">Copying everything{firstCopy ? "" : " again"} needs {serviceName} to be installed again first.</p>
 	) : (
 		<ResetSourceForm
 			connectionId={connectionId}
 			displayName={displayName}
 			serviceName={serviceName}
+			firstCopy={firstCopy}
 			credentialKind={credentialKind}
 			initialOpen={initialDialog === "reset"}
 		/>
@@ -119,6 +124,7 @@ export function ConnectionDangerZone({
 				activeRunId={activeRunId}
 				connectionId={connectionId}
 				displayName={displayName}
+				removeName={removeName}
 				serviceName={serviceName}
 				initialOpen={initialDialog === "disconnect" || initialDialog === "delete"}
 				initialChoice={initialDialog === "delete" ? "erase" : "keep"}
@@ -136,6 +142,7 @@ export function ConnectionDangerZone({
 }
 
 function ActionRow({
+	id,
 	label,
 	sentence,
 	onClick,
@@ -143,6 +150,7 @@ function ActionRow({
   open,
   destructive = false,
 }: {
+  id?: string;
   open: boolean;
   destructive?: boolean;
 	label: string;
@@ -151,21 +159,25 @@ function ActionRow({
 	children?: ReactNode;
 }) {
 	return (
-		<Row expanded={open} label="action" name={label} onClick={onClick} second={open ? undefined : sentence} tone={destructive ? "danger" : undefined}>
+		<Row expanded={open} id={id} label="action" name={label} onClick={onClick} second={open ? undefined : sentence} tone={destructive ? "danger" : undefined}>
 			{children}
 		</Row>
 	);
 }
 
 function ActionQuestion({
+	dialogRef,
+	heading,
 	label,
 	question = `${label}?`,
 	sentence,
 	onCancel,
 	children,
 }: {
+	dialogRef?: Ref<HTMLDivElement>;
+	heading?: string;
 	label: string;
-	/** What the panel asks. The row above it already carries `label` as its heading, so a panel can ask something else. */
+	/** What the panel asks. The panel can ask a different question from its row. */
 	question?: string;
 	sentence: string;
 	onCancel: () => void;
@@ -174,21 +186,23 @@ function ActionQuestion({
 	const id = useId();
 	return (
 		<div
-			aria-describedby={`${id}-sentence`}
+			aria-describedby={heading ? `${id}-sentence ${id}-question` : `${id}-sentence`}
 			aria-labelledby={`${id}-title`}
 			className="rr-g-stack"
 			onKeyDown={(event) => {
 				if (event.key === "Escape") onCancel();
 			}}
+			ref={dialogRef}
 			role="alertdialog"
 			tabIndex={-1}
 		>
 			<p className="rr-g-value" id={`${id}-title`}>
-				{question}
+				{heading ?? question}
 			</p>
 			<p className="rr-g-second" id={`${id}-sentence`}>
 				{sentence}
 			</p>
+			{heading ? <p id={`${id}-question`}>{question}</p> : null}
 			{children}
 		</div>
 	);
@@ -206,12 +220,14 @@ function ResetSourceForm({
 	displayName,
   serviceName = displayName,
   credentialKind,
+  firstCopy,
 	initialOpen,
 }: {
 	connectionId: string;
 	displayName: string;
   serviceName?: string;
   credentialKind?: string | null;
+  firstCopy: boolean;
 	initialOpen: boolean;
 }) {
 	const router = useRouter();
@@ -221,8 +237,8 @@ function ResetSourceForm({
 		tone: "error" | "success";
 	} | null>(null);
 	const [isPending, startTransition] = useTransition();
-	const label = "Copy everything again";
-	const sentence = sourceRemovalCopy.reset(serviceName, credentialKind);
+	const label = firstCopy ? "Copy everything" : "Copy everything again";
+	const sentence = sourceRemovalCopy.reset(serviceName, credentialKind, firstCopy);
 	return (
 		<ActionRow label={label} sentence={sentence} open={open} onClick={() => setOpen(true)}>
 			{open ? (
@@ -243,7 +259,7 @@ function ResetSourceForm({
 								}
 								setMessage(
 									result.ok
-										? { text: "Started copying again.", tone: "success" }
+										? { text: firstCopy ? "Started copying." : "Started copying again.", tone: "success" }
 										: { text: result.message, tone: "error" },
 								);
 							});
@@ -279,6 +295,7 @@ function RemoveForm({
 	activeRunId,
 	connectionId,
 	displayName,
+	removeName,
 	serviceName = displayName,
 	initialOpen,
 	initialChoice,
@@ -290,11 +307,23 @@ function RemoveForm({
 	activeRunId: string | null;
 	connectionId: string;
 	displayName: string;
+	removeName: string;
 	serviceName?: string;
 	initialOpen: boolean;
 	initialChoice: RemoveChoice;
 }) {
 	const [open, setOpen] = useState(initialOpen);
+	const triggerId = useId();
+	const dialogRef = useRef<HTMLDivElement>(null);
+	const restoreFocus = useRef(false);
+	useEffect(() => {
+		if (open) {
+			dialogRef.current?.focus();
+		} else if (restoreFocus.current) {
+			restoreFocus.current = false;
+			document.getElementById(triggerId)?.focus();
+		}
+	}, [open, triggerId]);
 	const [typed, setTyped] = useState("");
 	const whyNotYetId = useId();
 	const [removalError, setRemovalError] = useState<string | null>(null);
@@ -310,7 +339,7 @@ function RemoveForm({
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
 	const confirmed = !erasing || neverConnected || typed === displayName;
-	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(displayName) : "Delete and erase the records";
+	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(removeName) : "Delete and erase the records";
 	const sentence = neverConnected
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered
@@ -318,11 +347,15 @@ function RemoveForm({
 			: sourceRemovalCopy.delete(displayName, dataHome);
 	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? REMOVE_ERASE_SUBMIT_LABEL : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
+		restoreFocus.current = true;
 		setOpen(false);
 		setRemovalError(null);
 		setTyped("");
 		setPicked(initialChoice);
 	};
+	if (!open) {
+		return <ActionRow id={triggerId} label={label} sentence={sentence} open={false} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)} />;
+	}
 	const fallback = sourceRemovalCopy.disconnect(serviceName, null, language);
 	const choices = keepOffered ? (
 		<fieldset className="rr-g-stack">
@@ -347,41 +380,37 @@ function RemoveForm({
 		</fieldset>
 	) : null;
 	return (
-		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)}>
-			{open ? (
-				<ActionQuestion label={label} question={keepOffered ? REMOVE_RECORDS_QUESTION : undefined} sentence={sentence} onCancel={close}>
-					{removalError ? <p role="alert">{removalError}</p> : null}
-					{erasing ? (
-						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
-							<input name="connection_id" type="hidden" value={connectionId} />
-							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
-							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
-							{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
-							{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
-								<IcInput
-									aria-label="Type the data source name to confirm deletion"
-									autoComplete="off"
-									id="confirm-delete-input"
-									name="typed_name"
-									onChange={(event) => setTyped(event.target.value)}
-									value={typed}
-								/>
-							</Field>}
-							<QuestionButtons onCancel={close}><PendingButton aria-describedby={confirmed ? undefined : whyNotYetId} tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
-							{confirmed ? null : <p className="rr-g-second" id={whyNotYetId}>{removeConfirmReason(displayName)}</p>}
-						</form>
-					) : (
-						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
-							<input name="connection_id" type="hidden" value={connectionId} />
-							<input name="confirm_revoke" type="hidden" value="yes" />
-							<input name="remove_choice" type="hidden" value="keep" />
-							{choices}
-							<QuestionButtons onCancel={close}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
-						</form>
-					)}
-				</ActionQuestion>
-			) : null}
-		</ActionRow>
+		<ActionQuestion dialogRef={dialogRef} heading={keepOffered ? label : undefined} label={label} question={keepOffered ? REMOVE_RECORDS_QUESTION : undefined} sentence={sentence} onCancel={close}>
+			{removalError ? <p role="alert">{removalError}</p> : null}
+			{erasing ? (
+				<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
+					<input name="connection_id" type="hidden" value={connectionId} />
+					{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
+					<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
+					{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
+					{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
+						<IcInput
+							aria-label="Type the data source name to confirm deletion"
+							autoComplete="off"
+							id="confirm-delete-input"
+							name="typed_name"
+							onChange={(event) => setTyped(event.target.value)}
+							value={typed}
+						/>
+					</Field>}
+					<QuestionButtons onCancel={close}><PendingButton aria-describedby={confirmed ? undefined : whyNotYetId} tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+					{confirmed ? null : <p className="rr-g-second" id={whyNotYetId}>{removeConfirmReason(displayName)}</p>}
+				</form>
+			) : (
+				<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
+					<input name="connection_id" type="hidden" value={connectionId} />
+					<input name="confirm_revoke" type="hidden" value="yes" />
+					<input name="remove_choice" type="hidden" value="keep" />
+					{choices}
+					<QuestionButtons onCancel={close}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+				</form>
+			)}
+		</ActionQuestion>
 	);
 }
 

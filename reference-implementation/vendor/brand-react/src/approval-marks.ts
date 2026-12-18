@@ -12,8 +12,13 @@ export const NAV_BRAND_MARK = {
   ],
 } as const;
 
-/** The approval fallback for a source with no accepted logo, identical in both renderers. */
-export const APPROVAL_SOURCE_STAND_IN = {
-  viewBox: "0 0 24 24",
-  path: "M4 6h16v4H4zm0 8h16v4H4z",
-} as const;
+/**
+ * The letter tile for a source with no accepted logo, identical in both
+ * approval renderers. The console draws it through ConnectorMark; the
+ * server's approval pages are server-rendered HTML and cannot reuse that
+ * React component, so they draw this same letter in the same tile instead.
+ * No stand-in glyph: a connector with no mark gets its letter, everywhere.
+ */
+export function approvalSourceMarkLetter(name: string): string {
+  return (Array.from(name.trim())[0] ?? "?").toLocaleUpperCase();
+}

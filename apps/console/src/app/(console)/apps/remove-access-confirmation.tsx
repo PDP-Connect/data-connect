@@ -38,7 +38,7 @@ export function RemoveAccessConfirmation({
   }
   return (
     <div aria-labelledby={id} aria-modal="true" className="col-span-full rounded-control border border-border-strong p-3" role="alertdialog">
-      <p className="rr-g-text-body text-foreground" id={id}>
+      <p className="rr-g-text-body font-semibold text-foreground" id={id}>
         {sentence}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">

@@ -9,10 +9,11 @@ import { packagesCopy } from "../settings/packages/package-rows-model.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
-test("Experimental is said once, in the first sentence of the intro, not as a badge", async () => {
+// Settings > Early features is where a person turns collectors on and is told they are early.
+test("the collectors page does not call itself experimental, in its intro or as a badge", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8");
-  assert.match(page, /intro="Experimental\. A collector runs/);
-  assert.doesNotMatch(page, /experimental-badge/);
+  assert.match(page, /intro="A collector runs/);
+  assert.doesNotMatch(page, /Experimental|experimental-badge/);
 });
 
 test("the empty line has room above it, away from the button", async () => {

@@ -252,9 +252,14 @@ export class RemoteAccessRoute {
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
     // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
-    if (this.leftOn && !this.released && (this.recovering || !this.booted)) return { routeId: null, state: "checking" };
+    if (this.leftOn && this.exposureCheckPending()) return { routeId: null, state: "checking" };
     const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
     return offOnlyWhenKnown(status, this.exposure());
+  }
+
+  /** Whether the startup check is still pending, even when no way was left on. */
+  exposureCheckPending(): boolean {
+    return !this.released && (this.recovering || !this.booted);
   }
 
   /**

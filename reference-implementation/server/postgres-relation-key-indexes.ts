@@ -564,7 +564,11 @@ function describeEstimate(estimate: RelationKeyIndexSpaceEstimate): string {
 	return `an index of about ${formatBytes(estimate.indexBytes)} (about ${Math.round(estimate.matchedRows).toLocaleString("en-US")} rows of ${Math.round(estimate.keyBytes)} bytes of key) plus about ${formatBytes(estimate.spillBytes)} of sort files`;
 }
 
-/** One connection's `query`: a client checked out of a pool, or a dedicated client. */
+/**
+ * One connection's `query`: a client checked out of a pool, or a dedicated client. It must be in autocommit, not inside
+ * a transaction the caller opened: the status read retries a failed statement and the definition probe opens and rolls
+ * back its own transaction, and neither works inside a caller's transaction.
+ */
 export interface RelationKeyIndexSession {
 	query<Row = Record<string, unknown>>(
 		text: string,
@@ -654,7 +658,7 @@ export async function readRelationKeyIndexStatuses(
 	if (declared.length === 0) {
 		return [];
 	}
-	const found = await session.query<{
+	const readCatalog = () => session.query<{
 		definition: string;
 		indisready: boolean;
 		indisunique: boolean;
@@ -671,6 +675,22 @@ export async function readRelationKeyIndexStatuses(
       WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[])`,
 		[declared.map((index) => index.name)],
 	);
+	const found = await readCatalog().catch((error: unknown) => {
+		// The catalog scan can see an index row just before concurrent maintenance drops it. The
+		// deparser looks up attributes by OID and can fail even though the scan still sees the row.
+		// A fresh statement gets a fresh catalog view (the session is in autocommit; see RelationKeyIndexSession).
+		// The match is on Postgres's English message: under another lc_messages the read is not retried and the
+		// error propagates as before. Do not hide unrelated or persistent errors.
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			error.code === "XX000" &&
+			/^cache lookup failed for attribute [1-9][0-9]* of relation [1-9][0-9]*$/.test(error.message)
+		) {
+			return readCatalog();
+		}
+		throw error;
+	});
 	const byName = new Map(found.rows.map((row) => [row.name, row]));
 	// The probe is needed only to judge an index that exists and says it is valid.
 	const present = declared.filter(
@@ -756,6 +776,8 @@ export interface RelationKeyIndexBuildOptions {
 	sample?: RelationKeyIndexSampleOptions;
 	/** Fields an earlier pass could not prove absent, with the row estimate then: not checked again until that moves. */
 	unproven?: ReadonlyMap<string, number>;
+	/** Cold background start only; explicit operator builds do not use this memory. */
+	resumeUnprovenProbes?: boolean;
 	/** The build indexes, and samples, every person's rows: install-wide work. */
 	scope: SystemScope;
 	/** Aborting cancels the build in progress and drops its partial index. */
@@ -1126,6 +1148,64 @@ function describe(status: RelationKeyIndexStatus): string {
 	return `  ${status.state.padEnd(9)} ${status.index.field.padEnd(24)} ${status.index.name}`;
 }
 
+interface RelationKeyProbeMemoryEntry {
+	field: string;
+	rowsEstimate: number;
+	nextAtMs: number;
+}
+
+/** A saved timeout is only a bounded reason not to retry; it is never a proof. */
+export function relationKeyProbeMemoryForRestart(
+	row: { signature: unknown; fields: unknown } | undefined,
+	signature: string,
+	nowMs: number,
+): Map<string, RelationKeyProbeMemoryEntry> {
+	const out = new Map<string, RelationKeyProbeMemoryEntry>();
+	if (row?.signature !== signature || !Array.isArray(row.fields)) return out;
+	for (const item of row.fields) {
+		if (!item || typeof item.field !== "string" || !item.field ||
+			typeof item.rowsEstimate !== "number" || !Number.isFinite(item.rowsEstimate) || item.rowsEstimate <= 0 ||
+			typeof item.nextAtMs !== "number" || !Number.isFinite(item.nextAtMs) ||
+			item.nextAtMs <= nowMs || item.nextAtMs > nowMs + UNPROVEN_RECHECK_MAX_MS) continue;
+		out.set(item.field, { field: item.field, rowsEstimate: item.rowsEstimate, nextAtMs: item.nextAtMs });
+	}
+	return out;
+}
+
+async function withRelationKeyProbeMemory<T>(client: pg.Client, work: () => Promise<T>): Promise<T | undefined> {
+	try {
+		await client.query("BEGIN");
+		await client.query("SET LOCAL statement_timeout = '2s'");
+		await client.query("SET LOCAL lock_timeout = '1s'");
+		const result = await work();
+		await client.query("COMMIT");
+		return result;
+	} catch {
+		// Optional cache: old or read-only schemas and temporary failures use ordinary proofs.
+		await client.query("ROLLBACK").catch(() => undefined);
+		return undefined;
+	}
+}
+
+async function readRelationKeyProbeMemory(client: pg.Client, signature: string) {
+	const row = await withRelationKeyProbeMemory(client, async () => {
+		const result = await client.query<{ signature: string; fields: unknown }>(
+			"SELECT signature, fields FROM postgres_relation_key_probe_memory WHERE id = 1"
+		);
+		return result.rows[0];
+	});
+	return relationKeyProbeMemoryForRestart(row, signature, Date.now());
+}
+
+async function writeRelationKeyProbeMemory(client: pg.Client, signature: string, fields: readonly RelationKeyProbeMemoryEntry[]) {
+	await withRelationKeyProbeMemory(client, () => client.query(
+		`INSERT INTO postgres_relation_key_probe_memory (id, signature, fields)
+		 VALUES (1, $1, $2::jsonb)
+		 ON CONFLICT (id) DO UPDATE SET signature = EXCLUDED.signature, fields = EXCLUDED.fields`,
+		[signature, JSON.stringify(fields)]
+	));
+}
+
 /** Build the missing declared indexes, or (without `apply`) report them. See the file header for what it guarantees. */
 export async function buildPostgresRelationKeyIndexes(
 	options: RelationKeyIndexBuildOptions,
@@ -1231,13 +1311,39 @@ export async function buildPostgresRelationKeyIndexes(
 				.catch(() => null);
 			dataDir = shown?.rows[0]?.data_directory ?? null;
 		}
+		const memorySignature = declaredRelationKeyIndexesSignature(declared);
+		const priorMemory = options.apply && options.unproven !== undefined
+			? await readRelationKeyProbeMemory(client, memorySignature)
+			: new Map<string, RelationKeyProbeMemoryEntry>();
+		const unproven = new Map(options.unproven);
+		if (options.resumeUnprovenProbes) {
+			for (const [field, entry] of priorMemory) {
+				if (!unproven.has(field)) unproven.set(field, entry.rowsEstimate);
+			}
+		}
 		const estimates = await readRelationKeyIndexSpaceEstimates(
 			session,
 			todo.map((status) => status.index),
 			sizes.heapBytes,
 			options.scope,
-			{ ...options.sample, ...(options.unproven ? { unproven: options.unproven } : {}) },
+			{ ...options.sample, ...(options.unproven !== undefined ? { unproven } : {}) },
 		);
+		if (options.apply && !options.signal?.aborted) {
+			const next = Date.now() + UNPROVEN_RECHECK_BASE_MS;
+			const observed = wanted ? [] : todo.flatMap(({ index }) => {
+				const estimate = estimates.get(index.name);
+				if (estimate?.kind !== "unknown" || estimate.rowsEstimate === undefined) return [];
+				const prior = priorMemory.get(index.field);
+				const kept = prior && unproven.get(index.field) === estimate.rowsEstimate;
+				return [{
+					field: index.field,
+					rowsEstimate: estimate.rowsEstimate,
+					nextAtMs: kept ? prior.nextAtMs : next,
+				}];
+			});
+			// An explicit selected build ignores and clears prior deferrals.
+			await writeRelationKeyProbeMemory(client, memorySignature, observed);
+		}
 		if (!options.apply) {
 			const free = dataDir ? await measureFree(dataDir) : null;
 			for (const status of todo) {
@@ -1726,6 +1832,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					signal: own.signal,
 					// A due look scans again: handed what the last pass left unsettled, it would answer without looking.
 					unproven: new Map([...unproven].filter(([field]) => !dueFields.has(field))),
+					resumeUnprovenProbes: trigger === "start",
 					deadlinesMs: new Map(learnedDeadlines),
 					...overrides,
 				});

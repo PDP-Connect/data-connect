@@ -15,18 +15,13 @@
  * or rejected assets use the shared deterministic Monogram fallback.
  */
 import type { CSSProperties } from "react";
+import type { ConnectorIconLike } from "./connector-icon-types.ts";
 import { Monogram } from "./data-row.tsx";
 import { hexColorOrNull } from "./hex-color.ts";
 import { sanitizeSvg } from "./sanitize-svg.ts";
 import "./connector-icon.css";
 
-export interface ConnectorIconLike {
-  /** Display-only backdrop from the connector brand declaration. */
-  readonly backgroundColor?: string | null;
-  readonly color?: string | null;
-  readonly kind?: string | null;
-  readonly svg?: string | null;
-}
+export type { ConnectorIconLike } from "./connector-icon-types.ts";
 
 interface ConnectorIconProps {
   className?: string;
@@ -57,7 +52,7 @@ export function ConnectorIcon({ icon, name, className }: ConnectorIconProps) {
     return (
       <span
         aria-hidden="true"
-        className={cls}
+        className={backgroundColor ? ["pdpp-connector-icon", "pdpp-connector-icon--branded", className].filter(Boolean).join(" ") : cls}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: `svg` passed the shape-only SVG allowlist just above.
         dangerouslySetInnerHTML={{ __html: svg }}
         style={

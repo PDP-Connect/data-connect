@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   approveGrant,
   denyGrant,
+  getGrantPackageAccess,
   getGrantPackageIdForGrant,
   listGrantPackagesForOwner,
   parsePendingConsentRequestUri,
@@ -490,7 +491,8 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     assert.match(html, REGEXP_2);
     assert.match(html, REGEXP_1);
     assert.match(html, REGEXP_3);
-    assert.match(html, REGEXP_4);
+    // #1768: the per-source confirmation note was removed; per-source choice itself stays (below).
+    assert.doesNotMatch(html, REGEXP_4);
     assert.doesNotMatch(html, REGEXP_5);
     // server-consent.md #1 and #6: source rows and the action pair keep the existing decision contract.
     assert.match(html, /name="approved_source_indexes" value="0" checked form="hosted-ui-batch-per-source-form"/);
@@ -514,7 +516,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
   });
 });
 
-test("batch consent gate: the note that approve-all is withheld says types of data, not streams", async () => {
+test("batch consent gate: no per-source confirmation note, and approve-all stays withheld", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
@@ -523,11 +525,15 @@ test("batch consent gate: the note that approve-all is withheld says types of da
       ])
     );
     const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(body.request_uri))}`)).text();
-    const note = html.match(/<div class="hosted-ui-warning" role="note">[\s\S]*?Per-source confirmation required[\s\S]*?<\/div>/)?.[0];
-    assert.ok(note, "the page says why one approve-all is withheld");
-    const words = note.replace(/<[^>]*>/g, " ");
-    assert.match(words, /continuous access to all types of data/);
-    assert.doesNotMatch(words, /\bstreams?\b/i, "`stream` is a protocol noun the person never agreed to learn");
+    // #1768 removed the "Per-source confirmation required … approve-all" note entirely.
+    assert.doesNotMatch(html, /Per-source confirmation required/);
+    assert.doesNotMatch(html, /continuous access to all types of data/);
+    assert.doesNotMatch(html, /I confirm allowing all/);
+    // Withholding is still real: each source is confirmed on its own checkbox, exactly two of them.
+    assert.deepEqual(
+      [...html.matchAll(/name="approved_source_indexes" value="(\d+)" checked form="hosted-ui-batch-per-source-form"/g)].map(([, index]) => index),
+      ["0", "1"]
+    );
   });
 });
 
@@ -733,6 +739,19 @@ test("batch consent gate: HTML approval hands off the package token durably", as
     assert.equal(result.grant.package, true);
     assert.equal(result.grant.child_grants?.length, 2);
     assert.ok(result.token);
+    // Package issuance freezes each child grant's required set inside its fields (Core `required_fields`).
+    const access = await getGrantPackageAccess(result.package_id as string);
+    let issuedStreams = 0;
+    for (const member of (access?.members ?? []) as { grant: { streams: { fields: string[]; required_fields?: string[] }[] } }[]) {
+      for (const stream of member.grant.streams) {
+        issuedStreams += 1;
+        assert.ok(Array.isArray(stream.required_fields), JSON.stringify(stream));
+        for (const field of stream.required_fields ?? []) {
+          assert.ok(stream.fields.includes(field), `${field} is in fields`);
+        }
+      }
+    }
+    assert.ok(issuedStreams > 0, "the package carried granted streams to check");
   });
 });
 
@@ -776,7 +795,8 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = firstPage.slice(pairStart, firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
-    assert.equal((firstPage.match(/data-variant="primary"/g) || []).length, 1);
+    // Count primary buttons, not the tick's grey-until-ticked CSS selectors that also name data-variant="primary".
+    assert.equal((firstPage.match(/<button\b[^>]*data-variant="primary"/g) || []).length, 1);
 
     const missingConfirmation = await approve(
       asUrl,
@@ -1337,6 +1357,37 @@ test("batch consent narrowing: a malformed since value is rejected before issuin
     });
     assert.equal(rejected.status, 400);
     assert.match(unwrapBody(rejected).error?.message ?? "", REGEXP_22);
+
+    assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
+  });
+});
+
+// Core: a time bound has the type of the stream's `consent_time_field`, and `since` is before `until`. An owner who
+// tightens the start date is held to both rules, the same as a request that names the range.
+test("batch consent narrowing: the start date keeps the field's form and stays before the end", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    // A refused approval spends its request, so every attempt stages its own.
+    const narrow = async (source: { connector_id: string }, stream: string, range: { since: string; until: string }, since: string) => {
+      const parred = await par(asUrl, [
+          detail({ id: source.connector_id, kind: "connector" }, [{ name: stream, time_range: range }]),
+          detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        ]);
+      assert.equal(parred.status < 400, true, `staging ${stream}: ${JSON.stringify(unwrapBody(parred))}`);
+      const body = unwrapBody(parred);
+      return await approve(asUrl, {
+        approved_source_indexes: [0, 1],
+        request_uri: body.request_uri,
+        source_narrowing: { 0: { since: { [stream]: since } } },
+        subject_id: "owner_local",
+      });
+    };
+
+    // A date-time field takes a date-time, not a bare day.
+    const timed = { since: "2026-01-01T00:00:00Z", until: "2026-04-01T00:00:00Z" };
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-03-01")).status, 400);
+    // The start may not reach the end.
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-04-01T00:00:00Z")).status, 400);
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-05-01T00:00:00Z")).status, 400);
 
     assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
   });

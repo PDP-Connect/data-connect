@@ -6,6 +6,7 @@ import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { listConnectorSummaries } from "../lib/ref-client.ts";
 import { personDate } from "./day-cut.ts";
+import { readPersonDateSettings } from "./server-day.ts";
 import type { HistorySource } from "./source-names.ts";
 export { sourceName, type HistorySource } from "./source-names.ts";
 /** The source address the registry declares for the connector, as an optional field. */
@@ -13,10 +14,11 @@ function declaredSourceIdOf(manifests: Awaited<ReturnType<typeof listConnectorMa
   const declared = findManifestForConnectorId(manifests, connectorId)?.source?.id;
   return declared ? { declaredSourceId: declared } : {};
 }
-export async function loadHistorySources(current = false, offset?:number, language = "en-US"): Promise<HistorySource[]> {
+export async function loadHistorySources(current = false, offset?:number): Promise<HistorySource[]> {
   const sources: HistorySource[] = [];
   const allRows: (import("../lib/ref-client.ts").RefConnectorSummary|import("../lib/ref-client.ts").RefConnectorIdentitySummary)[] = [];
-  const manifests = await listConnectorManifests();
+  const [manifests, { language, zone }] = await Promise.all([listConnectorManifests(), readPersonDateSettings()]);
+  const now = Date.now();
   let cursor: string | undefined;
   do {
     const page = current
@@ -33,7 +35,7 @@ export async function loadHistorySources(current = false, offset?:number, langua
     ...row,
     connector_display_name: row.connector_display_name ?? byConnection.get(row.connection_id)?.serviceName ?? null,
   }));
-  const names = connectionPresentationNames(visibleRows, at => personDate(at, offset ?? 0, language));
+  const names = connectionPresentationNames(visibleRows, date => personDate(date, zone, language, now));
   for (const [id, presentation] of names) {
     const source = byConnection.get(id);
     if (source) Object.assign(source, { name: presentation.line, presentation });

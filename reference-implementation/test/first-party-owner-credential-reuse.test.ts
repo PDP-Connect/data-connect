@@ -595,6 +595,9 @@ test(
             ["DataConnect connector runtime", "DataConnect console"],
             `after ${i + 1} starts x (1 console mint + ${runsPerStart} runtime mints)`
           );
+          const bearers = await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds());
+          assert.equal(bearers.find((bearer) => bearer.clientId === RUNTIME_CLIENT)?.internal, true);
+          assert.ok(bearers.some((bearer) => bearer.clientId === CONSOLE_CLIENT && bearer.internal === undefined));
           assert.deepEqual(
             getDb().prepare("SELECT DISTINCT client_id FROM tokens ORDER BY client_id").all(),
             [{ client_id: RUNTIME_CLIENT }, { client_id: CONSOLE_CLIENT }],
@@ -802,6 +805,11 @@ test(
       // A person approving a request through the device flow, for contrast.
       const device = await initiateOwnerDeviceAuthorization("pdpp_cli");
       await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT));
+
+      const bearer = (await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds()))
+        .find((entry) => entry.clientId === CONSOLE_CLIENT);
+      assert.ok(bearer);
+      assert.equal(bearer.internal, undefined, "session authority alone leaves the bearer visible in inventory");
 
       assert.deepEqual(spineEvents("request.submitted", CONSOLE_CLIENT), [], "no submitted record for a request nobody decided");
       const [approval, ...more] = getDb()

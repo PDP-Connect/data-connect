@@ -21,7 +21,9 @@ test("Settings has one row for each moved block, with its own page", () => {
   assert.doesNotMatch(source, /id="owner-password"/)
 })
 
-test("Settings reaches access for scripts through the For developers row", () => {
-  assert.match(source, /href="\/settings\/for-developers"/)
-  assert.doesNotMatch(source, /href="\/server-checks\/access-for-scripts-and-tools"/)
+test("Settings shows access for scripts and More developer settings together", () => {
+  const developerRows = source.split('<RowGroup label="For developers">')[1]?.split("</RowGroup>")[0]
+  assert.ok(developerRows)
+  assert.match(developerRows, /href="\/server-checks\/access-for-scripts-and-tools"/)
+  assert.match(developerRows, /href="\/settings\/for-developers" name="More developer settings"/)
 })

@@ -14,6 +14,7 @@
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
+import { projectionRequiredFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
 import {
@@ -32,7 +33,8 @@ import {
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
+import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -52,6 +54,7 @@ import {
   buildEffectiveFilter,
   normalizeExpandRequest,
   normalizePrimaryKey,
+  rejectExpandWithChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -64,7 +67,10 @@ import {
 } from "./record-field-window.ts";
 import {
   compileRequestFilters,
+  INSTANT_KEY_SCALE,
+  LEAP_SECOND_DAYS,
   nonNullSchemaTypes,
+  parseInstantParts,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
@@ -78,7 +84,7 @@ import {
   resolveStorageConnectorId,
   resolveStorageConnectorInstanceId,
 } from "./storage-utils.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
@@ -139,6 +145,7 @@ interface StreamGrant {
   filter_fields?: Record<string, FilterField>;
   fields?: string[] | null;
   instance_ids?: string[];
+  required_fields?: string[];
   name: string;
   resources?: string[];
   time_constraint?: { field: string; since?: string; until?: string } | null;
@@ -215,7 +222,7 @@ interface PgRow {
 interface EffectiveFilter {
   fields?: string[] | null;
   resources?: string[] | null;
-  timeConstraint?: { field: string; since?: string; until?: string } | null;
+  timeConstraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | null;
   timeConstraintField?: string | null;
 }
 
@@ -607,11 +614,9 @@ function fieldsFor(
   if (Array.isArray(requestFields)) {
     if (effective) {
       const grantedFields = effective;
-      const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));
-      if (unauthorized.length > 0) {
-        const err: PgQueryError = new Error(fieldsNotInGrantMessage(grantFieldNames(streamGrant)));
-        err.code = "field_not_granted";
-        throw err;
+      const refusal = ungrantedFieldsError(requestFields, grantedFields);
+      if (refusal) {
+        throw refusal;
       }
       effective = requestFields.filter((field) => grantedFields.includes(field));
     } else {
@@ -622,11 +627,9 @@ function fieldsFor(
     const seen = new Set(effective);
     // `fields` is the public projection. A resolved client grant has its
     // own `instance_ids` property and freezes that projection at grant
-    // resolution. Filtering and record identity are computed separately, so
-    // current manifest requirements cannot add response fields. Owner grants
-    // omit `instance_ids` and retain the current-manifest projection.
-    const projectionRequiredFields = Object.hasOwn(streamGrant, "instance_ids") ? [] : requiredFields;
-    for (const required of projectionRequiredFields) {
+    // resolution, with its `required_fields`. Filtering and record identity are computed separately, so current
+    // manifest requirements cannot add response fields. Owner grants carry neither and use the current manifest.
+    for (const required of projectionRequiredFields(streamGrant, requiredFields)) {
       if (!seen.has(required)) {
         effective.push(required);
         seen.add(required);
@@ -1229,7 +1232,8 @@ function buildRangeFilterClauses(
   const operators = filter.operators ?? {};
   const cast = postgresRangeCastForField(filter.fieldSchema);
   const fieldExpr = jsonStringExpr(filter.field);
-  const lhs = `${fieldExpr}::${cast}`;
+  const instantCast = cast === "timestamptz" || cast === "date";
+  const lhs = instantCast ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
   const clauses = [`record_json ? ${postgresJsonKeyLiteral(filter.field)}`, `${fieldExpr} IS NOT NULL`];
   for (const op of ["gte", "gt", "lte", "lt"]) {
     if (!Object.hasOwn(operators, op)) {
@@ -1238,7 +1242,8 @@ function buildRangeFilterClauses(
     const operator = { gt: ">", gte: ">=", lt: "<", lte: "<=" }[op];
     const value = Object.hasOwn(rawOperatorMap, op) ? rawOperatorMap[op] : operators[op];
     params.push(value);
-    clauses.push(`${lhs} ${operator} $${params.length}::${cast}`);
+    const bound = instantCast ? postgresInstantExpr(`$${params.length}::text`) : `$${params.length}::${cast}`;
+    clauses.push(`${lhs} ${operator} ${bound}`);
   }
   return clauses;
 }
@@ -1281,18 +1286,39 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
+/**
+ * A grant bound as the exact instant key the SQL compares with, computed once by the JavaScript reader so a bound is
+ * never read a second way in SQL. A `since` rounds up to the next millisecond, an `until` is cut. A bound it cannot
+ * read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ */
+function boundInstantKey(bound: string | null, rounding: "down" | "up"): string {
+  const parts = bound === null ? null : parseInstantParts(bound, undefined, rounding);
+  if (parts === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return (BigInt(parts.ms) * BigInt(INSTANT_KEY_SCALE) + BigInt(parts.slot)).toString();
+}
+
+function appendGrantTimeClauses(
+  whereParts: string[],
+  params: unknown[],
+  timeConstraint: NonNullable<EffectiveFilter["timeConstraint"]>
+): void {
+  const grantTimeExpr = postgresGrantTimeExpr(timeConstraint.field, timeConstraint.type);
+  whereParts.push(`${grantTimeExpr} IS NOT NULL`);
+  if (timeConstraint.since !== undefined) {
+    params.push(boundInstantKey(timeConstraint.since, "up"));
+    whereParts.push(`${grantTimeExpr} >= $${params.length}::numeric`);
+  }
+  if (timeConstraint.until !== undefined) {
+    params.push(boundInstantKey(timeConstraint.until, "down"));
+    whereParts.push(`${grantTimeExpr} < $${params.length}::numeric`);
+  }
+}
+
 export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
-    const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
-    whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (effective.timeConstraint.since !== null && effective.timeConstraint.since !== undefined) {
-      params.push(new Date(effective.timeConstraint.since).toISOString());
-      whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
-    }
-    if (effective.timeConstraint.until !== null && effective.timeConstraint.until !== undefined) {
-      params.push(new Date(effective.timeConstraint.until).toISOString());
-      whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
-    }
+    appendGrantTimeClauses(whereParts, params, effective.timeConstraint);
   }
 
   if (effective.resources && effective.resources.length > 0) {
@@ -1375,18 +1401,7 @@ function recordOrderExpressions(manifestStream: ManifestStream | null): { cursor
 }
 
 function rejectExpandWithChangesSince(requestParams: QueryRequestParams): void {
-  if (requestParams.changes_since === null || requestParams.changes_since === undefined) {
-    return;
-  }
-  if (
-    (requestParams.expand === null || requestParams.expand === undefined) &&
-    (requestParams.expand_limit === null || requestParams.expand_limit === undefined)
-  ) {
-    return;
-  }
-  const err: PgQueryError = new Error("expand is not supported with changes_since");
-  err.code = "invalid_expand";
-  throw err;
+  rejectExpandWithChangesFeed(requestParams, requestParams.changes_since !== null && requestParams.changes_since !== undefined);
 }
 
 function jsonStringExpr(field: string): string {
@@ -1403,10 +1418,97 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
-export function postgresGrantTimeExpr(field: string): string {
+/**
+ * A stored date or date-time as an instant, decided the way `parseDateValue` (record-filters.ts) decides it and the
+ * same in every database session time zone. The value is trimmed of ASCII whitespace; it must be an ISO date, or an
+ * ISO date-time with a time of day, that names a day that exists; anything else is NULL, so the row is withheld. A
+ * date is the UTC midnight of that day, a time with no zone is UTC, "Z" or an offset (at most 15:59) is exact, and
+ * fractions are cut to milliseconds. A plain `text::timestamptz` would read a zoneless value in the session's zone
+ * and would also accept "infinity" and "March 3, 2026", which the in-process reader withholds.
+ */
+export function postgresInstantExpr(textExpr: string): string {
+  // Trimmed, and cut to three fraction digits before any cast: Postgres would otherwise round "...59.9999999" up
+  // to the next second, where the in-process reader keeps the milliseconds.
+  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const time = "[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?";
+  const zone = "(Z|z|[+-](0[0-9]|1[0-5])(:?[0-5][0-9])?)";
+  const shape = `^[0-9]{4}-[0-9]{2}-[0-9]{2}(${time}${zone}?)?$`;
+  const zoned = `^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9:.]+${zone}$`;
+  return `(CASE WHEN ${trimmed} ~ '${shape}' THEN
+    CASE WHEN ${trimmed} ~ '${zoned}' THEN
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp with time zone') THEN date_trunc('milliseconds', (${trimmed})::timestamptz) END
+    ELSE
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp') THEN (date_trunc('milliseconds', (${trimmed})::timestamp) AT TIME ZONE 'UTC') END
+    END
+  END)`;
+}
+
+/**
+ * A stored value or bound as an instant key, the number `parseInstantKey` (record-filters.ts) computes: epoch
+ * milliseconds times INSTANT_KEY_SCALE, with a valid leap second (23:59:60.fff UTC on a day in LEAP_SECOND_DAYS) in the
+ * slots between `:59.999` and the next minute. `timestamptz` cannot hold second 60, so the leap second is read as
+ * second 59 and moved. `type` is the grant's frozen type: a `date` value must be a full-date, a `date-time` value must
+ * carry a time of day. Anything else is NULL, so the row is withheld.
+ */
+export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-time"): string {
+  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const typeGate =
+    type === "date"
+      ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
+      : type === "date-time"
+        ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]'`
+        : type === undefined
+          ? "TRUE"
+          : "FALSE"; // a type that is neither is an unreadable constraint; `requireTimeConstraint` refuses it first
+  const base = postgresInstantExpr(`regexp_replace(${t}, ':60', ':59')`);
+  // The leap second read as second 59 is `23:59:59` UTC on a listed day; no other value is a valid `:60`. Compared as
+  // timestamps, not text: the text of a timestamp changes with the session DateStyle.
+  const leapSeconds = LEAP_SECOND_DAYS.map((day) => `timestamp '${day} 23:59:59'`).join(", ");
+  const wholeSecondMs = `(extract(epoch from date_trunc('second', ${base})) * 1000)`;
+  // Year 0000 is accepted by PostgreSQL and by no other reader here.
+  return `(CASE WHEN ${typeGate} AND ${t} !~ '^0000' THEN
+    CASE WHEN ${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:60' THEN
+      CASE WHEN date_trunc('second', ${base} AT TIME ZONE 'UTC') IN (${leapSeconds})
+      THEN (${wholeSecondMs} + 999) * ${INSTANT_KEY_SCALE}
+        + rpad(coalesce(substring(${t} from ':60[.]([0-9]{1,3})'), '0'), 3, '0')::int + 1
+      END
+    ELSE round(extract(epoch from ${base}) * 1000) * ${INSTANT_KEY_SCALE}
+    END
+  END)`;
+}
+
+/**
+ * A stored field as a `timestamptz` instant (`postgresInstantExpr`), for a caller that does arithmetic on it. It reads
+ * no leap second and checks no type; a grant's visibility uses `postgresGrantTimeExpr`, which returns an instant key.
+ */
+export function postgresGrantInstantExpr(field: string): string {
+  const literal = field.replace(/'/g, "''");
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(postgresTopLevelJsonExpr(field))} END)`;
+}
+
+export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;
+  // A numeric epoch reads as in record-filters.ts: seconds below 1e12, milliseconds at or above, cut to the
+  // millisecond; within a day of the epoch is the "no date" sentinel, and a number is never a `date` full-date.
+  // A wholly-numeric string is the same epoch as the number would be, as at ingest. The value goes through
+  // double precision before truncating, as the JS/SQLite/runtime readers truncate a double, so a fractional
+  // epoch just below a bound rounds the same way everywhere; a magnitude a double cannot hold is NULL
+  // (withheld, as a non-finite JS number is), never a cast error that fails the whole read.
+  const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\x0B')`;
+  const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND length(${trimmed}) <= 1000 AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
+  const numeric = `(${numericText})::numeric`;
+  // Anything at or below 86400 (seconds) is the sentinel or earlier and withheld anyway; skipping it before the
+  // double cast also rules out float8 underflow on tiny values.
+  const numericDouble = `(CASE WHEN ${numeric} > 86400 AND ${numeric} <= 1.7976931348623157e308 THEN ${numeric}::double precision END)`;
+  // Truncate in double precision first: float8 -> numeric keeps only 15 significant digits, which would round
+  // 1772496000000 - 0.001 up to the bound, where JS Math.trunc stays below it.
+  const numericMs = `(trunc(CASE WHEN ${numericDouble} >= 1000000000000 THEN ${numericDouble} ELSE ${numericDouble} * 1000 END))::numeric`;
+  const numericKey =
+    type === "date"
+      ? "NULL"
+      : `(CASE WHEN ${numericDouble} > 0 AND ${numericMs} > ${24 * 60 * 60 * 1000} THEN ${numericMs} * ${INSTANT_KEY_SCALE} END)`;
+  return `(CASE WHEN ${numericText} IS NOT NULL THEN ${numericKey} WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
 }
 
 function childResponseRecord({
@@ -1607,16 +1709,7 @@ async function hydratePostgresExpansion({
   const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
 
   if (childEffective.timeConstraint) {
-    const grantTimeExpr = postgresGrantTimeExpr(childEffective.timeConstraint.field);
-    whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (childEffective.timeConstraint.since !== null && childEffective.timeConstraint.since !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.since).toISOString());
-      whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
-    }
-    if (childEffective.timeConstraint.until !== null && childEffective.timeConstraint.until !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.until).toISOString());
-      whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
-    }
+    appendGrantTimeClauses(whereParts, params, childEffective.timeConstraint);
   }
 
   if (childEffective.resources && childEffective.resources.length > 0) {
@@ -2884,6 +2977,13 @@ export async function postgresQueryRecords(
   const { compiledFilters, connectorInstanceId, effective, identity, requestWarnings } = read;
   if (requestParams.changes_since !== null && requestParams.changes_since !== undefined) {
     rejectFiltersWithChangesFeed(compiledFilters);
+    if (requestParams.cursor !== null && requestParams.cursor !== undefined && requestParams.cursor !== "") {
+      // PostgreSQL answers a change window in one page and issues no change cursor, so any cursor beside
+      // changes_since belongs to another query context: refused, as on SQLite.
+      const err: PgQueryError = new Error("Cursor does not belong to this changes_since session");
+      err.code = "invalid_cursor";
+      throw err;
+    }
     return queryPostgresChangesSince({
       compiledFilters,
       connectorInstanceId,
@@ -3337,7 +3437,7 @@ async function computePostgresRecordWindow({
     // back UTC-normalized, so downstream new Date(...).toISOString() is correct.
     const validTimestamp = `pg_input_is_valid(${ctExpr}, 'timestamp with time zone')`;
     const boundsResult = await client.query(
-      `SELECT MIN((${ctExpr})::timestamptz) AS earliest, MAX((${ctExpr})::timestamptz) AS latest
+      `SELECT MIN(${postgresInstantExpr(ctExpr)}) AS earliest, MAX(${postgresInstantExpr(ctExpr)}) AS latest
          FROM records ${countWhere}
         AND ${ctExpr} IS NOT NULL AND ${ctExpr} <> '' AND ${validTimestamp}`,
       countParams
@@ -3743,10 +3843,10 @@ export async function postgresListStreams(
   grant: ConnectorGrant,
   manifest: ConnectorManifest | null = null
 ): Promise<JsonObject[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredStreams = declaredGrantedStreams(manifest, grant, null);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
-  const entries = grant.streams.map((streamGrant) => ({
+  const entries = declaredStreams.map((streamGrant) => ({
     streamGrant,
     effective: buildEffectiveFilter(streamGrant, {}) as unknown as EffectiveFilter,
   }));
@@ -3869,10 +3969,6 @@ async function deletePostgresRecordTailForPair(
   connectorInstanceId: string,
   stream: string
 ): Promise<void> {
-  const semanticScopePrefix = `[${JSON.stringify(stream)},`
-    .replaceAll("\\", "\\\\")
-    .replaceAll("%", "\\%")
-    .replaceAll("_", "\\_");
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -3893,10 +3989,10 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
-  await client.query("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
-    connectorInstanceId,
-    `${semanticScopePrefix}%`,
-  ]);
+  await client.query(
+    'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
+    [connectorInstanceId, ...semanticScopeByteBounds(stream)],
+  );
   await client.query("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

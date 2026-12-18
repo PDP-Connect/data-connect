@@ -6,6 +6,8 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
+// Home reads the admin gate through personMayChangeInstall; the person here is the admin (not invited, below).
+mock.module(new URL("./settings/owner-sessions-data.ts", import.meta.url).href, { exports: { personMayChangeInstall: async () => true, loadOwnerSessionInventory: async () => ({ enabled: true, isAdmin: true, sessions: [], bearers: [] }) } });
 mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => false } });
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 
@@ -110,12 +112,11 @@ test("server-down Home says so once, in the shared notice, with a Try again butt
 });
 
 test("a failed refresh of the Home summary says it could not update, never that it could not load, while the page still shows records", async () => {
-  const { buttonClass, data, html } = await homeHtml({ summary: "refused" });
+  const { data, html } = await homeHtml({ summary: "refused" });
   assert.equal(data.summaryError, true);
-  assert.equal(data.summaryShown, true, "the source read answered completely, so a summary is on screen");
-  assert.match(html, /Couldn’t update this\./u);
+  assert.match(html, /Couldn’t update this page\./u);
   assert.doesNotMatch(html, /Couldn’t load the Home summary/u);
-  assert.ok(html.includes(`>Try again</a>`) && html.includes(buttonClass({ tone: "outlined" })));
+  assert.match(html, /<p class="rr-g-second">Couldn’t update this page\. <a[^>]*>Try again<\/a><\/p>/u);
   assert.match(html, /Data sources/u, "the rest of Home stays");
 });
 
@@ -150,15 +151,10 @@ test("empty Home checks the address rather than guessing HTTP when the proxy lea
   assert.equal((await homeData({}, true)).serverChecksHeadline, "Checking DataConnect…");
 });
 
-test("a Home summary that never loaded says so once, without calling totals out of date", async () => {
+test("a loaded Home summary whose totals failed to refresh still warns", async () => {
   const { HomeSummaryFeedback } = await import("./components/views/standing-overview.tsx");
-  const html = renderToStaticMarkup(React.createElement(HomeSummaryFeedback, {
-    data: { warning: true, summaryError: true, summaryShown: false, deploymentHref: "/deployment", reloadHref: "/" },
-  }));
-  assert.equal(html.match(/Couldn’t load the Home summary/gu)?.length, 1);
-  assert.doesNotMatch(html, /may be out of date/u);
   const stale = renderToStaticMarkup(React.createElement(HomeSummaryFeedback, {
-    data: { warning: true, summaryError: false, summaryShown: true, deploymentHref: "/deployment", reloadHref: "/" },
+    data: { warning: true, summaryError: false, deploymentHref: "/deployment", reloadHref: "/" },
   }));
   assert.match(stale, /may be out of date/u, "a loaded summary whose totals failed to refresh still warns");
 });

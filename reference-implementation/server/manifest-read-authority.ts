@@ -17,7 +17,6 @@ export class ManifestReadAuthorityError extends Error {
 }
 
 type ManifestLike = { readonly streams?: readonly { readonly name?: unknown }[] } | null | undefined;
-type GrantLike = { readonly streams?: readonly { readonly name?: unknown }[] } | null | undefined;
 export type ManifestReadActor = "client" | "owner" | "internal";
 
 export interface ManifestReadAuthorityOptions {
@@ -46,15 +45,33 @@ export function assertManifestReadAuthority(
   }
 }
 
-export function assertGrantedManifestReadAuthority(
+/**
+ * The granted streams the current manifest still declares. A connector that stops declaring a stream does not take
+ * the rest of the grant down with it: the dropped stream is left out and stays unreadable, and the other streams
+ * keep working. A grant whose named streams were all dropped, or a request that names a granted stream the manifest
+ * no longer declares, is still a closed rejection, never an empty list. A grant that names no streams returns an
+ * empty list without reading the manifest.
+ */
+export function declaredGrantedStreams<S extends { readonly name?: unknown }>(
   manifest: ManifestLike,
-  grant: GrantLike,
-  _requestedStreams: readonly string[] | null | undefined
-): void {
-  const streams = (grant?.streams ?? []).flatMap((entry) => (typeof entry?.name === "string" ? [entry.name] : []));
-  for (const stream of streams) {
-    assertManifestReadAuthority(manifest, stream, { actor: "client" });
+  grant: { readonly streams?: readonly S[] } | null | undefined,
+  requestedStreams: readonly string[] | null | undefined
+): S[] {
+  const granted = grant?.streams ?? [];
+  // A grant with no streams authorizes nothing to check, so it reads as empty even when the manifest is missing.
+  if (granted.length === 0) return [];
+  const declared = declaredNames(manifest);
+  const kept = granted.filter((entry) => typeof entry?.name === "string" && declared.has(entry.name));
+  for (const stream of requestedStreams ?? []) {
+    if (!declared.has(stream) && granted.some((entry) => entry?.name === stream)) {
+      throw new ManifestReadAuthorityError(stream);
+    }
   }
+  const firstDropped = granted.find((entry) => typeof entry?.name === "string" && !declared.has(entry.name));
+  if (kept.length === 0 && firstDropped) {
+    throw new ManifestReadAuthorityError(firstDropped.name as string);
+  }
+  return kept;
 }
 
 export function assertOwnerSearchFilterAuthority(

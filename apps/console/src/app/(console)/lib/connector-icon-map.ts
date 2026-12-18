@@ -5,6 +5,7 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { connectorLookupKey } from "./connector-install-presentation.ts";
 import {
   bundledIconIdentities,
+  LETTER_TILE_KIND,
   indexConnectorIcon,
   resolveConnectorIcon,
   validatedConnectorIcon,
@@ -17,9 +18,11 @@ export type ConnectorIconMap = Readonly<Record<string, ConnectorIconLike | null 
 
 function layerForSource(
   layers: Record<keyof DisplayMarkLayers, Map<string, ConnectorIconLike>>,
-  source: ConnectorManifest["resolvedIconSource"]
+  source: ConnectorManifest["resolvedIconSource"],
+  icon: ConnectorIconLike | null | undefined
 ): Map<string, ConnectorIconLike> {
-  return source === "bundled" ? layers.bundled : layers.manifest;
+  if (source === "bundled") return layers.bundled;
+  return source === undefined && icon?.kind === LETTER_TILE_KIND ? layers.fallback : layers.manifest;
 }
 
 /**
@@ -35,13 +38,14 @@ export function buildConnectorIconMap(
   const layers = {
     bundled: bundledIconIdentities(),
     manifest: new Map<string, ConnectorIconLike>(),
+    fallback: new Map<string, ConnectorIconLike>(),
     template: new Map<string, ConnectorIconLike>(),
   } satisfies Record<keyof DisplayMarkLayers, Map<string, ConnectorIconLike>>;
   // Manifest marks are already normalized (resolveManifestDisplayMark). Which
   // layer one belongs to follows the source it resolved from.
   for (const manifest of manifests) {
     indexConnectorIcon(
-      layerForSource(layers, manifest.resolvedIconSource),
+      layerForSource(layers, manifest.resolvedIconSource, manifest.icon),
       [manifest.connector_id, manifest.connector_key],
       validatedConnectorIcon(manifest.icon)
     );
@@ -74,6 +78,7 @@ export function buildConnectorIconMap(
     const { icon } = pickDisplayMark({
       bundled: layers.bundled.get(key),
       manifest: layers.manifest.get(key),
+      fallback: layers.fallback.get(key),
       template: layers.template.get(key),
     });
     if (icon) {

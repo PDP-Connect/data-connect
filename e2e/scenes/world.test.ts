@@ -16,6 +16,7 @@ import { bootEnvironment, DEFAULT_DIALS, DialError, parseDial, readDials, withDi
 import { readCalls } from "./world/call-log.ts"
 import { connectorKind, kindId, kindsOf } from "./world/kinds.ts"
 import { artifactDigest, createWorldRegistry, publish, readShippedManifests } from "./world/registry.ts"
+import { startDesktopService } from "./world/desktop-service.ts"
 import { olderVersion, oneOfEachKind } from "./world/worlds.ts"
 
 const repo = resolve(import.meta.dirname, "../..")
@@ -45,6 +46,41 @@ test("dials: boot dials become the server's own environment", () => {
   assert.equal(missing.PDPP_SEMANTIC_EMBEDDING_BACKEND, "local")
   assert.equal(missing.PDPP_EMBEDDING_DOWNLOAD_ALLOWED, "0")
   assert.equal(bootEnvironment(withDials(DEFAULT_DIALS, ["password=desktop"]), "/w").PDPP_OWNER_PASSWORD_SOURCE, "desktop_generated")
+})
+
+test("desktop service reports launch at login and answers commands until stopped", t => {
+  assert.equal(DEFAULT_DIALS.desktopService, "absent")
+  assert.deepEqual(parseDial("desktopService=present"), ["desktopService", "present"])
+  t.mock.timers.enable({ apis: ["setInterval"] })
+  const dir = scratch()
+  t.after(() => rmSync(dir, { force: true, recursive: true }))
+  const stop = startDesktopService(dir, join(dir, "world"))
+  t.after(stop)
+  const statePath = join(dir, "autostart-state.json")
+  const commandsDir = join(dir, "autostart-commands")
+  const resultsDir = join(dir, "autostart-results")
+  const initial = JSON.parse(readFileSync(statePath, "utf8"))
+  assert.equal(initial.enabled, false)
+  assert.equal(initial.error, null)
+
+  writeFileSync(join(commandsDir, "ast_corruptcommand00000000.json"), "{")
+  const command = { commandId: "ast_practicecommand0000001", kind: "set_autostart_enabled", desiredEnabled: true, createdAt: "2026-01-01T00:00:00.000Z" }
+  writeFileSync(join(commandsDir, `${command.commandId}.json`), JSON.stringify(command))
+  t.mock.timers.tick(250)
+  const enabled = JSON.parse(readFileSync(statePath, "utf8"))
+  assert.equal(enabled.enabled, true)
+  const result = JSON.parse(readFileSync(join(resultsDir, `${command.commandId}.json`), "utf8"))
+  assert.equal(result.status, "succeeded")
+  assert.equal(result.enabled, true)
+  t.mock.timers.tick(250)
+  assert.equal(JSON.parse(readFileSync(statePath, "utf8")).revision, enabled.revision)
+
+  stop()
+  const stopped = { ...command, commandId: "ast_practicecommand0000002", desiredEnabled: false }
+  writeFileSync(join(commandsDir, `${stopped.commandId}.json`), JSON.stringify(stopped))
+  t.mock.timers.tick(250)
+  assert.equal(existsSync(join(resultsDir, `${stopped.commandId}.json`)), false)
+  assert.equal(JSON.parse(readFileSync(statePath, "utf8")).enabled, true)
 })
 
 test("kinds come from manifest fields, not names; every shipped connector has exactly one", () => {

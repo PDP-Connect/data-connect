@@ -30,7 +30,7 @@ export function manualStartNeedsInstall(answer: { readonly admitted: boolean; re
 /** What to tell the person when the connector cannot run until it is installed again. */
 export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
   const installAgain = `${name} needs to be installed again before it can sync.`;
-  return installedFilesInvalid ? `DataConnect couldn’t verify the installed files for ${name}. ${installAgain}` : installAgain;
+  return installedFilesInvalid ? `DataConnect couldn’t check ${name}’s files, so it can’t sync. Install it again.` : installAgain;
 }
 
 /**
@@ -54,11 +54,6 @@ export function connectorInstallKey(
   summary: { readonly connector_id: string; readonly connector_implementation?: RefConnectorImplementation | null },
 ): string {
   return summary.connector_implementation?.connector_id || summary.connector_id;
-}
-
-/** What installing does, said once beside the action. */
-export function connectorInstallExplainer(displayName: string): string {
-  return `Installing adds the latest signed ${displayName} connector from the catalog. It does not delete records you already collected.`;
 }
 
 export function connectorInstallActionLabel(displayName: string): string {

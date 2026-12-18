@@ -33,6 +33,8 @@ const { getConnectorManifest } = await import("../../server/auth.ts");
 const { createConnectorInstallService, createConnectorInstallStore, inspectActiveConnector } =
 	await import("../../server/connector-install/index.ts");
 const { closePostgresStorage } = await import("../../server/postgres-storage.ts");
+const { configureSemanticBackend, getSemanticBackend, makeStubBackend } =
+	await import("../../server/search-semantic.ts");
 
 export const INTERNAL_A = "cin_pairwise_detail_a";
 export const INTERNAL_B = "cin_pairwise_detail_b";
@@ -66,6 +68,8 @@ export type Fixture = {
 	registerSource: (connectorId: string, sourceId: string) => Promise<void>;
 	introspection: Map<string, Record<string, unknown>>;
 	store: ReturnType<typeof createRequestConnectorInstanceStore>;
+	/** Restore the process-global semantic backend this fixture stubbed; idempotent, safe per case. */
+	restoreSemanticBackend: () => void;
 };
 
 export async function makeFixture(
@@ -73,6 +77,16 @@ export async function makeFixture(
 	options: {
 		connectorKey?: string;
 		installedDeclaration?: "active" | "retained" | "missing";
+		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
+		withBlobStream?: boolean;
+		/** Adds a declared stream, `folders`, that no grant lists. */
+		withUngrantedStream?: boolean;
+		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
+		lexicalCrossStreamDisabled?: boolean;
+		/** Advertises semantic search with cross_stream disabled (stub backend), so streams[] is required. */
+		semanticCrossStreamDisabled?: boolean;
+		/** Advertises lexical cross_stream enabled, pinning the hybrid either-capability gate. */
+		lexicalCrossStreamEnabled?: boolean;
 	} = {},
 ): Promise<Fixture> {
 	const connectorId = options.connectorKey ?? CONNECTOR_ID;
@@ -136,6 +150,40 @@ export async function makeFixture(
 			semantics: "mutable_state",
 		},
 	);
+	if (options.withUngrantedStream) {
+		declaration.streams.push({
+			name: "folders",
+			primary_key: ["id"],
+			schema: { properties: { id: { type: "string" }, title: { type: "string" } }, required: ["id"], type: "object" },
+			selection: { fields: true, resources: true },
+			semantics: "mutable_state",
+		});
+	}
+	if (options.withBlobStream) {
+		declaration.streams.push({
+			name: "attachments",
+			primary_key: ["id"],
+			schema: {
+				properties: {
+					blob_ref: {
+						properties: {
+							blob_id: { type: "string" },
+							mime_type: { type: "string" },
+							sha256: { type: "string" },
+							size_bytes: { type: "integer" },
+						},
+						required: ["blob_id"],
+						type: "object",
+					},
+					id: { type: "string" },
+				},
+				required: ["id"],
+				type: "object",
+			},
+			selection: { fields: true, resources: true },
+			semantics: "mutable_state",
+		});
+	}
 	const { source, ...legacyDeclaration } = declaration;
 	const legacyManifest = {
 		...legacyDeclaration,
@@ -206,6 +254,21 @@ export async function makeFixture(
 			new Promise<void>((resolve) => server!.rsServer.close(() => resolve())),
 		]);
 	});
+	// The stub is process-global: expose an idempotent restore so a test creating several fixtures
+	// restores per case (finally) instead of stacking t.after hooks whose captures are already the stub.
+	// t.after remains only as a safety net for callers that never restore.
+	let restoreSemanticBackend = () => {};
+	if (options.semanticCrossStreamDisabled) {
+		const previousBackend = getSemanticBackend();
+		configureSemanticBackend(makeStubBackend());
+		let restored = false;
+		restoreSemanticBackend = () => {
+			if (restored) return;
+			restored = true;
+			configureSemanticBackend(previousBackend);
+		};
+		t.after(restoreSemanticBackend);
+	}
 	const startedServer = (await startServer({
 		asIssuer: ISSUER,
 		asPort: 0,
@@ -224,6 +287,8 @@ export async function makeFixture(
 		resolveIntrospectionIssuer: () => ISSUER,
 		rsIntrospectionEndpoint: `http://127.0.0.1:${introspectionPort}/introspect`,
 		rsPort: 0,
+		...(options.lexicalCrossStreamDisabled || options.lexicalCrossStreamEnabled ? { lexicalRetrievalCapability: { cross_stream: !options.lexicalCrossStreamDisabled, default_limit: 25, endpoint: "/v1/search", max_limit: 100, snippets: true, supported: true } } : {}),
+		...(options.semanticCrossStreamDisabled ? { semanticRetrievalCapability: { cross_stream: false, default_limit: 25, dimensions: 64, distance_metric: "cosine", endpoint: "/v1/search/semantic", index_state: "built", lexical_blending: false, max_limit: 100, model: "test-model", query_input: "text", snippets: true, stability: "experimental", supported: true } } : {}),
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;
@@ -362,6 +427,9 @@ export async function makeFixture(
 			stream: "children",
 		},
 	);
+	const blobStreamGrants = options.withBlobStream
+		? [{ fields: ["id", "blob_ref"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "attachments" }]
+		: [];
 	const issuedAt = new Date().toISOString();
 	const grant = {
 		access_mode: "continuous",
@@ -387,6 +455,7 @@ export async function makeFixture(
 				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "children",
 			},
+			...blobStreamGrants,
 		],
 		subject: { id: PUBLIC_SUBJECT },
 		version: "0.1.0",
@@ -475,6 +544,7 @@ export async function makeFixture(
 		},
 		introspection,
 		store,
+		restoreSemanticBackend,
 	};
 }
 

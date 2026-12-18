@@ -27,9 +27,11 @@ import { type PublicOriginForwarding, publicOriginHeaders, simulatePublicPostOri
 import { observeRows } from "./observe.ts"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
+import { PRACTICE_RECOVERY_CODE } from "./practice-recovery-code.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
-import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
+import { SceneError, type Stack, startStack, teardownStack } from "./stack.ts"
+export { teardownSceneProxies } from "./stack.ts"
 import { DEFAULT_DIALS, type Dials, readDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
 import { readCalls } from "./world/call-log.ts"
@@ -454,24 +456,13 @@ async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: b
   }
 }
 
-async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
-  const visible = { state: "visible", timeout: 15_000 } as const
-  try {
-    await page.getByText(/^\d+ data sources?\b/).first().waitFor(visible)
-  } catch (error) {
-    const status = await heldHomeRowsStatus(page)
-    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
-    throw new Error(`Home summary after response; summaryStatus=${summaryStatus}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
-  }
-}
-
 async function captureHeldHome(
   page: Page, href: string, proxy: DelayProxy, outcome: NonNullable<ScenePage["holdHomeSummary"]>,
 ): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
   const hold = proxy.holdSummaryRead()
   const visible = { state: "visible", timeout: 15_000 } as const
-  // A failed summary read with totals already on screen says it could not update them; with none, that it could not load.
-  const warning = page.locator("p").filter({ hasText: /^Couldn’t (?:load the Home summary|update this)\.$/ }).first()
+  const summaryError = page.getByText(/Couldn’t (?:update this page|load the Home summary)\./).first()
+  const warning = page.locator("p").filter({ hasText: /^Couldn’t update this page\. Try again$/ }).first()
   let responseFinished = false
   const answered = hold.answered.then(status => { responseFinished = true; return status })
   try {
@@ -483,20 +474,19 @@ async function captureHeldHome(
     if (!response?.ok() || page.url() !== href) throw new Error("The held-summary navigation did not open Home")
     await waitForHeldHomeRows(page, "before response", responseFinished)
     if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
-    if (await warning.isVisible())
+    if (await summaryError.isVisible())
       throw new Error("Home displayed a summary error before the held response was answered")
     if (outcome === "release") hold.release()
     else hold.reject()
     const status = await boundedSummary(answered, "the controlled summary HTTP response")
     if (outcome === "release") {
       if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
-      await waitForHeldHomeSummary(page, status)
-      if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
+      await page.waitForLoadState("load", { timeout: 15_000 })
+      if (await summaryError.isVisible()) throw new Error("Home displayed an error after a successful summary response")
     } else {
       if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
       await warning.waitFor(visible)
-      // The notice puts Try again under its sentence, beside the paragraph, not inside it.
-      const retry = warning.locator("xpath=..").getByRole("link", { name: "Try again", exact: true })
+      const retry = warning.getByRole("link", { name: "Try again", exact: true })
       await retry.waitFor(visible)
       const target = await retry.getAttribute("href")
       if (!target) throw new Error("Home summary retry link is missing its destination")
@@ -558,7 +548,8 @@ async function capture(
       viewerContexts.set(viewer, opened)
       return made
     }
-    const forwardingFailure = await withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
+    const forwardingFailure = await withViewerContextTeardown(() => [...viewerContexts.values()], failures, scene.id, () =>
+      withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
       await adminContext.addInitScript(NAME_SHIM)
       await adminContext.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -599,6 +590,21 @@ async function capture(
               if (route.request().method() !== "GET") return route.fallback()
               await route.fulfill({ json: { ok: true, data: { passwordSet: true } } })
               observedHealthyReachability = true
+            })
+          }
+          if (scenePage.healthyReachability === "no-ways") {
+            await page.route(url => url.origin === stack.baseUrl && url.pathname === "/api/reachability/ways", async route => {
+              if (route.request().method() !== "GET") return route.fallback()
+              await route.fulfill({ json: { ok: true, data: { ways: [], absent: [] } } })
+            })
+          }
+          if (scenePage.practiceRecoveryCode) {
+            await page.route(url => url.origin === stack.baseUrl && url.pathname === "/owner/invite/accept", async route => {
+              if (route.request().method() !== "POST") return route.fallback()
+              const response = await route.fetch({ maxRedirects: 0 })
+              if (response.status() !== 201) return route.fulfill({ response })
+              const body = await response.json()
+              await route.fulfill({ response, json: { ...body, recoveryCode: PRACTICE_RECOVERY_CODE } })
             })
           }
           // Sample forbidden text during rendering as well as checking the settled page.
@@ -749,14 +755,17 @@ async function capture(
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
-              if (scenePage.failSubmit) {
-                await page.route("**/*", route => route.request().headers()["next-action"]
-                  ? route.abort("failed")
-                  : route.continue())
+              if (scenePage.approvalSubmitRetryable !== undefined) {
+                if (!asProxy) throw new Error("The authorization-server proxy is missing")
+                asProxy.approvalSubmitRetryable = scenePage.approvalSubmitRetryable
               }
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
-            await waitForSceneText(page, scenePage.expect)
+            try {
+              await waitForSceneText(page, scenePage.expect)
+            } finally {
+              if (asProxy) asProxy.approvalSubmitRetryable = undefined
+            }
             if (scenePage.actions?.length) await settleAnimations(page)
           }
           if (await rejectCapture(page, errors, loading)) {
@@ -788,6 +797,9 @@ async function capture(
                 scene: scene.id,
               })
             }
+            // The parity check fills the find field, which focuses and scrolls it into view;
+            // the picture is of the page as it opens, at its top (sweep 12-14 row 15).
+            if (requireAllowEnabled) await showApprovalStart(page)
           }
           const facts = await checksOf(page, sizeName !== "desktop")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
@@ -933,11 +945,7 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      for (const { context: made, forwarding } of viewerContexts.values()) {
-        forwarding.closing = true
-        await made.close()
-      }
-    })
+      }))
     const viewerForwardingFailed = [...viewerContexts.values()].some(viewer => viewer.forwarding.failed)
     if (forwardingFailure || viewerForwardingFailed) {
       failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure ?? "A public-origin scene request could not be forwarded to its practice server.", scene: scene.id })
@@ -968,7 +976,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
   const options: ShootOptions = { ...shootOptions, log: line => shootOptions.log(maskCapabilities(line)) }
   const shotsDir = join(options.out, "shots")
   await mkdir(shotsDir, { recursive: true })
-  const browser = await chromium.launch({ executablePath: options.chromium })
+  const browser = await launchSceneBrowser(30_000, { executablePath: options.chromium })
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
@@ -987,8 +995,14 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
             const stack = await startStack({ advertisedOrigin: current.advertisedOrigin, catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
-            const owner = await browser.newContext()
+            // Owner creation is inside the try whose finally tears the
+            // proxies down: if newContext throws (shared browser died
+            // between scenes), the started stack's proxies still close
+            // and its ports are released/quarantined, not leaked.
+            let owner!: Awaited<ReturnType<typeof browser.newContext>>
+            let sceneError: unknown
             try {
+              owner = await browser.newContext()
               try {
               await signIn(owner, stack)
               const seeded = await seedScene(current, stack, owner)
@@ -1032,13 +1046,41 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
               await seeded.closePeople()
               } catch (error) {
                 if (error instanceof Error && process.env.SCENE_DEBUG) error.message += `\n${stack.diagnostic()}`
-                throw error
+                sceneError = error
               }
             } finally {
-              await owner.close()
-              for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
-              releasePorts(stack.ports)
+              try {
+                if (owner) await closeSceneContext(owner)
+              } catch (closeError) {
+                // Never let a close timeout mask the scene's own error: keep
+                // the original as the failure and record the close beside it.
+                failures.push({
+                  code: "scene",
+                  hint: "Check owner context teardown",
+                  message: sceneError
+                    ? `Owner context close also failed (${String(closeError)}); original scene error: ${String(sceneError)}`
+                    : `Owner context did not close cleanly: ${String(closeError)}`,
+                  scene: current.id,
+                })
+              } finally {
+                // Every proxy gets its own bounded close attempt; ports of
+                // proxies whose close did not settle cleanly are
+                // quarantined (not returned to the pool), the rest are
+                // released. A
+                // proxy-close error is recorded beside (never instead of)
+                // the scene error. Proxy ports are ports[3..] (stack.ts).
+                for (const proxyError of await teardownStack(stack))
+                  failures.push({
+                    code: "scene",
+                    hint: "Check scene proxy teardown",
+                    message: sceneError
+                      ? `Scene proxy close also failed (${String(proxyError)}); original scene error: ${String(sceneError)}`
+                      : `A scene proxy did not close cleanly: ${String(proxyError)}`,
+                    scene: current.id,
+                  })
+              }
             }
+            if (sceneError) throw sceneError
             return 0
           },
           // Five minutes per size and theme, doubled when opening what pages hide: a large world needs it.
@@ -1058,23 +1100,27 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, options.jobs) }, worker))
-  await browser.close()
-  const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
-  records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
-  // Messages and console lines can quote an address; the manifest carries masks, never keys.
-  for (const failure of failures) failure.message = maskCapabilities(failure.message)
-  for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
   const manifest = join(options.out, "manifest.json")
-  await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
-  const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
-  for (const scene of options.scenes) {
-    const key = scene.journey ?? scene.id
-    journeys[key] ??= []
-    journeys[key].push({ scene: scene.id, shots: records.filter(r => r.scene === scene.id).map(r => r.picture), step: scene.step ?? null })
+  const writeOutputs = async () => {
+    const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
+    records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
+    // Messages and console lines can quote an address; the manifest carries masks, never keys.
+    for (const failure of failures) failure.message = maskCapabilities(failure.message)
+    for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
+    await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
+    const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
+    for (const scene of options.scenes) {
+      const key = scene.journey ?? scene.id
+      journeys[key] ??= []
+      journeys[key].push({ scene: scene.id, shots: records.filter(r => r.scene === scene.id).map(r => r.picture), step: scene.step ?? null })
+    }
+    for (const list of Object.values(journeys)) list.sort((a, b) => (a.step ?? 0) - (b.step ?? 0))
+    await writeFile(join(options.out, "journeys.json"), `${JSON.stringify(journeys, null, 2)}\n`)
+    await writeGallery(options.out, records, journeys, failures)
   }
-  for (const list of Object.values(journeys)) list.sort((a, b) => (a.step ?? 0) - (b.step ?? 0))
-  await writeFile(join(options.out, "journeys.json"), `${JSON.stringify(journeys, null, 2)}\n`)
-  await writeGallery(options.out, records, journeys, failures)
+  // Write the run's results before closing the browser, so a hung or failed
+  // close cannot lose a manifest for shots that all succeeded.
+  await finishSceneOutputs(writeOutputs, () => closeSceneBrowser(browser), failures)
   return { failures, manifest, records }
 }
 
@@ -1088,4 +1134,257 @@ export function findChromium(): string | undefined {
     if (existsSync(path)) return path
   }
   return undefined
+}
+
+/** Fail fast instead of hanging a suite hook when browser launch or release never settles. */
+export async function withSceneDeadline<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${timeoutMs}ms`), { code: "SCENE_DEADLINE" })), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface SceneBrowserProcessLike {
+  kill(signal?: string): boolean
+  exitCode?: number | null
+  signalCode?: string | null
+  once?: (event: "exit", listener: () => void) => unknown
+}
+
+export interface SceneBrowserLike {
+  close(): Promise<void>
+  process?: () => SceneBrowserProcessLike | null
+}
+
+export async function launchSceneBrowser(
+  timeoutMs = 30_000,
+  deps: {
+    launch?: (options: { executablePath: string | undefined; timeout: number }) => Promise<Browser>
+    executablePath?: string | undefined
+    closeTimeoutMs?: number
+    /** Outer-deadline grace past timeoutMs; injectable so tests are load-independent. */
+    graceMs?: number
+    /** Bound on awaiting late-launch cleanup; injectable so tests are load-independent. */
+    cleanupTimeoutMs?: number
+  } = {}
+): Promise<Browser> {
+  const launch = deps.launch ?? (options => chromium.launch(options))
+  const launched = launch({ executablePath: deps.executablePath ?? findChromium(), timeout: timeoutMs })
+  // The outer deadline is strictly longer than Playwright's own launch
+  // timeout, so Playwright's kill of a hung launch wins the race instead of
+  // this helper abandoning a launch that is still settling.
+  const graceMs = deps.graceMs ?? Math.min(5_000, Math.max(250, timeoutMs))
+  try {
+    return await withSceneDeadline(launched, timeoutMs + graceMs, "scene browser launch")
+  } catch (error) {
+    // A launch that resolves after the deadline must not leak its browser:
+    // await a bounded cleanup (close, killing the process if close does not
+    // settle) before rethrowing. The bound also caps the wait when the
+    // launch itself never settles. closeSceneBrowser spends at most its
+    // one closeTimeoutMs deadline across close, exit wait and SIGKILL
+    // wait, so closeTimeoutMs + graceMs covers the launch settling
+    // (grace) plus the whole close, kill included.
+    const cleanup = launched.then(browser => closeSceneBrowser(browser, deps.closeTimeoutMs)).catch(() => {})
+    await withSceneDeadline(cleanup, deps.cleanupTimeoutMs ?? (deps.closeTimeoutMs ?? 5_000) + graceMs, "scene browser late-launch cleanup").catch(() => {})
+    throw error
+  }
+}
+
+export async function closeSceneBrowser(browser: SceneBrowserLike | undefined, timeoutMs = 5_000): Promise<void> {
+  if (!browser) return
+  // One absolute deadline for the whole teardown: close, the
+  // post-close exit wait and the post-SIGKILL exit wait share
+  // timeoutMs instead of each spending it again. With a live
+  // process handle, reserve the tail of the budget for SIGKILL
+  // plus its exit wait, so a slow-resolving close cannot consume
+  // the time the kill needs and leave the browser alive.
+  const deadline = Date.now() + timeoutMs
+  const remaining = () => Math.max(0, deadline - Date.now())
+  // Capture the process handle before close: on the failure path the
+  // browser may be wedged and process() may then throw or return
+  // null, which must be recorded, not silently mean no kill.
+  let proc: SceneBrowserProcessLike | undefined
+  let processUnavailable: string | undefined
+  try {
+    if (typeof browser.process !== "function") processUnavailable = "no process() method"
+    else {
+      proc = browser.process() ?? undefined
+      if (!proc) processUnavailable = "process() returned null"
+    }
+  } catch (error) {
+    processUnavailable = `process() threw: ${String(error)}`
+  }
+  const exited = () => proc !== undefined && (proc.exitCode != null || proc.signalCode != null)
+  // Reserve a fixed slice for SIGKILL plus the exit wait (a killed
+  // process still takes a few to tens of ms to be reaped). Capped at
+  // 250ms so a real close bound keeps nearly all of its graceful time;
+  // only a tiny bound gives up half.
+  const killReserveMs = proc && !exited() ? Math.min(250, Math.ceil(timeoutMs / 2)) : 0
+  const waitForExitUntil = async (until: number): Promise<boolean> => {
+    if (!proc || exited()) return exited()
+    return new Promise<boolean>(resolve => {
+      let settled = false
+      const done = (value: boolean) => { if (!settled) { settled = true; clearInterval(poll); clearTimeout(timer); resolve(value) } }
+      const poll = setInterval(() => { if (exited()) done(true) }, 10)
+      const timer = setTimeout(() => done(exited()), Math.max(0, until - Date.now()))
+      try { proc.once?.("exit", () => done(true)) } catch { /* polling still applies */ }
+      if (exited()) done(true)
+    })
+  }
+  let closeError: unknown
+  let closeFailed = false
+  try {
+    await withSceneDeadline(browser.close(), Math.max(0, remaining() - killReserveMs), "scene browser close")
+  } catch (error) {
+    closeFailed = true
+    closeError = error
+  }
+  if (exited()) {
+    if (closeFailed) throw closeError
+    return
+  }
+  if (!proc) {
+    // Close succeeded with no process handle (e.g. remote browser):
+    // nothing to kill. Close failed with none: say so in the error.
+    if (closeFailed)
+      throw new Error(`${String(closeError)}; browser process unavailable (${processUnavailable ?? "no process handle"}) so no kill could be attempted and exit is unproven`, { cause: closeError })
+    return
+  }
+  // Process present and not positively exited, whether close failed,
+  // timed out, or resolved while it is still alive: give a resolved
+  // close the budget up to the kill reserve to finish exiting, then
+  // SIGKILL and wait for actual exit within the same deadline. Only
+  // the main process can be signalled through this handle; its exit
+  // is what is proven here.
+  if (!closeFailed && await waitForExitUntil(deadline - killReserveMs)) return
+  let killNote = ""
+  try {
+    if (!proc.kill("SIGKILL")) killNote = "kill(SIGKILL) returned false; "
+  } catch (error) {
+    killNote = `kill(SIGKILL) threw: ${String(error)}; `
+  }
+  if (await waitForExitUntil(deadline)) {
+    if (closeFailed) throw closeError
+    throw new Error(`scene browser close resolved but the browser process had not exited; it was killed with SIGKILL`)
+  }
+  const prefix = closeFailed ? `${String(closeError)}; ` : "scene browser close resolved but the browser process had not exited; "
+  throw new Error(`${prefix}${killNote}browser process did not exit within the ${timeoutMs}ms close bound`, closeFailed ? { cause: closeError } : undefined)
+}
+
+export async function closeSceneContext(context: { close(): Promise<void> }, timeoutMs = 5_000): Promise<void> {
+  await withSceneDeadline(context.close(), timeoutMs, "scene browser context close")
+}
+
+/** Close every context, returning every rejection reason instead of throwing. */
+export async function closeSceneContexts(
+  contexts: readonly { close(): Promise<void> }[],
+  timeoutMs = 5_000
+): Promise<unknown[]> {
+  const results = await Promise.allSettled(contexts.map(context => closeSceneContext(context, timeoutMs)))
+  // A rejection with no reason is still a failed close, never a success.
+  return results
+    .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+    .map(result => result.reason ?? new Error("scene browser context close rejected without a reason"))
+}
+
+/**
+ * Run `run` (sign-in, seeding, the scene itself), then close every
+ * context it opened and run `teardown` -- on the throw path too, so
+ * a throwing signIn/seed cannot leak a context into the shared
+ * browser. `contexts` is read at teardown time so contexts opened
+ * during `run` are included. Close/teardown errors go to `report`
+ * (kind "context" or "teardown") and never mask `run`'s own error;
+ * teardown runs even if listing or closing contexts fails.
+ */
+export async function withSceneContextsTeardown<T>(
+  contexts: () => readonly { close(): Promise<void> }[],
+  teardown: () => Promise<unknown[]>,
+  report: (kind: "context" | "teardown", error: unknown) => void,
+  run: () => Promise<T>,
+  timeoutMs = 5_000
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    // A throwing reporter (e.g. a closed stderr) must not skip teardown or mask run's error.
+    const tell = (kind: "context" | "teardown", error: unknown) => {
+      try { report(kind, error) } catch { /* reporter failed: nothing safer to do */ }
+    }
+    let opened: readonly { close(): Promise<void> }[] = []
+    try { opened = contexts() } catch (error) { tell("context", error) }
+    for (const error of await closeSceneContexts(opened, timeoutMs)) tell("context", error)
+    try {
+      for (const error of await teardown()) tell("teardown", error)
+    } catch (error) {
+      tell("teardown", error)
+    }
+  }
+}
+
+export interface SceneViewerLike {
+  context: { close(): Promise<void> }
+  forwarding: { closing: boolean }
+}
+
+/**
+ * Run a capture, then close every viewer context it opened — on the throw
+ * path too, not only on success. Forwarding is marked closing first, each
+ * close error is recorded in `failures`, and the capture's own error (if
+ * any) propagates unmasked. `viewers` is read at teardown time so contexts
+ * opened during the capture are included.
+ */
+export async function withViewerContextTeardown<T>(
+  viewers: () => readonly SceneViewerLike[],
+  failures: SceneFailure[],
+  sceneId: string,
+  run: () => Promise<T>,
+  timeoutMs = 5_000
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    // Guard viewers(): a throw here must not mask the capture error.
+    let opened: SceneViewerLike[] = []
+    try { opened = [...viewers()] } catch (error) {
+      failures.push({ code: "scene", hint: "Check viewer context teardown", message: `Listing viewer contexts for teardown failed: ${String(error)}`, scene: sceneId })
+    }
+    for (const { forwarding } of opened) forwarding.closing = true
+    for (const closeError of await closeSceneContexts(opened.map(viewer => viewer.context), timeoutMs))
+      failures.push({ code: "scene", hint: "Check viewer context teardown", message: `A viewer context did not close cleanly: ${String(closeError)}`, scene: sceneId })
+  }
+}
+
+/**
+ * Write the run's outputs, then close the browser. A close failure is
+ * recorded as a run-level failure and the outputs are refreshed
+ * best-effort so it reaches the manifest/gallery even when the first
+ * write already failed; that first output error still throws.
+ */
+export async function finishSceneOutputs(
+  writeOutputs: () => Promise<void>,
+  closeBrowser: () => Promise<void>,
+  failures: SceneFailure[]
+): Promise<void> {
+  let outputError: unknown
+  try {
+    await writeOutputs()
+  } catch (error) {
+    outputError = error
+  }
+  try {
+    await closeBrowser()
+  } catch (closeError) {
+    failures.push({ code: "scene", hint: "Check browser teardown", message: `Scene browser did not close cleanly: ${String(closeError)}`, scene: "(run)" })
+    // Refresh the outputs so the recorded failure is in them; the copies
+    // written before the close already stand if this rewrite fails.
+    await writeOutputs().catch(() => {})
+  }
+  if (outputError) throw outputError
 }

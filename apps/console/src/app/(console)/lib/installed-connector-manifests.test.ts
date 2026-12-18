@@ -113,6 +113,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
     switch (pathname) {
       case "/owner/session":
         return new Response(null, { status: 204 });
+      case "/owner/sessions":
+        return Response.json({ isAdmin: true, bearers: [] });
       case "/_ref/app-access":
         return Response.json({ data: apps });
       case "/_ref/approvals":
@@ -146,7 +148,9 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   assert.ok(html.includes("Receipt organizer"));
   assert.doesNotMatch(html, /Never read/);
   assert.match(html, /Practice Notebook/);
-  assert.match(html, /After you approve, you come back to this computer\./);
+  // The waiting row names the app and what it wants; where it returns after approval is said on the review page.
+  assert.match(html, /Wants to read Heb/);
+  assert.doesNotMatch(html, /After you approve/);
   assert.doesNotMatch(html, /127\.0\.0\.1|It runs on this computer|After you approve, you go back/);
   assert.doesNotMatch(html, /An app that gave no name/);
   assert.ok(html.includes(`/apps/approvals/${approvalId}`));
@@ -170,6 +174,8 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
       switch (new URL(String(input)).pathname) {
         case "/owner/session":
           return new Response(null, { status: 204 });
+        case "/owner/sessions":
+          return Response.json({ isAdmin: true, bearers: [] });
         case "/_ref/app-history":
           return Response.json({ mode: "days", data: [] });
         case "/_ref/app-history/last-read":
@@ -289,10 +295,11 @@ test("the approval page shows one manifest outage notice and keeps its review ac
 
 
 // The name is stated only when DataConnect verified the app's address (the outcome's `address`); otherwise these sentences
-// say "this app", as the headline does.
+// say "this app", as the headline does. An expired request is the exception: it names the app it still knows, verified
+// or not, and the generic words stay only when the name is gone.
 for (const [state, name, heading, guidance, refusedByOwner, address = "notebook.example"] of [
-  ["expired", "Practice Notebook", "This request has run out.", "Ask Practice Notebook to try again."],
-  ["expired", "Practice Notebook", "This request has run out.", "Ask the app to try again.", false, null],
+  ["expired", "Practice Notebook", "Practice Notebook’s request has run out.", "Ask Practice Notebook to try again."],
+  ["expired", "Practice Notebook", "Practice Notebook’s request has run out.", "Ask Practice Notebook to try again.", false, null],
   ["expired", null, "This request has run out.", "Ask the app to try again."],
   ["approved", "Practice Notebook", "You allowed Practice Notebook to read your data.", null],
   ["approved", "Practice Notebook", "You allowed this app to read your data.", null, false, null],
@@ -302,7 +309,7 @@ for (const [state, name, heading, guidance, refusedByOwner, address = "notebook.
   ["refused", "Practice Notebook", "You didn’t allow this app.", null, true, null],
   ["refused", longAppName, `You didn’t allow ${clippedAppName}.`, null, true],
   ["approved", longAppName, `You allowed ${clippedAppName} to read your data.`, null],
-  ["expired", longAppName, "This request has run out.", `Ask ${clippedAppName} to try again.`],
+  ["expired", longAppName, `${clippedAppName}’s request has run out.`, `Ask ${clippedAppName} to try again.`],
   [null, null, null, null],
 ] as const) {
   test(`a missing live review shows the ${state ?? "unknown request"} outcome (name length ${name?.length ?? 0}, owner refusal ${Boolean(refusedByOwner)}, address ${address ? "verified" : "not verified"})`, async (t) => {

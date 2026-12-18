@@ -28,7 +28,7 @@ export type ListedWay = RouteWay & { need: NeedReach };
  * What GET /state answers. `route` is null before the library has said anything. `exposure` is what may be
  * reachable now: "unknown" until the server's first startup check succeeds.
  */
-export type StateAnswer = { passwordSet: boolean | null; route: RouteSnapshot | null; stayOn: StayOnState | null; exposure?: RouteExposure };
+export type StateAnswer = { passwordSet: boolean | null; route: RouteSnapshot | null; stayOn: StayOnState | null; exposure?: RouteExposure; exposurePending?: boolean };
 /** What GET /ways answers. */
 export type WaysAnswer = { ways: ListedWay[]; absent: { way: string | null; need: NeedReach }[] };
 

@@ -33,8 +33,8 @@ const removed = ["studio", "projects", "contacts", "groups", "reading"]
 function collector(as: string, connector: string, name: string, pending: number): SceneStep {
   const device = `scene-device-${as}`
   return {
-    store: "collector heartbeat",
-    why: "Represent a remote collector with a blocked outbox without starting a desktop app.",
+    store: "collector heartbeat and prior copy",
+    why: "Represent a remote collector whose outbox became blocked after a successful copy.",
     sql: [
       `UPDATE connector_instances SET source_kind = 'local_device' WHERE connector_instance_id = '{conn:${as}}'`,
       `INSERT INTO device_exporters (device_id, owner_subject_id, display_name, created_at, updated_at)
@@ -44,24 +44,31 @@ function collector(as: string, connector: string, name: string, pending: number)
         last_heartbeat_at, last_heartbeat_status, records_pending, created_at, updated_at)
        VALUES ('scene-binding-${as}', '${device}', '${connector}', '{conn:${as}}', '${as}', 'local_device', '${name}',
         datetime('now', '-1 day'), 'blocked', ${pending}, datetime('now'), datetime('now'))`,
+      `INSERT INTO device_ingest_batch_outcomes
+       (device_id, batch_id, body_hash, source_instance_id, connector_instance_id, connector_id, status,
+        http_status, record_count, durable_prefix_count, created_at, accepted_at)
+       SELECT '${device}', 'scene-batch-${as}', 'scene-body-${as}', 'scene-binding-${as}', connector_instance_id,
+        connector_id, 'accepted', 200, 1, 1, completed_at, completed_at
+       FROM run_history WHERE run_id = '{run:${as}}' AND status = 'succeeded' AND completed_at IS NOT NULL`,
     ],
   }
 }
 
 function retrying(as: string): SceneStep {
+  const intervalSeconds = 86_400
   return {
     store: "scheduled retry",
-    why: "Give the scheduler three recent transient failures so it is waiting on a retry.",
+    why: "Give the scheduler three transient failures at the daily schedule’s cadence so it is waiting on a retry.",
     sql: [
       `INSERT OR REPLACE INTO connector_schedules (connector_instance_id, connector_id, interval_seconds, enabled, created_at, updated_at)
-       SELECT connector_instance_id, connector_id, 86400, 1, created_at, updated_at
+       SELECT connector_instance_id, connector_id, ${intervalSeconds}, 1, created_at, updated_at
        FROM connector_instances WHERE connector_instance_id = '{conn:${as}}'`,
       `UPDATE run_history SET scheduler_managed = 1, trigger_kind = 'scheduled' WHERE run_id = '{run:${as}}'`,
-      ...[1, 2].map(minutes => `INSERT INTO run_history (connector_instance_id, connector_id, trigger_kind, source_json, status,
+      ...[1, 2].map(intervals => `INSERT INTO run_history (connector_instance_id, connector_id, trigger_kind, source_json, status,
         connector_error_json, failure_reason, terminal_reason, started_at, completed_at, scheduler_managed)
        SELECT connector_instance_id, connector_id, 'scheduled', source_json, status, connector_error_json, failure_reason, terminal_reason,
-        strftime('%Y-%m-%dT%H:%M:%fZ', started_at, '-${minutes} minutes'),
-        strftime('%Y-%m-%dT%H:%M:%fZ', completed_at, '-${minutes} minutes'), 1
+        strftime('%Y-%m-%dT%H:%M:%fZ', started_at, '-${intervals * intervalSeconds} seconds'),
+        strftime('%Y-%m-%dT%H:%M:%fZ', completed_at, '-${intervals * intervalSeconds} seconds'), 1
        FROM run_history WHERE run_id = '{run:${as}}'`),
       `INSERT OR REPLACE INTO scheduler_last_run_times (connector_instance_id, connector_id, last_run_time_ms, updated_at)
        SELECT connector_instance_id, connector_id, unixepoch(completed_at) * 1000, completed_at
@@ -257,19 +264,29 @@ export const largeAccount = defineScene({
   steps: largeAccountSteps,
   pages: [
     // With 34 data sources and 44 apps, Home is Today with apps listed; a stand-in for facts not yet read must not show setup.
-    { path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup", also: [{ in: "Apps that can read your data", text: "Notebook Assistant" }, { in: "Apps that can read your data", text: "All 44 apps" }], absent: ["Set up DataConnect"] },
+    {
+      path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup",
+      also: [
+        { in: "Apps that can read your data", text: "Notebook Assistant" },
+        { in: "Apps that can read your data", text: "All 44 apps" },
+        { in: "Needs you", text: "DoorDash · Travel laptop, Reddit · Office computer, and 1 more" },
+        { in: "Needs you", text: "Oldest: " },
+      ],
+      absent: ["Set up DataConnect"],
+    },
     {
       path: "/data-sources", name: "sources", heading: "Data sources",
       expect: "GitHub can’t sync in this version of DataConnect yet.",
-      // The two scheduled retries don't need a person to act.
+      // The two scheduled retries don't need a person to act; everything that needs the person is in Needs you, however old.
+      absent: ["Waiting more than a week"],
       also: [
-        "Needs you · 8",
+        "Needs you",
         "Gmail was not available. DataConnect will try again on its own",
         "H-E-B was not available. DataConnect will try again on its own",
       ],
     },
     { path: "/apps", name: "apps", heading: "Apps", expect: "Notebook Assistant", also: ["Can read your data · 44"] },
-    { path: "/activity", name: "activity", heading: "Activity", expect: "Notebook Assistant read", also: ["Notebook Assistant read Gmail · long-inbox@example.com · 1 time"] },
+    { path: "/activity", name: "activity", heading: "Activity", expect: "Notebook Assistant read", also: ["Notebook Assistant read Gmail · long-inbox@example.com · 1\u00a0time"] },
     { path: "/sync-history", name: "sync-history", heading: "Sync history", expect: "Amazon asked for a new sign-in.", also: ["Open Amazon to sign in again"] },
     { path: "/apps/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant", also: [" data sources · last used "], absent: ["1 connection", "Never used"] },
     { path: "/explore", name: "explore", heading: "Explore", expect: "Explore", also: ["Library book drop hours"] },
@@ -288,10 +305,11 @@ export const largeAccountRequest = defineScene({
   catalogueWithdrawn: ["github"],
   steps: [
     ...largeAccountSteps,
+    { enableEarlyFeature: "Chat" },
     { request: { as: "pics", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["games", "reading-room"] } },
   ],
   pages: [
     { path: "/apps/approvals/{approval:pics}", name: "approval-pending-unchangeable", expect: "Scene Assistant", approvalOrder: { mode: "pinned-review", sources: 2 } },
-    { path: "/chat", name: "chat", expect: "Chat", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
+    { path: "/chat", name: "chat", expect: "Chat is new and can be wrong. Check the records under each answer.", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
   ],
 })

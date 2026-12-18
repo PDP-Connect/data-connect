@@ -81,8 +81,8 @@ export type SceneStep =
    * dependency answering; the scene's `dials` apply once the steps are done.
    */
   | { readonly dial: string }
-  /** Turn on the experimental data source setting in this browser. */
-  | { readonly enableDeveloperMode: true }
+  /** Turn on one switch under Settings > Early features, named by its visible title. */
+  | { readonly enableEarlyFeature: "Chat" | "Data sources still in development" | "Data sources that copy from your own devices" }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
   /** Delete one seeded record through the normal owner route in a local disposable scene. */
@@ -201,8 +201,10 @@ export interface ScenePage {
   readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
   /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
   readonly absent?: readonly string[]
-  /** Supply a healthy desktop host-status reply without installing a tunnel provider. */
-  readonly healthyReachability?: true
+  /** Supply healthy host status, optionally with an empty list of available ways to connect. */
+  readonly healthyReachability?: true | "no-ways"
+  /** Show a non-redeemable recovery code in this invitation capture. */
+  readonly practiceRecoveryCode?: true
   /**
    * Sentences a screen reader must hear exactly once. Read from the page's accessibility tree, which leaves out
    * what is behind an open dialog, so a copy of a sentence kept in the page under a dialog does not count.
@@ -242,8 +244,8 @@ export interface ScenePage {
   readonly reloadAfterActions?: true
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
-  /** Fail a Next server action made by the press, to photograph the page's submit error. */
-  readonly failSubmit?: boolean
+  /** Fail the approval made by the press, indicating whether the request is still usable. */
+  readonly approvalSubmitRetryable?: boolean
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
@@ -282,6 +284,8 @@ export interface ScenePage {
     readonly requireAllowEnabled?: true
     /** The sources are one service's accounts named "<prefix> 1" to "<prefix> N": check order, counts, service head and search. */
     readonly parity?: { readonly accountPrefix: string; readonly sources: number }
+    /** The reviewed account names as they appear in Data sources. */
+    readonly reviewAccounts?: readonly string[]
   }
   /**
    * Chat questions to type, one after another, waiting for each answer. Runs only when `SCENES_ASK_E2E=1`

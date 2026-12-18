@@ -12,7 +12,7 @@ import {
   validateResolvedGrantSemantics,
   validateSelectionRequestSemantics,
 } from "@pdpp/reference-contract/public/source";
-import { passesGrantRecordConstraints } from "./record-filters.ts";
+import { passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
 import { requireSourceDeclaration, snapshotSourceDeclaration } from "./source-declaration.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -27,7 +27,7 @@ export interface CoreStreamSelection {
   instance_ids?: string[] | undefined;
   name: string;
   resources?: string[] | undefined;
-  time_constraint?: { field: string; since?: string; until?: string } | undefined;
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | undefined;
   time_range?: { since?: string; until?: string } | undefined;
   view?: string | undefined;
 }
@@ -248,6 +248,44 @@ function resolveResources(
   return [...resources];
 }
 
+
+/**
+ * Core: each bound has the type of the stream's `consent_time_field`, a
+ * full-date for a `date` field and a date-time for a `date-time` field, and the
+ * server never converts one into the other. The request schema accepts either
+ * type; this is where it is held to the field's own.
+ */
+function requireBoundsOfFieldType(
+  timeRange: NonNullable<CoreStreamSelection["time_range"]>,
+  stream: SourceDeclaration["streams"][number]
+): "date" | "date-time" {
+  const fieldSchema = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[
+    stream.consent_time_field as string
+  ];
+  // Fail closed: only a `date` or `date-time` field can carry a time_range. A missing field schema, a missing
+  // format or any other format has no bound type to hold the request to.
+  if (fieldSchema?.format !== "date" && fieldSchema?.format !== "date-time") {
+    fail(
+      `Stream '${stream.name}' time_range needs a consent_time_field of format date or date-time, and '${stream.consent_time_field}' declares neither`,
+      [stream.name]
+    );
+  }
+  const type = fieldSchema.format;
+  const expected = type === "date" ? "full-date" : "date-time";
+  for (const [name, bound] of [
+    ["since", timeRange.since],
+    ["until", timeRange.until],
+  ] as const) {
+    if (bound !== undefined && readBoundOfType(bound, type) === null) {
+      fail(
+        `Stream '${stream.name}' time_range.${name} must be a ${expected}, the type of its consent_time_field '${stream.consent_time_field}'`,
+        [stream.name]
+      );
+    }
+  }
+  return type;
+}
+
 function resolveTimeConstraint(
   timeRange: CoreStreamSelection["time_range"],
   stream: SourceDeclaration["streams"][number]
@@ -258,11 +296,14 @@ function resolveTimeConstraint(
   if (!stream.consent_time_field) {
     fail(`Stream '${stream.name}' does not support time_range`, [stream.name]);
   }
-  if (timeRange.since && timeRange.until && Date.parse(timeRange.since) > Date.parse(timeRange.until)) {
-    fail(`Stream '${stream.name}' time_range.since must not follow time_range.until`, [stream.name]);
+  const type = requireBoundsOfFieldType(timeRange, stream);
+  // Core: `since` must be before `until`; equal bounds select nothing.
+  if (timeRange.since && timeRange.until && Date.parse(timeRange.since) >= Date.parse(timeRange.until)) {
+    fail(`Stream '${stream.name}' time_range.since must be before time_range.until`, [stream.name]);
   }
   return {
     field: stream.consent_time_field,
+    type,
     ...(timeRange.since ? { since: timeRange.since } : {}),
     ...(timeRange.until ? { until: timeRange.until } : {}),
   };
@@ -288,10 +329,6 @@ function projectResolvedStream(stream: CoreStreamSelection, requireInstances: bo
     ...(stream.resources ? { resources: cloneJson(stream.resources) } : {}),
     ...(stream.time_constraint ? { time_constraint: cloneJson(stream.time_constraint) } : {}),
   };
-}
-
-export function projectPendingCoreStream(stream: CoreStreamSelection): CoreStreamSelection {
-  return projectResolvedStream(stream, false);
 }
 
 export function projectResolvedCoreGrantStream(stream: CoreStreamSelection): CoreStreamSelection {
@@ -456,8 +493,18 @@ export function readRetainedCoreConsentSnapshot({
   if (snapshot.declaration_version !== declaration.declaration_version) {
     fail("Pending consent declaration snapshot metadata does not match its bytes");
   }
-  const retainedStreams = snapshot.resolved_streams.map((stream) => projectResolvedStream(stream, false));
   const derivedStreams = resolveCoreSelection(selection, declaration);
+  // A consent staged before `time_constraint.type` existed has none. The type comes only from the retained
+  // declaration, so derive it for such a stream the same way the resolver does: a person who had the consent
+  // page open across an upgrade can still finish approving. A retained type is never replaced; it is compared.
+  const derivedTypes = new Map(derivedStreams.map((stream) => [stream.name, stream.time_constraint?.type]));
+  const retainedStreams = snapshot.resolved_streams.map((stream) => {
+    const projected = projectResolvedStream(stream, false);
+    const type = derivedTypes.get(projected.name);
+    return projected.time_constraint && projected.time_constraint.type === undefined && type
+      ? { ...projected, time_constraint: { ...projected.time_constraint, type } }
+      : projected;
+  });
   if (canonicalJson(retainedStreams) !== canonicalJson(derivedStreams)) {
     fail("Resolved streams are not derivable from the retained declaration and request");
   }
@@ -559,6 +606,28 @@ function freezeClientFilterFields(
   return Object.keys(filters).length ? filters : undefined;
 }
 
+/**
+ * Core "Grant" `required_fields`: the AS records the stream's schema-required set, taken from the declaration
+ * retained at consent, in the issued StreamGrant, inside `fields`, and never changes it afterwards. An empty array is
+ * a real value (an empty floor). Resolution already folds the set into `fields`, so a stream whose `fields` miss part
+ * of it is refused here rather than widened.
+ */
+function withFrozenRequiredFields(
+  stream: CoreStreamSelection,
+  declaration: SourceDeclaration["streams"][number] | undefined
+): CoreStreamSelection & { required_fields: string[] } {
+  if (!declaration) {
+    fail(`Resolved stream '${stream.name}' is not in the retained declaration`, [stream.name]);
+  }
+  const required = [...requiredFields(declaration)];
+  const granted = new Set(stream.fields ?? []);
+  const missing = required.filter((field) => !granted.has(field));
+  if (missing.length > 0) {
+    fail(`Resolved stream '${stream.name}' fields omit its required fields: ${missing.join(", ")}`, [stream.name]);
+  }
+  return { ...stream, required_fields: required };
+}
+
 export function materializeCoreResolvedGrant({
   accessMode,
   clientId,
@@ -603,11 +672,11 @@ export function materializeCoreResolvedGrant({
     source: cloneJson(snapshot.source),
     source_declaration: { version: snapshot.declaration_version },
     streams: resolvedStreams.map((stream) => {
-      const projected = projectResolvedStream(stream, true);
+      const declaration = snapshot.declaration.streams.find((entry) => entry.name === stream.name);
+      const projected = withFrozenRequiredFields(projectResolvedStream(stream, true), declaration);
       if (grantVersion !== "0.2.0") {
         return projected;
       }
-      const declaration = snapshot.declaration.streams.find((entry) => entry.name === stream.name);
       const filters = declaration ? freezeClientFilterFields(declaration, projected.fields ?? []) : undefined;
       return filters ? { ...projected, filter_fields: filters } : projected;
     }),

@@ -12,6 +12,8 @@ import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
 import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
+import { Row } from "../components/row.tsx";
+import "./pending-approval-row.css";
 import { pendingClientIdentity } from "./app-access-words.ts";
 import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
@@ -41,62 +43,49 @@ export function PendingApprovalRow({
   const unchecked = requestIdentityUnreadable(approval);
   const identity = pendingClientIdentity(appName, approval.client, unchecked);
   const deny = denyDialogWords(appName, unchecked);
+  const summary = approval.grant_preview?.source
+    ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
+    : "Wants to read your data";
+  const href = reviewHref || `/apps/approvals/${encodeURIComponent(approval.approval_id)}`;
   return (
-    <div className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-      <div className="min-w-0">
-        <p className="rr-g-text-body text-foreground">
-          <bdi>{identity.title}</bdi>
-          {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}
-        </p>
-        {identity.address ? <p className="rr-g-text-small text-muted-foreground"><bdi>{identity.address}</bdi></p> : null}
-        {identity.warning ? <p className="rr-g-text-small text-muted-foreground">{identity.warning}</p> : null}
-        <p className="rr-g-text-small mt-1 text-muted-foreground">
-          {approval.grant_preview?.source
-            ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
-            : "Wants to read your data"}
-        </p>
-        <IcTimestamp value={approval.created_at} />
-        {requests.length > 1 ? <Link className="ml-3 text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{formatCount(requests.length - 1, language)} more requests</Link> : null}
-      </div>
-      <div className="flex flex-wrap items-start gap-2">
-        <Link
-          className={buttonClass({ tone: "filled" })}
-          href={reviewHref || `/apps/approvals/${encodeURIComponent(approval.approval_id)}`}
-        >
-          Review
-        </Link>
-        {confirming ? (
-          <div aria-label={deny.label} role="alertdialog">
-            <div className="mt-2 rounded-md border border-border-strong p-3">
-              <Caption as="p" className="text-foreground">
-                {deny.text}
-              </Caption>
-              <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
-                <input
-                  name="requests"
-                  type="hidden"
-                  value={JSON.stringify(
-                    requests.map((request) => ({ approvalId: request.approval_id, kind: request.kind }))
-                  )}
-                />
-                <input name="kind" type="hidden" value={approval.kind} />
-                <input name="approval_id" type="hidden" value={approval.approval_id} />
-                <input name="deny_confirmation" type="hidden" value="yes" />
-                <PendingButton tone="danger" type="submit" pendingLabel="Working…">
-                  {approvalLabels.deny}
-                </PendingButton>
-                <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
-                  Cancel
-                </Button>
-              </form>
-            </div>
+    <div className="contents" data-pending-approval="">
+      <Row
+        action={<span className="rr-app-pending-actions">
+          <Link className={buttonClass({ tone: "filled" })} href={href}>Review</Link>
+          {!confirming ? <Button tone="link" onClick={() => setConfirming(true)} type="button">{approvalLabels.deny}</Button> : null}
+        </span>}
+        className="rr-app-pending-row"
+        name={<><bdi>{identity.title}</bdi>{requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}</>}
+        second={<>{summary} · <IcTimestamp value={approval.created_at} />{requests.length > 1 ? <> · <Link className="text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{formatCount(requests.length - 1, language)} more requests</Link></> : null}</>}
+      >
+      {confirming ? (
+        <div aria-label={deny.label} role="alertdialog">
+          <div className="mt-2 rounded-md border border-border-strong p-3">
+            <Caption as="p" className="text-foreground">
+              {deny.text}
+            </Caption>
+            <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
+              <input
+                name="requests"
+                type="hidden"
+                value={JSON.stringify(
+                  requests.map((request) => ({ approvalId: request.approval_id, kind: request.kind }))
+                )}
+              />
+              <input name="kind" type="hidden" value={approval.kind} />
+              <input name="approval_id" type="hidden" value={approval.approval_id} />
+              <input name="deny_confirmation" type="hidden" value="yes" />
+              <PendingButton tone="danger" type="submit" pendingLabel="Working…">
+                {approvalLabels.deny}
+              </PendingButton>
+              <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
+                Cancel
+              </Button>
+            </form>
           </div>
-        ) : (
-          <Button tone="link" onClick={() => setConfirming(true)} type="button">
-            {approvalLabels.deny}
-          </Button>
-        )}
-      </div>
+        </div>
+      ) : null}
+      </Row>
     </div>
   );
 }

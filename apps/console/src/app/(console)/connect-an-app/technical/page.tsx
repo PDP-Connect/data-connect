@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
+import { appAccessRemovalNotice } from "../../apps/app-action-words.ts";
 import { readPersonLanguage } from "../../history/server-day.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -11,6 +11,7 @@ import { Section } from "@pdpp/operator-ui/components/primitives";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -27,7 +28,7 @@ import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { REPORTED_FAILURE_WORDS } from "../../settings/desktop-settings-words.ts";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
-import { claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
+import { assistantInstructions, claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { SameWifiPausedNotice } from "../../components/same-wifi-paused.tsx";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../../connect/remote-access.ts";
@@ -312,6 +313,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
+  const connectedApps = groupGrantAccessByApp(registrations, now, [], sourceNames)
+    .filter((app) => app.state === "reading");
   const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
@@ -343,7 +346,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message={REPORTED_FAILURE_WORDS} /> : null}
-        {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
+        {appAccessRemovalNotice(params.remove_error) ? <InlineNotice kind="error" message={appAccessRemovalNotice(params.remove_error) ?? ""} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}
       </div>
@@ -377,26 +380,19 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         ) : null}
       </Section>
 
-      {reach === "public" ? (
-        <>
-          <Section title="ChatGPT">
-            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>In ChatGPT, open Settings and choose Apps.</li>
-              <li>Add a custom app and paste the address above.</li>
-            </ol>
-          </Section>
-
-          <Section title="Claude">
-            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>In Claude, open Settings and choose Connectors.</li>
-              <li>Add a custom connector and paste the address above.</li>
-            </ol>
-          </Section>
-        </>
-      ) : null}
+      {reach === "public" ? assistantInstructions.filter((assistant) => assistant.runsOn === "internet").map((assistant) => (
+        <Section key={assistant.id} title={assistant.name}>
+          <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground" data-prose>
+            {assistant.steps.map((step) => <li key={step}>{step}</li>)}
+          </ol>
+          {assistant.note ? <p className="rr-g-text-small text-muted-foreground">{assistant.note}</p> : null}
+          {assistant.help ? <Row external href={assistant.help} name={`${assistant.name} help`} /> : null}
+        </Section>
+      )) : null}
 
       <details className="group border-y border-border py-3">
-        <summary className="rr-g-text-body min-h-11 cursor-pointer text-foreground">
+        <summary className="rr-g-text-body flex min-h-11 cursor-pointer list-none items-center gap-2 text-foreground [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden="true" className="rr-g-row__chevron group-open:rotate-90" />
           Other apps
         </summary>
         {targets ? (
@@ -458,9 +454,11 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         </Section>
       </details>
 
-      <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} language={await readPersonLanguage()} now={now} />
-      </Section>
+      {connectedApps.length ? (
+        <Section title="Connected apps">
+          <AppAccessList apps={connectedApps} language={await readPersonLanguage()} now={now} />
+        </Section>
+      ) : null}
       </TechnicalPage>
     </RecordroomShellWithPalette>
   );

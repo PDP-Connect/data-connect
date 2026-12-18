@@ -33,8 +33,12 @@ interface App {
 }
 
 function projectCatalogEntry(entry: ConnectorCatalogEntry): Record<string, unknown> {
+  // The declared credential kind, when the catalog entry carries one: a package
+  // that is not installed yet is named by the same declaration as a registered one.
+  const credentialKind = (entry as { credential_kind?: unknown }).credential_kind;
   return {
     ...(entry.catalog_connector_id ? { catalog_connector_id: entry.catalog_connector_id } : {}),
+    ...(typeof credentialKind === "string" && credentialKind ? { credential_kind: credentialKind } : {}),
     ...(entry.display_name ? { display_name: entry.display_name } : {}),
     ...(entry.published_at ? { published_at: entry.published_at } : {}),
     ...(entry.setup_modality === undefined ? {} : { setup_modality: entry.setup_modality }),

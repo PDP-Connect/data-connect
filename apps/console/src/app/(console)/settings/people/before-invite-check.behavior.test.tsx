@@ -86,7 +86,7 @@ function reset(options: { left?: Left; onlyEverOne?: boolean } = {}) {
   checkRefusal = undefined;
 }
 
-async function openCheck(savedName = "Sam Rivera") {
+async function openCheck(savedName = "Sam Rivera", serviceName: string | null = null) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: "http://localhost/settings/people/before-invite" });
   Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   // The panel is a dialog drawn outside the page; it needs what a browser gives it to open and close.
@@ -102,7 +102,7 @@ async function openCheck(savedName = "Sam Rivera") {
     root.render(
       <BeforeInviteCheck
         passwordSet
-        state={{ displayName: savedName, hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+        state={{ displayName: savedName, hasOutsideAddress: false, invitingAllowed: false, serviceName, signInName: "sam" }}
         title="Before you invite someone"
       />
     )
@@ -376,6 +376,19 @@ test("an admin who has a name is asked only for the sign-in name; another tab's 
     await page.press("Continue");
     assert.deepEqual(calls, ["check sam / Sam Rivera / only if unnamed"]);
     assert.equal(server.displayName, "Sam B", "this step never renames the admin");
+  } finally {
+    await close(page);
+  }
+});
+
+test("an admin with no name yet is offered the service's name, already filled in", async () => {
+  reset();
+  const page = await openCheck("", "Ada Service");
+  try {
+    assert.equal(page.field("Your name").value, "Ada Service", "the service's name prefills the field");
+    await page.type("Your sign-in name", "ada");
+    await page.press("Continue");
+    assert.deepEqual(calls, ["check ada / Ada Service / only if unnamed"], "left unchanged, it is sent as it was offered");
   } finally {
     await close(page);
   }

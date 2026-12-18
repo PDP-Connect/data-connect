@@ -15,6 +15,7 @@ import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import { buildSourcesDemoSummaries, statusSampleConnectionId } from "./sources-demo-data.ts";
 import { SourcesView } from "./sources-view.tsx";
+import { closeBrowser, launchBrowser, openShippedPage } from "../explore/compiled-console-css.harness.ts";
 import { filterSourcesForList, orderSourcesForList, sourceRowMenuItems, toSourcesView } from "./sources-view-model.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -107,7 +108,7 @@ test("source filters match the current page by name or account without changing 
   const rows = orderSourcesForList(instances);
   assert.deepEqual(
     filterSourcesForList(rows, "gmail").map((instance) => instance.displayName),
-    ["Gmail (personal)"]
+    ["Gmail · Gmail (personal)"]
   );
   assert.deepEqual(
     filterSourcesForList(rows, "youtube").map((instance) => instance.displayName),
@@ -296,14 +297,15 @@ test("rows show no kind count or kind line under the name", () => {
 });
 
 // Lead decision (list-pictures 2, item 2): a renamed data source still says what it is; an unrenamed one adds nothing.
-test("a renamed row shows the connector's name under it; an unrenamed row shows nothing", () => {
+// Sweep 12-14: one name for a data source everywhere. A renamed row is "<service> · <its name>",
+// so the service is in the name itself and no separate kind line repeats it.
+test("a renamed row carries the connector's name in its one name, with no kind line", () => {
   const { instances } = seededViews("mixed");
-  const renamed = instances.find((instance) => instance.displayName === "workstation");
+  const renamed = instances.find((instance) => instance.displayName === "Signal · workstation");
   assert.ok(renamed, "the mixed sample must hold a renamed row");
-  assert.equal(renamed.listKind, "Signal");
-  const html = renderSourcesView([renamed]);
-  assert.match(html, /Signal/);
-  const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
+  assert.equal(renamed.listKind, null);
+  assert.doesNotMatch(renderSourcesView([renamed]), /rr-s-row__kind/);
+  const same = instances.find((instance) => instance.displayName === "Gmail · Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
 });
@@ -423,14 +425,125 @@ test("only disconnected data sources: they are the list, with no sentence saying
   assert.doesNotMatch(renderSourcesView([base, { ...gone, id: "gone" }]), /<details[^>]*\bopen\b/);
 });
 
-test("a paused row says Paused with its last sync and offers Resume on the row", () => {
+test("a paused row shows its last sync under the Paused heading and offers Resume on the row", () => {
   const paused = seededViews("mixed").instances.find((instance) => instance.statusWords.row === 10 && instance.statusWords.action?.kind === "resume");
   assert.ok(paused, "the sample list has a paused source with a resume");
-  const row = new JSDOM(renderSourcesView([paused])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  const html = renderSourcesView([paused]);
+  assert.match(html, /Paused · 1/, "the group heading says Paused");
+  const row = new JSDOM(html).window.document.querySelector(`[data-source-row="${paused.id}"]`);
   assert.ok(row);
-  assert.match(row.textContent ?? "", /Paused/);
+  assert.doesNotMatch(row.textContent ?? "", /Paused/, "the row does not repeat the group heading");
+  assert.match(row.querySelector(".rr-s-row__last-sync")?.textContent ?? "", /Last synced/, "the line under the name is the age of its data");
   assert.match(paused.statusWords.words, /^Paused( · last synced .+)?$/);
+  const never = { ...paused, listSync: { at: null, scheduled: false, overdue: false, olderNeed: false } };
+  const neverRow = new JSDOM(renderSourcesView([never])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  assert.ok(neverRow);
+  assert.match(neverRow.textContent ?? "", /Not synced yet/, "a never-synced paused source says so plainly");
+  assert.doesNotMatch(neverRow.textContent ?? "", /Paused/);
   assert.ok([...row.querySelectorAll("button")].some((button) => button.textContent === "Resume"), "Resume is a button on the row, not only in the menu");
+  // The server never starts a paused connection, so the row offers Resume and no Sync now; it keeps its age.
+  assert.ok(![...row.querySelectorAll("button")].some((button) => button.textContent === "Sync now"), "a paused row offers no Sync now");
+  assert.ok(row.querySelector(".rr-s-row__last-sync"), "the paused row shows its age");
+});
+
+test("a removed account is told apart from its live siblings by the shared naming function", () => {
+  const { summaries } = seededViews("mixed");
+  const base = summaries.find((summary) => summary.source_visibility !== "archived");
+  assert.ok(base);
+  const steam = { ...base, connector_id: "steam", connector_display_name: "Steam", display_name: "Steam" };
+  const views = toSourcesView([
+    { ...steam, connection_id: "steam-1", connection_account_label: "Account 1" },
+    { ...steam, connection_id: "steam-2", connection_account_label: "Account 2" },
+    { ...steam, connection_id: "steam-removed", connection_account_label: "", source_visibility: "archived" },
+  ], { now: NOW });
+  assert.deepEqual(views.map((view) => view.displayName), ["Steam · Account 1", "Steam · Account 2", "Steam (removed)"]);
+});
+
+test("a late scheduled age stays plain when the row asks for no action", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const late = { ...base, listSync: { at: "2026-11-19T12:00:00Z", scheduled: true, overdue: true, olderNeed: false } };
+  const { document } = new JSDOM(renderSourcesView([late])).window;
+  const age = document.querySelector(".rr-s-row__last-sync");
+  assert.ok(age);
+  assert.equal(age.getAttribute("data-overdue"), null);
+});
+
+test("every row you sync yourself has Sync now, including one whose status action starts the sync", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const manual = {
+    ...base,
+    listSync: { at: new Date(NOW.getTime() - 86_400_000).toISOString(), scheduled: false, overdue: false, olderNeed: false },
+    statusWords: { row: 17 as const, words: "Last synced yesterday. DataConnect checks it only when you ask.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Sync now", filled: false } },
+  };
+  const html = renderSourcesView([manual]);
+  assert.match(html, /You sync these yourself/);
+  assert.ok([...new JSDOM(html).window.document.querySelectorAll("button")].some((button) => button.textContent === "Sync now"));
+  assert.match(html, /rr-s-row__last-sync/);
+});
+
+test("a failed manual row has one start button and calls it Try again", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const manual = {
+    ...base,
+    lastRunFailed: true,
+    listSync: { at: null, scheduled: false, overdue: false, olderNeed: false },
+    statusWords: { row: 16 as const, words: "The sync stopped.", tone: "plain" as const, needsYou: false,
+      action: { kind: "sync_now" as const, label: "Try again", filled: false } },
+  };
+  assert.deepEqual(manualStarts(manual).controls, ["Try again"]);
+});
+
+test("a finished manual source can sync despite the server’s measurement advisory", () => {
+  const [base] = buildSourcesDemoSummaries("healthy");
+  assert.ok(base?.last_run && base.rendered_verdict);
+  const manual = {
+    ...base,
+    schedule: null,
+    manual_start: { admitted: true as const },
+    owner_state: { ...base.owner_state!, resolver: "blocked_maintainer" as const },
+    rendered_verdict: { ...base.rendered_verdict, required_actions: [{
+      affects: [], audience: "maintainer", cta: "Some data from this source isn’t being measured yet".replace("’", "'"),
+      kind: "code_fix", satisfied_when: { kind: "none" }, surface: { kind: "maintainer" },
+      terminal: false, urgency: "soon",
+    }] } as RefConnectorSummary["rendered_verdict"],
+  };
+  const [instance] = toSourcesView([manual], { now: NOW });
+  assert.ok(instance);
+  assert.match(renderSourcesView([instance]), /You sync these yourself/);
+  assert.deepEqual(manualStarts(instance).controls, ["Sync now"]);
+  const codeRequest = {
+    actionTarget: "connection_detail",
+    caveat: null,
+    label: "Enter the code",
+    notificationHint: null,
+    variant: "structured" as const,
+  };
+  assert.deepEqual(sourceRowMenuItems({ ...instance, nextAction: codeRequest }).filter(item => item.kind === "sync"), []);
+  const codeStatus = { ...instance.statusWords, action: { kind: "server_cta" as const, label: codeRequest.label, filled: true } };
+  assert.deepEqual(sourceRowMenuItems({ ...instance, statusWords: codeStatus }).filter(item => item.kind === "sync"), []);
+  const [withheld] = toSourcesView([{ ...manual, manual_start: null }], { now: NOW });
+  assert.ok(withheld);
+  assert.deepEqual(manualStarts(withheld).controls, []);
+  assert.match(renderSourcesView([withheld]), /DataConnect can’t tell yet whether a sync can start/);
+});
+
+test("manual rows explain a withheld start and pushed copies stay with devices", () => {
+  const [base] = buildSourcesDemoSummaries("healthy");
+  assert.ok(base);
+  const options = { now: NOW };
+  const manual = { ...base, schedule: null, manual_start: null };
+  const [unknown] = toSourcesView([manual], options);
+  assert.ok(unknown);
+  assert.match(renderSourcesView([unknown]), /DataConnect can’t tell yet whether a sync can start\./);
+  assert.deepEqual(manualStarts(unknown).controls, []);
+  const [device] = toSourcesView([{ ...manual, source_kind: "local_device" }], options);
+  assert.ok(device);
+  const html = renderSourcesView([device]);
+  assert.match(html, /From your devices/);
+  assert.doesNotMatch(html, /You sync these yourself/);
 });
 
 test("a source waiting for a security code leads to the sync where the code is entered", () => {
@@ -522,7 +635,7 @@ test("Data sources leaves out retired setup attempts and still opens live source
 test("an unknown scheduled failure shows its quiet Try again action", () => {
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
-  const instance = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const instance = { ...base, lastRunFailed: true, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
   const html = renderSourcesView([instance]);
   assert.match(html, /Try again/);
   assert.doesNotMatch(html, /Needs you · 1/);
@@ -537,14 +650,19 @@ function tryAgainButton(html: string): string {
 test("the quiet first-failure retry is outlined and the required third-failure retry is filled; both are clickable in the product", () => {
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
-  const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
-  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const quiet = { ...base, lastRunFailed: true, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const required = { ...base, lastRunFailed: true, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
   const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
   assert.match(quietButton, /data-tone="outlined"/);
   assert.doesNotMatch(quietButton, /disabled/);
   const requiredButton = tryAgainButton(renderSourcesView([required], false, true));
   assert.match(requiredButton, /data-tone="filled"/);
   assert.doesNotMatch(requiredButton, /disabled/);
+});
+
+test("reactivating a disconnected source is a secondary action, not the list's primary", async () => {
+  const source = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
+  assert.match(source, /<PendingButton tone="outlined"[^>]*>Reactivate<\/PendingButton>/);
 });
 
 // The row's "Update" does not run the update: the update lives on the source's own page, so the row opens it.
@@ -564,7 +682,7 @@ test("a row whose stop needs an update links to the source's page instead of act
 function stoppedInstance(connector_error: unknown, { armed, updateReady, manual_start }: { armed: boolean; updateReady?: boolean; manual_start?: RefConnectorSummary["manual_start"] }) {
   const summary = buildSourcesDemoSummaries("healthy").find((candidate) => candidate.source_kind === "account" || candidate.source_kind === undefined) ?? buildSourcesDemoSummaries("healthy")[0]!;
   const schedule = armed
-    ? { ...(summary.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
+    ? { ...(summary.schedule ?? {}), object: "schedule", interval_seconds: 3600, enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
     : null;
   const stopped = { ...summary, schedule, manual_start, last_run: { ...summary.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } } as never;
   // The owner reads the list: they may update.
@@ -585,10 +703,10 @@ test("a stop with no hint still lets the list start a sync, so the checks below 
   assert.ok(starts.controls.length + starts.menu.length > 0, "the baseline stop offers a manual start");
 });
 
-const SYNC_NOW_MENU = [{ kind: "sync", label: "Sync now" }];
-const SYNC_NOW_LABELS = ["Sync now"];
+const TRY_AGAIN_MENU = [{ kind: "sync", label: "Try again" }];
+const TRY_AGAIN_LABELS = ["Try again"];
 
-test("a runtime retry or a not_retriable stop has no row button of its own, and the menu's Sync now follows the server's answer", () => {
+test("stops do not add a row button outside manual sync; all starts still follow the server", () => {
   const runtime = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "retry_by_runtime" } };
   const terminal = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } };
   for (const armed of [true, false]) for (const manual_start of [undefined, { admitted: true as const }]) {
@@ -596,12 +714,13 @@ test("a runtime retry or a not_retriable stop has no row button of its own, and 
     const retry = manualStarts(stoppedInstance(runtime, { armed, manual_start }));
     assert.match(retry.html, /asked DataConnect to try again later\./, label);
     assert.equal(/try again on its own/.test(retry.html), armed, label);
-    assert.deepEqual(retry.controls, [], `runtime retry has no row button of its own, ${label}`);
-    assert.deepEqual(retry.menu, SYNC_NOW_LABELS, `the menu keeps Sync now where nothing refuses it, ${label}`);
+    const expectedRow = armed ? [] : TRY_AGAIN_LABELS;
+    assert.deepEqual(retry.controls, expectedRow, `runtime retry follows the group rule, ${label}`);
+    assert.deepEqual(retry.menu, TRY_AGAIN_LABELS, `the menu keeps Try again where nothing refuses it, ${label}`);
     const never = manualStarts(stoppedInstance(terminal, { armed, manual_start }));
     assert.match(never.html, /said this sync can’t succeed by trying again\./, label);
     assert.doesNotMatch(never.html, /try again on its own|next check/, label);
-    assert.deepEqual([never.controls, never.menu], [[], SYNC_NOW_LABELS], `not_retriable, ${label}`);
+    assert.deepEqual([never.controls, never.menu], [expectedRow, TRY_AGAIN_LABELS], `not_retriable, ${label}`);
   }
   // The server refused: nothing offers a start, whatever the stop suggests.
   for (const armed of [true, false]) for (const error of [runtime, terminal]) {
@@ -616,14 +735,14 @@ test("a stop that needs an update shows one Update that opens the source, and no
     const starts = manualStarts(instance);
     assert.equal(instance.statusWords.action?.kind, "update_connector", hint);
     assert.equal([...starts.html.matchAll(/<a\b[^>]*>Update<\/a>/g)].length, 1, `${hint}: one Update`);
-    // The Update link is the stop's preferred step. The menu's Sync now is the server's to give: nothing refuses it here.
-    assert.deepEqual([starts.controls, starts.menu], [[], SYNC_NOW_LABELS], `${hint}, schedule ${armed ? "armed" : "off"}: Update in the row, Sync now only in the menu`);
+    // The Update link is the stop's preferred step. The menu's Try again is the server's to give: nothing refuses it here.
+    assert.deepEqual([starts.controls, starts.menu], [[], TRY_AGAIN_LABELS], `${hint}, schedule ${armed ? "armed" : "off"}: Update in the row, Try again only in the menu`);
     const refused = manualStarts(stoppedInstance({ code: "some_new_source_code", retryable: false, recovery_hint: { action: hint } }, { armed, updateReady: true, manual_start: { admitted: false, reason: "connector_not_installed", until: null } }));
-    assert.deepEqual(refused.menu, [], `${hint}: the server refused, so the menu has no Sync now`);
+    assert.deepEqual(refused.menu, [], `${hint}: the server refused, so the menu has no Try again`);
   }
 });
 
-test("the list keeps Sync now through a failure back-off and under a paused schedule, and drops it only on the server's refusal", () => {
+test("the list keeps Try again through a failure back-off and under a paused schedule, and drops it only on the server's refusal", () => {
   const base = buildSourcesDemoSummaries("healthy")[0]!;
   const next = new Date(NOW.getTime() + 20 * 60_000).toISOString();
   const backoff = { ...(base.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: next,
@@ -633,7 +752,7 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   const cooling = toSourcesView([{ ...base, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
   assert.match(cooling.statusWords.words, /on its own/);
   assert.equal(cooling.manualStartWithheld, false);
-  assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), SYNC_NOW_MENU);
+  assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), TRY_AGAIN_MENU);
   // The same back-off with the server's refusal: no control anywhere. A cooling-off health with no refusal refuses nothing.
   const health = { ...base.connection_health, state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next };
   const unrefused = toSourcesView([{ ...base, connection_health: health, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
@@ -642,7 +761,7 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   assert.equal(refused.manualStartWithheld, true);
   assert.deepEqual(manualStarts(refused).controls, []);
   assert.deepEqual(sourceRowMenuItems(refused).filter((item) => item.kind === "sync"), []);
-  // No answer from the server (null: left for later, or the read failed) is not an admission: no Sync now in the row or the menu.
+  // No answer from the server (null: left for later, or the read failed) is not an admission: no Try again in the row or the menu.
   const unknown = toSourcesView([{ ...base, manual_start: null, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
   assert.equal(unknown.manualStartWithheld, true);
   assert.deepEqual(manualStarts(unknown).controls, []);
@@ -652,31 +771,19 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   const pausedView = toSourcesView([paused as never], { now: NOW })[0]!;
   assert.equal(pausedView.statusWords.row, 10);
   assert.equal(pausedView.manualStartWithheld, false);
-  assert.deepEqual(sourceRowMenuItems(pausedView).filter((item) => item.kind === "sync"), SYNC_NOW_MENU);
+  assert.deepEqual(sourceRowMenuItems(pausedView).filter((item) => item.kind === "sync"), TRY_AGAIN_MENU);
   const pausedRefused = toSourcesView([{ ...paused, manual_start: { admitted: false, reason: "run_already_active", until: null } } as never], { now: NOW })[0]!;
   assert.equal(pausedRefused.manualStartWithheld, true);
   assert.deepEqual(sourceRowMenuItems(pausedRefused).filter((item) => item.kind === "sync"), []);
-  // The same paused schedule after an ordinary stop keeps the menu's Sync now.
+  // The same paused schedule after an ordinary stop keeps the menu's Try again.
   const ordinary = toSourcesView([{ ...paused, last_run: failedRun({ code: "some_new_source_code", retryable: false }) } as never], { now: NOW })[0]!;
   assert.equal(ordinary.manualStartWithheld, false);
 });
 
-test("one record count follows the status inside the row's responsive detail group", () => {
-  const { instances } = seededViews("healthy");
-  const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
-  assert.ok(source);
-  const html = renderSourcesView([{ ...source, recordsLabel: "7,431", totalRecords: 7431 }]);
-  assert.equal((html.match(/7,431 records/g) ?? []).length, 1);
-  assert.match(html, /rr-g-row__details[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-g-row__time[^>]*>7,431 records<\/span>/);
-  assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
-  assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /data-time-flow/);
-});
-
-test("a source row groups its record count in the reader’s language", () => {
-  const source = buildSourcesDemoSummaries("healthy")[0];
-  assert.ok(source);
-  const rows = toSourcesView([{ ...source, total_records: 7431, total_records_state: "known", stream_records: [] }], { language: "de-DE", now: NOW });
-  assert.match(renderedCopy(renderSourcesView(rows, false, false, "de-DE")), /7\.431 records/);
+test("the list leaves record counts to each data source’s page", () => {
+  const row = upToDateRow("Synced 3 minutes ago");
+  const html = renderSourcesView([{ ...row, recordsLabel: "7,431", totalRecords: 7431 }]);
+  assert.doesNotMatch(renderedCopy(html), /7,431 records/);
 });
 
 // Sweep row 23: the list never repeats what DataConnect has not checked under every data source row.
@@ -687,4 +794,163 @@ test("a data source row shows its status and never the unchecked-definition line
   // A row carrying a definition origin of its own, as the list once read it, draws nothing about it.
   const markup = renderToStaticMarkup(createElement(SourceRowStatus, { instance: { ...instance, definitionOrigin: "added_on_server" } as typeof instance }));
   assert.doesNotMatch(renderedCopy(markup), /checked|added this data source|Added on this server/i);
+});
+
+
+// Sweep 12-14 row 31: a row in the "Syncing now" group does not repeat the
+// group's name as its status line; it shows how long the sync has run.
+test("a syncing row shows how long, not the group name again", () => {
+  const { instances } = seededViews("healthy");
+  const [base] = instances;
+  assert.ok(base);
+  const running = {
+    ...base,
+    isRunning: true,
+    runningStartedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+    statusWords: { row: 11 as const, words: "Syncing now", tone: "plain" as const, needsYou: false, action: null },
+  };
+  const copy = renderedCopy(renderSourcesView([running])).replace(/\s+/g, " ");
+  assert.equal((copy.match(/Syncing now/g) ?? []).length, 1, "the group heading only");
+  assert.match(copy, /Started 3 minutes ago/);
+  const unknown = renderedCopy(renderSourcesView([{ ...running, runningStartedAt: null }])).replace(/\s+/g, " ");
+  assert.equal((unknown.match(/Syncing now/g) ?? []).length, 1, "no start known: nothing beyond the heading");
+});
+
+// Phone walk at 390x844: an up-to-date Jellyfin row drew "Last synced 3 minutes ago"
+// over "synced 3 minutes ago" under "Up to date". The row shows when it last synced
+// once, from the trailing relative time; the status keeps only its own words.
+function upToDateRow(words: string) {
+  const { instances } = seededViews("healthy");
+  const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
+  assert.ok(source);
+  return {
+    ...source,
+    listSync: { at: new Date(Date.now() - 3 * 60_000).toISOString(), scheduled: true, overdue: false, olderNeed: false },
+    statusWords: { ...source.statusWords, row: 19 as const, words, needsYou: false, action: null },
+  };
+}
+
+test("healthy rows show only the age while a row with a problem keeps its status", () => {
+  const problem = {
+    ...upToDateRow("Steam was not available · last synced 3 minutes ago"),
+    id: "failed-source",
+  };
+  const withoutAge = {
+    ...upToDateRow("Steam was not available"),
+    id: "failed-first-sync",
+    listSync: { at: null, scheduled: true, overdue: false, olderNeed: false },
+  };
+  for (const words of ["Up to date \u00b7 synced 3 minutes ago", "Last synced 3 minutes ago.", "Synced 3 minutes ago", "Imported 3 minutes ago", "Synced 5. Sept."]) {
+    const html = renderSourcesView([upToDateRow(words), problem, withoutAge]);
+    const { document } = new JSDOM(html).window;
+    const [healthyRow] = document.querySelectorAll("li[data-source-row]:not([data-source-row^=failed])");
+    assert.ok(healthyRow);
+    assert.equal(healthyRow.querySelector(".rr-s-row__status"), null, words);
+    assert.equal(healthyRow.querySelector(".rr-g-row__details time")?.textContent, "Last synced 3 minutes ago");
+    assert.equal(healthyRow.querySelectorAll("time").length, 1);
+    assert.equal(document.querySelector(".rr-s-last-sync-heading:has(+ .rr-s-list)")?.textContent, "Last synced");
+    for (const id of [problem.id, withoutAge.id]) {
+      const row = document.querySelector(`[data-source-row="${id}"]`);
+      assert.equal(row?.querySelector(".rr-s-row__status")?.textContent, "Steam was not available");
+      assert.equal(row?.querySelectorAll("time").length, id === problem.id ? 1 : 0);
+    }
+  }
+});
+
+test("wide, the Last synced heading replaces the label on every row for sight only; on a phone the row keeps it", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  assert.match(css, /\.rr-s-last-sync-heading \{\s*display: none;/);
+  // The heading is aria-hidden, so the row label stays readable to a screen reader: clipped, never display: none.
+  const wide = css.match(/@media \(width > 600px\) \{[\s\S]*?\.rr-s-last-sync-heading \{[\s\S]*?display: block;[\s\S]*?\.rr-s-row__last-sync-label \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(wide, /clip-path:\s*inset\(50%\)/);
+  assert.doesNotMatch(wide, /display:\s*none/);
+});
+
+test("on a phone the age sits on its own line under the status, on every row", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const phone = css.match(/@media \(max-width: 600px\) \{[\s\S]*?\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(phone, /flex-direction:\s*column/);
+  assert.doesNotMatch(phone, /flex-wrap/);
+});
+
+test("at 390px a source name moves a long address to the next line whole", async () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const address = "weekly-shopping@example.com";
+  const displayName = `Household grocery deliveries · ${address}`;
+  const html = renderSourcesView([{ ...base, displayName, rowTitle: displayName }]);
+  const extraCss = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, html, { extraCss, width: 390, viewportWidth: 390 });
+    try {
+      const lineCount = await page.evaluate(`(() => {
+        const name = document.querySelector(".rr-s-count-row .rr-g-row__name");
+        const address = "${address}";
+        const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+        const lines = new Set();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const offset = node.textContent.indexOf(address);
+          if (offset < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, offset);
+          range.setEnd(node, offset + address.length);
+          for (const rect of range.getClientRects()) lines.add(rect.top);
+        }
+        return lines.size;
+      })()`);
+      assert.equal(lineCount, 1, "the full address is drawn on one line");
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await closeBrowser(browser);
+  }
+});
+
+test("at 390px the status and last-synced boxes do not intersect", async () => {
+  const html = renderSourcesView([upToDateRow("Steam was not available \u00b7 last synced 3 minutes ago")]);
+  const extraCss = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, html, { extraCss, width: 390, viewportWidth: 390 });
+    try {
+      // A string, not a function: the test loader adds helpers the page does not have.
+      const boxes = (await page.evaluate(`(() => {
+        const box = (selector) => {
+          const element = document.querySelector(selector);
+          if (!element) return null;
+          const rect = element.getBoundingClientRect();
+          return { bottom: rect.bottom, left: rect.left, right: rect.right, top: rect.top };
+        };
+        return { lastSync: box(".rr-s-row__last-sync"), status: box(".rr-s-row__status") };
+      })()`)) as Record<"lastSync" | "status", { bottom: number; left: number; right: number; top: number } | null>;
+      assert.ok(boxes.status && boxes.lastSync, "status and last synced both drawn");
+      const intersects = boxes.status.left < boxes.lastSync.right && boxes.lastSync.left < boxes.status.right &&
+        boxes.status.top < boxes.lastSync.bottom && boxes.lastSync.top < boxes.status.bottom;
+      assert.equal(intersects, false, JSON.stringify(boxes));
+      assert.ok(boxes.lastSync.left >= 0 && boxes.lastSync.right <= 390, JSON.stringify(boxes));
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await closeBrowser(browser);
+  }
+});
+
+test("sources that need installing again are in Needs you, with no Waiting more than a week box", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const need = (id: string, olderNeed: boolean) => ({
+    ...base,
+    id,
+    displayName: id,
+    needKind: "install" as const,
+    listSync: { at: new Date(NOW.getTime() - 30 * 86_400_000).toISOString(), scheduled: false, overdue: false, olderNeed },
+    statusWords: { row: 4 as const, words: "Needs installing again", tone: "attention" as const, needsYou: true, action: { kind: "install" as const, label: "Reinstall", filled: true } },
+  });
+  const html = renderSourcesView([need("recent-install", false), need("old-install", true)]);
+  assert.match(html, /Needs you · 2/);
+  assert.doesNotMatch(html, /Waiting more than a week/);
+  assert.match(html, /2 data sources need installing again\./);
 });

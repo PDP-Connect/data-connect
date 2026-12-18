@@ -23,13 +23,10 @@ export const redesignScenes = [
     title: "Connect ChatGPT: the server address works only on this computer",
     steps: [],
     pages: [{
-      ...healthyAssistantPage("Get an address ChatGPT can reach"),
-      also: [loopbackExplanation],
-      expectedConsole: [{
-        match: "status of 409.*\\[/api/reachability/(?:catalog|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
-        requireText: loopbackExplanation,
-        why: "Only the healthy host-state read is supplied; address setup providers are not installed in this scene.",
-      }],
+      ...healthyAssistantPage("No way to reach this computer is ready."),
+      absent: [serviceNotRunning, "This page didn’t finish loading."],
+      also: ["Get an address ChatGPT can reach", loopbackExplanation, "Add DataConnect in ChatGPT first."],
+      healthyReachability: "no-ways",
     }],
   }),
   defineScene({
@@ -57,8 +54,13 @@ export const redesignScenes = [
     advertisedOrigin: publicOrigin,
     steps: [],
     pages: [
-      healthyAssistantPage(`${publicOrigin}/mcp`),
-      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
+      { ...healthyAssistantPage(`${publicOrigin}/mcp`), also: ["Add custom MCP server"] },
+      {
+        path: "/connect-an-app/technical",
+        expect: `${publicOrigin}/mcp`,
+        also: ["Add custom MCP server", "Add custom connector", "ChatGPT’s menus differ by plan", "ChatGPT help"],
+        absent: ["Connected apps"],
+      },
     ],
   }),
   defineScene({
@@ -92,7 +94,7 @@ export const redesignScenes = [
     id: "app-request-expired-review",
     title: "An expired request explains what to do from its review link",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }, { clock: "+1h" }],
-    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Ask the app to try again." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Practice Notebook’s request has run out.", also: ["Ask Practice Notebook to try again."] }],
   }),
   defineScene({
     id: "app-request-refused-on-apps",

@@ -1324,7 +1324,7 @@ function recentCorrelationScanWidths(
 async function scanRecentCorrelationRows(
   column: CorrelationColumn,
   limit: number,
-  subjectId: string,
+  scope: RecentScanScope,
   base?: number
 ): Promise<string[]> {
   let found: string[] = [];
@@ -1333,7 +1333,7 @@ async function scanRecentCorrelationRows(
       `WITH batch AS (
          SELECT ${column} AS id, occurred_at
          FROM spine_events
-         WHERE ${column} IS NOT NULL AND ${spineOwnerPredicate("$3")}
+         WHERE ${column} IS NOT NULL${scope.sql}
          ORDER BY occurred_at DESC, event_seq DESC
          LIMIT $1
        ), newest AS (
@@ -1346,7 +1346,7 @@ async function scanRecentCorrelationRows(
        SELECT newest.id, newest.last_at, span.scanned, span.oldest_at, (SELECT last_at FROM cutoff) AS boundary
        FROM newest CROSS JOIN span
        WHERE newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
-      [width, limit, subjectId]
+      [width, limit, ...scope.params]
     );
     const first = result.rows[0];
     if (!first) {
@@ -1379,26 +1379,98 @@ async function scanRecentCorrelationRows(
  *
  * `base` is the first tier's width; tests pass a small one to reach every tier.
  */
-export async function listRecentCorrelationAggregates(
+export function listRecentCorrelationAggregates(
   column: CorrelationColumn,
   limit: number,
   subjectId: string,
   base?: number
 ): Promise<CorrelationAggregateRow[]> {
-  const candidates = await scanRecentCorrelationRows(column, limit, subjectId, base);
+  return recentCorrelationAggregates(column, limit, { params: [subjectId], sql: ` AND ${spineOwnerPredicate("$3")}` }, base);
+}
+
+async function recentCorrelationAggregates(
+  column: CorrelationColumn,
+  limit: number,
+  scope: RecentScanScope,
+  base?: number
+): Promise<CorrelationAggregateRow[]> {
+  const candidates = await scanRecentCorrelationRows(column, limit, scope, base);
   if (candidates.length === 0) {
     return [];
   }
   const aggregate = await postgresQuery<CorrelationAggregateRow>(
     `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
      FROM spine_events
-     WHERE ${column} = ANY($1::text[]) AND ${spineOwnerPredicate("$3")}
+     WHERE ${column} = ANY($1::text[])${scope.sql}
      GROUP BY ${column}
      ORDER BY last_at DESC, id ASC
      LIMIT $2`,
-    [candidates, limit + 1, subjectId]
+    [candidates, limit + 1, ...scope.params]
   );
   return aggregate.rows;
+}
+
+/**
+ * The rows a newest-first scan and its totals read, as SQL appended after `$1` and `$2` (both statements bind two
+ * values of their own first).
+ */
+interface RecentScanScope {
+  readonly sql: string;
+  readonly params: QueryParameter[];
+}
+
+/**
+ * The scan scope for a list that names one connection: that connection's rows, with the owner decided once instead
+ * of on every row. "empty" when the person sees none of them; null when the list must take the full aggregate.
+ *
+ * The owner predicate (spineOwnerPredicate) takes the connection's recorded owner first, so on the rows of a
+ * connection that has one it is true on every row or on none. Deciding it once lets the newest-first scan walk the
+ * source index. With the per-row form the planner reads the connection's whole history, which costs seconds per call
+ * on a connection with a few hundred thousand events, and the scheduler asks for every scheduled connection on every
+ * tick. A connection with no recorded owner keeps the full aggregate, as does a list with any filter that decides
+ * which ids come first. A status other than in-progress does not count: it is applied after summarizing
+ * (postgresListSpineCorrelations), as on the full path.
+ */
+async function connectionScanScope(column: CorrelationColumn, filters: SpineCorrelationFilters): Promise<RecentScanScope | "empty" | null> {
+  const connectorInstanceId = filters.connectorInstanceId;
+  if (
+    !connectorInstanceId ||
+    filters.cursor ||
+    filters.since ||
+    filters.until ||
+    filters.clientId ||
+    filters.grantId ||
+    filters.q ||
+    isExactInProgressRunList(column, filters)
+  ) {
+    return null;
+  }
+  const result = await postgresQuery<{ owner: string | null; viewer: boolean }>(
+    `SELECT (SELECT owner_subject_id FROM connector_instances WHERE connector_instance_id = $1) AS owner,
+            EXISTS (SELECT 1 FROM people WHERE subject_id = $2) AS viewer`,
+    [connectorInstanceId, filters.subjectId]
+  );
+  const row = result.rows[0];
+  if (!row?.viewer) {
+    return "empty";
+  }
+  if (row.owner === null || row.owner === undefined) {
+    return null;
+  }
+  if (row.owner !== filters.subjectId) {
+    return "empty";
+  }
+  const params: QueryParameter[] = [connectorInstanceId];
+  const parts = ["connector_instance_id = $3"];
+  if (filters.sourceKind) {
+    params.push(String(filters.sourceKind));
+    parts.push(`source_kind = $${params.length + 2}`);
+  }
+  if (filters.sourceId) {
+    params.push(filters.sourceId);
+    parts.push(`source_id = $${params.length + 2}`);
+  }
+  return { params, sql: parts.map((part) => ` AND ${part}`).join("") };
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
@@ -1752,6 +1824,13 @@ async function loadCorrelationAggregates(
 ): Promise<CorrelationAggregateRow[]> {
   if (hasOnlyFirstPageRecentFilters(filters)) {
     return listRecentCorrelationAggregates(column, limit, filters.subjectId);
+  }
+  const connection = await connectionScanScope(column, filters);
+  if (connection === "empty") {
+    return [];
+  }
+  if (connection) {
+    return recentCorrelationAggregates(column, limit, connection);
   }
   const query = buildCorrelationAggregateQuery(column, filters, limit);
   const result = await postgresQuery<CorrelationAggregateRow>(query.sql, query.params);

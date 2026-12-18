@@ -20,6 +20,7 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
 import type { SameWifiPauseReason } from "./same-wifi-paused.ts";
 import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
@@ -747,6 +748,7 @@ export interface RefConnectorSummary {
   connection_health: RefConnectionHealthSnapshot;
   connection_id: string;
   connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connection_account_identity?: string | null;
   connection_account_label?: string;
   connector_display_name?: string;
@@ -932,6 +934,8 @@ export interface RefConnectorIdentitySummary {
   viewer_is_run_owner?: boolean;
   connection_id: string;
   connection_account_label?: string | undefined;
+  connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;
@@ -1853,6 +1857,12 @@ export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSu
     "/_ref/runs",
     opts as Record<string, string | number | undefined>
   )) as ListResponse<RunSummary>;
+}
+
+export async function scheduledOwnerWaitConnections(connectionIds: readonly string[]): Promise<readonly string[]> {
+  if (!connectionIds.length) return [];
+  const result = await refFetch("/_ref/sync-history/scheduled-waits", { connections: connectionIds.join(",") }) as { connection_ids?: unknown };
+  return Array.isArray(result.connection_ids) ? result.connection_ids.filter((value): value is string => typeof value === "string") : [];
 }
 
 export async function getWebPushConfig(): Promise<WebPushConfig> {
@@ -3337,7 +3347,7 @@ export interface ConsentApprovalReview {
     allStreamsCount?: number | null;
     fieldCounts?: Readonly<Record<string, number>>;
     streamLabels: Readonly<Record<string, string | null>>;
-    accounts?: readonly (string | { name: string | null; accountLabel?: string } | null)[];
+    accounts?: readonly (string | { name: string | null; accountLabel?: string; connectionId?: string | null; presentationName?: string } | null)[];
   };
   kind: "consent";
   object: "approval_review";
@@ -3445,6 +3455,8 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
 
 /** Operator-issued OAuth client (one per dashboard-issued bearer). */
 export interface OwnerIssuedClient {
+  /** Live, subject-scoped owner bearers. The identifiers are public revoke handles. */
+  full_access_tokens?: readonly { id: string; createdAt: string }[];
   active_token_count: number;
   client_id: string;
   client_name: string | null;

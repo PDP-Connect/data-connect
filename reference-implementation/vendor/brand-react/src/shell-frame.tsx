@@ -8,7 +8,7 @@
  * owner-visible product identity is DataConnect.)
  *
  * The dependency root of the redesigned console: a left menu with search,
- * grouped destinations and a version/theme footer, plus the page content.
+ * grouped destinations and an account footer, plus the page content.
  * On narrow screens the menu opens in the existing drawer below a 52px bar.
  *
  * Ported from `rr-app.jsx` (the design SHELL) and rebound to the REAL app:
@@ -42,7 +42,6 @@ import {
 } from "./dialog.tsx";
 import { DEFAULT_JUMP_SHORTCUT_LABEL, jumpShortcutLabel } from "./jump-shortcut.ts";
 import { DATACONNECT_PRODUCT_IDENTITY } from "./product-identity.ts";
-import { ShellThemeButton } from "./shell-theme.tsx";
 import "./shell.css";
 import { bindDrawerDrag } from "./drawer-drag.ts";
 
@@ -197,19 +196,6 @@ function NavList({
   );
 }
 
-// ─── Footer block ─────────────────────────────────────────────────
-
-function FootBlock({ version }: { version: string }) {
-  // Use the same theme control in the sidebar and the portaled drawer.
-  return (
-    <div className="rr-side__foot">
-      <span className="rr-side__version">{version}</span>
-      <ShellThemeButton />
-    </div>
-  );
-}
-
-
 // ─── Jump button (platform-aware shortcut label) ──────────────────
 
 function detectPlatform(): string | undefined {
@@ -248,10 +234,8 @@ function JumpButton({ onJump, onClose }: { onJump: () => void; onClose?: () => v
 // ─── RecordroomShell ──────────────────────────────────────────────
 
 interface RecordroomShellProps {
-  /** Optional build override for development or a downstream distribution. */
-  build?: string;
   children: ReactNode;
-  /** Optional presentation content above the version and theme footer. */
+  /** The account control at the bottom of the sidebar. */
   footerSlot?: ReactNode;
   /** Optional signed-in account control beside the mobile navigation button. */
   mobileHeaderSlot?: ReactNode;
@@ -263,9 +247,8 @@ interface RecordroomShellProps {
   onJump?: () => void;
 }
 
-export function RecordroomShell({ children, extraNavItems, onJump, build, footerSlot, mobileHeaderSlot, mobileDrawerSlot }: RecordroomShellProps) {
+export function RecordroomShell({ children, extraNavItems, onJump, footerSlot, mobileHeaderSlot, mobileDrawerSlot }: RecordroomShellProps) {
   const identity = DATACONNECT_PRODUCT_IDENTITY;
-  const resolvedVersion = build ?? `${identity.name} ${identity.version}`;
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -298,7 +281,6 @@ export function RecordroomShell({ children, extraNavItems, onJump, build, footer
         <NavList onNavigate={closeDrawer} {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
       </div>
       {includeFooterSlot && mobileDrawerSlot ? <div className="rr-side__account rr-side__account--drawer">{mobileDrawerSlot}</div> : null}
-      <FootBlock version={resolvedVersion} />
     </nav>
   );
 
@@ -319,7 +301,6 @@ export function RecordroomShell({ children, extraNavItems, onJump, build, footer
           </nav>
           <div className="rr-side__spacer" />
           {footerSlot ? <div className="rr-side__account">{footerSlot}</div> : null}
-          <FootBlock version={resolvedVersion} />
         </aside>
 
         {/* ─── Main column ─── */}

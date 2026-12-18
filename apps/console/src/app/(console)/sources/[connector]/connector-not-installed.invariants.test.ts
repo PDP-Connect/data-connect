@@ -36,6 +36,7 @@ test("the source page puts install in the status action and keeps its prompt exp
   assert.match(src, PROMPT_GATED);
   // DIRECTION.md: the status table owns the one top action and the state copy follows its sentence.
   assert.match(src, INSTALL_ACTION_RENDERED);
+  assert.match(src, /<ConnectorInstallPrompt actionLabel=\{statusAction.label\} actionTone=\{statusAction.filled \? "filled" : "outlined"\}/);
   assert.match(prompt, INSTALL_STATE_COPY);
   assert.match(src, DIAGNOSTICS_GET_FACT);
 });

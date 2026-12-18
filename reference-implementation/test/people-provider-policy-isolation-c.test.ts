@@ -229,7 +229,7 @@ eachBackend("AS POST /owner/provider/switch", async () => {
 		// Ben's own request signs Ben out and sends him to the service; Maya's session is untouched.
 		const own = await world.post("/owner/provider/switch", { challenge: "cc_ben_switch" }, ben);
 		assert.equal(own.status, 303);
-		assert.match(locationOf(own), /prompt=select_account/u);
+		assert.match(locationOf(own), /prompt=login/u);
 		assert.match(
 			own.headers.getSetCookie().find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`)) ?? "",
 			/Max-Age=0|Expires=Thu, 01 Jan 1970/u,

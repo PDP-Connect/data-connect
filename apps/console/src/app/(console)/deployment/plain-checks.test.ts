@@ -50,14 +50,13 @@ test("the missing-password repair opens the sign-in page", () => {
   assert.equal(password.href, "/settings/password-and-sign-in");
 });
 
-test("a search check that could not run is not reported as working", () => {
+test("a search check that could not run says so in the neutral tone", () => {
   const model = buildServerPractice("fine")!;
   const inputs = { ...model.inputs, embeddingBackendAvailable: false, embeddingWarmStatus: null };
   const rows = plainServerChecks(inputs, model.address, model.probe);
   const search = rows.find(row => row.name === "Search")!;
   assert.match(search.sentence, /could not check/);
-  assert.equal(search.status, "warn");
-  assert.equal(checksHeadline(rows), "1 check needs attention.");
+  assert.equal(search.status, "info");
 });
 
 test("the checks headline groups a large count in the reader's language", () => {
@@ -69,7 +68,7 @@ test("the headline is a status line, so no heading is left with only another hea
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
   // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
-  assert.match(source, /<p className="rr-g-verdict" role="status">\{headline\}<\/p>/);
+  assert.match(source, /<p className="rr-g-verdict" role="status">\s*\{waitingForPageChecks \? <BoundedLoading inline>\{headline\}<\/BoundedLoading> : headline\}\s*<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {
@@ -83,9 +82,15 @@ test("the headline does not say everything works while configured search is stil
   const rows = plainServerChecks(getting, model.address, model.probe)
   assert.equal(rows.find(row => row.name === "Search")!.status, "info")
   assert.doesNotMatch(checksHeadline(rows), /Everything is working/)
-  assert.match(checksHeadline(rows), /Search/)
+  assert.equal(checksHeadline(rows), "No checks need action.")
   const off = buildServerPractice("search-off")!
   assert.match(checksHeadline(plainServerChecks(off.inputs, off.address, off.probe)), /Everything is working/)
+  const catchingUp = plainServerChecks({
+    ...off.inputs,
+    vectorIndexHealth: { kind: "catching_up", behind_sources: [], cause: null },
+  }, off.address, off.probe)
+  assert.match(catchingUp.find(row => row.name === "Search")!.sentence, /Search by meaning is off/)
+  assert.equal(checksHeadline(catchingUp), "No checks need action.")
 })
 
 // Round 8 (F9): a check marked as needing attention offers the step; it never leaves the person guessing.
@@ -184,7 +189,7 @@ test("search with no search model states that cause and offers no restart that c
 })
 
 test("a healthy index keeps a bounded claim and an older server still warns", () => {
-  assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "Your data is stored. No search-index problems were reported.")
+  assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "No search-index problems were reported.")
   const model = buildServerPractice("fine")!
   const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Storage")!
   assert.match(old.sentence, /could not tell why/)
@@ -237,6 +242,16 @@ test("a search status that could not be read says so and is never ok", () => {
   const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
   assert.match(row.sentence, /could not check the search index/)
   assert.equal(row.status, "warn")
+})
+
+test("the summary counts checks that could not run separately from actionable checks", () => {
+  const model = buildServerPractice("fine")!
+  const unchecked = { ...model.inputs, embeddingBackendAvailable: false, embeddingModelCachePresent: null }
+  const rows = plainServerChecks(unchecked, model.address, model.probe)
+  assert.equal(checksHeadline(rows), "1 check could not run.")
+  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "unavailable" }), "2 checks could not run.")
+  const actionable = [...rows, { name: "Other", sentence: "This needs attention.", status: "warn" as const }]
+  assert.equal(checksHeadline(actionable), "1 check needs attention. 1 check could not run.")
 })
 
 test("Home excludes the browser probe even when a server check follows it", () => {

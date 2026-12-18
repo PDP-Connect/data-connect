@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { ConnectorIcon } from "@pdpp/brand-react";
+import { ConnectorMark } from "../components/connector-mark.tsx";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,7 +72,7 @@ test("a declared backdrop that is not a six-digit hex colour is dropped", async 
   });
 });
 
-test("without an own mark, the bundled mark for the identity is used with its own backdrop", async () => {
+test("a manifest without artwork uses the bundled glyph and its backdrop", async () => {
   await withDir(async (dir) => {
     const mark = await resolveManifestDisplayMark(
       { brand: { background_color: "#000001" }, connector_id: "https://registry.pdpp.dev/connectors/amazon", connector_key: "amazon" },
@@ -80,16 +80,32 @@ test("without an own mark, the bundled mark for the identity is used with its ow
     );
     assert.equal(mark.source, "bundled");
     assert.equal(mark.icon?.backgroundColor, "#FF9900");
+    for (const tileSize of ["list", "subject"] as const) {
+      const html = renderToStaticMarkup(React.createElement(ConnectorMark, { connectorId: "amazon", name: "Amazon", icon: mark.icon, tileSize }));
+      assert.match(html, /background-color:#FF9900/);
+      assert.match(html, new RegExp(`pdpp-connector-icon--${tileSize}`));
+      assert.match(html, SVG_TAG);
+    }
   });
 });
 
 for (const key of ["instagram", "zz-unknown", "figma", "f-igma", "GITHUB"]) {
   test(`a connector without a declared or bundled icon renders a monogram: ${key}`, async () => {
     const mark = await resolveManifestDisplayMark({ connector_id: key, connector_key: key }, null);
-    assert.deepEqual(mark, { icon: null, source: undefined });
-    const rendered = renderToStaticMarkup(React.createElement(ConnectorIcon, { icon: mark.icon, name: "Example source" }));
-    assert.match(rendered, MONOGRAM_CLASS);
-    assert.doesNotMatch(rendered, SVG_TAG);
+    assert.deepEqual(mark, { icon: { kind: "letter-tile" }, source: undefined });
+    // Unknown services take the default colours from the shared letter-tile rule.
+    for (const theme of ["light", "dark"] as const) {
+      for (const tileSize of ["list", "subject"] as const) {
+        const rendered = renderToStaticMarkup(React.createElement("div", { "data-theme": theme },
+          React.createElement(ConnectorMark, { connectorId: key, icon: mark.icon, name: "Example source", tileSize })));
+        assert.match(rendered, /pdpp-connector-icon--letter/);
+        assert.doesNotMatch(rendered, /--connector-letter-brand:/);
+        assert.match(rendered, />E<\/span>/);
+        assert.match(rendered, new RegExp(`pdpp-connector-icon--${tileSize}`));
+        assert.match(rendered, MONOGRAM_CLASS);
+        assert.doesNotMatch(rendered, SVG_TAG);
+      }
+    }
   });
 }
 

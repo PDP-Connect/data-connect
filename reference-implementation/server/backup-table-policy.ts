@@ -408,6 +408,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "A 'running' receipt is the in-flight marker that keeps a second VACUUM/REINDEX window off a database already being maintained, so it must be reconciled after a crash. Kept backup_required rather than derived_rebuildable because no executable rebuild oracle reconstructs it.",
   },
+  postgres_relation_key_probe_memory: {
+    classification: "backup_required",
+    reason: "Carries bounded relationship-key probe deferrals across maintenance restarts; no other table reconstructs a prior timed-out attempt.",
+  },
   presentation_screen_states: {
     classification: "backup_required",
     reason: "Presentation screen state is tied to live browser/screen surfaces.",
@@ -582,6 +586,7 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "postgres_relation_key_probe_memory",
   "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;
