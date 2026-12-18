@@ -257,14 +257,6 @@ export function ConnectionDeviceRecoverySteps({ connectionHealth, localDevicePro
   />;
 }
 
-export function hasDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">): boolean {
-  const remediation = primaryOwnerActionRemediation(renderedVerdict);
-  if (!remediation) return Boolean(summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress));
-  return remediation.commands.some((command) => substituteCommandTemplate(command.command_template, {
-    connectionId, connectorId, providerUrl: providerOrigin, sourceInstanceId: recoverySourceInstanceId(sourceInstances, connectionId),
-  }) !== null);
-}
-
 function recoveryTimeLabel(value: string | null, person: PersonDateSettings): string | null {
   if (!value) return null;
   const words = formatRelative(value, Date.now(), person);

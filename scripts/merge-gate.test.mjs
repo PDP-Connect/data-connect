@@ -131,12 +131,10 @@ describe("which workflows start", () => {
     expect(expectedWorkflows(all, pr(files))).toEqual(["always"])
   })
 
-  it("expects personal-server-tests on a pull request that changes the personal server", () => {
+  it("has no personal-server-tests workflow and expects rust-unit-tests in a merge queue", () => {
     const workflows = JSON.parse(readFileSync(join(process.cwd(), "scripts", "merge-gate-triggers.json"), "utf8"))
     const names = workflows.map((workflow) => workflow.name)
-    const serverTests = workflows.find((workflow) => /personal-server/i.test(workflow.name))
-    expect(serverTests, names.join(", ")).toBeDefined()
-    expect(expectedWorkflows(workflows, pr(["personal-server/package.json"]))).toContain(serverTests.name)
+    expect(names.some((name) => /personal-server/i.test(name))).toBe(false)
     expect(expectedWorkflows(workflows, { event: "merge_group", baseRef: "integration" })).toContain("rust-unit-tests")
   })
 })

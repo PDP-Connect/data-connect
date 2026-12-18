@@ -64,7 +64,7 @@ import {
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
-import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
+import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
@@ -2792,7 +2792,7 @@ export function buildSearchPlanForGrant({
   connectorId?: string | null;
   connectorInstanceId?: string | null;
 }): LexicalQueryPlanEntry[] {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  declaredGrantedStreams(manifest, grant, streamsFilter);
   assertOwnerSearchFilterAuthority(manifest, streamsFilter);
   if (!grant.streams) {
     return [];

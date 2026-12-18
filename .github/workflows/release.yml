@@ -48,7 +48,6 @@ on:
       - src/**
       - src-tauri/**
       - playwright-runner/**
-      - personal-server/**
       - pdpp-runtime/**
       - scripts/**
   release:
@@ -135,7 +134,6 @@ jobs:
             src/**
             src-tauri/**
             playwright-runner/**
-            personal-server/**
             pdpp-runtime/**
             scripts/check-staged-console-connectors.mjs
             scripts/check-startup-asset.mjs
@@ -198,10 +196,9 @@ jobs:
             node_arch: arm64
             pkg_target: node22-macos-arm64
             binary_name: playwright-runner
-            ps_binary_name: personal-server
           # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
           # this leg on its current x64 runner until the package provides x64.
-          - ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner","ps_binary_name":"personal-server"}') }}
+          - ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner"}') }}
           - platform: ubuntu-22.04
             os_family: linux
             target: x86_64-unknown-linux-gnu
@@ -211,7 +208,6 @@ jobs:
             node_arch: x64
             pkg_target: node22-linux-x64
             binary_name: playwright-runner
-            ps_binary_name: personal-server
           # This entry was pinned to windows-2022 because that image's Visual Studio
           # install path changed to a bare "\18\" (VS 2026 naming) that node-gyp's
           # bundled-with-npm version can't parse ("unknown version \"undefined\"" when
@@ -238,7 +234,6 @@ jobs:
             node_arch: x64
             pkg_target: node22-win-x64
             binary_name: playwright-runner.exe
-            ps_binary_name: personal-server.exe
 
     runs-on: ${{ matrix.platform }}
 
@@ -331,7 +326,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
-          key: installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'playwright-runner/package.json', 'playwright-runner/pnpm-lock.yaml', 'personal-server/package.json', 'personal-server/pnpm-lock.yaml', 'pdpp-runtime/package.json', 'pdpp-runtime/pnpm-lock.yaml', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+          key: installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'playwright-runner/package.json', 'playwright-runner/pnpm-lock.yaml', 'pdpp-runtime/package.json', 'pdpp-runtime/pnpm-lock.yaml', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
 
       # A restore that errored part-way can leave files behind without a hit.
       # Remove them, so no install step (ensure-pdpp-runtime.js trusts its
@@ -423,16 +418,10 @@ jobs:
         working-directory: playwright-runner
         run: pnpm install --frozen-lockfile
 
-      - name: Install personal-server dependencies
-        if: steps.installed-dependencies-ready.outputs.ready != 'true'
-        working-directory: personal-server
-        run: pnpm install --frozen-lockfile
-
       - name: Install PDPP runtime dependencies
         run: node scripts/ensure-pdpp-runtime.js
 
-      # Save the trees as installed, before any build or test touches them:
-      # the personal-server build replaces symlinks in its node_modules. The
+      # Save the trees as installed, before any build or test touches them. The
       # file list goes in the cache with them; the verify step checks a restore
       # against it. Without a list nothing is saved, as a restore would be
       # rejected.
@@ -454,22 +443,6 @@ jobs:
       - name: Build playwright-runner
         working-directory: playwright-runner
         run: pnpm run build --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
-
-      - name: Test and build personal-server
-        working-directory: personal-server
-        run: |
-          pnpm run test:security
-          pnpm run build
-
-      # Boot the artifact where it has never been. Building it and running it in
-      # place proves nothing about the sidecar we ship: in its own tree it can
-      # reach `personal-server/node_modules` by accident, which is how a build
-      # shipped an absolute import into the build machine's dependency tree,
-      # passed every platform build green, and failed the first time the dist was
-      # copied. This is the check that would have caught it.
-      - name: Verify the personal-server artifact runs outside its build tree
-        working-directory: personal-server
-        run: node scripts/verify-artifact-relocatable.js
 
       # Native packages the reference stack rebuilds from source for the bundled
       # Node (over a minute on Windows). The directory keys each set by package
@@ -569,8 +542,7 @@ jobs:
       # The unsigned DMG published here carries a build-provenance attestation
       # (see the publish job); a downstream signer verifies that attestation
       # before it signs. The entitlement files that its hardened-runtime
-      # signature needs are personal-server/entitlements.plist and
-      # playwright-runner/entitlements.plist.
+      # signature needs is playwright-runner/entitlements.plist.
       - name: Build unsigned Tauri app
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
@@ -616,10 +588,6 @@ jobs:
               mkdir -p "$reference_destination"
               cp -R src-tauri/target/release/reference-stack/ri "$reference_destination/ri"
               cp -R src-tauri/target/release/reference-stack/console "$reference_destination/console"
-
-              destination="$app/Contents/Resources/personal-server/dist/node_modules"
-              mkdir -p "$destination"
-              cp -R personal-server/dist/node_modules/. "$destination/"
 
               # Tauri's resource copy drops directory symlinks and copies the
               # target of each file symlink. That breaks the Chromium

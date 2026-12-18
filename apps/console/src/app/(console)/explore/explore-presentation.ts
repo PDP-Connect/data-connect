@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { humanTitleText, humanizeFieldLabel, readingAuthorLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -46,8 +46,10 @@ export function presentRecordRowDate({
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
-/** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
-const UNBROKEN_TOKEN_MIN_CHARS = 32;
+/** The shared record row cuts its title by lines in CSS; this only bounds the text it is given. */
+export const ROW_TITLE_MAX_CHARS = 400;
+/** A row's longer title copies are bounded; the record page (no limit) reads its preview's own full text. */
+const usesRowCopy = (limit: number) => limit > TITLE_MAX_CHARS && Number.isFinite(limit);
 const OPAQUE_TOKEN_MIN_CHARS = 16;
 const HEX_MIN_CHARS = 8;
 const BASE64_WORD_MIN_CHARS = 12;
@@ -63,8 +65,6 @@ const ID_MARK_RE = /[0-9+/=_]/;
 const HEX_RE = /^[0-9a-f]+$/i;
 const LETTERS_ONLY_RE = /^\p{L}+$/u;
 const CASE_CHANGE_RE = /\p{Ll}\p{Lu}/gu;
-/** Markup, braces, a statement end, an arrow, a call with no arguments, or a declaration or import up front. */
-const CODE_LIKE_RE = /[{}]|;\s*$|=>|<\/?[a-z][^>]*>|<!|\w\(\)|^\s*(?:const|let|var)\s+[\w$]+\s*=|^\s*function\s*[\w$]*\s*\(|^\s*def\s+\w+\s*\(|^\s*import\s+.+\s+from\s+["']/i;
 /** A single plain word: letters, with a hyphen or apostrophe inside ("Hello", "McDonald", "Zoë", "well-known"). */
 const PLAIN_WORD_RE = /^\p{L}[\p{L}'’-]*$/u;
 
@@ -101,28 +101,13 @@ export function undeclaredActorPresentation(value: string): { name?: string; hid
   return { hide, name: first.toUpperCase() + name.slice(first.length) };
 }
 
-/**
- * Text a person reads as a name. A declared title is the author's word, so it is screened only for
- * shapes no one would call a name (placeholders, ids, a whole address or link, hashes); it is shown as
- * text, so markup in it is harmless. Text the record only happens to carry (`strict`) must also be
- * words: no code, no address or link anywhere in it (it is refused whole, never trimmed to a
- * fragment), and a lone token has to be one plain word.
- */
-function humanTitleText(value: string | undefined, strict = false, limit = TITLE_MAX_CHARS): string | undefined {
-  const text = humanRecordTitle(value);
-  if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
-  if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
-  if (!/\s/.test(text)) {
-    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS || looksOpaque(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
-  }
-  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
-}
-
 /** The first human title, subject, name or description field the record carries. */
 function firstHumanField(preview: ExplorerFeedEntry["preview"], limit: number): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const text = humanTitleText(field?.value, true, limit);
+    const full = usesRowCopy(limit) && field ? preview?.rowTitleFields?.[field.name] : undefined;
+    // The longer text can carry a link or code past the compact cut; then the compact text still names the row.
+    const text = humanTitleText(full, true, limit) ?? humanTitleText(field?.value, true, limit);
     if (text) return text;
   }
   return undefined;
@@ -137,7 +122,8 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_MAX_CHARS): { title: string; fromActor?: true } | undefined {
-  const named = humanTitleText(preview?.title, false, limit);
+  const named = humanTitleText(usesRowCopy(limit) ? preview?.rowTitle : undefined, false, limit) ??
+    humanTitleText(preview?.title, false, limit);
   const fallback = preview?.titleFallback;
   const declared = preview?.declaredAuthor;
   const legacyActor = declared === undefined && !isMessageRoleWord(fallback?.actor) ? fallback?.actor : undefined;
@@ -147,7 +133,9 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"], limit = TITLE_M
     ? humanTitleText(fallbackActor, true) : undefined;
   const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview, limit);
-  const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true, limit);
+  const compactLine = fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0];
+  const bodyText = humanTitleText(usesRowCopy(limit) ? preview?.rowBodyFirstLine : undefined, true, limit) ??
+    humanTitleText(compactLine, true, limit);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
   // Explicit title/body keeps the existing ordering. Files replace only the
@@ -164,7 +152,7 @@ export type TitleDates = { language: string; now?: number | undefined };
 export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates, limit = TITLE_MAX_CHARS): { fromKind: boolean; title: string; fromActor?: true } {
   const named = namedRecordTitle(preview, limit);
   if (named) return { fromKind: false, ...named };
-  const parentTitle = humanTitleText(parentFacts?.title);
+  const parentTitle = humanTitleText(parentFacts?.title, false, limit);
   if (parentTitle) return { fromKind: false, title: parentTitle };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (hideSource ? "" : connectionDisplayName?.trim());
   // Every row is from one source: name the kind, never "Untitled record".
@@ -262,7 +250,7 @@ export function oneChosenSourceShown(selectedConnectionIds: readonly string[], r
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string, titleLimit = TITLE_MAX_CHARS) {
   // The time cell keeps the day the record was placed on. A declared date is said, and labelled, only when it is another day.
   const declaredDay = entry.declaredListEventAt ? recordCalendarDay(entry.declaredListEventAt, zone) : undefined;
   const otherDay = declaredDay !== undefined && declaredDay !== recordCalendarDay(entry.displayAt, zone);
@@ -274,7 +262,7 @@ export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "co
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
-    title: exploreRecordTitle({ ...entry, language, now, zone }),
+    title: resolveRecordTitle({ ...entry, zone }, { language, now }, titleLimit).title,
     ...(subtitle ? { subtitle } : {}),
   };
 }

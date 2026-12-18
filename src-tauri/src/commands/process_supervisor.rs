@@ -2244,42 +2244,6 @@ fn loopback_port_is_free(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok() && TcpListener::bind(("::1", port)).is_ok()
 }
 
-/// Build the new typed equivalent of the current Personal Server launch.
-///
-/// The caller supplies the already-resolved bundled binary or dev entrypoint
-/// (`personal-server`, `node index.js`, etc.) and its current explicit launch
-/// environment. `PORT={port}` is added when absent so the supervisor's one
-/// loopback allocation is used by both the child and readiness policy. The
-/// adapter is intentionally not wired into existing call sites in this lane.
-pub fn personal_server_spec(
-    program: PathBuf,
-    args: Vec<OsString>,
-    cwd: Option<PathBuf>,
-    mut env: BTreeMap<OsString, OsString>,
-) -> ProcessSpec {
-    env.entry(OsString::from("PORT"))
-        .or_insert_with(|| OsString::from("{port}"));
-    ProcessSpec {
-        label: "personal-server".to_string(),
-        program,
-        args,
-        cwd,
-        env: EnvironmentSpec::cleared(env),
-        readiness: Readiness::StdoutMarker {
-            marker: "\"type\":\"ready\"".to_string(),
-            deadline: Duration::from_secs(30),
-        },
-        restart: RestartPolicy::Never,
-        process_group: true,
-        stop: StopPolicy {
-            grace: Duration::from_secs(5),
-            escalate: Duration::from_secs(3),
-            total: Duration::from_secs(8),
-        },
-        requested_port: None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2341,25 +2305,6 @@ mod tests {
             .iter()
             .map(|event| event.state.clone())
             .collect()
-    }
-
-    #[test]
-    fn personal_server_adapter_describes_the_existing_launch_shape() {
-        let mut env = BTreeMap::new();
-        env.insert(OsString::from("NODE_ENV"), OsString::from("production"));
-        env.insert(OsString::from("CONFIG_DIR"), OsString::from("/tmp/ps"));
-        let spec = personal_server_spec(PathBuf::from("personal-server"), vec![], None, env);
-
-        assert_eq!(spec.label, "personal-server");
-        assert_eq!(spec.program, PathBuf::from("personal-server"));
-        assert!(spec.env.clear);
-        assert_eq!(
-            spec.env.vars.get(OsStr::new("PORT")),
-            Some(&OsString::from("{port}"))
-        );
-        assert!(matches!(spec.readiness, Readiness::StdoutMarker { .. }));
-        assert_eq!(spec.restart, RestartPolicy::Never);
-        assert!(spec.process_group);
     }
 
     #[test]

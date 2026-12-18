@@ -43,10 +43,8 @@ const BUNDLED_NODE_NAME: &str = if cfg!(windows) {
 };
 const CLEANUP_WAIT: Duration = Duration::from_secs(2);
 const GITHUB_CONNECTOR_KEY: &str = "github";
-const GITHUB_CONNECTOR_ID: &str = "https://registry.pdpp.org/connectors/github";
 const GITHUB_PUBLISHED_CONNECTOR_ID: &str = "https://registry.pdpp.dev/connectors/github";
 const CHATGPT_CONNECTOR_KEY: &str = "chatgpt";
-const CHATGPT_CONNECTOR_ID: &str = "https://registry.pdpp.org/connectors/chatgpt";
 const CHATGPT_PUBLISHED_CONNECTOR_ID: &str = "https://registry.pdpp.dev/connectors/chatgpt";
 const CHATGPT_CONNECTOR_INSTALL_ID: &str = "chatgpt-pdpp";
 static ACTIVE_PDPP_RUNS: LazyLock<Mutex<HashMap<String, ActivePdppRun>>> =

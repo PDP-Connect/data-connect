@@ -155,7 +155,7 @@ test("two requested accounts out of three do not get numbers when the server sen
   assert.deepEqual(review?.model.sources.map(source => source.presentationName), ["Steam", "Steam"]);
 });
 
-test("a named Steam account stands beside an unnamed one without adding an ordinal", () => {
+test("legacy labels without account ids are not guessed by position across two accounts", () => {
   const detail: ConsentApprovalReview = {
     ...DETAIL,
     approval_review: {
@@ -170,5 +170,5 @@ test("a named Steam account stands beside an unnamed one without adding an ordin
     },
   };
   const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Steam" });
-  assert.deepEqual(review?.model.sources.map(source => source.presentationName), ["Steam · Home", "Steam"]);
+  assert.deepEqual(review?.model.sources.map(source => source.presentationName), ["Steam", "Steam"]);
 });

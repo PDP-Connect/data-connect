@@ -564,7 +564,11 @@ function describeEstimate(estimate: RelationKeyIndexSpaceEstimate): string {
 	return `an index of about ${formatBytes(estimate.indexBytes)} (about ${Math.round(estimate.matchedRows).toLocaleString("en-US")} rows of ${Math.round(estimate.keyBytes)} bytes of key) plus about ${formatBytes(estimate.spillBytes)} of sort files`;
 }
 
-/** One connection's `query`: a client checked out of a pool, or a dedicated client. */
+/**
+ * One connection's `query`: a client checked out of a pool, or a dedicated client. It must be in autocommit, not inside
+ * a transaction the caller opened: the status read retries a failed statement and the definition probe opens and rolls
+ * back its own transaction, and neither works inside a caller's transaction.
+ */
 export interface RelationKeyIndexSession {
 	query<Row = Record<string, unknown>>(
 		text: string,
@@ -654,7 +658,7 @@ export async function readRelationKeyIndexStatuses(
 	if (declared.length === 0) {
 		return [];
 	}
-	const found = await session.query<{
+	const readCatalog = () => session.query<{
 		definition: string;
 		indisready: boolean;
 		indisunique: boolean;
@@ -671,6 +675,22 @@ export async function readRelationKeyIndexStatuses(
       WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[])`,
 		[declared.map((index) => index.name)],
 	);
+	const found = await readCatalog().catch((error: unknown) => {
+		// The catalog scan can see an index row just before concurrent maintenance drops it. The
+		// deparser looks up attributes by OID and can fail even though the scan still sees the row.
+		// A fresh statement gets a fresh catalog view (the session is in autocommit; see RelationKeyIndexSession).
+		// The match is on Postgres's English message: under another lc_messages the read is not retried and the
+		// error propagates as before. Do not hide unrelated or persistent errors.
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			error.code === "XX000" &&
+			/^cache lookup failed for attribute [1-9][0-9]* of relation [1-9][0-9]*$/.test(error.message)
+		) {
+			return readCatalog();
+		}
+		throw error;
+	});
 	const byName = new Map(found.rows.map((row) => [row.name, row]));
 	// The probe is needed only to judge an index that exists and says it is valid.
 	const present = declared.filter(

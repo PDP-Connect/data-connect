@@ -650,13 +650,14 @@ const SCENARIOS: Array<{ coldPostgres?: boolean; name: string; run: (backend: Ba
           const authority = await postgresQuery<{ canonical_source_id: string }>(
             "SELECT canonical_source_id FROM pairwise_as_instance_authority WHERE internal_instance_id = 'cin_move'"
           );
-          const authorityVersion = await postgresQuery<{ canonical_source_id: string }>(
-            "SELECT canonical_source_id FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_move'"
+          const authorityVersion = await postgresQuery<{ aliases: string[]; canonical_source_id: string }>(
+            "SELECT canonical_source_id, accepted_legacy_source_aliases_json AS aliases FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_move'"
           );
           assert.equal(events.rows[0]?.source_id, DECLARED_SOURCE);
           assert.equal(receipts.rows[0]?.source_id, DECLARED_SOURCE);
           assert.equal(authority.rows[0]?.canonical_source_id, DECLARED_SOURCE);
-          assert.equal(authorityVersion.rows[0]?.canonical_source_id, LEGACY_SOURCE, "the versioned authority is historical evidence");
+          assert.equal(authorityVersion.rows[0]?.canonical_source_id, DECLARED_SOURCE, "the versioned authority follows the moved grants");
+          assert.deepEqual(authorityVersion.rows[0]?.aliases, [LEGACY_SOURCE], "and keeps the id it was accepted under");
         } else {
           const db = getDb();
           assert.equal((db.prepare("SELECT source_id FROM source_webhook_events WHERE event_id = 'event-move'").get() as { source_id: string }).source_id, DECLARED_SOURCE);
@@ -665,11 +666,11 @@ const SCENARIOS: Array<{ coldPostgres?: boolean; name: string; run: (backend: Ba
             (db.prepare("SELECT canonical_source_id FROM pairwise_as_instance_authority WHERE internal_instance_id = 'cin_move'").get() as { canonical_source_id: string }).canonical_source_id,
             DECLARED_SOURCE
           );
-          assert.equal(
-            (db.prepare("SELECT canonical_source_id FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_move'").get() as { canonical_source_id: string }).canonical_source_id,
-            LEGACY_SOURCE,
-            "the versioned authority is historical evidence"
-          );
+          const version = db
+            .prepare("SELECT canonical_source_id, accepted_legacy_source_aliases_json AS aliases FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_move'")
+            .get() as { aliases: string; canonical_source_id: string };
+          assert.equal(version.canonical_source_id, DECLARED_SOURCE, "the versioned authority follows the moved grants");
+          assert.deepEqual(JSON.parse(version.aliases), [LEGACY_SOURCE], "and keeps the id it was accepted under");
         }
         const introspection = await introspect(OLD_TOKEN);
         assert.equal(introspection.active, true, `existing tokens with a complete source declaration remain valid: ${JSON.stringify(introspection)}`);
