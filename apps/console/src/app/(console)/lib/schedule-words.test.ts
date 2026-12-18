@@ -61,8 +61,10 @@ test("an overdue schedule words the last successful sync in the viewer's own day
 });
 
 // Risk: an unreadable device sync date shadowed a valid health/run date, so both
-// Home and Data sources called a synced source never-synced.
-test("lastSuccessfulSync skips unparseable candidates for the first parseable one", () => {
+// Home and Data sources called a synced source never-synced; and a valid but
+// stale device date shadowed a newer health/run date, so a recently synced
+// source kept naming the stale date everywhere.
+test("lastSuccessfulSync names the latest parseable candidate, skipping unparseable ones", () => {
   const source = (last_device_sync_at: string, last_success_at: string, last_at: string | null) => ({
     connection_health: { last_success_at },
     last_device_sync_at,
@@ -71,5 +73,30 @@ test("lastSuccessfulSync skips unparseable candidates for the first parseable on
   assert.equal(lastSuccessfulSync(source("not-a-date", "2026-09-24T12:00:00Z", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
   assert.equal(lastSuccessfulSync(source("", "not-a-date", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
   assert.equal(lastSuccessfulSync(source("2026-09-25T12:00:00Z", "2026-09-24T12:00:00Z", null)), "2026-09-25T12:00:00Z");
+  // Device summary lagging days behind health: the health date is the last sync.
+  assert.equal(lastSuccessfulSync(source("2026-09-20T12:00:00Z", "2026-09-24T12:00:00Z", "2026-09-22T12:00:00Z")), "2026-09-24T12:00:00Z");
+  // A successful run newer than both device and health wins too.
+  assert.equal(lastSuccessfulSync(source("2026-09-20T12:00:00Z", "2026-09-22T12:00:00Z", "2026-09-24T12:00:00Z")), "2026-09-24T12:00:00Z");
   assert.equal(lastSuccessfulSync(source("not-a-date", "", null)), null);
+  assert.equal(lastSuccessfulSync(source("not-a-date", "also-not-a-date", "nope")), null);
+});
+
+test("the overdue sentence names the newer health date, not a stale device date", async () => {
+  const { overdueScheduleSentence } = await import("./schedule-words.ts");
+  const now = new Date("2026-12-10T12:00:00Z");
+  const schedule = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: null } as never;
+  const source = (last_device_sync_at: string, last_success_at: string) => ({
+    connection_health: { last_success_at },
+    last_device_sync_at,
+    last_successful_run: null,
+  }) as unknown as Parameters<typeof lastSuccessfulSync>[0];
+  // Both long past, health newer: the sentence dates the last sync by health.
+  const staleDevice = source("2026-11-20T12:00:00Z", "2026-11-30T12:00:00Z");
+  assert.equal(
+    overdueScheduleSentence("Steam", schedule, now, lastSuccessfulSync(staleDevice), PERSON),
+    "It should check about every hour, but the last successful sync was Nov\u00a030.",
+  );
+  // Health synced within two intervals though the device date is stale: not overdue.
+  const recentHealth = source("2026-11-20T12:00:00Z", "2026-12-10T11:30:00Z");
+  assert.equal(overdueScheduleSentence("Steam", schedule, now, lastSuccessfulSync(recentHealth), PERSON), null);
 });

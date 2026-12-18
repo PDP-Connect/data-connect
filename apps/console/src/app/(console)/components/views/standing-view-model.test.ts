@@ -569,7 +569,7 @@ test("Home Data sources uses the Data sources row's last-sync age at three ages"
     [2 * 86_400_000, "Last synced 2 days ago"],
   ] as const) {
     const at = new Date(NOW.getTime() - elapsed).toISOString();
-    const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+    const source = statusSource(20, "Existing fixture source", { connection_health: health({ last_success_at: at }), last_device_sync_at: at });
     const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "en-US" });
     const [row] = data.dataSources;
     assert.ok(row);
@@ -582,7 +582,7 @@ test("Home Data sources uses the Data sources row's last-sync age at three ages"
 
 test("Home Data sources uses the Data sources age for an older date in a language whose dates have periods", () => {
   const at = new Date(NOW.getTime() - 40 * 86_400_000).toISOString();
-  const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+  const source = statusSource(20, "Existing fixture source", { connection_health: health({ last_success_at: at }), last_device_sync_at: at });
   const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "de-DE" });
   const [row] = data.dataSources;
   assert.ok(row);
@@ -1578,6 +1578,7 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
 test("Home keeps device names and the oldest last-synced date, from the Data sources derivation", () => {
   const collector = (name: string, lastDeviceSyncAt: string, lastIngestAt: string) =>
     statusSource(8, name, {
+      connection_health: health({ last_success_at: lastDeviceSyncAt }),
       last_device_sync_at: lastDeviceSyncAt,
       local_device_progress: {
         last_heartbeat_at: SUCCESS,
@@ -2193,4 +2194,52 @@ test("a blocked collector stays in Home's Needs you and is not an older need on 
   });
   assert.match(shadowedHome.needs[0]?.syncNote ?? "", /^Last synced Oct\s24$/);
   assert.equal(toSourcesView([shadowed], { now: NOW })[0]?.listSync?.at, "2026-10-24T12:00:00Z");
+});
+
+// Risk: a valid but stale device date shadowed a newer health date, so Home and
+// Data sources named the stale date and the group sorted/dated by it.
+test("a stale device date does not shadow a newer health date on Home or Data sources", () => {
+  const lagging = statusSource(8, "Travel laptop", {
+    connection_health: health({ last_success_at: "2026-10-24T12:00:00Z" }),
+    last_device_sync_at: "2026-10-01T12:00:00Z",
+    last_successful_run: null,
+    local_device_progress: {
+      last_heartbeat_at: "2026-11-23T12:00:00.000Z",
+      last_heartbeat_status: "blocked",
+      last_ingest_at: "2026-10-24T12:00:00.000Z",
+      records_pending: 1,
+      source_count: 1,
+    },
+    source_kind: "local_device",
+  });
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources: [lagging] } }),
+    language: "en-US",
+  });
+  assert.match(home.needs[0]?.syncNote ?? "", /^Last synced Oct\s24$/);
+  assert.equal(toSourcesView([lagging], { now: NOW })[0]?.listSync?.at, "2026-10-24T12:00:00Z");
+});
+
+test("group ordering and the Oldest note follow each source's latest sync date", () => {
+  const row = (name: string, deviceAt: string, healthAt: string) => {
+    const source = statusSource(8, name, {
+      connection_id: `latest-${name.toLowerCase()}`,
+      connection_health: health({ last_success_at: healthAt }),
+      last_device_sync_at: deviceAt, last_successful_run: null, last_run: null,
+    });
+    return { id: source.connection_id, source, name, href: HREFS.source(source.connection_id),
+      actionSurface: null, sortAt: deviceAt, status: sourceStatusWords(source, { now: NOW }) };
+  };
+  // Lagging's device date (Sep 1) is stale behind its health date (Sep 24);
+  // Crossover's device date (Aug 1) is stale behind a Nov 10 health date, so it
+  // sorts last, not first, and the group is dated by Sep 24, not Sep 1 or Aug 1.
+  const rows = [
+    row("Crossover", "2026-08-01T12:00:00Z", "2026-11-10T12:00:00Z"),
+    row("Middle", "2026-10-01T12:00:00Z", "2026-10-01T12:00:00Z"),
+    row("Lagging", "2026-09-01T12:00:00Z", "2026-09-24T12:00:00Z"),
+  ];
+  const [group] = sourceNeedGroup("waiting", rows, NOW, PERSON);
+  assert.ok(group?.kind === "group");
+  assert.deepEqual(group.items.map((item) => item.name), ["Lagging", "Middle", "Crossover"]);
+  assert.equal(group.syncNote, "Oldest: Sep\u00a024");
 });

@@ -375,29 +375,28 @@ function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date, perso
 }
 
 export function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, person: PersonDateSettings): HomeNeedRow[] {
-  const ageAt = (row: PreparedSource) => {
-    const success = lastSuccessfulSync(row.source);
-    return success && Number.isFinite(Date.parse(success)) ? success : null;
-  };
   // Only waiting/collector put a never-synced source first (it supplies no date, so the group
   // shows none); sign-in/install/stopped keep it last. Order and date come from the last
   // successful sync only: ties break by name, then id, never by a failed or asking run's time.
+  // Each row's date is read once: lastSuccessfulSync already guarantees a parseable
+  // date or null, so the cached ms needs no second finite check.
   const neverFirst = kind === "waiting" || kind === "collector";
-  const sorted = [...sources].sort((left, right) => {
-    const at = (row: PreparedSource) => {
-      const success = ageAt(row);
-      return success ? Date.parse(success) : neverFirst ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
-    };
-    const a = at(left), b = at(right);
-    if (a !== b) return a < b ? -1 : 1;
-    return compareNames(left.name, right.name) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  const datedRows = sources.map((row) => {
+    const at = lastSuccessfulSync(row.source);
+    const ms = at ? Date.parse(at) : neverFirst ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
+    return { at, ms, row };
   });
+  datedRows.sort((left, right) => {
+    if (left.ms !== right.ms) return left.ms < right.ms ? -1 : 1;
+    return compareNames(left.row.name, right.row.name) || (left.row.id < right.row.id ? -1 : left.row.id > right.row.id ? 1 : 0);
+  });
+  const sorted = datedRows.map(({ row }) => row);
   const [first] = sorted;
   if (!first) return [];
   if (sorted.length === 1) return [sourceNeedRow(kind, first, now, person)];
 
-  const dated = neverFirst ? first : sorted.find((row) => ageAt(row)) ?? first;
-  const when = whenOlderThanAWeek(ageAt(dated), now, person);
+  const dated = neverFirst ? datedRows[0] : datedRows.find(({ at }) => at) ?? datedRows[0];
+  const when = whenOlderThanAWeek(dated?.at ?? null, now, person);
   return [{
     detail: needGroupNames(sorted.map(({ name }) => name), 2),
     id: `group:${kind}`,
