@@ -384,11 +384,11 @@ async function installPostgresRecordLiveCountsInTransaction(
     LANGUAGE plpgsql
     AS $function$${bodies.truncate}$function$;
 
-    ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) VOLATILE NOT STRICT SECURITY INVOKER;
+    ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
     ALTER FUNCTION pdpp_record_live_count_apply(TEXT, TEXT, BIGINT) RESET ALL;
-    ALTER FUNCTION pdpp_record_live_count_row() VOLATILE NOT STRICT SECURITY INVOKER;
+    ALTER FUNCTION pdpp_record_live_count_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
     ALTER FUNCTION pdpp_record_live_count_row() RESET ALL;
-    ALTER FUNCTION pdpp_record_live_count_truncate() VOLATILE NOT STRICT SECURITY INVOKER;
+    ALTER FUNCTION pdpp_record_live_count_truncate() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
     ALTER FUNCTION pdpp_record_live_count_truncate() RESET ALL;
 
     DROP TRIGGER IF EXISTS ${POSTGRES_TRIGGER} ON records;

@@ -5416,13 +5416,13 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(client: Po
       LANGUAGE plpgsql
       AS $function$${SOURCE_REVISION_MANIFEST_BODY}$function$;
 
-      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
       ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) RESET ALL;
-      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
       ALTER FUNCTION pdpp_touch_connector_summary_source_row() RESET ALL;
-      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
       ALTER FUNCTION pdpp_touch_connector_summary_instance() RESET ALL;
-      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE NOT STRICT SECURITY INVOKER;
+      ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER;
       ALTER FUNCTION pdpp_touch_connector_summary_manifest() RESET ALL;
     `);
 
