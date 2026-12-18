@@ -31,6 +31,10 @@ export const REMOTE_ACCESS_RELEASE_DEADLINE_MS = 3000;
  * Turn off queued behind it still wins promptly and no second handle starts meanwhile. */
 const SUPERSEDED_DISPOSAL_BOUND_MS = 1000;
 
+/** How long a queued save/removal waits for the one before it before that earlier write is
+ * fenced (it can never publish) and the later operation runs past a stalled disk. */
+const SAVE_CHAIN_BOUND_MS = 1000;
+
 /** The app name the library keeps this route under. One DataConnect install is one app. */
 export const REMOTE_ACCESS_APP = "dataconnect";
 /** The app's name in the words the relay library writes for a person, such as a way's confirmation. */
@@ -131,6 +135,11 @@ export class RemoteAccessRoute {
   private lastStatus: string | null = null;
   /** Saves of the chosen way, one after another, so the last address seen is the one kept. */
   private saving: Promise<void> = Promise.resolve();
+  /** Sequence of the newest queued save/removal, and writes a later operation has fenced:
+   * a fenced write that finally wakes must not publish over the operation that passed it. */
+  private savingSeq = 0;
+  private savingTailSeq = 0;
+  private fencedSaves = new Set<number>();
   /** The owner's Turn on, answers and Turn off, one at a time, in the order they came. */
   private queue: Promise<unknown> = Promise.resolve();
   /** The last settle failed: what an earlier run left is not known, so the next owner action settles first. */
@@ -286,9 +295,9 @@ export class RemoteAccessRoute {
    * Runs an owner action after the ones before it. Refused while the first settle runs and once the app
    * is shutting down; after a settle that failed, the action settles again first.
    */
-  private exclusive<T>(run: () => Promise<T>, settleFirst = true): Promise<T> {
+  private exclusive<T>(run: () => Promise<T>, settleFirst = true, allowUnbooted = false): Promise<T> {
     if (this.released) return Promise.reject(new ReachabilityError("host_runtime_unavailable"));
-    if (!this.booted) return Promise.reject(new ReachabilityError("busy"));
+    if (!this.booted && !allowUnbooted) return Promise.reject(new ReachabilityError("busy"));
     const next = this.queue.then(async () => {
       // Shutdown may have begun while this action waited: it must not publish or forget the saved way.
       if (this.released) throw new ReachabilityError("host_runtime_unavailable");
@@ -919,11 +928,18 @@ export class RemoteAccessRoute {
     // starts the check with `offAsked` set, which settles what was left and opens nothing.
     if ((this.recovering || !this.booted) && !this.released) {
       this.offAsked = true;
+      const booting = (this.booting ?? this.boot()).catch(() => undefined);
+      let bootSettled = false;
+      void booting.then(() => { bootSettled = true; });
       try {
-        await (this.booting ?? this.boot()).catch(() => undefined);
-        return await this.exclusive(() => this.stopRoute(), false);
+        // Bounded: a host gate that never answers during boot must not wedge Turn off.
+        // Turn off then runs even though boot never finished (allowUnbooted), and
+        // offAsked stays set until that boot settles, so it cannot open a route later.
+        await Promise.race([booting, pause(SUPERSEDED_DISPOSAL_BOUND_MS)]);
+        return await this.exclusive(() => this.stopRoute(), false, true);
       } finally {
-        this.offAsked = false;
+        if (bootSettled) this.offAsked = false;
+        else void booting.then(() => { this.offAsked = false; });
       }
     }
     return this.exclusive(() => this.stopRoute(), false);
@@ -1023,6 +1039,19 @@ export class RemoteAccessRoute {
     };
     const routeBeforeDrain = this.route;
     const disposalBeforeDrain = routeBeforeDrain ? this.disposing.get(routeBeforeDrain) : undefined;
+    // A disposal that confirms after release() returned unconfirmed is still recorded, so a
+    // retried release() is idempotent instead of starting a second disposal of the handle.
+    const recordLateConfirmation = (handle: ManagedRoute): void => {
+      const entry = this.disposing.get(handle);
+      if (!entry) return;
+      void entry.attempt.then(() => {
+        if (entry.failed || !this.released) return;
+        this.releasedHandle = handle;
+        this.releasedSnapshot = handle.snapshot();
+        if (this.route === handle) this.route = null;
+      });
+    };
+    if (routeBeforeDrain) recordLateConfirmation(routeBeforeDrain);
     const drain = Promise.allSettled([
       // An owner action already running (its disposal bound, its save) is shutdown's to wait
       // for within the same deadline, not to return beside while it may still open or forget.
@@ -1058,7 +1087,11 @@ export class RemoteAccessRoute {
       // owned in `disposing` (including one the drain just timed out on), join that attempt
       // within the remaining budget instead of starting a second release beside it. A fresh
       // release is tracked in `disposing` too, so its rejection is retained, not dropped.
-      const disposed = await this.boundedDispose(route, () => route.release({ deadlineMs: remaining() }), remaining());
+      // freshAfterExpiry: joining an attempt whose earlier bound already expired waits
+      // within this call's fresh deadline instead of returning unconfirmed instantly.
+      const disposing = this.boundedDispose(route, () => route.release({ deadlineMs: remaining() }), remaining(), true);
+      recordLateConfirmation(route);
+      const disposed = await disposing;
       const snapshot = route.snapshot();
       if (disposed) {
         // Confirmed let go: a retried shutdown returns this instead of releasing again.
@@ -1166,21 +1199,52 @@ export class RemoteAccessRoute {
    * saying held (or an old address) that memory no longer says, or the reverse.
    */
   private queueSave(chosen: ChosenWay, beforePublish?: () => void): Promise<void> {
-    const saving = this.saving.then(() => this.writeChosen(chosen, beforePublish));
-    this.saving = saving.catch(() => undefined);
-    return saving;
+    return this.enqueueSaveOp(async (seq) => {
+      await this.writeChosen(chosen, () => {
+        if (this.fencedSaves.has(seq)) throw new ReachabilityError("busy");
+        beforePublish?.();
+      }, seq);
+    });
   }
 
   /** Removing the saved way is queued behind its saves, so it cannot land before a save it
    * must forget, and a save queued after it is a new choice, not a resurrection. */
   private queueRemove(): Promise<void> {
-    const removing = this.saving.then(async () => {
+    return this.enqueueSaveOp(async (seq) => {
+      if (this.fencedSaves.has(seq)) return;
       await rm(this.options.wayFile, { force: true });
-      this.diskHeld = false;
-      this.heldClearQueued = false;
+      if (!this.fencedSaves.has(seq)) {
+        this.diskHeld = false;
+        this.heldClearQueued = false;
+      }
     });
-    this.saving = removing.catch(() => undefined);
-    return removing;
+  }
+
+  /** The one saving chain, timeout-aware: an operation waits only SAVE_CHAIN_BOUND_MS for
+   * its predecessor; a predecessor still hung then is fenced (its beforePublish throws, so
+   * it can never rename over this operation) and this operation runs past it. Without this,
+   * a disk stalling mid-save wedges every later save/removal, including Turn off's. */
+  private enqueueSaveOp(op: (seq: number) => Promise<void>): Promise<void> {
+    const seq = ++this.savingSeq;
+    const prior = this.saving;
+    const priorSeq = this.savingTailSeq;
+    const run = (async () => {
+      if (priorSeq) {
+        const settled = await Promise.race([
+          prior.then(() => true),
+          pause(SAVE_CHAIN_BOUND_MS).then(() => false),
+        ]);
+        if (!settled) this.fencedSaves.add(priorSeq);
+      }
+      try {
+        await op(seq);
+      } finally {
+        this.fencedSaves.delete(seq);
+      }
+    })();
+    this.saving = run.catch(() => undefined);
+    this.savingTailSeq = seq;
+    return run;
   }
 
   /** Resolves when every save or removal of the chosen way queued so far has landed or failed.
@@ -1190,7 +1254,7 @@ export class RemoteAccessRoute {
   }
 
   // Written whole or not at all: a crash leaves the earlier choice or the new one, never half of one.
-  private async writeChosen(chosen: ChosenWay, beforePublish?: () => void): Promise<void> {
+  private async writeChosen(chosen: ChosenWay, beforePublish?: () => void, seq?: number): Promise<void> {
     const folder = dirname(this.options.wayFile);
     await mkdir(folder, { mode: 0o700, recursive: true });
     const pending = `${this.options.wayFile}.${randomUUID()}.pending`;
@@ -1212,8 +1276,10 @@ export class RemoteAccessRoute {
     // The renamed file is what a reader (or the next boot) sees from here, so diskHeld
     // follows it now, before the directory sync: a sync failure must not leave memory
     // saying the opposite of the file that is already in place.
-    this.diskHeld = chosen.held === true;
-    if (!this.diskHeld) this.heldClearQueued = false;
+    if (seq === undefined || !this.fencedSaves.has(seq)) {
+      this.diskHeld = chosen.held === true;
+      if (!this.diskHeld) this.heldClearQueued = false;
+    }
     // Published: a directory sync failure after the rename must not report the landed
     // save as failed (callers would treat disk and memory as disagreeing).
     try {

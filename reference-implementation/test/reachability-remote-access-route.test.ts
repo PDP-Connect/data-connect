@@ -1769,3 +1769,80 @@ test("a save that fails before the rename leaves no pending file behind", async 
     "the failed save cleaned up its pending file");
   await world.route.release(100);
 });
+
+test("a hung save is fenced so a later removal runs past it", { timeout: 10_000 }, async (t) => {
+  // Mutation: removing the saving-chain bound (plain chaining) wedges the removal behind
+  // the hung write, and removing the fence lets the hung write publish after it wakes.
+  const world = routeOver(t);
+  await world.route.boot();
+  const gate = deferred();
+  const published: string[] = [];
+  const internals = world.route as unknown as {
+    queueSave: (chosen: { way: string; need: "internet" }) => Promise<void>;
+    queueRemove: () => Promise<void>;
+    writeChosen: (chosen: { way: string }, beforePublish?: () => void) => Promise<void>;
+  };
+  internals.writeChosen = async (chosen, beforePublish) => {
+    if (chosen.way === "hung:session") await gate.promise;
+    beforePublish?.();
+    published.push(chosen.way);
+  };
+  const hung = internals.queueSave({ way: "hung:session", need: "internet" })
+    .then(() => null, (error: unknown) => error);
+  // Without the chain bound the removal never settles and the test timeout fails it.
+  await internals.queueRemove();
+  gate.resolve();
+  assert.ok((await hung) instanceof ReachabilityError, "the fenced save does not publish");
+  assert.deepEqual(published, [], "nothing the hung save wrote was published");
+});
+
+test("release joins a late confirmation within a fresh bound and never releases twice", { timeout: 10_000 }, async (t) => {
+  // Mutations: freshAfterExpiry=false makes the joining release return instantly
+  // unconfirmed; dropping the late-confirmation recording makes the third release start
+  // a second disposal of the already-released handle.
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const handle = world.last()!;
+  const gate = deferred();
+  let releases = 0;
+  handle.route.release = async () => {
+    releases++;
+    await gate.promise;
+    return handle.route.snapshot();
+  };
+  await world.route.release(50);
+  assert.equal(releases, 1);
+  let joinedSettled = false;
+  const joined = world.route.release(2_000).then((snapshot) => {
+    joinedSettled = true;
+    return snapshot;
+  });
+  await turn();
+  await turn();
+  assert.equal(joinedSettled, false, "the joining release waits within its fresh deadline");
+  gate.resolve();
+  await joined;
+  await world.route.release(1_000);
+  assert.equal(releases, 1, "the underlying handle is released exactly once across retries");
+});
+
+test("Turn off during a boot whose gate never answers still finishes", { timeout: 10_000 }, async (t) => {
+  // Mutations: awaiting booting unbounded in stop() wedges Turn off behind the hung
+  // gate; clearing offAsked when stop() returns lets the resumed boot open the route.
+  const gate = deferred();
+  const world = routeOver(t,
+    { settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }) },
+    { prepare: async () => { await gate.promise; } });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: null, need: "internet", way: WAY }));
+  const booting = world.route.boot();
+  await turn();
+  // Without the booting bound stop() never settles and the test timeout fails it.
+  const stopped = await world.route.stop();
+  assert.equal(stopped.intent, "off");
+  gate.resolve();
+  await booting;
+  assert.equal(world.routes.length, 0, "the fenced boot opens nothing afterwards");
+  assert.equal(existsSync(world.file), false, "the saved way stays forgotten");
+});
