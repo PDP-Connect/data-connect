@@ -1060,9 +1060,9 @@ if (POSTGRES_URL) {
 
         const blocker = new Client({ connectionString: databaseUrl });
         const builder = new Client({ connectionString: databaseUrl });
-        await blocker.connect();
-        await builder.connect();
         try {
+          await blocker.connect();
+          await builder.connect();
           // An open transaction on the table makes CREATE INDEX
           // CONCURRENTLY wait (for old snapshots / validation) instead of
           // finishing, so the build is genuinely in progress below.
@@ -1073,15 +1073,19 @@ if (POSTGRES_URL) {
           );
           building.catch(() => undefined);
 
+          // Poll against a deadline; each probe waits 20 ms in the server
+          // (pg_sleep), so a loaded host gets time to start the build.
+          const deadline = Date.now() + 20_000;
           let buildingSeen = false;
-          for (let attempt = 0; attempt < 5000 && !buildingSeen; attempt += 1) {
+          while (!buildingSeen && Date.now() < deadline) {
             // biome-ignore lint/performance/noAwaitInLoops: polling the progress view until the build registers.
-            const progress = await postgresQuery(
-              `SELECT 1 FROM pg_stat_progress_create_index p
-                 JOIN pg_class idx ON idx.oid = p.index_relid
-                WHERE idx.relname = 'idx_pg_records_lookup'`
+            const progress = await postgresQuery<{ seen: boolean }>(
+              `SELECT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p
+                                JOIN pg_class idx ON idx.oid = p.index_relid
+                               WHERE idx.relname = 'idx_pg_records_lookup') AS seen,
+                      pg_sleep(0.02) IS NULL AS slept`
             );
-            buildingSeen = (progress.rowCount ?? 0) > 0;
+            buildingSeen = progress.rows[0]?.seen === true;
           }
           assert.ok(buildingSeen, "concurrent build registered in pg_stat_progress_create_index");
 
@@ -1099,7 +1103,7 @@ if (POSTGRES_URL) {
                 name: "idx_pg_records_lookup",
               },
               (message) => logs.push(message)
-            ).finally(() => client.query("RESET lock_timeout"));
+            ).finally(() => client.query("RESET lock_timeout").catch(() => undefined));
           });
           assert.ok(
             !statements.some((sql) => /\b(DROP|CREATE) INDEX\b/.test(sql) && sql.includes("idx_pg_records_lookup")),
