@@ -547,7 +547,7 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
                      AND column_name = 'generation' AND data_type = 'bigint' AND is_nullable = 'NO')
       AND EXISTS (SELECT 1 FROM information_schema.columns
                    WHERE table_schema = current_schema() AND table_name = 'record_live_count_seeds'
-                     AND column_name = 'seeded_at' AND is_nullable = 'YES')
+                     AND column_name = 'seeded_at' AND data_type = 'text' AND is_nullable = 'YES')
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
           ($1::text, 'pdpp_record_live_count_row', 29, ARRAY['connector_instance_id','deleted','stream']::text[]),

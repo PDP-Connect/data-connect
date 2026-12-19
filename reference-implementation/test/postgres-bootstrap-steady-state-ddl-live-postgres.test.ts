@@ -27,6 +27,7 @@ import {
   closePostgresStorage,
   ensurePostgresCheckConstraint,
   ensurePostgresColumns,
+  ensurePostgresIndexDefinition,
   getPostgresPool,
   initPostgresStorage,
   migratePostgresClientEventSubscriptionAuthority,
@@ -37,6 +38,7 @@ import {
   postgresQuery,
   withoutExistingPostgresIndexes,
 } from "../server/postgres-storage.ts";
+import { seedPostgresRecordLiveCounts } from "../server/record-live-counts.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -284,6 +286,47 @@ test("withoutExistingPostgresIndexes restricts itself to known batch shapes", as
   const otherTable = fakeClient([{ ...presentRow, index_table_oid: "7", valid: false }]);
   assert.equal(await withoutExistingPostgresIndexes(otherTable as never, createUnique), createUnique);
   assert.ok(!otherTable.queries.some((sql) => sql.startsWith("DROP INDEX")), "other table's index not dropped");
+
+  // A nested block comment ends at its outer close, not the first */:
+  // the CREATE INDEX after it is still a batch statement and is stripped
+  // when the index already exists.
+  const nestedComment = fakeClient([presentRow]);
+  assert.equal(
+    await withoutExistingPostgresIndexes(
+      nestedComment as never,
+      "/* outer /* inner */ still comment */ CREATE INDEX IF NOT EXISTS idx_x ON t(a);"
+    ),
+    "/* outer /* inner */ still comment */ "
+  );
+});
+
+test("ensurePostgresIndexDefinition leaves an index another session is still building", async () => {
+  const queries: string[] = [];
+  const fake = {
+    query: async (sql: string) => {
+      queries.push(sql);
+      if (sql.includes("pg_get_indexdef")) {
+        return {
+          rows: [
+            {
+              building: true,
+              definition: "CREATE INDEX idx_x ON public.t USING btree (a)",
+              ready: false,
+              valid: false,
+            },
+          ],
+        };
+      }
+      return { rows: [{ name: "t", oid: "1", schema: "public" }] };
+    },
+  };
+  await ensurePostgresIndexDefinition(fake as never, {
+    createSql: "CREATE INDEX IF NOT EXISTS idx_x ON t(a)",
+    expectedFragments: ["t USING btree (a)"],
+    name: "idx_x",
+  });
+  assert.ok(!queries.some((sql) => sql.startsWith("DROP INDEX")), "building index not dropped");
+  assert.ok(!queries.some((sql) => sql.startsWith("CREATE INDEX")), "building index not re-created");
 });
 
 if (POSTGRES_URL) {
@@ -809,6 +852,33 @@ if (POSTGRES_URL) {
           true,
           "generation NOT NULL restored"
         );
+
+        // Repair: a wrong-typed (nullable integer) seeded_at is not
+        // current, so a restart restores it to text and seeding succeeds.
+        await postgresQuery(
+          "ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at TYPE integer USING NULL"
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const seededAtType = await postgresQuery<{ data_type: string }>(
+          `SELECT data_type FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'record_live_count_seeds'
+              AND column_name = 'seeded_at'`
+        );
+        assert.equal(seededAtType.rows[0]?.data_type, "text", "seeded_at restored to text");
+        assert.equal(
+          await seedPostgresRecordLiveCounts(
+            TEST_SCOPE,
+            getPostgresPool(),
+            "cin-steady-seeded-at",
+            "2026-12-18T00:00:00Z"
+          ),
+          "seeded",
+          "seeding succeeds after seeded_at repair"
+        );
+        const seeded = await postgresQuery<{ seeded_at: string | null }>(
+          "SELECT seeded_at FROM record_live_count_seeds WHERE connector_instance_id = 'cin-steady-seeded-at'"
+        );
+        assert.equal(seeded.rows[0]?.seeded_at, "2026-12-18T00:00:00Z");
 
         // Repair: a records lookup index on a stale records table in a later
         // search_path schema does not satisfy the resolved table's index.

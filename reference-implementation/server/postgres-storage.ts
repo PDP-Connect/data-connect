@@ -998,9 +998,15 @@ function postgresSqlTokenEnd(sql: string, i: number): number | null {
     let depth = 1;
     let j = i + 2;
     while (j < sql.length && depth > 0) {
-      if (sql[j] === "/" && sql[j + 1] === "*") depth += 1;
-      else if (sql[j] === "*" && sql[j + 1] === "/") depth -= 1;
-      j += 1;
+      if (sql[j] === "/" && sql[j + 1] === "*") {
+        depth += 1;
+        j += 2;
+      } else if (sql[j] === "*" && sql[j + 1] === "/") {
+        depth -= 1;
+        j += 2;
+      } else {
+        j += 1;
+      }
     }
     return j;
   }
@@ -9188,6 +9194,7 @@ function assertSafePostgresIndexName(indexName: string): void {
 }
 
 interface PostgresIndexDefinition {
+  building: boolean;
   definition: string;
   ready: boolean;
   valid: boolean;
@@ -9205,7 +9212,8 @@ async function readPostgresIndexDefinition(
 ): Promise<PostgresIndexDefinition | null> {
   const resolved = await resolvePostgresTable(client, table);
   const existing = await client.query<PostgresIndexDefinition>(
-    `SELECT pg_get_indexdef(idx.oid) AS definition, ix.indisvalid AS valid, ix.indisready AS ready
+    `SELECT pg_get_indexdef(idx.oid) AS definition, ix.indisvalid AS valid, ix.indisready AS ready,
+            EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = idx.oid) AS building
        FROM pg_class idx
        JOIN pg_index ix ON ix.indexrelid = idx.oid
       WHERE ix.indrelid = $1::oid
@@ -9215,7 +9223,7 @@ async function readPostgresIndexDefinition(
   return existing.rows[0] ?? null;
 }
 
-async function ensurePostgresIndexDefinition(
+export async function ensurePostgresIndexDefinition(
   client: PoolClient,
   { name, createSql, expectedFragments }: { name: string; createSql: string; expectedFragments: readonly string[] }
 ): Promise<void> {
@@ -9233,6 +9241,13 @@ async function ensurePostgresIndexDefinition(
     expectedFragments.every((fragment) => normalizedDefinition.includes(normalizePostgresIndexDefinition(fragment)));
 
   if (matchesExpected) {
+    return;
+  }
+  if (existing?.building) {
+    // Another session is still building this index (CREATE INDEX
+    // CONCURRENTLY leaves it invalid/not ready until it finishes): leave
+    // it alone and let that build finish instead of dropping it and
+    // re-creating it non-concurrently under a SHARE lock.
     return;
   }
   // Drop the wrong index on this table. A same-name index on another table in
