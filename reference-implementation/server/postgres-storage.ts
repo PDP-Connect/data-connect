@@ -8899,7 +8899,7 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScop
   }
   if (checks.every(Boolean)) {
     await ensurePostgresChangesFloor(scope, client);
-    await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
+    await ensurePostgresRecordsBlobSearchInstanceIndexes(client, log);
     return;
   }
 
@@ -9038,7 +9038,7 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScop
     throw err;
   }
   await ensurePostgresChangesFloor(scope, client);
-  await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
+  await ensurePostgresRecordsBlobSearchInstanceIndexes(client, log);
 }
 
 // Oldest reconstructible changes_since watermark. A database that predates the
@@ -9084,7 +9084,10 @@ async function ensurePostgresChangesFloor(scope: SystemScope, client: PoolClient
   }
 }
 
-async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient): Promise<void> {
+async function ensurePostgresRecordsBlobSearchInstanceIndexes(
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
   await withPostgresAdvisoryLock(client, RECORDS_BLOB_SEARCH_INDEX_LOCK_ID, async () => {
     // semantic_time and first_copied_at are added by `ensurePostgresRecordsPlacementColumns`, under a bounded lock wait.
     // Existing rows keep semantic_time ''; the substrate read COALESCEs '' -> emitted_at, so the merged-timeline sort is
@@ -9095,13 +9098,13 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
         "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
       expectedFragments: ["records USING btree (connector_instance_id, stream, record_key)"],
       name: "idx_pg_records_lookup",
-    });
+    }, log);
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_stream_version ON records(connector_instance_id, stream, version)",
       expectedFragments: ["records USING btree (connector_instance_id, stream, version)"],
       name: "idx_pg_records_stream_version",
-    });
+    }, log);
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_stream_cursor ON records(connector_instance_id, stream, deleted, cursor_value, primary_key_text)",
@@ -9109,13 +9112,13 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
         "records USING btree (connector_instance_id, stream, deleted, cursor_value, primary_key_text)",
       ],
       name: "idx_pg_records_stream_cursor",
-    });
+    }, log);
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_connector_stream_deleted ON records(connector_id, stream, deleted)",
       expectedFragments: ["records USING btree (connector_id, stream, deleted)"],
       name: "idx_pg_records_connector_stream_deleted",
-    });
+    }, log);
     // EXPRESSION index matching the Explore read ORDER BY EXACTLY. The read sorts
     // by COALESCE(NULLIF(semantic_time, ''), emitted_at) (un-backfilled rows fall
     // back to emitted_at) — a plain semantic_time index does NOT back that
@@ -9129,13 +9132,13 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
         "records USING btree (connector_instance_id, stream, COALESCE(NULLIF(semantic_time, ''::text), emitted_at) DESC, record_key DESC)",
       ],
       name: "idx_pg_records_semantic_time",
-    });
+    }, log);
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version)",
       expectedFragments: ["record_changes USING btree (connector_instance_id, stream, record_key, version)"],
       name: "idx_pg_record_changes_record",
-    });
+    }, log);
     // Covers the bounded version-stats hot path: MAX(emitted_at) / COUNT grouped
     // by (connector_instance_id, stream). The record-keyed index above omits
     // emitted_at, so MAX(emitted_at) otherwise forces a per-row heap visit.
@@ -9144,13 +9147,13 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
         "CREATE INDEX IF NOT EXISTS idx_pg_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at)",
       expectedFragments: ["record_changes USING btree (connector_instance_id, stream, emitted_at)"],
       name: "idx_pg_record_changes_emitted",
-    });
+    }, log);
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_blob_bindings_record ON blob_bindings(connector_instance_id, stream, record_key)",
       expectedFragments: ["blob_bindings USING btree (connector_instance_id, stream, record_key)"],
       name: "idx_pg_blob_bindings_record",
-    });
+    }, log);
     // Do not resurrect the old byte-ordered index after cutover.
     if (!(await hasPostgresSemanticCKeyIndex(client))) {
       await ensurePostgresIndexDefinition(client, {
@@ -9160,7 +9163,7 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
           'semantic_search_blob USING btree (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C")',
         ],
         name: "idx_pg_semantic_search_scope_c",
-      });
+      }, log);
     }
   });
 }
@@ -9225,7 +9228,8 @@ async function readPostgresIndexDefinition(
 
 export async function ensurePostgresIndexDefinition(
   client: PoolClient,
-  { name, createSql, expectedFragments }: { name: string; createSql: string; expectedFragments: readonly string[] }
+  { name, createSql, expectedFragments }: { name: string; createSql: string; expectedFragments: readonly string[] },
+  log: StorageLog = NOOP_STORAGE_LOG
 ): Promise<void> {
   assertSafePostgresIndexName(name);
   const table = /\bON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\s*(?:USING\s+[a-z_][a-z0-9_]*\s*)?\(/iu.exec(createSql)?.[1];
@@ -9247,7 +9251,17 @@ export async function ensurePostgresIndexDefinition(
     // Another session is still building this index (CREATE INDEX
     // CONCURRENTLY leaves it invalid/not ready until it finishes): leave
     // it alone and let that build finish instead of dropping it and
-    // re-creating it non-concurrently under a SHARE lock.
+    // re-creating it non-concurrently under a SHARE lock. Warn, so an
+    // operator reading the restart log can see the index was left to the
+    // in-progress build rather than verified or repaired here.
+    const definitionMatches = expectedFragments.every((fragment) =>
+      normalizedDefinition.includes(normalizePostgresIndexDefinition(fragment))
+    );
+    log(
+      `[PDPP] Warning: index ${resolved.schema}.${name} is still being built by another session; ` +
+        `leaving it to the in-progress build and the next restart will re-check it ` +
+        `(its definition ${definitionMatches ? "already matches" : "does not yet match"} the expected fragments)`
+    );
     return;
   }
   // Drop the wrong index on this table. A same-name index on another table in
