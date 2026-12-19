@@ -124,13 +124,12 @@ async function constraintExists(table: string, name: string): Promise<boolean> {
 async function captureBootstrapDdl(databaseUrl: string): Promise<string[]> {
   await postgresQuery("CREATE TABLE IF NOT EXISTS ddl_capture (command_tag TEXT NOT NULL, query_text TEXT NOT NULL)");
   await postgresQuery("DELETE FROM ddl_capture");
-  const before = await postgresQuery<{ current_schema: string; name: string; schema: string }>(
-    `SELECT n.nspname AS schema, c.relname AS name, current_schema() AS current_schema
+  const before = await postgresQuery<{ name: string; schema: string }>(
+    `SELECT n.nspname AS schema, c.relname AS name
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind IN ('r', 'p')`
   );
   const existingTables = new Set(before.rows.map((row) => `${row.schema}.${row.name}`));
-  const currentSchema = before.rows[0]?.current_schema ?? "public";
   await postgresQuery(
     `CREATE OR REPLACE FUNCTION capture_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ddl_capture VALUES (tg_tag, current_query()); END; $$`
   );
@@ -144,20 +143,26 @@ async function captureBootstrapDdl(databaseUrl: string): Promise<string[]> {
   const captured = await postgresQuery<{ command_tag: string; query_text: string }>(
     "SELECT command_tag, query_text FROM ddl_capture"
   );
-  const isExistingTableCreate = (queryText: string): boolean => {
-    const match =
-      /^\s*CREATE\s+(?:GLOBAL\s+|LOCAL\s+)?(?:TEMP(?:ORARY)?\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([a-z_][a-z0-9_$]*))(?:\s*\.\s*(?:"([^"]+)"|([a-z_][a-z0-9_$]*)))?/iu.exec(
-        queryText
-      );
-    if (!match?.[1]) return false;
-    const first = match[2] ?? match[3] ?? "";
-    const second = match[4] ?? match[5];
-    const qualified = second === undefined ? `${currentSchema}.${first}` : `${first}.${second}`;
-    return existingTables.has(qualified);
-  };
-  return captured.rows
-    .filter((row) => row.command_tag !== "CREATE TABLE" || !isExistingTableCreate(row.query_text))
-    .map((row) => `${row.command_tag}: ${row.query_text}`);
+  // current_query() is the whole multi-statement batch, so a CREATE TABLE
+  // cannot be matched to its table from the text. Instead every CREATE TABLE
+  // tag is ignored and any table that did not exist before the bootstrap is
+  // reported: CREATE TABLE IF NOT EXISTS on an existing table creates nothing
+  // and takes no table lock.
+  const after = await postgresQuery<{ name: string; schema: string }>(
+    `SELECT n.nspname AS schema, c.relname AS name
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p')`
+  );
+  const createdTables = after.rows
+    .map((row) => `${row.schema}.${row.name}`)
+    .filter((name) => !existingTables.has(name))
+    .map((name) => `CREATE TABLE: created ${name}`);
+  return [
+    ...captured.rows
+      .filter((row) => row.command_tag !== "CREATE TABLE")
+      .map((row) => `${row.command_tag}: ${row.query_text}`),
+    ...createdTables,
+  ];
 }
 
 async function functionBody(name: string): Promise<string | undefined> {
@@ -187,9 +192,6 @@ test("withoutExistingPostgresIndexes restricts itself to known batch shapes", as
     index_name: "idx_x",
     index_oid: "2",
     index_table_oid: "1",
-    is_unique: true,
-    key_columns: ["a"],
-    predicate: "a <> 'x;y'",
     ready: true,
     schema: "public",
     table_name: "t",
@@ -235,14 +237,11 @@ test("withoutExistingPostgresIndexes restricts itself to known batch shapes", as
   // The same index name on two tables in different schemas is decided per
   // schema: present in the first, still created for the second.
   const twoSchemas = fakeClient([
-    { ...presentRow, is_unique: false, key_columns: ["a"], predicate: null, schema: "app", table_name: "t1" },
+    { ...presentRow, schema: "app", table_name: "t1" },
     {
       ...presentRow,
       index_oid: null,
       index_table_oid: null,
-      is_unique: null,
-      key_columns: null,
-      predicate: null,
       ready: null,
       schema: "other",
       table_name: "t2",
@@ -258,15 +257,32 @@ test("withoutExistingPostgresIndexes restricts itself to known batch shapes", as
     " CREATE INDEX IF NOT EXISTS idx_x ON t2(a);"
   );
 
-  // A wrong-definition (non-unique) same-name index is dropped and the
-  // CREATE stays, so the unique invariant is repaired rather than stripped.
-  const wrongDefinition = fakeClient([{ ...presentRow, is_unique: false }]);
+  // Presence is name + resolved table + valid + ready only, never the
+  // definition: a later boot step may deliberately redefine the index, so
+  // a valid, ready same-name index on the resolved table is stripped
+  // whatever its uniqueness, key columns or predicate, and nothing is
+  // dropped. (The catalog row carries no definition to compare against.)
+  const present = fakeClient([presentRow]);
   const createUnique = "CREATE UNIQUE INDEX IF NOT EXISTS idx_x ON t(a) WHERE a <> 'x;y';";
-  assert.equal(await withoutExistingPostgresIndexes(wrongDefinition as never, createUnique), createUnique);
-  assert.ok(
-    wrongDefinition.queries.some((sql) => sql.startsWith('DROP INDEX "public"."idx_x"')),
-    "wrong-definition index dropped for repair"
-  );
+  assert.equal(await withoutExistingPostgresIndexes(present as never, createUnique), "");
+  assert.ok(!present.queries.some((sql) => sql.startsWith("DROP INDEX")), "present index not dropped");
+
+  // An invalid or not-ready same-name index on the resolved table is
+  // dropped (qualified) and the CREATE stays, so it is rebuilt.
+  for (const row of [{ ...presentRow, valid: false }, { ...presentRow, ready: false }]) {
+    const invalid = fakeClient([row]);
+    assert.equal(await withoutExistingPostgresIndexes(invalid as never, createUnique), createUnique);
+    assert.ok(
+      invalid.queries.some((sql) => sql.startsWith('DROP INDEX "public"."idx_x"')),
+      "invalid/not-ready index dropped for rebuild"
+    );
+  }
+
+  // A same-name index on another table leaves the statement untouched
+  // (Postgres skips it with a NOTICE) and is never dropped, even invalid.
+  const otherTable = fakeClient([{ ...presentRow, index_table_oid: "7", valid: false }]);
+  assert.equal(await withoutExistingPostgresIndexes(otherTable as never, createUnique), createUnique);
+  assert.ok(!otherTable.queries.some((sql) => sql.startsWith("DROP INDEX")), "other table's index not dropped");
 });
 
 if (POSTGRES_URL) {
@@ -646,13 +662,10 @@ if (POSTGRES_URL) {
         assert.equal((identity.rowCount ?? 0) > 0, true, "detail-gap identity index restored");
         assert.equal((identity.rowCount ?? 0) > 0, true, "detail-gap identity index restored");
 
-        // Repair: a same-name index on another table is not dropped by the
-        // legacy-index drop (it is that table's index), while a same-name
-        // index blocking a bootstrap unique index is replaced on its table.
+        // A same-name index on another table is not dropped by the
+        // legacy-index drop (it is that table's index).
         await postgresQuery("CREATE TABLE steady_other (id INTEGER)");
         await postgresQuery("CREATE INDEX idx_manual_import_sets_active_hash ON steady_other(id)");
-        await postgresQuery("DROP INDEX uniq_blobs_sha256");
-        await postgresQuery("CREATE INDEX uniq_blobs_sha256 ON steady_other(id)");
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         const otherIndex = await postgresQuery(
           `SELECT 1 FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
@@ -660,26 +673,28 @@ if (POSTGRES_URL) {
               AND ix.indrelid = 'steady_other'::regclass`
         );
         assert.equal((otherIndex.rowCount ?? 0) > 0, true, "other table's same-name index left alone");
-        const blobsIndex = await postgresQuery<{ is_unique: boolean; predicate: string | null }>(
-          `SELECT ix.indisunique AS is_unique, pg_get_expr(ix.indpred, ix.indrelid) AS predicate
-             FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
-            WHERE idx.relname = 'uniq_blobs_sha256' AND ix.indrelid = 'blobs'::regclass`
-        );
-        assert.equal(blobsIndex.rows[0]?.is_unique, true, "uniq_blobs_sha256 restored as unique on blobs");
-        assert.equal(blobsIndex.rows[0]?.predicate, null, "uniq_blobs_sha256 restored without a predicate");
 
-        // Repair: a wrong-definition (non-unique, partial) unique index is
-        // dropped and recreated, not stripped by name.
+        // Repair: an INVALID same-name index on the resolved table is
+        // dropped and rebuilt by the CREATE that stays, not stripped by
+        // name. (Presence is name + table + valid + ready only; a valid
+        // index is never dropped for its definition, because a later boot
+        // step may deliberately redefine it.)
         await postgresQuery("DROP INDEX uniq_blobs_sha256");
-        await postgresQuery("CREATE INDEX uniq_blobs_sha256 ON blobs(sha256) WHERE sha256 IS NOT NULL");
+        await postgresQuery("CREATE UNIQUE INDEX uniq_blobs_sha256 ON blobs(sha256)");
+        await postgresQuery(
+          `UPDATE pg_index SET indisvalid = false
+            WHERE indexrelid = 'uniq_blobs_sha256'::regclass`
+        );
         await initPostgresStorage({ backend: "postgres", databaseUrl });
-        const blobsIndexAgain = await postgresQuery<{ is_unique: boolean; predicate: string | null }>(
-          `SELECT ix.indisunique AS is_unique, pg_get_expr(ix.indpred, ix.indrelid) AS predicate
+        const blobsIndexAgain = await postgresQuery<{ is_unique: boolean; predicate: string | null; valid: boolean }>(
+          `SELECT ix.indisunique AS is_unique, ix.indisvalid AS valid,
+                  pg_get_expr(ix.indpred, ix.indrelid) AS predicate
              FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
             WHERE idx.relname = 'uniq_blobs_sha256' AND ix.indrelid = 'blobs'::regclass`
         );
-        assert.equal(blobsIndexAgain.rows[0]?.is_unique, true, "wrong-definition uniq_blobs_sha256 repaired");
-        assert.equal(blobsIndexAgain.rows[0]?.predicate, null, "partial uniq_blobs_sha256 repaired");
+        assert.equal(blobsIndexAgain.rows[0]?.valid, true, "invalid uniq_blobs_sha256 rebuilt valid");
+        assert.equal(blobsIndexAgain.rows[0]?.is_unique, true, "uniq_blobs_sha256 rebuilt as unique");
+        assert.equal(blobsIndexAgain.rows[0]?.predicate, null, "uniq_blobs_sha256 rebuilt without a predicate");
 
         // Repair: a trigger bound to a same-name function in another schema
         // is rebound to the maintained current_schema() copy.
