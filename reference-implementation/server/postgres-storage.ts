@@ -1161,10 +1161,12 @@ export async function withoutExistingPostgresIndexes(
     table_name: string;
     table_oid: string;
     valid: boolean | null;
+    building: boolean;
   }>(
     `SELECT x.index_name, x.table_name, t.oid::text AS table_oid, ns.nspname AS schema,
             idx.oid::text AS index_oid, ix.indrelid::text AS index_table_oid,
-            ix.indisvalid AS valid, ix.indisready AS ready
+            ix.indisvalid AS valid, ix.indisready AS ready,
+            EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = idx.oid) AS building
        FROM unnest($1::text[], $2::text[]) AS x(index_name, table_name)
        JOIN pg_class t ON t.oid = to_regclass(x.table_name)
        JOIN pg_namespace ns ON ns.oid = t.relnamespace
@@ -1188,7 +1190,9 @@ export async function withoutExistingPostgresIndexes(
       // Postgres skips it with a NOTICE exactly as before this filter.
       continue;
     }
-    if (row.valid === true && row.ready === true) {
+    if ((row.valid === true && row.ready === true) || row.building) {
+      // Present, or still being built by another session (a concurrent
+      // build is invalid until it finishes): the statement would only wait.
       strip.add(statement);
       continue;
     }
@@ -1226,25 +1230,17 @@ export async function withoutExistingPostgresIndexes(
 function bootstrapClientSkippingExistingIndexes(connection: PoolClient): PoolClient {
   const query = async (sql: unknown, ...rest: unknown[]) => {
     const send = connection.query.bind(connection) as (...args: unknown[]) => unknown;
-    const config =
-      typeof sql === "object" && sql !== null && typeof (sql as { text?: unknown }).text === "string"
-        ? (sql as { text: string })
-        : null;
-    const text = typeof sql === "string" ? sql : config?.text;
-    if (text === undefined || !/INDEX\s+IF\s+NOT\s+EXISTS/iu.test(text)) {
+    // Only parameterless text batches are rewritten: stripping a statement
+    // from a parameterized or prepared query could leave its values or its
+    // prepared name out of step with the text.
+    if (typeof sql !== "string" || rest.length > 0 || !/INDEX\s+IF\s+NOT\s+EXISTS/iu.test(sql)) {
       return send(sql, ...rest);
     }
-    const remaining = await withoutExistingPostgresIndexes(connection, text);
+    const remaining = await withoutExistingPostgresIndexes(connection, sql);
     if (remaining.replace(/--[^\n]*/gu, "").trim() === "") {
-      const empty = { command: "", fields: [], oid: 0, rowCount: 0, rows: [] };
-      const callback = rest.at(-1);
-      if (typeof callback === "function") {
-        (callback as (error: null, result: typeof empty) => void)(null, empty);
-        return undefined;
-      }
-      return empty;
+      return { command: "", fields: [], oid: 0, rowCount: 0, rows: [] };
     }
-    return config ? send({ ...config, text: remaining }, ...rest) : send(remaining, ...rest);
+    return send(remaining);
   };
   return new Proxy(connection, {
     get(target, property, receiver) {
@@ -1334,16 +1330,12 @@ export async function ensurePostgresCheckConstraint(
 ): Promise<boolean> {
   const resolved = await resolvePostgresTable(client, table);
   const existing = await client.query<{
-    columns: string[] | null;
     conname: string;
     contype: string;
     convalidated: boolean;
     definition: string;
   }>(
-    `SELECT conname, contype, convalidated, pg_get_constraintdef(oid) AS definition,
-            (SELECT array_agg(a.attname::text ORDER BY a.attname::text)
-               FROM pg_attribute a
-              WHERE a.attrelid = conrelid AND a.attnum = ANY(conkey)) AS columns
+    `SELECT conname, contype, convalidated, pg_get_constraintdef(oid) AS definition
        FROM pg_constraint
       WHERE conrelid = $1::oid AND (contype = 'c' OR conname = $2)`,
     [resolved.oid, name]
@@ -1365,8 +1357,8 @@ export async function ensurePostgresCheckConstraint(
   // client_event_subscriptions_check beside the authority checks) is a
   // different invariant and must be kept, or a fresh database would no
   // longer match the schema the base batch creates. Only a CHECK on that
-  // table whose rendered definition is the known legacy one, or names the
-  // name column without 'run_history_backfill', is dropped.
+  // table whose rendered definition is exactly one of the two known legacy
+  // renderings is dropped.
   const legacy =
     table === "connector_maintenance_cursor" && name === "connector_maintenance_cursor_name_check"
       ? existing.rows.filter((candidate) => {
@@ -1376,10 +1368,7 @@ export async function ensurePostgresCheckConstraint(
           const definition = candidate.definition.replace(/ NOT VALID$/u, "");
           return (
             definition === "CHECK ((name = 'connector_summary_evidence'::text))" ||
-            definition === "CHECK ((name = ANY (ARRAY['connector_summary_evidence'::text])))" ||
-            ((candidate.columns ?? []).includes("name") &&
-              /\bname\b/u.test(definition) &&
-              !definition.includes("run_history_backfill"))
+            definition === "CHECK ((name = ANY (ARRAY['connector_summary_evidence'::text])))"
           );
         })
       : [];
@@ -1391,30 +1380,10 @@ export async function ensurePostgresCheckConstraint(
     return true;
   }
   const current = row.convalidated ? row.definition : row.definition.replace(/ NOT VALID$/u, "");
-  // Exact text cannot compare a regrouped, widened or recast check as equal,
-  // but the hard-coded rendering can drift from how this server deparses the
-  // same check (version, column type, collation), which would DROP+ADD under
-  // ACCESS EXCLUSIVE on every restart. On a mismatch, ask the server itself
-  // how it renders `definition` — on a LIKE copy in pg_temp, which takes no
-  // lock on the real table — and accept that rendering. A genuinely
-  // different check still differs from both renderings and is repaired once;
-  // the repaired check then matches the server rendering on later restarts.
-  let expected = rendered;
-  if (current !== rendered) {
-    await client.query("DROP TABLE IF EXISTS pg_temp.pdpp_check_render");
-    try {
-      await client.query(`CREATE TEMP TABLE pdpp_check_render (LIKE ${target})`);
-      await client.query(`ALTER TABLE pg_temp.pdpp_check_render ADD CONSTRAINT pdpp_check_render_check ${definition}`);
-      const serverRendered = await client.query<{ definition: string }>(
-        `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-          WHERE conrelid = 'pg_temp.pdpp_check_render'::regclass AND conname = 'pdpp_check_render_check'`
-      );
-      expected = serverRendered.rows[0]?.definition ?? rendered;
-    } finally {
-      await client.query("DROP TABLE IF EXISTS pg_temp.pdpp_check_render").catch(() => undefined);
-    }
-  }
-  if (current === expected) {
+  // Exact text: callers pass the rendering pg_get_constraintdef gives on the
+  // supported servers, so a regrouped, widened or recast check never compares
+  // equal and is repaired.
+  if (current === rendered) {
     if (dropLegacy.length > 0) {
       await client.query(`ALTER TABLE ${target} ${dropLegacy.join(", ")}`);
     }
@@ -1553,15 +1522,16 @@ export async function ensurePostgresFunction(client: PoolClient, spec: PostgresF
     row.arg_defaults === null &&
     row.arg_default_count === 0 &&
     JSON.stringify(row.arg_names) === JSON.stringify(spec.argNames);
+  // Only plain-function overloads are dropped. An aggregate or procedure
+  // that shares the name was not created by the bootstrap and is left alone;
+  // if one holds the maintained signature, CREATE OR REPLACE fails loudly.
   const extras = existing.rows.filter(
-    (candidate) => candidate.args !== spec.identityArgs || candidate.kind !== "f"
+    (candidate) => candidate.kind === "f" && candidate.args !== spec.identityArgs
   );
   for (const extra of extras) {
-    const dropKind = extra.kind === "a" ? "AGGREGATE" : extra.kind === "p" ? "PROCEDURE" : "FUNCTION";
-    const identity = extra.kind === "a" && extra.identity_args === "" ? "*" : extra.identity_args;
     // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
     await client.query(
-      `DROP ${dropKind} ${quotePostgresIdentifier(extra.schema)}.${quotePostgresIdentifier(spec.name)}(${identity})`
+      `DROP FUNCTION ${quotePostgresIdentifier(extra.schema)}.${quotePostgresIdentifier(spec.name)}(${extra.identity_args})`
     );
   }
   if (current) {
@@ -9250,7 +9220,7 @@ async function ensurePostgresIndexDefinition(
   { name, createSql, expectedFragments }: { name: string; createSql: string; expectedFragments: readonly string[] }
 ): Promise<void> {
   assertSafePostgresIndexName(name);
-  const table = /\bON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\s*\(/iu.exec(createSql)?.[1];
+  const table = /\bON\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\s*(?:USING\s+[a-z_][a-z0-9_]*\s*)?\(/iu.exec(createSql)?.[1];
   if (!table) {
     throw new Error(`ensurePostgresIndexDefinition: cannot resolve table from ${JSON.stringify(createSql)}`);
   }
@@ -9265,18 +9235,24 @@ async function ensurePostgresIndexDefinition(
   if (matchesExpected) {
     return;
   }
-  // Drop the wrong index on this table, or a same-name index elsewhere in
-  // this table's schema that would make CREATE INDEX IF NOT EXISTS skip by
-  // name. A same-name index in another schema does not block creation in
-  // this schema and is left alone.
-  const blocking = await client.query<{ relname: string }>(
-    `SELECT idx.relname
+  // Drop the wrong index on this table. A same-name index on another table in
+  // this schema would make CREATE INDEX IF NOT EXISTS skip by name; it is not
+  // this bootstrap's to drop, so the boot stops and names the collision. A
+  // same-name index in another schema does not block creation here.
+  const blocking = await client.query<{ on_table: boolean; relname: string }>(
+    `SELECT idx.relname, ix.indrelid = $1::oid AS on_table
        FROM pg_class idx
+       JOIN pg_index ix ON ix.indexrelid = idx.oid
       WHERE idx.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = $1::oid)
         AND idx.relname = $2 AND idx.relkind IN ('i', 'I')`,
     [resolved.oid, name]
   );
   for (const row of blocking.rows) {
+    if (!row.on_table) {
+      throw new Error(
+        `index ${resolved.schema}.${row.relname} belongs to another table, so ${table} cannot get its index of that name; rename or drop it`
+      );
+    }
     // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
     await client.query(
       `DROP INDEX ${quotePostgresIdentifier(resolved.schema)}.${quotePostgresIdentifier(row.relname)}`

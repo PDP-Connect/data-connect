@@ -234,8 +234,9 @@ test("withoutExistingPostgresIndexes restricts itself to known batch shapes", as
     assert.deepEqual(fake.queries, [], `no catalog query for: ${sql}`);
   }
 
-  // The same index name on two tables in different schemas is decided per
-  // schema: present in the first, still created for the second.
+  // Each statement is decided by its own table and schema: the same index
+  // name present for t1 (schema app) is stripped, and still created for t2
+  // (schema other), where it is missing.
   const twoSchemas = fakeClient([
     { ...presentRow, schema: "app", table_name: "t1" },
     {
@@ -765,6 +766,32 @@ if (POSTGRES_URL) {
           true,
           "widened name check kept"
         );
+
+        // Any other CHECK on the same column is a different invariant and is
+        // kept: only the two exact legacy renderings are dropped.
+        await postgresQuery(
+          `ALTER TABLE connector_maintenance_cursor
+             ADD CONSTRAINT steady_operator_name_check CHECK (length(name) > 0)`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(
+          await constraintExists("connector_maintenance_cursor", "steady_operator_name_check"),
+          true,
+          "an operator check on the name column is kept"
+        );
+        await postgresQuery("ALTER TABLE connector_maintenance_cursor DROP CONSTRAINT steady_operator_name_check");
+
+        // An aggregate that shares a maintained function's name was not made
+        // by the bootstrap and is left alone; only plain-function overloads go.
+        await postgresQuery(
+          "CREATE AGGREGATE pdpp_gap_instant(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0')"
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const aggregate = await postgresQuery(
+          `SELECT 1 FROM pg_proc WHERE proname = 'pdpp_gap_instant' AND prokind = 'a'`
+        );
+        assert.equal(aggregate.rowCount, 1, "same-name aggregate kept");
+        await postgresQuery("DROP AGGREGATE pdpp_gap_instant(integer)");
 
         // Repair: a dropped seeded_at is re-added and a nullable generation
         // is restored to NOT NULL.
