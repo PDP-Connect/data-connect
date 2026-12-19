@@ -347,19 +347,44 @@ async function installPostgresRecordLiveCountsInTransaction(
     CREATE SEQUENCE IF NOT EXISTS record_live_count_seed_generation;
   `);
   // Catalog-first repair of the seeds table shape, on the resolved table:
-  // only a still-NOT-NULL seeded_at or a missing generation column alters.
-  const seedColumns = await client.query<{ attname: string; attnotnull: boolean }>(
-    `SELECT attname, attnotnull FROM pg_attribute
+  // a hand-dropped seeded_at is re-added, a still-NOT-NULL or wrong-typed
+  // seeded_at is repaired, and a missing, wrong-typed or nullable generation
+  // is restored to BIGINT NOT NULL. The current-check above detects each of
+  // these, so leaving any unrepaired would re-enter this locked install (and
+  // fail seeding later) on every restart.
+  const seedColumns = await client.query<{ attname: string; attnotnull: boolean; type: string }>(
+    `SELECT attname, attnotnull, format_type(atttypid, atttypmod) AS type FROM pg_attribute
       WHERE attrelid = to_regclass('record_live_count_seeds') AND attnum > 0 AND NOT attisdropped`
   );
   const seedColumnByName = new Map(seedColumns.rows.map((row) => [row.attname, row]));
-  if (seedColumnByName.get("seeded_at")?.attnotnull) {
-    await client.query("ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL");
+  const seededAt = seedColumnByName.get("seeded_at");
+  if (!seededAt) {
+    await client.query("ALTER TABLE record_live_count_seeds ADD COLUMN seeded_at TEXT");
+  } else {
+    if (seededAt.type !== "text") {
+      await client.query(
+        "ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at TYPE TEXT USING seeded_at::text"
+      );
+    }
+    if (seededAt.attnotnull) {
+      await client.query("ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL");
+    }
   }
-  if (!seedColumnByName.has("generation")) {
+  const generation = seedColumnByName.get("generation");
+  if (!generation) {
     await client.query(
       "ALTER TABLE record_live_count_seeds ADD COLUMN generation BIGINT NOT NULL DEFAULT 0"
     );
+  } else {
+    if (generation.type !== "bigint") {
+      await client.query(
+        "ALTER TABLE record_live_count_seeds ALTER COLUMN generation TYPE BIGINT USING generation::bigint"
+      );
+    }
+    if (!generation.attnotnull) {
+      await client.query("UPDATE record_live_count_seeds SET generation = 0 WHERE generation IS NULL");
+      await client.query("ALTER TABLE record_live_count_seeds ALTER COLUMN generation SET NOT NULL");
+    }
   }
   const before = await postgresTriggerFingerprint(client);
   await client.query(`

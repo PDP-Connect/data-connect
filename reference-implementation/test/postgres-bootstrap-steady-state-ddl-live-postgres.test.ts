@@ -35,6 +35,7 @@ import {
   migratePostgresRetainedSizeStoredFigureColumns,
   migratePostgresStreamEvidenceRunRegistry,
   postgresQuery,
+  withoutExistingPostgresIndexes,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -111,16 +112,24 @@ async function constraintExists(table: string, name: string): Promise<boolean> {
 
 /**
  * Second full bootstrap under a ddl_command_start capture; returns every DDL
- * command it issued except CREATE TABLE IF NOT EXISTS on a table that exists.
- * That statement only reads the catalog: it takes no lock on the table, so it
- * cannot wait behind a sync's open write (the open-writes test below proves
- * the whole restart finishes while syncs hold writes). Every other tag counts,
- * including CREATE INDEX IF NOT EXISTS, which locks its table before it checks
- * the name.
+ * command it issued except CREATE TABLE IF NOT EXISTS on a table that
+ * already existed before the bootstrap (snapshotted below, so a bootstrap
+ * that creates a missing table is not invisible). That statement only reads
+ * the catalog: it takes no lock on the table, so it cannot wait behind a
+ * sync's open write (the open-writes test below proves the whole restart
+ * finishes while syncs hold writes). Every other tag counts, including
+ * CREATE INDEX IF NOT EXISTS, which locks its table before it checks the
+ * name, and any CREATE TABLE without IF NOT EXISTS or on a new table.
  */
 async function captureBootstrapDdl(databaseUrl: string): Promise<string[]> {
   await postgresQuery("CREATE TABLE IF NOT EXISTS ddl_capture (command_tag TEXT NOT NULL, query_text TEXT NOT NULL)");
   await postgresQuery("DELETE FROM ddl_capture");
+  const before = await postgresQuery<{ name: string; schema: string }>(
+    `SELECT n.nspname AS schema, c.relname AS name
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p')`
+  );
+  const existingTables = new Set(before.rows.map((row) => `${row.schema}.${row.name}`));
   await postgresQuery(
     `CREATE OR REPLACE FUNCTION capture_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ddl_capture VALUES (tg_tag, current_query()); END; $$`
   );
@@ -134,9 +143,26 @@ async function captureBootstrapDdl(databaseUrl: string): Promise<string[]> {
   const captured = await postgresQuery<{ command_tag: string; query_text: string }>(
     "SELECT command_tag, query_text FROM ddl_capture"
   );
-  return captured.rows
-    .filter((row) => row.command_tag !== "CREATE TABLE")
-    .map((row) => `${row.command_tag}: ${row.query_text}`);
+  // current_query() is the whole multi-statement batch, so a CREATE TABLE
+  // cannot be matched to its table from the text. Instead every CREATE TABLE
+  // tag is ignored and any table that did not exist before the bootstrap is
+  // reported: CREATE TABLE IF NOT EXISTS on an existing table creates nothing
+  // and takes no table lock.
+  const after = await postgresQuery<{ name: string; schema: string }>(
+    `SELECT n.nspname AS schema, c.relname AS name
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p')`
+  );
+  const createdTables = after.rows
+    .map((row) => `${row.schema}.${row.name}`)
+    .filter((name) => !existingTables.has(name))
+    .map((name) => `CREATE TABLE: created ${name}`);
+  return [
+    ...captured.rows
+      .filter((row) => row.command_tag !== "CREATE TABLE")
+      .map((row) => `${row.command_tag}: ${row.query_text}`),
+    ...createdTables,
+  ];
 }
 
 async function functionBody(name: string): Promise<string | undefined> {
@@ -155,6 +181,110 @@ async function triggerExists(table: string, name: string): Promise<boolean> {
   );
   return (result.rowCount ?? 0) > 0;
 }
+
+/**
+ * Unit shapes for the bootstrap index filter, no database needed: only the
+ * known top-level batch shape is stripped or repaired; every other shape is
+ * left byte-for-byte untouched rather than mangled.
+ */
+test("withoutExistingPostgresIndexes restricts itself to known batch shapes", async () => {
+  const presentRow = {
+    index_name: "idx_x",
+    index_oid: "2",
+    index_table_oid: "1",
+    ready: true,
+    schema: "public",
+    table_name: "t",
+    table_oid: "1",
+    valid: true,
+  };
+  const fakeClient = (rows: unknown[]) => {
+    const queries: string[] = [];
+    return {
+      queries,
+      query: async (sql: string) => {
+        queries.push(sql);
+        return { rows: sql.startsWith("DROP INDEX") ? [] : rows };
+      },
+    };
+  };
+
+  // A semicolon inside a string literal does not split the statement: the
+  // whole CREATE is stripped and the following statement survives intact.
+  const literal = fakeClient([presentRow]);
+  assert.equal(
+    await withoutExistingPostgresIndexes(
+      literal as never,
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_x ON t(a) WHERE a <> 'x;y'; CREATE TABLE IF NOT EXISTS u (a TEXT);"
+    ),
+    " CREATE TABLE IF NOT EXISTS u (a TEXT);"
+  );
+
+  // CREATE INDEX text inside a comment or a DO body is not a batch statement.
+  for (const sql of [
+    "-- CREATE INDEX IF NOT EXISTS idx_x ON t(a);\nCREATE TABLE IF NOT EXISTS u (a TEXT);",
+    "DO $$ BEGIN CREATE INDEX IF NOT EXISTS idx_x ON t(a); END $$;",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_x ON t(a);",
+    'CREATE INDEX IF NOT EXISTS "idx_x" ON t(a);',
+    "CREATE INDEX IF NOT EXISTS idx_x ON public.t(a);",
+    "CREATE INDEX IF NOT EXISTS public.idx_x ON t(a);",
+  ]) {
+    const fake = fakeClient([presentRow]);
+    assert.equal(await withoutExistingPostgresIndexes(fake as never, sql), sql, `left untouched: ${sql}`);
+    assert.deepEqual(fake.queries, [], `no catalog query for: ${sql}`);
+  }
+
+  // Each statement is decided by its own table and schema: the same index
+  // name present for t1 (schema app) is stripped, and still created for t2
+  // (schema other), where it is missing.
+  const twoSchemas = fakeClient([
+    { ...presentRow, schema: "app", table_name: "t1" },
+    {
+      ...presentRow,
+      index_oid: null,
+      index_table_oid: null,
+      ready: null,
+      schema: "other",
+      table_name: "t2",
+      table_oid: "9",
+      valid: null,
+    },
+  ]);
+  assert.equal(
+    await withoutExistingPostgresIndexes(
+      twoSchemas as never,
+      "CREATE INDEX IF NOT EXISTS idx_x ON t1(a); CREATE INDEX IF NOT EXISTS idx_x ON t2(a);"
+    ),
+    " CREATE INDEX IF NOT EXISTS idx_x ON t2(a);"
+  );
+
+  // Presence is name + resolved table + valid + ready only, never the
+  // definition: a later boot step may deliberately redefine the index, so
+  // a valid, ready same-name index on the resolved table is stripped
+  // whatever its uniqueness, key columns or predicate, and nothing is
+  // dropped. (The catalog row carries no definition to compare against.)
+  const present = fakeClient([presentRow]);
+  const createUnique = "CREATE UNIQUE INDEX IF NOT EXISTS idx_x ON t(a) WHERE a <> 'x;y';";
+  assert.equal(await withoutExistingPostgresIndexes(present as never, createUnique), "");
+  assert.ok(!present.queries.some((sql) => sql.startsWith("DROP INDEX")), "present index not dropped");
+
+  // An invalid or not-ready same-name index on the resolved table is
+  // dropped (qualified) and the CREATE stays, so it is rebuilt.
+  for (const row of [{ ...presentRow, valid: false }, { ...presentRow, ready: false }]) {
+    const invalid = fakeClient([row]);
+    assert.equal(await withoutExistingPostgresIndexes(invalid as never, createUnique), createUnique);
+    assert.ok(
+      invalid.queries.some((sql) => sql.startsWith('DROP INDEX "public"."idx_x"')),
+      "invalid/not-ready index dropped for rebuild"
+    );
+  }
+
+  // A same-name index on another table leaves the statement untouched
+  // (Postgres skips it with a NOTICE) and is never dropped, even invalid.
+  const otherTable = fakeClient([{ ...presentRow, index_table_oid: "7", valid: false }]);
+  assert.equal(await withoutExistingPostgresIndexes(otherTable as never, createUnique), createUnique);
+  assert.ok(!otherTable.queries.some((sql) => sql.startsWith("DROP INDEX")), "other table's index not dropped");
+});
 
 if (POSTGRES_URL) {
   test("slice 1 named-table migrations issue no ALTER TABLE on a current catalog and restore dropped objects", async () => {
@@ -531,6 +661,180 @@ if (POSTGRES_URL) {
           "SELECT 1 FROM pg_class WHERE relname = 'uniq_pg_connector_detail_gaps_identity' AND relkind = 'i'"
         );
         assert.equal((identity.rowCount ?? 0) > 0, true, "detail-gap identity index restored");
+        assert.equal((identity.rowCount ?? 0) > 0, true, "detail-gap identity index restored");
+
+        // A same-name index on another table is not dropped by the
+        // legacy-index drop (it is that table's index).
+        await postgresQuery("CREATE TABLE steady_other (id INTEGER)");
+        await postgresQuery("CREATE INDEX idx_manual_import_sets_active_hash ON steady_other(id)");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const otherIndex = await postgresQuery(
+          `SELECT 1 FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
+            WHERE idx.relname = 'idx_manual_import_sets_active_hash'
+              AND ix.indrelid = 'steady_other'::regclass`
+        );
+        assert.equal((otherIndex.rowCount ?? 0) > 0, true, "other table's same-name index left alone");
+
+        // Repair: an INVALID same-name index on the resolved table is
+        // dropped and rebuilt by the CREATE that stays, not stripped by
+        // name. (Presence is name + table + valid + ready only; a valid
+        // index is never dropped for its definition, because a later boot
+        // step may deliberately redefine it.)
+        await postgresQuery("DROP INDEX uniq_blobs_sha256");
+        await postgresQuery("CREATE UNIQUE INDEX uniq_blobs_sha256 ON blobs(sha256)");
+        await postgresQuery(
+          `UPDATE pg_index SET indisvalid = false
+            WHERE indexrelid = 'uniq_blobs_sha256'::regclass`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const blobsIndexAgain = await postgresQuery<{ is_unique: boolean; predicate: string | null; valid: boolean }>(
+          `SELECT ix.indisunique AS is_unique, ix.indisvalid AS valid,
+                  pg_get_expr(ix.indpred, ix.indrelid) AS predicate
+             FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
+            WHERE idx.relname = 'uniq_blobs_sha256' AND ix.indrelid = 'blobs'::regclass`
+        );
+        assert.equal(blobsIndexAgain.rows[0]?.valid, true, "invalid uniq_blobs_sha256 rebuilt valid");
+        assert.equal(blobsIndexAgain.rows[0]?.is_unique, true, "uniq_blobs_sha256 rebuilt as unique");
+        assert.equal(blobsIndexAgain.rows[0]?.predicate, null, "uniq_blobs_sha256 rebuilt without a predicate");
+
+        // Repair: a trigger bound to a same-name function in another schema
+        // is rebound to the maintained current_schema() copy.
+        await postgresQuery("CREATE SCHEMA steady_evil");
+        await postgresQuery(
+          "CREATE FUNCTION steady_evil.stamp_terminal_manifest_generation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"
+        );
+        await postgresQuery("DROP TRIGGER stamp_terminal_manifest_generation ON spine_events");
+        await postgresQuery(
+          `CREATE TRIGGER stamp_terminal_manifest_generation BEFORE INSERT ON spine_events
+             FOR EACH ROW EXECUTE FUNCTION steady_evil.stamp_terminal_manifest_generation()`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const triggerFunctionSchema = await postgresQuery<{ schema: string }>(
+          `SELECT n.nspname AS schema FROM pg_trigger t
+             JOIN pg_proc p ON p.oid = t.tgfoid
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE t.tgrelid = 'spine_events'::regclass
+              AND t.tgname = 'stamp_terminal_manifest_generation'`
+        );
+        assert.equal(triggerFunctionSchema.rows[0]?.schema, "public", "stamp trigger rebound to public function");
+
+        // Repair: an extra function overload is dropped once, so the next
+        // bootstrap is steady instead of re-running CREATE FUNCTION forever.
+        await postgresQuery(
+          "CREATE FUNCTION stamp_terminal_manifest_generation(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$"
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const overloads = await postgresQuery<{ count: number }>(
+          `SELECT count(*)::integer AS count FROM pg_proc
+            WHERE proname = 'stamp_terminal_manifest_generation'
+              AND pronamespace = 'public'::regnamespace`
+        );
+        assert.equal(overloads.rows[0]?.count, 1, "extra stamp function overload dropped");
+
+        // Repair: a partial detail-gap identity index does not pass as
+        // current; the exact non-partial definition is restored.
+        await postgresQuery("DROP INDEX uniq_pg_connector_detail_gaps_identity");
+        await postgresQuery(
+          `CREATE UNIQUE INDEX uniq_pg_connector_detail_gaps_identity
+             ON connector_detail_gaps(connector_instance_id, COALESCE(grant_id, ''), stream, COALESCE(parent_stream, ''), (CASE WHEN NULLIF(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || COALESCE(detail_locator_json::text, '') END))
+             WHERE status = 'pending'`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const identityDefinition = await postgresQuery<{ definition: string }>(
+          `SELECT pg_get_indexdef(idx.oid) AS definition FROM pg_class idx
+             JOIN pg_index ix ON ix.indexrelid = idx.oid
+            WHERE idx.relname = 'uniq_pg_connector_detail_gaps_identity'
+              AND ix.indrelid = 'connector_detail_gaps'::regclass`
+        );
+        assert.doesNotMatch(identityDefinition.rows[0]?.definition ?? "", /WHERE/iu, "partial identity index repaired");
+
+        // Repair: a differently-named legacy narrower CHECK on the same
+        // column is dropped beside the widened named check.
+        await postgresQuery(
+          `ALTER TABLE connector_maintenance_cursor
+             ADD CONSTRAINT steady_legacy_name_check
+             CHECK (name IN ('connector_summary_evidence')) NOT VALID`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(
+          await constraintExists("connector_maintenance_cursor", "steady_legacy_name_check"),
+          false,
+          "legacy narrower name check dropped"
+        );
+        assert.equal(
+          await constraintExists("connector_maintenance_cursor", "connector_maintenance_cursor_name_check"),
+          true,
+          "widened name check kept"
+        );
+
+        // Any other CHECK on the same column is a different invariant and is
+        // kept: only the two exact legacy renderings are dropped.
+        await postgresQuery(
+          `ALTER TABLE connector_maintenance_cursor
+             ADD CONSTRAINT steady_operator_name_check CHECK (length(name) > 0)`
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(
+          await constraintExists("connector_maintenance_cursor", "steady_operator_name_check"),
+          true,
+          "an operator check on the name column is kept"
+        );
+        await postgresQuery("ALTER TABLE connector_maintenance_cursor DROP CONSTRAINT steady_operator_name_check");
+
+        // An aggregate that shares a maintained function's name was not made
+        // by the bootstrap and is left alone; only plain-function overloads go.
+        await postgresQuery(
+          "CREATE AGGREGATE pdpp_gap_instant(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0')"
+        );
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const aggregate = await postgresQuery(
+          `SELECT 1 FROM pg_proc WHERE proname = 'pdpp_gap_instant' AND prokind = 'a'`
+        );
+        assert.equal(aggregate.rowCount, 1, "same-name aggregate kept");
+        await postgresQuery("DROP AGGREGATE pdpp_gap_instant(integer)");
+
+        // Repair: a dropped seeded_at is re-added and a nullable generation
+        // is restored to NOT NULL.
+        await postgresQuery("ALTER TABLE record_live_count_seeds DROP COLUMN seeded_at");
+        await postgresQuery("ALTER TABLE record_live_count_seeds ALTER COLUMN generation DROP NOT NULL");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        assert.equal(await columnExists("record_live_count_seeds", "seeded_at"), true, "seeded_at restored");
+        assert.equal(
+          await columnAttnotnull("record_live_count_seeds", "seeded_at"),
+          false,
+          "seeded_at restored nullable"
+        );
+        assert.equal(
+          await columnAttnotnull("record_live_count_seeds", "generation"),
+          true,
+          "generation NOT NULL restored"
+        );
+
+        // Repair: a records lookup index on a stale records table in a later
+        // search_path schema does not satisfy the resolved table's index.
+        await postgresQuery("CREATE SCHEMA steady_stale");
+        await postgresQuery(
+          "CREATE TABLE steady_stale.records (connector_instance_id TEXT, stream TEXT, record_key TEXT)"
+        );
+        await postgresQuery(
+          "CREATE INDEX idx_pg_records_lookup ON steady_stale.records(connector_instance_id, stream, record_key)"
+        );
+        await postgresQuery("DROP INDEX idx_pg_records_lookup");
+        const slice3Database = new URL(databaseUrl).pathname.slice(1);
+        await postgresQuery(`ALTER DATABASE "${slice3Database}" SET search_path = public, steady_stale`);
+        await closePostgresStorage();
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const lookupIndex = await postgresQuery(
+          `SELECT 1 FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
+            WHERE idx.relname = 'idx_pg_records_lookup' AND ix.indrelid = 'public.records'::regclass`
+        );
+        assert.equal((lookupIndex.rowCount ?? 0) > 0, true, "records lookup index restored on resolved table");
+        await postgresQuery(`ALTER DATABASE "${slice3Database}" SET search_path = public`);
+        await closePostgresStorage();
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("DROP SCHEMA steady_stale CASCADE");
+        await postgresQuery("DROP SCHEMA steady_evil CASCADE");
+        await postgresQuery("DROP TABLE steady_other");
 
         // And the repaired catalog is steady-state again: zero DDL of any tag.
         await postgresQuery("DROP TABLE ddl_capture");
@@ -549,23 +853,43 @@ if (POSTGRES_URL) {
         closeConnections: closePostgresStorage,
       },
       async (databaseUrl) => {
+        // Tables live in the non-public app schema, so the lock proof covers
+        // a restart that resolves tables outside public, not only public.
+        const setup = new Client({ connectionString: databaseUrl });
+        await setup.connect();
+        try {
+          await setup.query("CREATE SCHEMA app");
+          const setupDatabase = new URL(databaseUrl).pathname.slice(1);
+          await setup.query(`ALTER DATABASE "${setupDatabase}" SET search_path = app, public`);
+        } finally {
+          await setup.end();
+        }
         await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(
+          "INSERT INTO connectors (connector_id, manifest) VALUES ('open-writes-connector', '{}'::jsonb)"
+        );
         await closePostgresStorage();
-        // A second session takes ROW EXCLUSIVE on every table, the lock an
-        // INSERT, UPDATE or DELETE holds until its transaction ends. New
-        // sessions on this database give up on any lock after 2 s, so a
-        // restart statement that would wait fails the restart instead.
+        // A second session takes ROW EXCLUSIVE on every table in the app and
+        // public schemas, the lock an INSERT, UPDATE or DELETE holds until
+        // its transaction ends, and a row lock on a seeded connector row, as
+        // an open sync UPDATE would. New sessions on this database give up on
+        // any lock after 2 s, so a restart statement that would wait fails
+        // the restart instead.
         const sync = new Client({ connectionString: databaseUrl });
         await sync.connect();
         try {
           const databaseName = new URL(databaseUrl).pathname.slice(1);
           await sync.query(`ALTER DATABASE "${databaseName}" SET lock_timeout = '2s'`);
           const tables = await sync.query<{ names: string }>(
-            `SELECT string_agg(quote_ident(relname), ', ') AS names
-               FROM pg_class WHERE relkind IN ('r', 'p') AND relnamespace = 'public'::regnamespace`
+            `SELECT string_agg(quote_ident(n.nspname) || '.' || quote_ident(c.relname), ', ') AS names
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', 'public')`
           );
           await sync.query("BEGIN");
           await sync.query(`LOCK TABLE ${tables.rows[0]?.names ?? ""} IN ROW EXCLUSIVE MODE`);
+          await sync.query(
+            "SELECT connector_id FROM app.connectors WHERE connector_id = 'open-writes-connector' FOR UPDATE"
+          );
           await initPostgresStorage({ backend: "postgres", databaseUrl });
         } finally {
           await sync.query("ROLLBACK").catch(() => undefined);
