@@ -302,10 +302,18 @@ test("withoutExistingPostgresIndexes restricts itself to known batch shapes", as
 
 test("ensurePostgresIndexDefinition leaves an index another session is still building", async () => {
   const queries: string[] = [];
+  const logs: string[] = [];
   const fake = {
     query: async (sql: string) => {
       queries.push(sql);
-      if (sql.includes("pg_get_indexdef")) {
+      // Building only when the catalog query really probes the concurrent-
+      // build progress view for this index, so a broken subquery (wrong
+      // view or wrong join) reads as not building and fails this test.
+      if (
+        sql.includes("pg_get_indexdef") &&
+        sql.includes("pg_stat_progress_create_index") &&
+        sql.includes("index_relid = idx.oid")
+      ) {
         return {
           rows: [
             {
@@ -320,13 +328,22 @@ test("ensurePostgresIndexDefinition leaves an index another session is still bui
       return { rows: [{ name: "t", oid: "1", schema: "public" }] };
     },
   };
-  await ensurePostgresIndexDefinition(fake as never, {
-    createSql: "CREATE INDEX IF NOT EXISTS idx_x ON t(a)",
-    expectedFragments: ["t USING btree (a)"],
-    name: "idx_x",
-  });
+  await ensurePostgresIndexDefinition(
+    fake as never,
+    {
+      createSql: "CREATE INDEX IF NOT EXISTS idx_x ON t(a)",
+      expectedFragments: ["t USING btree (a)"],
+      name: "idx_x",
+    },
+    (message) => logs.push(message)
+  );
   assert.ok(!queries.some((sql) => sql.startsWith("DROP INDEX")), "building index not dropped");
   assert.ok(!queries.some((sql) => sql.startsWith("CREATE INDEX")), "building index not re-created");
+  assert.equal(logs.length, 1, "building index leaves exactly one warning");
+  assert.match(logs[0] ?? "", /public\.idx_x/);
+  assert.match(logs[0] ?? "", /still being built by another session/);
+  assert.match(logs[0] ?? "", /next restart will re-check it/);
+  assert.match(logs[0] ?? "", /already matches the expected fragments/);
 });
 
 if (POSTGRES_URL) {
@@ -1025,6 +1042,92 @@ if (POSTGRES_URL) {
         );
         assert.equal((probeInApp.rowCount ?? 0) > 0, true, "probe column landed on app.connectors");
         await postgresQuery("ALTER TABLE app.connectors DROP COLUMN steady_state_probe");
+      }
+    );
+  });
+
+
+  test("ensurePostgresIndexDefinition detects a live CREATE INDEX CONCURRENTLY build and leaves it alone", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        connectionString: POSTGRES_URL,
+        databaseName: "boot_steady_building_index",
+        closeConnections: closePostgresStorage,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("DROP INDEX idx_pg_records_lookup");
+
+        const blocker = new Client({ connectionString: databaseUrl });
+        const builder = new Client({ connectionString: databaseUrl });
+        try {
+          await blocker.connect();
+          await builder.connect();
+          // An open transaction on the table makes CREATE INDEX
+          // CONCURRENTLY wait (for old snapshots / validation) instead of
+          // finishing, so the build is genuinely in progress below.
+          await blocker.query("BEGIN");
+          await blocker.query("LOCK TABLE records IN ROW EXCLUSIVE MODE");
+          const building = builder.query(
+            "CREATE INDEX CONCURRENTLY idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)"
+          );
+          building.catch(() => undefined);
+
+          // Poll against a deadline; each probe waits 20 ms in the server
+          // (pg_sleep), so a loaded host gets time to start the build.
+          const deadline = Date.now() + 20_000;
+          let buildingSeen = false;
+          while (!buildingSeen && Date.now() < deadline) {
+            // biome-ignore lint/performance/noAwaitInLoops: polling the progress view until the build registers.
+            const progress = await postgresQuery<{ seen: boolean }>(
+              `SELECT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p
+                                JOIN pg_class idx ON idx.oid = p.index_relid
+                               WHERE idx.relname = 'idx_pg_records_lookup') AS seen,
+                      pg_sleep(0.02) IS NULL AS slept`
+            );
+            buildingSeen = progress.rows[0]?.seen === true;
+          }
+          assert.ok(buildingSeen, "concurrent build registered in pg_stat_progress_create_index");
+
+          const logs: string[] = [];
+          // A regression that drops the building index would wait on the
+          // build, which waits on the blocker this test holds: fail fast.
+          const statements = await recorded(async (client) => {
+            await client.query("SET lock_timeout = '2s'");
+            await ensurePostgresIndexDefinition(
+              client,
+              {
+                createSql:
+                  "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
+                expectedFragments: ["records USING btree (connector_instance_id, stream, record_key)"],
+                name: "idx_pg_records_lookup",
+              },
+              (message) => logs.push(message)
+            ).finally(() => client.query("RESET lock_timeout").catch(() => undefined));
+          });
+          assert.ok(
+            !statements.some((sql) => /\b(DROP|CREATE) INDEX\b/.test(sql) && sql.includes("idx_pg_records_lookup")),
+            `building index left alone, got ${statements.join(" | ")}`
+          );
+          assert.equal(logs.length, 1, "building index leaves exactly one warning");
+          assert.match(logs[0] ?? "", /idx_pg_records_lookup/);
+          assert.match(logs[0] ?? "", /still being built by another session/);
+          assert.match(logs[0] ?? "", /next restart will re-check it/);
+          assert.match(logs[0] ?? "", /already matches the expected fragments/);
+
+          await blocker.query("COMMIT");
+          await building;
+          const finished = await postgresQuery<{ ready: boolean; valid: boolean }>(
+            `SELECT ix.indisvalid AS valid, ix.indisready AS ready
+               FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
+              WHERE idx.relname = 'idx_pg_records_lookup'`
+          );
+          assert.deepEqual(finished.rows[0], { ready: true, valid: true }, "concurrent build finished valid");
+        } finally {
+          await blocker.query("ROLLBACK").catch(() => undefined);
+          await blocker.end().catch(() => undefined);
+          await builder.end().catch(() => undefined);
+        }
       }
     );
   });
