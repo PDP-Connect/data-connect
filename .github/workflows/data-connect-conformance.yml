@@ -117,7 +117,8 @@ jobs:
           rc=0
           (cd "$SUITE" && node --import tsx src/cli.ts run \
             --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
-            --executor suite --suite-arg=--assessment-public --group "$plan" --out "$part") \
+            --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
+            --group "$plan" --out "$part") \
             >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
           printf 'Slice %s suite exit: %s\n' "$INDEX" "$rc" >> "$GITHUB_STEP_SUMMARY"
           if (( rc > 2 )); then
@@ -130,6 +131,13 @@ jobs:
             node -e 'const r=require(process.argv[1]);console.log(JSON.stringify({failure:r.failure,notes:(r.notes??[]).slice(-12)},null,1))' \
               "$part/run.json" 2>&1 \
               | sed -E 's/[A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*/<masked>/g; s/[A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*/<masked>/g' >&2 || true
+            # Why the suite itself stopped: error class, code and message only (a throwaway instance; masked like the rest).
+            if [ -f "$RUNNER_TEMP/dc-diag.json" ]; then
+              echo "== suite stop cause" >&2
+              sed -E 's/[A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*/<masked>/g; s/[A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*/<masked>/g' \
+                "$RUNNER_TEMP/dc-diag.json" | head -c 4000 >&2 || true
+              echo >&2
+            fi
             # What the launcher itself printed (the suite keeps a redacted tail in the result folder).
             for log in "$part"/launcher/* "$part"/instances/*/* "$part"/executor/*.stderr; do
               [ -f "$log" ] || continue
