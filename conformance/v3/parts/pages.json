@@ -25,6 +25,36 @@
           "wait",
           "css",
           "form[action='/consent/review'], form[action='/consent/approve']"
+        ],
+        [
+          "capture",
+          "accessMode",
+          "[data-hosted-approval-duration]",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterLabel",
+          ".hosted-ui-consent-head h1 > bdi:first-child",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterMonogram",
+          ".hosted-ui-consent-head .hosted-ui-client-monogram",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.label",
+          "[data-approval-type='{stream}'] [data-approval-reviewed-type-name]",
+          "text"
+        ],
+        [
+          "capture",
+          "retention",
+          "body:has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
+          "text"
         ]
       ]
     },
@@ -33,14 +63,16 @@
       "match": "{as}/consent?*",
       "commands": [
         [
-          "click",
+          "check",
           "css",
-          "input[name='confirm_reviewed_decision']"
+          "input[name='confirm_reviewed_decision'][form='hosted-ui-request-allow']",
+          "if-offered"
         ],
         [
           "click",
           "css",
-          "#hosted-ui-request-allow button[type='submit']"
+          "#hosted-ui-request-allow button[type='submit']",
+          "if-offered"
         ],
         [
           "wait",
@@ -48,7 +80,7 @@
           "#hosted-ui-final-review button[type='submit']"
         ],
         [
-          "click",
+          "check",
           "css",
           "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
         ],
