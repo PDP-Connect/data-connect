@@ -37,7 +37,7 @@ import {
   currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
-import { GRANT_LIFECYCLE_SCHEMA } from "./grant-lifecycle-schema.ts";
+import { GRANT_LIFECYCLE_SCHEMA, POSTGRES_GRANT_FIRST_ENDING_SCHEMA } from "./grant-lifecycle-schema.ts";
 import {
   computePostgresBootstrapSchemaFingerprint,
   POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
@@ -2784,6 +2784,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         scenario_id TEXT
       );
       ${GRANT_LIFECYCLE_SCHEMA}
+      ${POSTGRES_GRANT_FIRST_ENDING_SCHEMA}
 
       CREATE TABLE IF NOT EXISTS pairwise_identity_handles (
         issuer TEXT NOT NULL,

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -37,6 +37,45 @@ test("lifecycle PostgreSQL bootstrap creates durable owner-scoped history and cr
     await postgresQuery("DELETE FROM pdpp_lifecycle_credentials WHERE token_digest = $1", [digest]);
     await postgresQuery("DELETE FROM pdpp_lifecycle_retained_reports WHERE instruction_id = $1", [instruction]);
     await postgresQuery("DELETE FROM pdpp_lifecycle_grants WHERE grant_id = $1", [grant]);
+    await closePostgresStorage();
+  }
+});
+test("PostgreSQL records the first ending atomically with grant revocation", { skip: url ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(url);
+  const prefix = `lifecycle-end-${randomUUID()}`;
+  const live = `${prefix}-live`, expired = `${prefix}-expired`, legacy = `${prefix}-legacy`, rollback = `${prefix}-rollback`;
+  const ids = [live, expired, legacy, rollback];
+  const past = "2021-01-01T00:00:00Z";
+  await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+  try {
+    for (const id of ids) {
+      await postgresQuery(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, expires_at, status)
+        VALUES ($1, 'owner-a', 'client-a', '{}'::jsonb, 'continuous', '2020-01-01T00:00:00Z', $2, $3)`,
+        [id, id === expired ? past : null, id === legacy ? "revoked" : "active"]);
+    }
+    const end = "UPDATE grants SET status = 'revoked' WHERE grant_id = $1";
+    const history = (id: string) => postgresQuery<{ ending: string; ended_at: string }>(
+      "SELECT ending, ended_at FROM pdpp_lifecycle_grants WHERE grant_id = $1", [id]);
+    await postgresQuery(end, [live]);
+    const first = (await history(live)).rows[0];
+    assert.equal(first?.ending, "revoked");
+    assert.ok(first && Number.isFinite(Date.parse(first.ended_at)));
+    await postgresQuery(end, [live]);
+    assert.deepEqual((await history(live)).rows, [first]);
+    await postgresQuery(end, [expired]);
+    assert.deepEqual((await history(expired)).rows, [{ ending: "expired", ended_at: past }]);
+    await postgresQuery(end, [legacy]);
+    assert.deepEqual((await history(legacy)).rows, []);
+    await assert.rejects(withPostgresTransaction(async (client) => {
+      await client.query(end, [rollback]);
+      throw new Error("fixture rollback");
+    }), /fixture rollback/u);
+    assert.deepEqual((await history(rollback)).rows, []);
+    const row = await postgresQuery("SELECT status FROM grants WHERE grant_id = $1", [rollback]);
+    assert.deepEqual(row.rows, [{ status: "active" }]);
+  } finally {
+    await postgresQuery("DELETE FROM grants WHERE grant_id = ANY($1::text[])", [ids]);
+    await postgresQuery("DELETE FROM pdpp_lifecycle_grants WHERE grant_id = ANY($1::text[])", [ids]);
     await closePostgresStorage();
   }
 });

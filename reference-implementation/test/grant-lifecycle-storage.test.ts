@@ -49,3 +49,36 @@ test("lifecycle schema retains independent records across SQLite reopen and reje
     rmSync(dir, { force: true, recursive: true });
   }
 });
+test("grant revocation durably records the first ending in the same SQLite transaction", () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const insert = db.prepare(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, expires_at, status)
+      VALUES (?, 'owner-a', 'client-a', '{}', 'continuous', '2020-01-01T00:00:00Z', ?, ?)`);
+    const end = db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ?");
+    const history = db.prepare("SELECT ending, ended_at FROM pdpp_lifecycle_grants WHERE grant_id = ?");
+    const past = "2021-01-01T00:00:00Z";
+    insert.run("live", null, "active");
+    insert.run("expired", past, "active");
+    insert.run("legacy", null, "revoked");
+    insert.run("rollback", null, "active");
+    insert.run("invalid-clock", "not-an-instant", "active");
+    end.run("live");
+    const first = history.get("live") as { ending: string; ended_at: string } | undefined;
+    assert.equal(first?.ending, "revoked");
+    assert.ok(first && Number.isFinite(Date.parse(first.ended_at)));
+    end.run("live");
+    assert.deepEqual(history.get("live"), first);
+    end.run("expired");
+    assert.deepEqual(history.get("expired"), { ending: "expired", ended_at: past });
+    end.run("legacy");
+    assert.equal(history.get("legacy"), undefined);
+    end.run("invalid-clock");
+    assert.deepEqual(history.get("invalid-clock"), { ending: null, ended_at: null });
+    assert.throws(() => db.transaction(() => { end.run("rollback"); throw new Error("fixture rollback"); })());
+    assert.equal(history.get("rollback"), undefined);
+    assert.deepEqual(db.prepare("SELECT status FROM grants WHERE grant_id = ?").get("rollback"), { status: "active" });
+  } finally {
+    closeDb();
+  }
+});
