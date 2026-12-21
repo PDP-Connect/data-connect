@@ -37,6 +37,7 @@ import {
   makeConnectorInstanceSourceBindingKey as canonicalSourceBindingKey,
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { GRANT_LIFECYCLE_SCHEMA } from "./grant-lifecycle-schema.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
@@ -993,6 +994,8 @@ CREATE TABLE IF NOT EXISTS grants (
   trace_id       TEXT,
   scenario_id    TEXT
 );
+
+${GRANT_LIFECYCLE_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS pairwise_identity_handles (
   issuer TEXT NOT NULL,
