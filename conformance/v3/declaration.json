@@ -52,8 +52,8 @@
       "source": "discovery:authorization-server#/revocation_endpoint"
     },
     "extension-profiles": {
-      "answer": false,
-      "source": "repo:reference-implementation/operations/as-authorization-server-metadata/index.ts#L77"
+      "answer": true,
+      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#L267"
     },
     "evidence-profiles": {
       "answer": false,
