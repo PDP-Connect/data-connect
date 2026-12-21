@@ -13,7 +13,7 @@ type LifecycleCredential = {
   readonly tokenDigest: string;
   readonly subjectId: string;
   readonly clientId: string;
-  readonly kind: "access_token" | "refresh_token";
+  readonly kind: "access_token" | "refresh_token" | "recovery_token";
   readonly grantIds: readonly string[];
 };
 function coveredGrantIds(grantIds: readonly string[]): string[] {

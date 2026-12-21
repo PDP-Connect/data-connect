@@ -57,6 +57,17 @@ CREATE TABLE IF NOT EXISTS pdpp_lifecycle_credential_grants (
   FOREIGN KEY (token_digest, subject_id, client_id) REFERENCES pdpp_lifecycle_credentials(token_digest, subject_id, client_id),
   FOREIGN KEY (grant_id, subject_id, client_id) REFERENCES pdpp_lifecycle_grants(grant_id, subject_id, client_id)
 );
+
+CREATE TABLE IF NOT EXISTS pdpp_lifecycle_recovery_codes (
+  code_digest TEXT PRIMARY KEY NOT NULL CHECK (length(code_digest) = 64 AND code_digest = lower(code_digest)),
+  subject_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  expires_ms BIGINT NOT NULL,
+  consumed_ms BIGINT,
+  approval_json TEXT NOT NULL
+);
 `;
 /** Record the first provable ending as part of the canonical grant status UPDATE. */
 export const SQLITE_GRANT_FIRST_ENDING_SCHEMA = `
