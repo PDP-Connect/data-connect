@@ -1,0 +1,85 @@
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "data-connect",
+    "pins": {
+      "suite": "4824ab8decfe714c1b7f06896aaeb69110580346",
+      "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": [
+      "./launch"
+    ],
+    "verbs": [
+      "prepare",
+      "up",
+      "down",
+      "release"
+    ],
+    "envNames": [
+      "OWNER_TOKEN",
+      "OWNER_PASSWORD"
+    ]
+  },
+  "configurations": {
+    "builds": []
+  },
+  "listeners": [
+    "AS",
+    "RS"
+  ],
+  "addresses": {
+    "authorizationServer": "{listener.AS}",
+    "resourceServer": "{listener.RS}",
+    "health": "{as}/.well-known/oauth-authorization-server",
+    "signIn": "{as}/owner/login?method=password"
+  },
+  "peers": {
+    "needs": [
+      "client"
+    ]
+  },
+  "identities": {
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      },
+      "login": "owner",
+      "secret": "${OWNER_PASSWORD}",
+      "signIn": "page"
+    }
+  },
+  "clients": [
+    {
+      "name": "client",
+      "type": "public",
+      "registration": "route"
+    },
+    {
+      "name": "client2",
+      "type": "public",
+      "registration": "route"
+    }
+  ],
+  "ownerReadScope": {
+    "connector_id": "{sourceAlias}"
+  },
+  "authorizationEntry": {
+    "flow": "authorization-code",
+    "pkce": true
+  },
+  "timings": {
+    "startSeconds": 300
+  },
+  "sourceAliases": {
+    "https://fixture.invalid/source": "pdpp-conformance-fixture",
+    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
+  }
+}

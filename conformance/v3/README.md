@@ -7,12 +7,12 @@ launcher that boots a throwaway server. The suite sends every request itself and
 | File | Holds |
 | --- | --- |
 | `declaration.json` | roles, topology, the 21 capability answers each with a source line, and what is not offered |
-| `parameters.json` | pins, listeners (`AS`, `RS`), addresses, identities, the client, routes, owner pages, build list |
+| `parameters.base.json` plus `parts/*.json` | pins, listeners (`AS`, `RS`), addresses, identities, the client, routes, owner pages, build list |
 | `launch` | verbs `prepare`, `up`, `down`, `release`; one fresh SQLite store per run under `$PDPP_STATE_DIR` |
 
 ## Run
 
-From a checkout of `PDP-Connect/pdpp` at the commit in `parameters.json` `subject.pins.suite`, with
+From a checkout of `PDP-Connect/pdpp` at the commit in `parameters.base.json` plus `parts/*.json` `subject.pins.suite`, with
 `pnpm install --frozen-lockfile --filter @pdpp/conformance-suite...` done, and this repository installed:
 
 ```sh
@@ -34,8 +34,8 @@ cleanup if a launcher's process is killed before it can clean up.
 ## Known limits of this kit
 
 - DataConnect has no setting for token or grant lifetimes and no clock verb, so `configurations.builds` is empty.
-  A suite that requires one of those controls for a throwaway server will refuse this kit. This is intentional:
-  the launcher does not offer these controls, and a refusal is not a conformance result.
+  The pinned suite treats absent lifetime controls as an intake gap; expiry records are not measured.
+  The kit does not simulate those controls or mark an unrun test as passing.
 - The capability answers cite repository lines that resolve but were chosen quickly; the product team should
   confirm each answer and its source before anyone relies on the claim.
 - No second owner, owner narrowing or language choice is offered (`notOffered`).
@@ -56,3 +56,11 @@ cleanup if a launcher's process is killed before it can clean up.
   all bound values; the earlier template fault came from using `{record.key}` outside that scope.
 - The suite's `declarationDocumentSubmit` route is not declared: DataConnect's `POST /connectors` takes a connector
   manifest, not a whole Core declaration document, so there is nothing to point it at (the first draft's gap G6).
+
+
+## Measuring in CI
+
+The measurement and offline-join tools are separately pinned in `conformance/suite-pins.sh`.
+CI measures the checked-out revision using `--pin product=<checkout SHA>`; the launcher reports the same commit in `prepare`.
+Eight disposable groups are joined only when every planned slice has a complete receipt and confirmed cleanup.
+The public artifact is the suite's assessment, not server logs, and a complete measurement does not mean that every record passed.

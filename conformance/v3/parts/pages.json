@@ -1,0 +1,74 @@
+{
+  "pages": [
+    {
+      "task": "sign-in",
+      "match": "{as}/owner/login*",
+      "commands": [
+        [
+          "text",
+          "css",
+          "input[name='password']",
+          "{actor.secret}"
+        ],
+        [
+          "click",
+          "css",
+          "form[action='/owner/login'] button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "show",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "form[action='/consent/review'], form[action='/consent/approve']"
+        ]
+      ]
+    },
+    {
+      "task": "approve",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "input[name='confirm_reviewed_decision']"
+        ],
+        [
+          "click",
+          "css",
+          "#hosted-ui-request-allow button[type='submit']"
+        ],
+        [
+          "wait",
+          "css",
+          "#hosted-ui-final-review button[type='submit']"
+        ],
+        [
+          "click",
+          "css",
+          "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
+        ],
+        [
+          "click",
+          "css",
+          "#hosted-ui-final-review button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "deny",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "form[action='/consent/deny'] button[type='submit']"
+        ]
+      ]
+    }
+  ]
+}

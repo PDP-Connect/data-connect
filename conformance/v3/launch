@@ -196,7 +196,7 @@ mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
 ready=false
 deadline=$((SECONDS + 120))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  kill -0 "$pid" 2>/dev/null || { tail -40 "$STATE/server.log" >&2; die "the server exited during start"; }
+  kill -0 "$pid" 2>/dev/null || die "the server exited during start; private log withheld"
   if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
      curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
     ready=true
@@ -204,7 +204,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   fi
   sleep 0.5
 done
-[ "$ready" = true ] || { tail -40 "$STATE/server.log" >&2; die "both discovery documents did not answer before the startup deadline"; }
+[ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
 
 csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
 json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
@@ -245,7 +245,7 @@ OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$clie
   --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token)" || die "owner token redemption failed"
 rm -f -- "$JAR"
 
-# The env file holds only the names in parameters.json launcher.envNames (contract section 6.4).
+# The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
 ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
 OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" python3 -I -c '
 import json, os

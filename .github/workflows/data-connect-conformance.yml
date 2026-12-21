@@ -1,0 +1,174 @@
+name: DataConnect conformance
+on:
+  pull_request:
+    paths:
+      - "conformance/**"
+      - ".github/workflows/data-connect-conformance.yml"
+      - ".github/actions/dc-conformance-setup/**"
+  schedule:
+    - cron: "27 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      slices: ${{ steps.plan.outputs.slices }}
+      product: ${{ steps.plan.outputs.product }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dc-conformance-setup
+        id: setup
+        with:
+          mode: measure
+      - id: plan
+        name: Assemble, check and plan
+        env:
+          SUITE: ${{ steps.setup.outputs.suite }}
+        run: |
+          set -euo pipefail
+          printf 'product=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          cd "$SUITE"
+          node --import tsx src/cli.ts assemble "$GITHUB_WORKSPACE/conformance/v3" --out "$RUNNER_TEMP/dc-parameters.json"
+          node --import tsx src/cli.ts check-kit "$GITHUB_WORKSPACE/conformance"
+          node --import tsx --input-type=module <<'NODE'
+          import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { everyTestId } from "./src/run/flip-runtool-parallel.ts";
+          import { splitGroup } from "./src/run/flip-runtool-group.ts";
+          import { CONFIRMATION_ONLY_CASES } from "./src/tests/family-registry.ts";
+          const ids = (await everyTestId()).filter((id) => !CONFIRMATION_ONLY_CASES.has(id.replace(/^family:/u, "")));
+          if (ids.length < 8 || new Set(ids).size !== ids.length) throw new Error("Invalid suite catalogue");
+          const slots = splitGroup(ids, 8).slots;
+          if (slots.length !== 8 || slots.some((slot) => !slot.length)) throw new Error("Eight nonempty slices required");
+          const dir = join(process.env.RUNNER_TEMP, "dc-plan");
+          mkdirSync(dir);
+          const slices = slots.map((slot, i) => {
+            writeFileSync(join(dir, "slice-" + i + ".txt"), slot.join("\n") + "\n");
+            return i;
+          });
+          writeFileSync(join(dir, "slices.json"), JSON.stringify(slices));
+          appendFileSync(process.env.GITHUB_OUTPUT, "slices=" + JSON.stringify(slices) + "\n");
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dc-conformance-plan
+          path: ${{ runner.temp }}/dc-plan/
+          if-no-files-found: error
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: ${{ fromJSON(needs.plan.outputs.slices) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.product }}
+          persist-credentials: false
+      - uses: ./.github/actions/dc-conformance-setup
+        id: setup
+        with:
+          mode: measure
+      - uses: actions/download-artifact@v4
+        with:
+          name: dc-conformance-plan
+          path: ${{ runner.temp }}/dc-plan
+      - name: Install DataConnect dependencies
+        run: |
+          if ! corepack pnpm install --frozen-lockfile >"$RUNNER_TEMP/dc-install.log" 2>&1; then
+            echo "DataConnect dependency installation failed; private log withheld" >&2
+            exit 1
+          fi
+      - name: Measure throwaway AS and RS
+        env:
+          SUITE: ${{ steps.setup.outputs.suite }}
+          INDEX: ${{ matrix.slice }}
+          PRODUCT: ${{ needs.plan.outputs.product }}
+        run: |
+          set -euo pipefail
+          . conformance/suite-pins.sh
+          [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
+          plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
+          part="$RUNNER_TEMP/dc-part"
+          rc=0
+          (cd "$SUITE" && node --import tsx src/cli.ts run \
+            --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
+            --executor suite --suite-arg=--assessment-public --group "$plan" --out "$part") \
+            >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+          printf 'Slice %s suite exit: %s\n' "$INDEX" "$rc" >> "$GITHUB_STEP_SUMMARY"
+          (( rc <= 2 )) || exit 1
+          node conformance/scripts/measure-receipts.mjs slice \
+            "$part" "$RUNNER_TEMP/dc-public-part" "$plan" "$PDPP_SUITE_COMMIT" "$PRODUCT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dc-conformance-part-${{ matrix.slice }}
+          path: ${{ runner.temp }}/dc-public-part/
+          if-no-files-found: error
+          retention-days: 7
+
+  result:
+    needs: [plan, measure]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require completed measurement jobs
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MEASURE: ${{ needs.measure.result }}
+        run: |
+          if [[ "$PLAN" != success || "$MEASURE" != success ]]; then
+            echo "No complete measurement: plan or slice failed." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.product }}
+          persist-credentials: false
+      - uses: ./.github/actions/dc-conformance-setup
+        id: setup
+        with:
+          mode: join
+      - uses: actions/download-artifact@v4
+        with:
+          name: dc-conformance-plan
+          path: ${{ runner.temp }}/dc-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dc-conformance-part-*
+          path: ${{ runner.temp }}/dc-parts
+      - name: Join exact, complete slice receipts
+        env:
+          SUITE: ${{ steps.setup.outputs.suite }}
+          PRODUCT: ${{ needs.plan.outputs.product }}
+        run: |
+          set -euo pipefail
+          . conformance/suite-pins.sh
+          node conformance/scripts/measure-receipts.mjs parts "$RUNNER_TEMP/dc-plan" \
+            "$RUNNER_TEMP/dc-parts" "$PDPP_SUITE_COMMIT" "$PRODUCT" > "$RUNNER_TEMP/dc-parts.txt"
+          mapfile -t parts < "$RUNNER_TEMP/dc-parts.txt"
+          (( ${#parts[@]} > 0 ))
+          joined="$RUNNER_TEMP/dc-joined"
+          rc=0
+          (cd "$SUITE" && node --import tsx src/cli.ts run join --out "$joined" "${parts[@]}") \
+            >"$RUNNER_TEMP/dc-join.log" 2>&1 || rc=$?
+          (( rc <= 2 )) || exit 1
+          node conformance/scripts/measure-receipts.mjs joined "$joined" \
+            "$RUNNER_TEMP/dc-public-assessment" "$PDPP_SUITE_COMMIT" "$PRODUCT"
+          printf 'Complete measured assessment for %s (suite %s); not a passing verdict.\n' \
+            "$PRODUCT" "$PDPP_SUITE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dataconnect-conformance-assessment
+          path: ${{ runner.temp }}/dc-public-assessment/assessment.json
+          if-no-files-found: error
