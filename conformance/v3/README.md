@@ -65,12 +65,15 @@ CI measures the checked-out revision using `--pin product=<checkout SHA>`; the l
 Eight disposable groups are joined only when every planned slice has a complete receipt and confirmed cleanup.
 The public artifact is the suite's assessment, not server logs, and a complete measurement does not mean that every record passed.
 
-CI compares the joined public assessment to `conformance/reports/assessment.json`. Loss of a measured pass or a new fail is red; unchanged known fails, inconclusive and not-run records are not passes but do not fail the comparison. Missing or incompatible evidence is red separately.
+CI compares the joined public assessment to `conformance/scripts/assessment-baseline.json`. A lost pass, new fail, new error or dropped fail is red. Other worsened or missing records are listed for review. The compact file keeps pass/fail/error as individual rows, plus only role and ID indexes for other verdicts so disappeared records remain visible. The full public JSON and Markdown are still the published evidence.
 
-To record or refresh the baseline, download `dataconnect-conformance-assessment` from one trusted, complete run at the intended pins. Check the suite revision, Core text, run date, verdicts and evidence gaps. Commit the suite-generated JSON and Markdown **together**, from that same artifact.
+To record or refresh the baseline, download `dataconnect-conformance-assessment` from one trusted, complete run at the intended pins. Check the suite revision, Core text, run date, verdicts and evidence gaps. Generate the compact baseline from the JSON and commit it alongside the matching suite-generated public JSON and Markdown.
 
 ```sh
 mkdir -p conformance/reports
+node conformance/scripts/compare-result.mjs --record /path/to/extracted/assessment.json --out assessment-baseline.next.json
+# Review the compact diff before replacing the committed baseline.
+mv assessment-baseline.next.json conformance/scripts/assessment-baseline.json
 cp /path/to/extracted/assessment.json conformance/reports/assessment.json
 cp /path/to/extracted/assessment.md conformance/reports/assessment.md
 ```

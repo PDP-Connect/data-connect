@@ -201,6 +201,6 @@ jobs:
       - name: Compare against the committed assessment
         run: |
           node conformance/scripts/compare-result.mjs \
-            --base conformance/reports/assessment.json \
+            --base conformance/scripts/assessment-baseline.json \
             --new "$RUNNER_TEMP/dc-public-assessment/assessment.json" \
             --summary "$GITHUB_STEP_SUMMARY"

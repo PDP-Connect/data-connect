@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compareResults, main } from "./compare-result.mjs";
+import { compareResults, createBaseline, formatBaseline, main } from "./compare-result.mjs";
 
 const row = (verdict, { role = "authorization-server", id = "4.6-3", evidenceMode = "observed" } = {}) =>
   ({ record: { role, id }, state: "selected", verdict, evidenceMode });
@@ -76,4 +76,44 @@ test("CLI refuses a missing baseline and writes the reason to the CI summary", (
   const text = readFileSync(summary, "utf8");
   assert.match(text, /\| 4\.6-4 \| authorization-server \| pass \| missing \| LOST \|/u);
   assert.match(text, /\| 4\.6-3 \| authorization-server \| missing \| pass \| IMPROVED \|/u);
+});
+
+for (const prior of ["not-run", "inconclusive", "warning", "fail"]) {
+  test(prior + " becoming error is red", () => {
+    const out = compare([row(prior)], [row("error")]);
+    assert.equal(out.exit, 1);
+    assert.equal(out.findings[0].status, "NEW ERROR");
+  });
+}
+
+test("new error is red, but an already recorded error is not new", () => {
+  const before = [row("error", { id: "4.6-4" })];
+  assert.equal(compare(before, before).exit, 0);
+  const out = compare(before, [...before, row("error")]);
+  assert.equal(out.exit, 1);
+  assert.equal(out.findings[0].status, "NEW ERROR");
+});
+
+test("dropped fail is red; dropped inconclusive is shown without a red gate", () => {
+  const retained = row("pass", { id: "4.6-4" });
+  for (const v of ["fail", "inconclusive"]) {
+    const out = compare([row(v), retained], [retained]);
+    assert.equal(out.exit, v === "fail" ? 1 : 0);
+    assert.equal(out.findings[0].status, v === "fail" ? "DROPPED FAIL" : "DROPPED");
+    assert.equal(out.findings[0].now, "missing");
+  }
+});
+
+test("compact baseline retains decisions and enough context to report other worsening", () => {
+  const raw = report([row("pass"), row("fail", { id: "4.6-4" }), row("error", { id: "4.6-5" }),
+    row("inconclusive", { id: "4.6-6" }), row("warning", { id: "4.6-7" })]);
+  const compact = createBaseline(raw);
+  assert.deepEqual(compact.records.map(({ verdict }) => verdict), ["pass", "fail", "error"]);
+  assert.ok(!formatBaseline(compact).includes("evidenceMode"));
+  const packed = JSON.parse(formatBaseline(compact));
+  const current = report([...raw.records.slice(0, 3), row("not-run", { id: "4.6-6" })]);
+  const out = compareResults(packed, current);
+  assert.deepEqual(out, compareResults(raw, current));
+  assert.equal(out.exit, 0);
+  assert.deepEqual(out.findings.map(({ status }) => status), ["WORSE", "DROPPED"]);
 });

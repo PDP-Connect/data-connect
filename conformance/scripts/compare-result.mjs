@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -44,14 +44,70 @@ function rows(value, label) {
 const same = (a, b) => typeof a === "string" && a.length > 0 && a === b;
 const description = (row) => !row ? "missing" : row.state !== "selected" ? row.state :
   row.evidenceMode === "attested" ? row.verdict + " (attested)" : row.verdict;
-const regressions = new Set(["REGRESSED", "LOST", "NEW FAIL"]);
+const regressions = new Set(["REGRESSED", "LOST", "NEW FAIL", "NEW ERROR", "DROPPED FAIL"]);
+const compactFormat = "pdpp-regression-baseline/1";
+const tracked = new Set(["pass", "fail", "error"]);
+const informational = ["not-applicable", "warning", "uncovered", "inconclusive", "not-run", "attested-pass"];
+const severity = ["not-applicable", "attested-pass", "warning", "uncovered", "inconclusive", "not-run"];
+const lexical = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const stateOf = (row) => row.state !== "selected" ? row.state :
+  row.verdict === "pass" && row.evidenceMode === "attested" ? "attested-pass" : row.verdict;
+
+export function createBaseline(assessment) {
+  if (!same(assessment?.suite?.revision, assessment?.suite?.revision) ||
+      !same(assessment?.spec?.sha256, assessment?.spec?.sha256)) throw new Error("Missing suite revision or Core digest.");
+  const records = [], byKind = new Map();
+  for (const [key, row] of [...rows(assessment, "joined assessment")].sort(([a], [b]) => lexical(a, b))) {
+    const { id, role = "" } = row.record;
+    const verdict = stateOf(row);
+    if (tracked.has(verdict)) records.push({ role, id, verdict });
+    else {
+      const group = JSON.stringify([role, verdict]);
+      const ids = byKind.get(group) ?? [];
+      ids.push(key.slice(key.indexOf("\0") + 1));
+      byKind.set(group, ids);
+    }
+  }
+  const other = [...byKind].sort(([a], [b]) => lexical(a, b)).map(([group, ids]) => {
+    const [role, verdict] = JSON.parse(group);
+    return { role, verdict, ids: ids.join(" ") };
+  });
+  return { format: compactFormat, suite: { revision: assessment.suite.revision },
+    spec: { sha256: assessment.spec.sha256 }, records, other };
+}
+
+export function formatBaseline({ format, suite, spec, records, other }) {
+  const block = (key, entries) => [`  "${key}": [`, entries.map((row) => "    " + JSON.stringify(row)).join(",\n"), "  ]"].filter(Boolean).join("\n");
+  return ["{", `  "format": ${JSON.stringify(format)},`, `  "suite": ${JSON.stringify(suite)},`,
+    `  "spec": ${JSON.stringify(spec)},`, block("records", records) + ",", block("other", other), "}", ""].join("\n");
+}
+
+function expandBaseline(base) {
+  if (base.format !== compactFormat || !Array.isArray(base.records) || !Array.isArray(base.other)) {
+    throw new Error("Invalid compact conformance baseline.");
+  }
+  const row = (role, id, verdict) => verdict === "attested-pass" ?
+    { record: { role, id }, state: "selected", verdict: "pass", evidenceMode: "attested" } :
+    ["uncovered", "not-applicable"].includes(verdict) ? { record: { role, id }, state: verdict } :
+      { record: { role, id }, state: "selected", verdict, evidenceMode: "observed" };
+  return rows({ records: [
+    ...base.records.map(({ role, id, verdict }) => {
+      if (!tracked.has(verdict)) throw new Error("Invalid compact baseline decision.");
+      return row(role, id, verdict);
+    }),
+    ...base.other.flatMap(({ role, verdict, ids }) => {
+      if (!informational.includes(verdict) || typeof ids !== "string" || !ids) throw new Error("Invalid compact baseline inventory.");
+      return ids.split(" ").map((id) => row(role, id, verdict));
+    }),
+  ] }, "baseline");
+}
 
 export function compareResults(base, current) {
   // A suite or Core text change can change the test catalogue; compare only like for like.
   if (!same(base?.suite?.revision, current?.suite?.revision) || !same(base?.spec?.sha256, current?.spec?.sha256)) {
     throw new Error("Suite revision or Core text differs. Record a new baseline with the pin change.");
   }
-  const before = rows(base, "baseline");
+  const before = base.format === undefined ? rows(base, "baseline") : expandBaseline(base);
   const after = rows(current, "joined assessment");
   const findings = [];
   for (const key of [...new Set([...before.keys(), ...after.keys()])].sort()) {
@@ -59,10 +115,18 @@ export function compareResults(base, current) {
     const b = after.get(key);
     const { id, role = "" } = (a ?? b).record;
     let status;
-    if (measuredPass(a) && failed(b)) status = "REGRESSED";
+    if (b?.state === "selected" && b.verdict === "error" && !(a?.state === "selected" && a.verdict === "error")) status = "NEW ERROR";
+    else if (measuredPass(a) && failed(b)) status = "REGRESSED";
     else if (measuredPass(a) && !measuredPass(b)) status = "LOST";
     else if (!failed(a) && failed(b)) status = "NEW FAIL";
+    else if (a && !b) status = failed(a) ? "DROPPED FAIL" : "DROPPED";
     else if (!measuredPass(a) && measuredPass(b)) status = "IMPROVED";
+    else if (a && b) {
+      const priorRank = severity.indexOf(stateOf(a));
+      const currentRank = severity.indexOf(stateOf(b));
+      if (priorRank >= 0 && currentRank > priorRank) status = "WORSE";
+      else if (failed(a) && !failed(b)) status = "FAILURE NO LONGER MEASURED";
+    }
     if (status) findings.push({ id, role, prior: description(a), now: description(b), status });
   }
   return { findings, exit: findings.some(({ status }) => regressions.has(status)) ? 1 : 0 };
@@ -74,7 +138,7 @@ function render({ findings }) {
     "| Record | Role | Baseline | New | Status |",
     "| --- | --- | --- | --- | --- |",
     ...findings.map(({ id, role, prior, now, status }) => `| ${id} | ${role || "-"} | ${prior} | ${now} | ${status} |`),
-    ...(findings.length ? [] : ["| — | — | — | — | No lost passes, new failures, or new measured passes |"]),
+    ...(findings.length ? [] : ["| — | — | — | — | No reportable changes |"]),
     "",
   ].join("\n");
 }
@@ -89,8 +153,14 @@ export function main(args) {
   try {
     const { values } = parseArgs({ args, options: {
       base: { type: "string" }, new: { type: "string" }, summary: { type: "string" },
+      record: { type: "string" }, out: { type: "string" },
     } });
     summary = values.summary;
+    if (values.record || values.out) {
+      if (!values.record || !values.out || values.base || values.new || summary) throw new Error("Expected --record FILE --out NEW_FILE.");
+      writeFileSync(values.out, formatBaseline(createBaseline(readJson(values.record, "joined assessment"))), { flag: "wx" });
+      return 0;
+    }
     if (!values.base || !values.new) throw new Error("Expected --base FILE --new FILE [--summary FILE].");
     const result = compareResults(readJson(values.base, "baseline"), readJson(values.new, "joined assessment"));
     report(render(result), summary);
