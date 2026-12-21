@@ -224,6 +224,7 @@ interface PendingRequestClient {
 }
 
 interface PendingRequest {
+  approval_review_minima_digest?: string | undefined;
   device_authorization?: "issued" | "consumed";
   client: PendingRequestClient;
   manifest_version?: string | undefined;
@@ -1087,6 +1088,7 @@ const SUPPORTED_STREAM_SELECTION_FIELDS = new Set([
   "view",
 ]);
 const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
+  "approval_review_minima_digest",
   "device_authorization",
   "client",
   "manifest_version",
@@ -4810,6 +4812,17 @@ function requestedMinimums(selection: GrantSelection) {
   );
 }
 
+// Keep the original client minima bound to a review without extending its contract.
+function approvalReviewMinimumsDigest(request: Partial<PendingRequest> | StagedBatchRequest, reviewDigest: string): string | null {
+  const selections = isStagedBatchRequest(request)
+    ? request.entries.map((entry) => entry.selection)
+    : [request.selection];
+  const minima = selections.map((selection) => selection ? requestedMinimums(selection) : []);
+  return minima.some((streams) => streams.length > 0)
+    ? `sha256:${base64UrlSha256(canonicalApprovalReviewJson({ minima, reviewDigest }))}`
+    : null;
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
   client: PendingRequestClient;
@@ -4821,10 +4834,8 @@ function buildApprovalReviewArtifact(input: {
   const { request } = input;
   const snapshot = readRetainedSourceDeclarationSnapshot(request);
   const { selection } = request;
-  const minima = requestedMinimums(selection);
   const artifact = {
     access_mode: selection.access_mode,
-    ...(minima.length > 0 && { requested_minimums: minima }),
     ai_training_consented: input.aiTrainingConsented,
     client: approvalReviewClient(input.client),
     client_claims: normalizeApprovalReviewClientClaims(selection.client_claims),
@@ -4868,6 +4879,8 @@ function buildConsentDeclarationDisplay(
     }[];
     const selected = new Set(streams.map(stream => stream.name));
     return {
+      // These are the client's staged terms, not members of the review wire artifact.
+      requestedMinimums: requestedMinimums(request.selection),
       sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
       streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
         approvalTypeLabel(stream.name, stream.display?.label),
@@ -4921,10 +4934,8 @@ function buildBatchApprovalReviewArtifact(input: {
     source_narrowing: input.sourceNarrowing,
     sources: input.entries.map(({ index, request, resolvedStreams }) => {
       const snapshot = readRetainedSourceDeclarationSnapshot(request);
-      const minima = requestedMinimums(request.selection);
       return {
         access_mode: request.selection.access_mode,
-        ...(minima.length > 0 && { requested_minimums: minima }),
         client_claims: normalizeApprovalReviewClientClaims(request.selection.client_claims),
         index,
         purpose_code: request.selection.purpose_code,
@@ -4949,18 +4960,22 @@ async function persistApprovalReviewArtifact(input: {
   artifactJson: string;
   digest: string;
   revision: string;
+  request: PendingRequest | StagedBatchRequest;
   subjectId: string;
 }): Promise<void> {
+  const minimaDigest = approvalReviewMinimumsDigest(input.request, input.digest);
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `UPDATE pending_consents
           SET approval_review_revision = $2,
               approval_review_digest = $3,
-              approval_review_json = $4::jsonb
+              approval_review_json = $4::jsonb,
+              params_json = CASE WHEN $6::text IS NULL THEN params_json - 'approval_review_minima_digest'
+                ELSE jsonb_set(params_json, '{approval_review_minima_digest}', to_jsonb($6::text)) END
         WHERE device_code = $1
           AND status = 'pending'
           AND (approval_review_json IS NULL OR approval_review_json #>> '{subject,id}' = $5)`,
-      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId]
+      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId, minimaDigest]
     );
     if (result.rowCount !== 1) {
       const err: AuthError = new Error("Pending consent approval conflict");
@@ -4973,11 +4988,13 @@ async function persistApprovalReviewArtifact(input: {
     `UPDATE pending_consents
         SET approval_review_revision = ?,
             approval_review_digest = ?,
-            approval_review_json = ?
+            approval_review_json = ?,
+            params_json = CASE WHEN ? IS NULL THEN json_remove(params_json, '$.approval_review_minima_digest')
+              ELSE json_set(params_json, '$.approval_review_minima_digest', ?) END
       WHERE device_code = ?
         AND status = 'pending'
         AND (approval_review_json IS NULL OR json_extract(approval_review_json, '$.subject.id') = ?)`,
-    [input.revision, input.digest, input.artifactJson, input.deviceCode, input.subjectId]
+    [input.revision, input.digest, input.artifactJson, minimaDigest, minimaDigest, input.deviceCode, input.subjectId]
   );
   if (result.changes !== 1) {
     const err: AuthError = new Error("Pending consent approval conflict");
@@ -5076,6 +5093,11 @@ function parsePersistedApprovalReviewRow(
   });
   if (validation.ok !== true) {
     throw bindingError("invalid_request", "Pending consent review is malformed; review the request again");
+  }
+  const pending = parsePendingConsentRequest(row.params_json);
+  const expectedMinimaDigest = approvalReviewMinimumsDigest(pending, digest);
+  if ((pending.approval_review_minima_digest ?? null) !== expectedMinimaDigest) {
+    throw bindingError("invalid_request", "Pending consent review is stale");
   }
   requireReviewSourceTrustMatchesSourceKind(parsed);
   return parsed;
@@ -8376,7 +8398,7 @@ async function getPendingConsentBatch(
       const batchState = await buildReviewedBatchApprovalState(request, row, opts.subjectId, {
         ...opts,
       });
-      await persistApprovalReviewArtifact({ deviceCode: row.device_code, subjectId: opts.subjectId, ...batchState.review });
+      await persistApprovalReviewArtifact({ deviceCode: row.device_code, request, subjectId: opts.subjectId, ...batchState.review });
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
@@ -9343,7 +9365,7 @@ async function displayPendingConsent(
         resolvedStreams: resolvedStreams ?? [],
         subjectId: opts.subjectId,
       });
-      await persistApprovalReviewArtifact({ deviceCode, subjectId: opts.subjectId, ...artifact });
+      await persistApprovalReviewArtifact({ deviceCode, request, subjectId: opts.subjectId, ...artifact });
       const persisted = await readValidatedPersistedApprovalReview(deviceCode);
       review = persisted.artifact;
       row.approval_review_digest = persisted.digest;
@@ -9444,7 +9466,10 @@ export async function approveGrant(
     ({ sourceBinding, storageBinding } = requireStructuredPendingRequestBindings(request));
     request.source_binding = describeSourceBinding(sourceBinding);
     request.storage_binding = normalizeStorageBinding(storageBinding);
-    ({ resolvedStreams } = reviewed);
+    resolvedStreams = applyRetainedSelectionMinima(request.selection, reviewed.resolvedStreams);
+    if (resolvedStreams.length !== reviewed.resolvedStreams.length) {
+      throw bindingError("access_denied", "The reviewed selection no longer meets its authorization minimums.");
+    }
   } catch (err: unknown) {
     if (!isAuthError(err)) {
       throw err;

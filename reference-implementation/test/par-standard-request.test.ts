@@ -152,7 +152,7 @@ test("the conformance kit can redeem the code issued after the owner's review", 
     const manifest = await registerSpotify(asUrl);
     const clientId = await registerClient(asUrl, "Kit authorization-code client");
     const verifier = randomBytes(32).toString("base64url");
-    const authorization = details(manifest).map((detail) => ({ ...detail, streams: [{ name: "*", fields: ["*"] }] }));
+    const authorization = details(manifest).map((detail) => ({ ...(detail as Record<string, unknown>), streams: [{ name: "*", fields: ["*"] }] }));
     const pushed = await push(asUrl, pushedForm(clientId, manifest, {
       authorization_details: JSON.stringify(authorization),
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),

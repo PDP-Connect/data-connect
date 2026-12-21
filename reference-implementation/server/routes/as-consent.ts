@@ -902,6 +902,10 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           )
         );
       } catch (err) {
+        if (err instanceof Error && "code" in err && err.code === "access_denied") {
+          ctx.pdppError(res, 403, "access_denied", err.message);
+          return;
+        }
         ctx.handleError(res, err);
       }
     }

@@ -1809,7 +1809,6 @@ interface ApprovalReviewSourceDeclaration {
 }
 
 interface ApprovalReviewSourceEntry {
-  requested_minimums?: Array<{ stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }>;
   access_mode: string;
   client_claims: PendingClientClaims | null;
   index: number;
@@ -1823,7 +1822,6 @@ interface ApprovalReviewSourceEntry {
 }
 
 interface SingleApprovalReviewArtifact {
-  requested_minimums?: Array<{ stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }>;
   access_mode: string;
   ai_training_consented: boolean | null;
   client: ApprovalReviewClient;
@@ -1863,6 +1861,7 @@ interface ConsentDeclarationDisplay {
   allStreamsCount: number | null;
   fieldCounts?: Readonly<Record<string, number>>;
   requiredFields?: Readonly<Record<string, readonly string[]>>;
+  requestedMinimums?: readonly { stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }[];
 }
 
 export interface PendingGrant {
@@ -2318,13 +2317,16 @@ function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRen
     .join("\n");
 }
 
-function buildReviewedSelectionFacts(review: SingleApprovalReviewArtifact | ApprovalReviewSourceEntry) {
+function buildReviewedSelectionFacts(
+  review: SingleApprovalReviewArtifact | ApprovalReviewSourceEntry,
+  display?: ConsentDeclarationDisplay,
+) {
   return [
     { label: "Purpose code", value: review.purpose_code },
     { label: "Purpose description", value: displayOptional(review.purpose_description) },
     { label: "Access mode", value: review.access_mode },
     { label: "Selection preset", value: displayOptional(review.selection_preset) },
-    ...(review.requested_minimums ?? []).flatMap((minimum) => [
+    ...(display?.requestedMinimums ?? []).flatMap((minimum) => [
       ...(minimum.fields ? [{ label: `Minimum fields (${minimum.stream})`, value: minimum.fields.join(", ") }] : []),
       ...(minimum.time_range ? [
         { label: `Minimum from (${minimum.stream})`, value: minimum.time_range.since },
@@ -2842,7 +2844,7 @@ function renderReviewedBatchConsentHtml(
             { label: "Approval order", value: order + 1 },
             { label: "Staged source index", value: source.index },
             ...buildReviewedSourceFacts(source.source, source.source_declaration),
-            ...buildReviewedSelectionFacts(source),
+            ...buildReviewedSelectionFacts(source, cards[order]?.consentDisplay),
           ]),
           buildClientClaimsBlock(source.client_claims, ui),
           renderReviewedNarrowing(review.source_narrowing[String(source.index)], ui),
@@ -3242,7 +3244,7 @@ function renderReviewedSingleConsentHtml(
         renderAuthorshipBlock(
           "client",
           "Reviewed purpose",
-          ui.renderKeyValueList(buildReviewedSelectionFacts(review)),
+          ui.renderKeyValueList(buildReviewedSelectionFacts(review, pending.consentDisplay)),
           ui
         ),
         renderAuthorshipBlock(

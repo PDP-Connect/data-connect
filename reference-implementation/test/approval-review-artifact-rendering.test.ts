@@ -935,20 +935,72 @@ test("PAR rejects a missing fields or view selector and validates explicit minim
     }
     const uri = await stage(asUrl, [forms({ ...requested, minimum })]);
     const reviewed = await finalizeJsonReview(asUrl, uri);
-    assert.deepEqual((reviewed.artifact as unknown as { requested_minimums?: unknown }).requested_minimums, [
-      { stream: "top_artists", ...minimum },
-    ]);
-    const ownerRequest = await stage(asUrl, [forms({ ...requested, minimum })]);
-    const reduced = await fetch(`${asUrl}/consent/review`, {
-      body: JSON.stringify({
-        request_uri: ownerRequest, subject_id: "owner_local",
-        source_narrowing: { 0: { since: { top_artists: "2026-01-01T00:30:00Z" } } },
-      }),
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      method: "POST",
+    assert.equal(Object.hasOwn(reviewed.artifact, "requested_minimums"), false);
+  } finally { await closeServer(server); }
+});
+
+const RETAINED_MINIMUM = {
+  fields: ["genres"],
+  time_range: { since: "2026-01-01T00:30:00.000Z", until: "2026-01-01T01:00:00.000Z" },
+};
+
+function selectionWithRetainedMinimum(): Record<string, unknown> {
+  const detail = selection("Recommendations with a retained minimum");
+  const [stream] = detail.streams as Record<string, unknown>[];
+  return { ...detail, streams: [{ ...stream, necessity: "required", minimum: RETAINED_MINIMUM }] };
+}
+
+test("the owner sees the requested minimum and issuance keeps the fields and bounds", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selectionWithRetainedMinimum()]);
+    const chosenSince = "2026-01-01T01:30:00+01:00";
+    const { artifact, revision } = await finalizeJsonReview(asUrl, requestUri, {
+      source_narrowing: { 0: { since: { top_artists: chosenSince } } },
     });
-    const denial = await reduced.json() as { error?: string };
-    assert.equal(denial.error, "access_denied");
+    assert.equal(Object.hasOwn(artifact, "requested_minimums"), false);
+    const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+    const { document } = parseHTML(await technical.text());
+    assert.equal(technical.status, 200);
+    const text = document.body.textContent ?? "";
+    assert.ok(text.includes("Minimum fields (top_artists)") && text.includes("Minimum from (top_artists)") && text.includes("Minimum before (top_artists)"));
+    assert.ok(text.includes(RETAINED_MINIMUM.time_range.since) && text.includes(RETAINED_MINIMUM.time_range.until));
+    const approved = await approveJson(asUrl, requestUri, revision);
+    const grant = approved.grant as { streams?: (ReviewStream & { required_fields?: string[] })[] };
+    const stream = grant.streams?.find(({ name }) => name === "top_artists");
+    assert.ok(stream);
+    assert.deepEqual([...stream.fields].sort(), ["genres", "id", "name"]); // Core 1260.
+    assert.deepEqual([...(stream.required_fields ?? [])].sort(), ["id", "name"]); // Core 1192.
+    assert.deepEqual(stream.time_constraint, { field: "source_updated_at", type: "date-time", since: chosenSince, until: "2026-07-01T00:00:00Z" });
+    assert.equal(Object.hasOwn(stream, "minimum"), false);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("a proposed approval below a required minimum is access_denied and issues no grant", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const grantCount = () => getDb().prepare("SELECT COUNT(*) AS count FROM grants WHERE client_id = ?")
+      .get<{ count: number }>(CLIENT_ID)?.count;
+    const before = grantCount();
+    assert.equal(typeof before, "number");
+    for (const proposed of [
+      { fields: { top_artists: ["id", "name"] } },
+      { since: { top_artists: "2026-01-01T00:30:00.000000001Z" } },
+    ]) {
+      const requestUri = await stage(asUrl, [selectionWithRetainedMinimum()]);
+      const response = await fetch(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local", source_narrowing: { 0: proposed } }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      const denied = await response.json() as { error?: { code?: string }; approval_review_revision?: string };
+      assert.equal(response.status, 403);
+      assert.equal(denied.error?.code, "access_denied"); // Core 1266.
+      assert.equal(denied.approval_review_revision, undefined);
+    }
+    assert.equal(grantCount(), before);
   } finally {
     await closeServer(server);
   }
