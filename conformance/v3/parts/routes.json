@@ -33,6 +33,15 @@
         "authorization_details": "{authorizationDetails}"
       }
     },
+    "tokenExchange": {
+      "method": "POST",
+      "url": "{as}/oauth/token",
+      "as": "none",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=authorization_code&code={code}&client_id={clientId}&redirect_uri={redirectUri}&code_verifier={codeVerifier}"
+    },
     "declarationSubmit": {
       "method": "POST",
       "url": "{as}/connectors",

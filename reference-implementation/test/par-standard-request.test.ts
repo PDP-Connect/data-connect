@@ -139,6 +139,54 @@ function authorizeWithRequestUri(asUrl: string, clientId: string, requestUri: st
   return fetch(url, { redirect: "manual" });
 }
 
+test("the conformance kit can redeem the code issued after the owner's review", async () => {
+  const kitRoutes = JSON.parse(readFileSync(new URL("../../conformance/v3/parts/routes.json", import.meta.url), "utf8")) as {
+    routes: { tokenExchange: { method: string; url: string; as: string; headers: Record<string, string>; body: string } };
+  };
+  const route = kitRoutes.routes.tokenExchange;
+  assert.equal(route.as, "none");
+  assert.equal(route.method, "POST");
+  const server = await startTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const manifest = await registerSpotify(asUrl);
+    const clientId = await registerClient(asUrl, "Kit authorization-code client");
+    const verifier = randomBytes(32).toString("base64url");
+    const authorization = details(manifest).map((detail) => ({ ...detail, streams: [{ name: "*", fields: ["*"] }] }));
+    const pushed = await push(asUrl, pushedForm(clientId, manifest, {
+      authorization_details: JSON.stringify(authorization),
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    }));
+    assert.equal(pushed.status, 201, JSON.stringify(pushed.body));
+    assert.equal(typeof pushed.body.request_uri, "string");
+    const uri = pushed.body.request_uri as string;
+    assert.equal((await authorizeWithRequestUri(asUrl, clientId, uri)).status, 302);
+    const review = await json(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ request_uri: uri, subject_id: "owner_local" }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST",
+    });
+    assert.equal(review.status, 200, JSON.stringify(review.body));
+    const approve = await fetch(`${asUrl}/consent/approve`, {
+      body: new URLSearchParams({
+        request_uri: uri, approval_review_revision: String(review.body.approval_review_revision), confirm_reviewed_decision: "1",
+      }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual",
+    });
+    assert.equal(approve.status, 302);
+    const code = new URL(approve.headers.get("location") ?? "").searchParams.get("code");
+    assert.ok(code);
+    const values: Record<string, string> = { code, codeVerifier: verifier, clientId, redirectUri: REDIRECT_URI };
+    const body = route.body.replace(/\{([A-Za-z]+)\}/gu, (whole, key: string) =>
+      Object.hasOwn(values, key) ? encodeURIComponent(values[key] ?? "") : whole);
+    assert.doesNotMatch(body, /[{}]/u);
+    const exchanged = await json(route.url.replace("{as}", asUrl), { body, headers: route.headers, method: route.method });
+    assert.equal(exchanged.status, 200, JSON.stringify(exchanged.body));
+    assert.equal(typeof exchanged.body.access_token, "string");
+  } finally {
+    await closeTestServer(server);
+  }
+});
+
 test("a standard pushed request is accepted and its request_uri completes an authorization", async () => {
   const server = await startTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
