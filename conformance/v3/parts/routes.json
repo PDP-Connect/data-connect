@@ -15,6 +15,20 @@
         "clientId": "$.client_id"
       }
     },
+    "pushedRequest": {
+      "method": "POST",
+      "url": "{as}/oauth/par",
+      "as": "none",
+      "body": {
+        "client_id": "{clientId}",
+        "redirect_uri": "{redirectUri}",
+        "state": "{state}",
+        "code_challenge": "{codeChallenge}",
+        "code_challenge_method": "{codeChallengeMethod}",
+        "response_type": "{responseType}",
+        "authorization_details": "{authorizationDetails}"
+      }
+    },
     "declarationSubmit": {
       "method": "POST",
       "url": "{as}/connectors",
