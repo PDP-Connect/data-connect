@@ -107,7 +107,7 @@ async function issuePackageWithMembers(
 			access_mode: "continuous",
 			purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
 			source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-			streams: [{ instance_ids: [instanceId], name: "top_artists" }],
+			streams: [{ fields: ["*"], instance_ids: [instanceId], name: "top_artists" }],
 			type: "https://pdpp.dev/data-access",
 		})),
 		clientId: driver.getRegisteredClientId(),

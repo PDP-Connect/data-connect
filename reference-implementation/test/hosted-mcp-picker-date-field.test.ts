@@ -221,7 +221,7 @@ test("the resolver refuses a time field whose format is missing, unknown, or not
       // Declaration validation (its range filters) already refuses such a time field, before the bound check runs;
       // the bound check also fails closed on its own. Either way nothing is issued.
       assert.throws(
-        () => resolveCoreSelection({ streams: [{ name: "orders", time_range: { since: bound } }] }, declaration),
+        () => resolveCoreSelection({ streams: [{ fields: ["*"], name: "orders", time_range: { since: bound } }] }, declaration),
         Error,
         `${JSON.stringify(field)} ${bound}`
       );

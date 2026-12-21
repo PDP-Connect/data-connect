@@ -199,7 +199,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
             source: { id: sourceId, kind: oppositeKind },
-            streams: [{ name: "items" }],
+            streams: [{ fields: ["*"], name: "items" }],
             type: "https://pdpp.dev/data-access",
           },
         ],

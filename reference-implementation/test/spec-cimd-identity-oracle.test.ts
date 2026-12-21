@@ -138,7 +138,7 @@ function authorizationDetails(): unknown[] {
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "CIMD identity oracle",
       source: { id: CONNECTOR_SOURCE_ID },
-      streams: [{ name: "top_artists" }],
+      streams: [{ fields: ["*"], name: "top_artists" }],
       type: "https://pdpp.dev/data-access",
     },
   ];

@@ -810,7 +810,7 @@ test("composed browser origin carries metadata, owner session, console, device f
             purpose_description: "Review top artists",
             retention: { max_duration: "P30D", on_expiry: "delete" },
             source: { id: SPOTIFY_CONNECTOR_ID, kind: "connector" },
-            streams: [{ instance_ids: [SPOTIFY_DEFAULT_CONNECTION_ID], name: "top_artists" }],
+            streams: [{ fields: ["*"], instance_ids: [SPOTIFY_DEFAULT_CONNECTION_ID], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
         ],

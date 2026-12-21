@@ -43,7 +43,7 @@ const TOP_LEVEL_REGEX_40 = /Unknown client_id/;
 const TOP_LEVEL_REGEX_42 = /Nothing was shared/;
 const TOP_LEVEL_REGEX_43 = /Nothing was shared/;
 const TOP_LEVEL_REGEX_44 = /Unsupported request fields: redirect_uri, response_type/;
-const TOP_LEVEL_REGEX_45 = /Selection request is invalid: \/streams\/0 must NOT be valid/;
+const TOP_LEVEL_REGEX_45 = /Each stream request must contain exactly one of fields or view|Stream 'saved_tracks' requires exactly one of fields or view/u;
 const TOP_LEVEL_REGEX_49 = /Invalid initial access token/;
 const TOP_LEVEL_REGEX_50 = /Source kind does not match the retained declaration/;
 const TOP_LEVEL_REGEX_51 = /Unknown source/;
@@ -492,7 +492,7 @@ describe("PDPP CLI smoke", () => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
       assert.equal(initiate.status, 201);
       const stagedTrace = await readPendingConsentTraceContext(requireRequestUri(initiate.body));
@@ -655,7 +655,7 @@ describe("PDPP CLI smoke", () => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
       assert.equal(initiate.status, 201);
       const stagedTrace = await readPendingConsentTraceContext(requireRequestUri(initiate.body));
@@ -750,7 +750,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         assert.equal(initiate.status, 201);
         const stagedTrace = await readPendingConsentTraceContext(requireRequestUri(initiate.body));

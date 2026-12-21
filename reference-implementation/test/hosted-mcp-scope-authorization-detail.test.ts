@@ -126,7 +126,7 @@ test("an unnarrowed submission still grants everything, unchanged", () => {
     scopesFrom({}, ["messages", "memories"])
   );
 
-  assert.deepEqual(detail.streams, [{ name: "messages" }, { name: "memories" }]);
+  assert.deepEqual(detail.streams, [{ fields: ["*"], name: "messages" }, { fields: ["*"], name: "memories" }]);
 
   const resolved = resolveCoreSelection({ streams: detail.streams }, DECLARATION);
   const messages = resolved.find((stream) => stream.name === "messages");
@@ -149,8 +149,8 @@ test("narrowing one stream leaves its siblings untouched", () => {
   );
 
   assert.deepEqual(detail.streams, [
-    { name: "messages", time_range: { since: "2026-03-01T00:00:00.000Z" } },
-    { name: "memories" },
+    { fields: ["*"], name: "messages", time_range: { since: "2026-03-01T00:00:00.000Z" } },
+    { fields: ["*"], name: "memories" },
   ]);
 });
 
@@ -188,7 +188,7 @@ test("a wildcard selection carries no scope, and still resolves", () => {
     scopesFrom({ [scopeFieldsInputName(SOURCE_KEY, "messages")]: ["content"] }, [])
   );
 
-  assert.deepEqual(detail.streams, [{ name: "*" }]);
+  assert.deepEqual(detail.streams, [{ fields: ["*"], name: "*" }]);
   // The wildcard expands to every declared stream, as it did before.
   const resolved = resolveCoreSelection({ streams: detail.streams }, DECLARATION);
   assert.equal(resolved.length, MANIFEST.streams.length);

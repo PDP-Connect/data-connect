@@ -172,7 +172,7 @@ async function requestAppAccess() {
             `https://registry.pdpp.dev/connectors/${encodeURIComponent(manifest.connector_id)}`,
           kind: "connector",
         },
-        streams: [{ name: "*" }],
+        streams: [{ fields: ["*"], name: "*" }],
         type: "https://pdpp.dev/data-access",
       },
     ])

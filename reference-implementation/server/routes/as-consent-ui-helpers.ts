@@ -514,7 +514,7 @@ export function buildHostedMcpAuthorizationDetailsForConnector(
       // commitment"; a present one would assert a promise nobody made.
       ...(HOSTED_MCP_PICKER_RETENTION ? { retention: HOSTED_MCP_PICKER_RETENTION } : {}),
       source,
-      streams: [{ name: "*" }],
+      streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
   ];
@@ -541,13 +541,10 @@ export function buildHostedMcpAuthorizationDetailForConnector(
   connectionId: string | null = null,
   source: HostedMcpSourceDescriptor = { id: connectorId, kind: "connector" },
   /**
-   * Per-stream narrowing, keyed by stream name. Absent entries mean "no
-   * narrowing", which is the pre-existing behavior: the resolver reads an
-   * omitted `fields` as every field and an omitted `time_range` as no bound
-   * (spec-core.md:775). A wildcard selection carries no scope, because there
-   * is no named stream to attach it to until the wildcard is expanded — which
-   * is why the picker names its streams instead of passing null here. See
-   * `issuedStreamNamesForSource` in as-authorize.ts.
+   * Per-stream narrowing, keyed by stream name. No field narrowing means an
+   * explicit wildcard selector; no time narrowing means no time_range.
+   * A wildcard stream has no named stream to attach per-stream narrowing to;
+   * the picker names streams when scope choices are present.
    */
   streamScopes: ReadonlyMap<string, StreamScopeSelection> | null = null
 ): {
@@ -560,21 +557,19 @@ export function buildHostedMcpAuthorizationDetailForConnector(
   streams: Array<{
     name: string;
     instance_ids?: string[];
-    fields?: string[];
+    fields: string[];
     time_range?: { since?: string; until?: string };
   }>;
 } {
   const pinnedConnectionId = typeof connectionId === "string" && connectionId.trim() ? connectionId.trim() : null;
   const withPin = (
     name: string
-  ): { name: string; instance_ids?: string[]; fields?: string[]; time_range?: { since?: string; until?: string } } => {
+  ): { name: string; instance_ids?: string[]; fields: string[]; time_range?: { since?: string; until?: string } } => {
     const scope = streamScopes?.get(name) ?? null;
     return {
       ...(pinnedConnectionId ? { instance_ids: [pinnedConnectionId] } : {}),
-      // Omitted rather than nulled when nothing was narrowed: an absent key
-      // asks the AS to resolve the full permitted set, while an explicit empty
-      // list would be a different (and invalid) request.
-      ...(scope?.fields ? { fields: [...scope.fields] } : {}),
+      // An explicit empty list stays invalid instead of broadening it.
+      fields: scope?.fields == null ? ["*"] : [...scope.fields],
       name,
       ...(scope?.timeRange ? { time_range: { ...scope.timeRange } } : {}),
     };
@@ -582,7 +577,7 @@ export function buildHostedMcpAuthorizationDetailForConnector(
   let streams: Array<{
     name: string;
     instance_ids?: string[];
-    fields?: string[];
+    fields: string[];
     time_range?: { since?: string; until?: string };
   }>;
   if (Array.isArray(streamNames) && streamNames.length > 0) {

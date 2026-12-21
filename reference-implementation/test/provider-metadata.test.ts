@@ -1305,7 +1305,7 @@ test("explicit browser-facing public urls drive metadata, device verification, a
             purpose_description: "Review top artists",
             retention: { max_duration: "P30D", on_expiry: "delete" },
             source: { id: "https://registry.pdpp.dev/connectors/spotify", kind: "connector" },
-            streams: [{ name: "top_artists" }],
+            streams: [{ fields: ["*"], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
         ],

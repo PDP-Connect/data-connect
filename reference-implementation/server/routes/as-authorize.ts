@@ -718,12 +718,9 @@ function resolveNarrowedStreams(
  * The picker never issues the `*` wildcard, for two reasons:
  *
  *  1. Narrowing would be lost. `buildHostedMcpAuthorizationDetailForConnector`
- *     emits a single `{name: "*"}` for a wildcard and keys per-stream scopes by
- *     name, so a validated field list or date range has nothing to attach to.
- *     The AS then re-expands `*` against the declaration at issuance and copies
- *     only `instance_ids` (`resolveCoreSelection` in
- *     `core-source-authorization.ts`), so a narrowed all-streams approval
- *     persisted every field with no time bound.
+ *     emits a single wildcard stream with `fields: ["*"]` and keys per-stream
+ *     scopes by name. Expanding that wildcard at issuance still cannot preserve
+ *     any individual stream's chosen fields or time range.
  *
  *  2. The grant would not be bound to the reviewed declaration. `*` is resolved
  *     again after the challenge is consumed, so a stream declared between

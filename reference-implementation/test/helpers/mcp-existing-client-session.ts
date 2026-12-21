@@ -180,7 +180,7 @@ async function createTokens(
         id: "https://registry.pdpp.dev/connectors/mcp-contract-fixture",
         kind: "connector",
       },
-      streams: [{ instance_ids: [CONNECTIONS[0]], name: "documents" }],
+      streams: [{ fields: ["*"], instance_ids: [CONNECTIONS[0]], name: "documents" }],
       type: "https://pdpp.dev/data-access",
     },
   ]
@@ -379,7 +379,7 @@ async function createUnscopedCodeToken(
           id: "https://registry.pdpp.dev/connectors/mcp-contract-fixture",
           kind: "connector",
         },
-        streams: [{ instance_ids: [CONNECTIONS[0]], name: "documents" }],
+        streams: [{ fields: ["*"], instance_ids: [CONNECTIONS[0]], name: "documents" }],
         type: "https://pdpp.dev/data-access",
       },
     ])

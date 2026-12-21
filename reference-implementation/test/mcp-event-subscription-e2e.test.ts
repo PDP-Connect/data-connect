@@ -142,7 +142,7 @@ async function completeOauthCodeFlow({
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "Use PDPP data through hosted MCP.",
       source: { id: manifest.connector_id, kind: "connector" },
-      streams: [{ name: "*" }],
+      streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
   ];

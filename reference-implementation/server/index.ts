@@ -5466,7 +5466,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
               purpose_code: "https://pdpp.dev/purpose/personal_assistant",
               purpose_description: "Delegate scoped personal data access to a local PDPP CLI client.",
               source: configuredSource,
-              streams: [{ name: "*" }],
+              streams: [{ fields: ["*"], name: "*" }],
               type: "https://pdpp.dev/data-access",
             },
           ],

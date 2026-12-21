@@ -64,9 +64,13 @@ test("a staged bound that cannot be read refuses the narrowing instead of skippi
   }
 });
 
-test("a zoneless staged bound is read as UTC, whatever the process zone", () => {
+test("a staged date-time without an offset is refused; no timezone is inferred", () => {
   const stream = timed();
   stream.time_constraint = { ...stream.time_constraint, field: "at", since: "2026-01-01T00:00:00", type: "date-time" };
-  assert.throws(() => applySinceNarrowing(stream, "2025-12-31T23:00:00Z", "Events"), /widening/u);
-  applySinceNarrowing(stream, "2026-01-01T00:00:00Z", "Events");
+  const untouched = structuredClone(stream);
+  assert.throws(
+    () => applySinceNarrowing(stream, "2026-01-01T00:00:00Z", "Events"),
+    /staged bound.*cannot be read/u
+  );
+  assert.deepEqual(stream, untouched);
 });

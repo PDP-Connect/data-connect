@@ -194,8 +194,7 @@ export function resolveStreamScopeSelection(
     if (resolved.length === 0) {
       return { error: { message: `Choose at least one field in ${streamName}, or uncheck it.`, streamName } };
     }
-    // Asking for everything is the same as asking for nothing in particular;
-    // omitting `fields` keeps the grant's provenance honest about that.
+    // A null narrowing means the client detail builder emits the explicit full-field selector.
     const isEverything = resolved.length === permitted.size;
     fields = isEverything ? null : resolved;
   }

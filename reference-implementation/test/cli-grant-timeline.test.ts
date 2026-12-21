@@ -109,7 +109,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
       purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
       purpose_description: "Recommend concerts and nearby live events",
       source: { id: spotifyManifest.connector_id, kind: "connector" },
-      streams: [{ name: "top_artists" }],
+      streams: [{ fields: ["*"], name: "top_artists" }],
     });
 
     const missingConnectorId = "missing_spotify_connector";
@@ -270,7 +270,7 @@ describe("PDPP CLI smoke", () => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain grant-scoped state through the CLI timeline reader",
         source: { id: spotifyManifest.connector_id, kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       const updateResp = await fetch(
@@ -520,7 +520,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         const rejectedResp = await fetch(`${rsUrl}/v1/streams/pay_statements/records?view=summary&fields=id`, {
@@ -917,6 +917,7 @@ describe("PDPP CLI smoke", () => {
         source: { id: spotifyManifest.connector_id, kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             resources: ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"],
           },
@@ -1139,6 +1140,7 @@ describe("PDPP CLI smoke", () => {
         source: { id: spotifyManifest.connector_id, kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             time_range: { since },
           },

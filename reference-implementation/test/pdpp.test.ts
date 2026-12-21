@@ -83,7 +83,7 @@ const REGEXP_18 = /must NOT have additional properties/;
 const REGEXP_19 = /streams\/0 must NOT have additional properties/;
 const REGEXP_21 = /Unknown stream: not_a_real_stream/;
 const REGEXP_22 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
-const REGEXP_23 = /streams\/0 must NOT be valid/;
+const REGEXP_23 = /exactly one of fields or view/;
 const REGEXP_24 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_25 = /streams\/0\/fields must NOT have fewer than 1 items/;
 const REGEXP_26 = /Unknown client_id/;
@@ -135,7 +135,7 @@ const REGEXP_69 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
 const REGEXP_70 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
 const REGEXP_71 = /does not support time_range/;
 const REGEXP_72 = /does not support time_range/;
-const REGEXP_73 = /view and fields are mutually exclusive/;
+const REGEXP_73 = /exactly one of fields or view/;
 const REGEXP_74 = /view and fields are mutually exclusive/;
 const REGEXP_75 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_76 = /Unknown fields on stream 'top_artists': not_a_real_field/;
@@ -2049,7 +2049,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2069,14 +2069,14 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "saved_tracks" }],
+              streams: [{ fields: ["*"], name: "saved_tracks" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2110,7 +2110,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2134,7 +2134,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: "spotify", kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://example.com/not-pdpp",
             },
           ],
@@ -2155,7 +2155,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "time_bounded",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2198,7 +2198,7 @@ test("PDPP reference implementation integration", async (t) => {
               locations: ["https://rs.pdpp.example"],
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ expand: ["albums"], name: "top_artists" }],
+              streams: [{ expand: ["albums"], fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2221,7 +2221,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ expand: ["albums"], name: "top_artists" }],
+              streams: [{ expand: ["albums"], fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2244,7 +2244,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: "not_a_real_connector", kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2265,7 +2265,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "not_a_real_stream" }],
+              streams: [{ fields: ["*"], name: "not_a_real_stream" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2374,7 +2374,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2408,7 +2408,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2444,7 +2444,7 @@ test("PDPP reference implementation integration", async (t) => {
                 access_mode: "continuous",
                 purpose_code: "https://pdpp.dev/purpose/personalization",
                 source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-                streams: [{ name: "top_artists" }],
+                streams: [{ fields: ["*"], name: "top_artists" }],
                 type: "https://pdpp.dev/data-access",
               },
             ],
@@ -3674,7 +3674,7 @@ test("PDPP reference implementation integration", async (t) => {
         connector_id: manifest.connector_id,
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Test unsupported time_range validation",
-        streams: [{ name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }],
+        streams: [{ fields: ["*"], name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }],
       });
 
       assert.equal(initiate.status, 400);
@@ -3870,12 +3870,12 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
         await mutatePendingConsentRequest(initiate.body.request_uri, (request) => {
-          request.selection.streams = [{ name: "not_a_real_stream" }];
+          request.selection.streams = [{ fields: ["*"], name: "not_a_real_stream" }];
         });
 
         const consentResp = await fetchConsentRejection(asUrl, initiate.body.request_uri);
@@ -3991,12 +3991,12 @@ test("PDPP reference implementation integration", async (t) => {
           connector_id: manifest.connector_id,
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Test unsupported time_range validation",
-          streams: [{ name: "items" }],
+          streams: [{ fields: ["*"], name: "items" }],
         });
 
         assert.equal(initiate.status, 201);
         await mutatePendingConsentRequest(initiate.body.request_uri, (request) => {
-          request.selection.streams = [{ name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }];
+          request.selection.streams = [{ fields: ["*"], name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }];
         });
 
         const consentResp = await fetchConsentRejection(asUrl, initiate.body.request_uri);
@@ -4086,7 +4086,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -4117,12 +4117,12 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
         await mutatePendingConsentRequest(initiate.body.request_uri, (request) => {
-          request.selection.streams = [{ expand: ["albums"], name: "top_artists" }];
+          request.selection.streams = [{ expand: ["albums"], fields: ["*"], name: "top_artists" }];
         });
 
         const consentResp = await fetchConsentRejection(asUrl, initiate.body.request_uri);
@@ -4148,7 +4148,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -4180,7 +4180,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -4212,7 +4212,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         assert.equal(initiate.status, 201);
 
@@ -4259,7 +4259,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
               source: { id: "northstar_hr", kind: "provider_native" },
-              streams: [{ name: "pay_statements" }],
+              streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -4412,7 +4412,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
       });
 
       assert.ok(!("connector_id" in approved.grant), "native grants should not expose connector_id");
@@ -4686,7 +4686,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         await mutateGrantSource(approved.grant.grant_id, (source) => ({
@@ -4733,7 +4733,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         await mutateGrantStorageBinding(approved.grant.grant_id, (storageBinding) => ({
@@ -4799,7 +4799,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
       });
 
       getDb()
@@ -4883,7 +4883,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
       });
 
       getDb()
@@ -4978,7 +4978,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const missingConnectorId = "missing_spotify_connector";
@@ -5122,7 +5122,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
         });
 
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
@@ -5222,7 +5222,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }, { name: "recently_played" }],
+          streams: [{ fields: ["*"], name: "top_artists" }, { fields: ["*"], name: "recently_played" }],
         });
 
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
@@ -5424,7 +5424,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5491,7 +5491,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5557,7 +5557,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5620,7 +5620,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
               source: { id: "wrong_provider", kind: "provider_native" },
-              streams: [{ name: "pay_statements" }],
+              streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -5652,7 +5652,7 @@ test("PDPP reference implementation integration", async (t) => {
                   id: nativeManifest.provider_id,
                   kind: "provider_native",
                 },
-                streams: [{ name: "pay_statements" }],
+                streams: [{ fields: ["*"], name: "pay_statements" }],
                 type: "https://pdpp.dev/data-access",
               },
             ],
@@ -5678,7 +5678,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       assert.equal(initiate.status, 201);
@@ -5732,7 +5732,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -5788,7 +5788,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -6451,7 +6451,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const unknownGrantId = "grant_missing_for_state";
@@ -6532,7 +6532,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       getDb()
@@ -6614,7 +6614,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       // The grant-scoped state read canonicalizes the connector id at the
@@ -6792,7 +6792,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         // Approval canonicalizes the grant storage binding to the connector key
@@ -6866,7 +6866,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       const malformedGrant = JSON.parse(JSON.stringify(approved.grant));
@@ -6917,7 +6917,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const malformedGrant = JSON.parse(JSON.stringify(approved.grant));
@@ -6969,7 +6969,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Generate a one-time concert recommendation snapshot",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const getResp = await fetchJson(
@@ -7474,6 +7474,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               resources: ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"],
             },
@@ -7546,6 +7547,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               time_range: { since },
             },
@@ -7803,6 +7805,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               resources: ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"],
             },
@@ -7871,6 +7874,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               time_range: { since },
             },
@@ -7981,6 +7985,7 @@ test("PDPP reference implementation integration", async (t) => {
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             resources: [mostRecentVisible.id],
           },
@@ -8490,7 +8495,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       const rejectedResp = await fetch(`${rsUrl}/v1/streams/pay_statements/records?view=summary&fields=id`, {
@@ -8541,7 +8546,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       // Repeated `fields=` produces `fields: ['id', 'employer']` after qs
@@ -8911,6 +8916,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               resources: [visibleRecord.id],
             },
@@ -9281,7 +9287,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Incremental sync with cursor expiry",
           source: { id: sourceIdForConnectorId(cursorManifest.connector_id), kind: "connector" },
-          streams: [{ name: "events" }],
+          streams: [{ fields: ["*"], name: "events" }],
         });
 
         const baseline = await fetchJson(
@@ -9374,7 +9380,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Expiry correlation test",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
@@ -9409,7 +9415,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Malformed grant auth-gate status test",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         getDb()
@@ -9505,7 +9511,7 @@ test("PDPP reference implementation integration", async (t) => {
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             purpose_description: `Auth-gate ${scenario.inactiveReason} correlation test`,
             source: { id: nativeManifest.provider_id, kind: "provider_native" },
-            streams: [{ name: "pay_statements" }],
+            streams: [{ fields: ["*"], name: "pay_statements" }],
           });
 
           await scenario.mutate(approved);
@@ -9560,7 +9566,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Auth-gate route-shape correlation test",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         getDb()
