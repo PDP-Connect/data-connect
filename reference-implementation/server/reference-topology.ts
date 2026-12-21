@@ -180,12 +180,26 @@ export function resolveReferenceTopology({
         ) || null
       : null;
 
+  // RS_PUBLIC_URL is the operator-configured resource address (the
+  // conformance kit sets it, with AS_PUBLIC_URL, in a clean environment).
+  // It already selects composed mode above, so it must also feed the
+  // advertised rsPublicUrl: without this, startServer passes only its
+  // (unset) rsPublicUrl option, the trusted-resource resolver sees no
+  // configured value, and the runtime loopback fallback rewrites the
+  // configured host (e.g. 127.0.0.1) to localhost in the protected-
+  // resource metadata. An explicit option still wins, ignoreAmbient
+  // still isolates ephemeral servers from leaked env, and the shared
+  // explicit origin remains the fallback when neither is set.
+  const ambientRsPublicUrl = ignoreAmbient ? null : readTrimmedValue(env.RS_PUBLIC_URL);
+
   return {
     asInternalUrl: stripTrailingSlash(readTrimmedValue(env.PDPP_AS_URL) || DEFAULT_AS_INTERNAL_URL),
     asPublicUrl: stripTrailingSlash(readTrimmedValue(asPublicUrl) || explicitBrowserOrigin || ""),
     browserOrigin,
     mode,
     rsInternalUrl: stripTrailingSlash(readTrimmedValue(env.PDPP_RS_URL) || DEFAULT_RS_INTERNAL_URL),
-    rsPublicUrl: stripTrailingSlash(readTrimmedValue(rsPublicUrl) || explicitBrowserOrigin || ""),
+    rsPublicUrl: stripTrailingSlash(
+      readTrimmedValue(rsPublicUrl) || ambientRsPublicUrl || explicitBrowserOrigin || ""
+    ),
   };
 }
