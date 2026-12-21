@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - "conformance/**"
+      # The measured product: the reference AS and RS the launcher starts, and its dependencies.
+      - "reference-implementation/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
       - ".github/workflows/data-connect-conformance.yml"
       - ".github/actions/dc-conformance-setup/**"
   schedule:
@@ -123,6 +127,10 @@ jobs:
               | sed -E 's/[A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*/<masked>/g; s/[A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*/<masked>/g' >&2
             exit 1
           fi
+          # Receipt fields only (no records, logs or product output) so a contract failure is readable.
+          node -e 'const r=require(process.argv[1]);const {status,exit,partial,counts,suite,subject,built,cleanup}=r;
+            console.log(JSON.stringify({status,exit,partial,counts,suite:suite?.revision,pin:subject?.pins?.product,built:built?.product,cleanup:cleanup?.ok,selected:r.select?.length}))' \
+            "$part/run.json" || true
           node conformance/scripts/measure-receipts.mjs slice \
             "$part" "$RUNNER_TEMP/dc-public-part" "$plan" "$PDPP_SUITE_COMMIT" "$PRODUCT"
       - uses: actions/upload-artifact@v4
