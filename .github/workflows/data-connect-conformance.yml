@@ -196,3 +196,9 @@ jobs:
           name: dataconnect-conformance-assessment
           path: ${{ runner.temp }}/dc-public-assessment/assessment.json
           if-no-files-found: error
+      - name: Compare against the committed assessment
+        run: |
+          node conformance/scripts/compare-result.mjs \
+            --base conformance/reports/assessment.json \
+            --new "$RUNNER_TEMP/dc-public-assessment/assessment.json" \
+            --summary "$GITHUB_STEP_SUMMARY"

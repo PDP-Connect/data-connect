@@ -64,3 +64,14 @@ The measurement and offline-join tools are separately pinned in `conformance/sui
 CI measures the checked-out revision using `--pin product=<checkout SHA>`; the launcher reports the same commit in `prepare`.
 Eight disposable groups are joined only when every planned slice has a complete receipt and confirmed cleanup.
 The public artifact is the suite's assessment, not server logs, and a complete measurement does not mean that every record passed.
+
+CI compares the joined public assessment to `conformance/reports/assessment.json`. Loss of a measured pass or a new fail is red; unchanged known fails, inconclusive and not-run records are not passes but do not fail the comparison. Missing or incompatible evidence is red separately.
+
+To record the first baseline or refresh it with a suite pin or Core text change, download the `dataconnect-conformance-assessment` artifact from a trusted, complete run at the intended pins (for example, run 50725378368 for the original pins). Review its verdicts and provenance, then commit only its public `assessment.json`:
+
+```sh
+mkdir -p conformance/reports
+cp /path/to/extracted/assessment.json conformance/reports/assessment.json
+```
+
+The workflow uploads the joined assessment before running the gate, so a complete measurement can supply the artifact even when the old baseline is missing or incompatible. Do not refresh to suppress an unexplained regression. A targeted re-measurement of regressions is a follow-up; this workflow uses the joined verdict directly.
