@@ -123,7 +123,7 @@
       "headers": {
         "content-type": "{blob.contentType}"
       },
-      "body": "{blob.text}"
+      "bodyBytes": true
     }
   }
 }

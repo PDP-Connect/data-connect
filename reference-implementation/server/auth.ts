@@ -7201,13 +7201,29 @@ export function normalizeConnectorManifestForStorage(
     if (typeof sourceId !== "string" || /\s/.test(sourceId) || !URL.canParse(sourceId)) {
       throw invalidConnectorManifest("source.id must be an absolute URI");
     }
-    storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(storedManifest, {
-      connectorImplementationId: implementationIdOf(storedManifest, sourceId),
-      publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
-      sourceId,
-    });
+    try {
+      storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(storedManifest, {
+        connectorImplementationId: implementationIdOf(storedManifest, sourceId),
+        publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
+        sourceId,
+      });
+    } catch (error) {
+      // A legacy manifest that cannot project to a valid Core declaration is
+      // a client error, not a server fault (cf. acceptedSourceDeclaration).
+      if (error instanceof InvalidSourceDeclarationError) {
+        throw invalidConnectorManifest(error.message);
+      }
+      throw error;
+    }
   } else if (context.retainedSourceDeclaration !== undefined) {
-    storedManifest.source_declaration = projectRetainedSourceDeclaration(storedManifest, context.retainedSourceDeclaration);
+    try {
+      storedManifest.source_declaration = projectRetainedSourceDeclaration(storedManifest, context.retainedSourceDeclaration);
+    } catch (error) {
+      if (error instanceof InvalidSourceDeclarationError) {
+        throw invalidConnectorManifest(error.message);
+      }
+      throw error;
+    }
   } else {
     return { connectorId, storedManifest };
   }

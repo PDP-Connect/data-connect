@@ -135,7 +135,12 @@ esac
 unknown="$(CONFIG="$config" python3 -I -c '
 import json, os
 c = json.loads(os.environ["CONFIG"] or "{}")
-print(",".join(sorted(k for k, v in c.items() if v)))')"
+if not isinstance(c, dict):
+    raise SystemExit("configuration must be an object")
+unsupported = [k for k, v in c.items() if k != "durable" and v]
+if "durable" in c and not isinstance(c["durable"], bool):
+    unsupported.append("durable")
+print(",".join(sorted(unsupported)))')"
 [ -z "$unknown" ] || not_offered "configuration $unknown (the server has no setting for it)"
 
 
@@ -144,8 +149,17 @@ python3 -I -c 'import os, signal; assert hasattr(os, "pidfd_open") and hasattr(s
 
 STATE_ROOT="$(cd -- "$PDPP_STATE_DIR" && pwd -P)"
 ACTIVE="$STATE_ROOT/active-server"
-mkdir -- "$ACTIVE" || die "another instance owns this state directory"
-STATE=""
+STATE="$STATE_ROOT/instance"
+# The state directory is already unique per suite instance. Keep the same store
+# when the suite stops or kills this boot and starts again on the same state.
+# The server inherits fd 9, so neither a live launcher nor an orphaned server
+# can share the database with a new boot. Only a lock holder clears old receipts.
+[ ! -L "$STATE_ROOT/launcher.lock" ] && [ ! -L "$ACTIVE" ] && [ ! -L "$STATE" ] ||
+  die "unsafe instance state path"
+exec 9>"$STATE_ROOT/launcher.lock"
+flock -n 9 || die "another instance owns this state directory"
+mkdir -p -- "$ACTIVE" "$STATE/data"
+rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
 JAR=""
 ENV_TMP=""
 child_stamp=""
@@ -168,13 +182,8 @@ cleanup_instance() {
 }
 trap cleanup_instance EXIT
 trap 'exit 0' TERM INT
-STATE="$(mktemp -d -- "$STATE_ROOT/instance.XXXXXXXX")"
-PDPP_STATE_DIR="$STATE"
-
 AS_PORT="$(port AS)"
 RS_PORT="$(port RS)"
-mkdir -p -- "$PDPP_STATE_DIR/data"
-STATE="$PDPP_STATE_DIR"
 OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
 AS="http://127.0.0.1:$AS_PORT"
 RS="http://127.0.0.1:$RS_PORT"

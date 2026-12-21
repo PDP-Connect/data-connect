@@ -28,7 +28,7 @@
     ]
   },
   "configurations": {
-    "builds": []
+    "builds": ["durable"]
   },
   "listeners": [
     "AS",

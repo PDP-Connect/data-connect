@@ -8,7 +8,7 @@ launcher that boots a throwaway server. The suite sends every request itself and
 | --- | --- |
 | `declaration.json` | roles, topology, the 21 capability answers each with a source line, and what is not offered |
 | `parameters.base.json` plus `parts/*.json` | pins, listeners (`AS`, `RS`), addresses, identities, the client, routes, owner pages, build list |
-| `launch` | verbs `prepare`, `up`, `down`, `release`; one fresh SQLite store per run under `$PDPP_STATE_DIR` |
+| `launch` | verbs `prepare`, `up`, `down`, `release`; one SQLite store per suite instance, reused on start-again |
 
 ## Run
 
@@ -26,16 +26,16 @@ node --import tsx src/run/main.ts run --product "$product/conformance/v3" \
 The parameter file records the kit's integration baseline. For an actual run, pass the exact source commit with
 `--pin product=...`; `prepare` reports it on its last stdout line as `{"built":{"product":"…"}}`. The launcher
 refuses changed tracked or untracked product files (kit-only edits are allowed). It starts one process with two
-loopback listeners, and writes the credentials file only after both discovery endpoints answer. Each `up` gets a
-private SQLite state directory; cleanup and `down` use the server's recorded start identity and a Linux pidfd
-rather than a bare PID. Use a Linux host with a pidfd-capable Python, and use the suite's own process-group
-cleanup if a launcher's process is killed before it can clean up.
+loopback listeners, and writes the credentials file only after both discovery endpoints answer. Start-again uses the
+same private SQLite state directory; a new suite instance gets a different one. A per-instance file lock is held by
+both launcher and server to prevent duplicate writers and to recover a stale receipt after both have stopped.
+Cleanup and `down` use the recorded process start identity and a Linux pidfd, not a bare PID. Use a Linux host with
+`flock` and pidfd-capable Python, and use the suite's process-group cleanup after a forced kill.
 
 ## Known limits of this kit
 
-- DataConnect has no setting for token or grant lifetimes and no clock verb, so `configurations.builds` is empty.
-  The pinned suite treats absent lifetime controls as an intake gap; expiry records are not measured.
-  The kit does not simulate those controls or mark an unrun test as passing.
+- The launcher offers `durable` because the suite can now stop and reopen the same SQLite store. The kit has no bound
+  token/grant lifetime setting or clock verb. It does not simulate them or infer that expiry cases passed.
 - The capability answers cite repository lines that resolve but were chosen quickly; the product team should
   confirm each answer and its source before anyone relies on the claim.
 - No second owner, owner narrowing or language choice is offered (`notOffered`).
@@ -51,12 +51,44 @@ cleanup if a launcher's process is killed before it can clean up.
   suite's own check of that answer (a probe that seeds two instances) is the evidence either way. The tokens family needs
   the same seed.
 - `blobUpload` binds the product's `POST /v1/blobs` (owner bearer; `connector_id`, `stream`, `record_key`,
-  `json_path`, `mime_type` query parameters, raw blob body). The contract calls it once per blob with that blob
-  and its record key in scope, so `{record.key}`, `{blob.path}`, `{blob.contentType}` and `{blob.text}` are
-  all bound values; the earlier template fault came from using `{record.key}` outside that scope.
+  `json_path`, `mime_type` query parameters and raw bytes). The suite supplies the exact fixture bytes via
+  `bodyBytes`, with `{record.key}`, `{blob.path}` and `{blob.contentType}` bound for that blob.
 - The suite's `declarationDocumentSubmit` route is not declared: DataConnect's `POST /connectors` takes a connector
   manifest, not a whole Core declaration document, so there is nothing to point it at (the first draft's gap G6).
 
+
+
+## Disposition of the unmeasured controls
+
+These counts are from the triage of the published run, not results of this change. The product citations below are
+already recorded in this kit. Do not replace a missing capture with a stub or infer not-applicable merely because
+an adapter control is missing.
+
+| First reason | Records | Binding or remaining gap |
+| --- | ---: | --- |
+| `control:families.tokens` | 184 | The suite builds the family after it can seed and read real fixture data and find a token-issuance journey. The kit already supplies dynamic clients, ingest, and owner pages. This patch provides durable restart state; the declaration/seed gate remains with its owner. |
+| `control:selectionFixture` | 55 | Requires an accepted real selection declaration, seeded records, and product observations. Do not build an in-memory replacement. |
+| `fixture:completed-observation` | 55 | Mixed observations, not one control. Preserve the actual product response and classify each case separately after setup is unblocked. |
+| `fixture:retained-selection-declaration` | 28 | Needs the product's retained snapshot, not the manifest that the kit submitted. No verified readback binding. |
+| `control:controls.identityClient` | 26 | `parts/routes.json` registers ordinary public clients; it does not establish hosted identity/trust variants or their independent fixture authority. |
+| `control:resources.introspection` | 19 | No observed owner-usable introspection route/binding at the kit pin. A server sharing two listeners does not prove a usable introspection surface. |
+| `control:declarations` | 18 | Registered manifest intake is already bound by `parts/routes.json`; independent suite controls remain gated on accepted declaration and observations (outside this patch). |
+| `control:seed` | 17 | Real ingest/delete is already bound. It cannot seed the declared fixture until the real manifest is accepted and source/stream identity can be read back. |
+| `control:owner-review` | 16 | Sign-in, show, approve and deny page tasks already exist in `parts/pages.json`; case-level failures need the real review and callback trace. |
+| `control:representativeSessions` | 13 | Already not offered: `declaration.json` cites `reference-implementation/server/routes/as-consent.ts#L16`; a second user credentials fixture is not a representative. |
+| `fixture:family-resourcetopology-co-located-local` | 13 | Launcher proves the two listeners come from one process and that discovery identifies the issuer, not that individual authorized reads use the expected local authorization path. Needs seeded real reads. |
+| `fixture:disposable-record-read-fixture` | 11 | Launcher provides isolation, and ingest/blob paths are bound, now with raw fixture bytes. A diagnostic still needs a successfully seeded and observed real record. |
+| `fixture:seeded-streams` | 11 | The suite must observe stream data after declaration and ingest; a kit list of stream names is insufficient. |
+| `input:role-manifest` | 11 | Kit roles are in `declaration.json` (AS and RS). That is not an independently sourced deployment role manifest for cases that ask for one. |
+| `control:openProviderAction` | 10 | Already declared not offered, citing `reference-implementation/server/routes/rs-read.ts#L1785`. Ingest is not a provider action. |
+| `control:otherClient` | 10 | `parameters.base.json` already binds two public clients through real registration. Observe two distinct client IDs before attributing a lack of the other-client fixture to a missing binding. |
+| `control:introspect` | 9 | No verified discovery/authorization trace for a specific owner-callable route; do not guess an endpoint or return a locally constructed answer. |
+| `input:detected-restore-paths` | 8 | Stable reopen now works at launcher level; it does not prove that product history loss is detected. No supported detection/restore paths are declared here. |
+| `control:submitDeclarationDocument` | 6 | The existing product route accepts a connector manifest, not a complete supplied Core declaration (see known limits); leave the separate route unbound. |
+| `control:narrowing` | 6 | Already explicitly not offered by kit. Source citation: `reference-implementation/server/routes/as-consent.ts#L813`. |
+| `control:resources.publishTimeRevision` | 6 | Must publish and read back a revised real declaration across retained access context; no binding confirmed here. The declaration path is separate work. |
+| `control:identities` | 5 | Launcher proves a real owner login/device exchange; kit declares one owner and no generator for independent identity cases. More specific blockers need a case receipt. |
+| `rerun` | 71 | The old restart always chose a fresh store and a killed launcher could leave its admission marker. That deterministic harness defect is fixed here. The public aggregate alone does not tell which inconclusive records came from it; no retry loop or changed expected verdicts. |
 
 ## Measuring in CI
 
