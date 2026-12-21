@@ -695,7 +695,7 @@ test("wildcard breadth is frozen and disappears after narrowing the reviewed str
     await registerConnector(manifest);
     for (const batch of [false, true]) {
       await registerConnector(manifest);
-      const detail = { ...selection("All today"), streams: [{ name: "*", instance_ids: [INSTANCE_ID] }] };
+      const detail = { ...selection("All today"), streams: [{ name: "*", fields: ["*"], instance_ids: [INSTANCE_ID] }] };
       const requestUri = await stage(asUrl, batch ? [detail, detail] : [detail]);
       await registerConnector({
         ...manifest,
@@ -930,7 +930,8 @@ test("PAR rejects a missing fields or view selector and validates explicit minim
     ]) {
       const refused = await send(stream);
       assert.equal(refused.status, 400);
-      assert.equal((await refused.json() as { error?: string }).error, "invalid_authorization_details");
+      const refusal = (await refused.json()) as { error?: string | { code?: string } };
+      assert.equal(typeof refusal.error === "object" ? refusal.error.code : refusal.error, "invalid_authorization_details");
     }
     const uri = await stage(asUrl, [forms({ ...requested, minimum })]);
     const reviewed = await finalizeJsonReview(asUrl, uri);

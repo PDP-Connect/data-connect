@@ -75,7 +75,7 @@ test("wildcard resources keep the resource constraint on every expanded stream",
 	retainStreams(decl, (stream) => stream.selection.resources && stream.primary_key.length === 1);
 	assert.ok(decl.streams.length > 0);
 	const resolved = resolveCoreSelection(
-		{ streams: [{ name: "*", resources: ["only-this"] }] },
+		{ streams: [{ fields: ["*"], name: "*", resources: ["only-this"] }] },
 		decl,
 	);
 	assert.equal(resolved.length, decl.streams.length);
@@ -90,7 +90,7 @@ test("wildcard resources reject when an expanded stream does not support them", 
 	assert.throws(
 		() =>
 			resolveCoreSelection(
-				{ streams: [{ name: "*", resources: ["x"] }] },
+				{ streams: [{ fields: ["*"], name: "*", resources: ["x"] }] },
 				decl,
 			),
 		(error: any) => {
@@ -105,7 +105,7 @@ test("wildcard time_range is kept when every expanded stream has consent_time_fi
 	retainStreams(decl, (stream) => stream.consent_time_field);
 	assert.ok(decl.streams.length > 0);
 	const resolved = resolveCoreSelection(
-		{ streams: [{ name: "*", time_range: { since: SINCE } }] },
+		{ streams: [{ fields: ["*"], name: "*", time_range: { since: SINCE } }] },
 		decl,
 	);
 	assert.equal(resolved.length, decl.streams.length);
@@ -126,7 +126,7 @@ test("wildcard time_range rejects, naming a stream without consent_time_field", 
 	assert.throws(
 		() =>
 			resolveCoreSelection(
-				{ streams: [{ name: "*", time_range: { since: SINCE } }] },
+				{ streams: [{ fields: ["*"], name: "*", time_range: { since: SINCE } }] },
 				decl,
 			),
 		(error: any) => {
@@ -152,16 +152,16 @@ test("wildcard view that is not declared on an expanded stream rejects", () => {
 	);
 });
 
-test("wildcard with no extra parameters expands exactly as the equivalent concrete requests", () => {
+test("an explicit all-field wildcard expands exactly as the equivalent concrete requests", () => {
 	const decl = declaration();
-	const resolved = resolveCoreSelection({ streams: [{ name: "*" }] }, decl);
+	const resolved = resolveCoreSelection({ streams: [{ fields: ["*"], name: "*" }] }, decl);
 	const names = decl.streams.map((s: any) => s.name);
 	assert.deepEqual(
 		resolved.map((s) => s.name),
 		names,
 	);
 	const concrete = resolveCoreSelection(
-		{ streams: names.map((name: string) => ({ name })) },
+		{ streams: names.map((name: string) => ({ fields: ["*"], name })) },
 		decl,
 	);
 	assert.deepEqual(resolved, concrete);
@@ -181,7 +181,7 @@ test("wildcard with no extra parameters expands exactly as the equivalent concre
 test("wildcard instance_ids apply to every expanded stream", () => {
 	const decl = declaration();
 	const resolved = resolveCoreSelection(
-		{ streams: [{ instance_ids: ["cin_a"], name: "*" }] },
+		{ streams: [{ fields: ["*"], instance_ids: ["cin_a"], name: "*" }] },
 		decl,
 	);
 	assert.equal(resolved.length, decl.streams.length);
@@ -208,4 +208,9 @@ test("concrete stream constraints are unchanged", () => {
 	assert.deepEqual(resolved[0]?.resources, ["r1"]);
 	assert.equal(resolved[0]?.time_constraint?.since, SINCE);
 	assert.ok(resolved[0]?.fields?.includes("id"));
+});
+
+
+test("wildcard with neither fields nor view is refused instead of broadening the request", () => {
+	assert.throws(() => resolveCoreSelection({ streams: [{ name: "*" }] }, declaration()), /requires exactly one of fields or view/u);
 });

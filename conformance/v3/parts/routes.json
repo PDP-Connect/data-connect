@@ -55,6 +55,7 @@
           }
         },
         "capabilities": {},
+        "profiles": "{presets?}",
         "streams": {
           "$each": "streams",
           "as": "stream",

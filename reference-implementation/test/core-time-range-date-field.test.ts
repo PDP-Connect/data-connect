@@ -53,7 +53,7 @@ function resolve(decl: TimeDeclaration, streamName: string, time_range: { since:
 		access_mode: "single_use",
 		purpose_code: "https://pdpp.dev/purpose/personalization",
 		source: decl.source,
-		streams: [{ name: streamName, time_range }],
+		streams: [{ fields: ["id"], name: streamName, time_range }],
 		type: "https://pdpp.dev/data-access",
 	});
 	return resolveCoreSelection(request, decl as never);

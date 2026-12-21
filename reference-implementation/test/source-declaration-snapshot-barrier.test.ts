@@ -399,7 +399,7 @@ test("source declaration snapshot survives same-version replacement and deletion
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-          streams: [{ instance_ids: ["forged-instance"], name: "top_artists" }],
+          streams: [{ fields: ["*"], instance_ids: ["forged-instance"], name: "top_artists" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -419,7 +419,7 @@ test("source declaration snapshot survives same-version replacement and deletion
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-              streams: [{ connection_id: "legacy-public-alias", name: "top_artists" }],
+              streams: [{ fields: ["*"], connection_id: "legacy-public-alias", name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -529,7 +529,7 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/custom_source_test",
           source: { id: sourceId, kind: "connector" },
-          streams: [{ name: "items" }],
+          streams: [{ fields: ["*"], name: "items" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -565,7 +565,7 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/custom_source_test",
               source: { id: sourceId, kind: "connector" },
-              streams: [{ name: "items" }],
+              streams: [{ fields: ["*"], name: "items" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -592,7 +592,7 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             source: { id: sourceId, kind: "provider_native" },
-            streams: [{ name: "pay_statements" }],
+            streams: [{ fields: ["*"], name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -672,7 +672,7 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             source: { id: sourceId, kind: "provider_native" },
-            streams: [{ instance_ids: issuedStream.instance_ids, name: "pay_statements" }],
+            streams: [{ fields: ["*"], instance_ids: issuedStream.instance_ids, name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -689,7 +689,7 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             source: { id: sourceId, kind: "provider_native" },
-            streams: [{ instance_ids: ["forged-native-instance"], name: "pay_statements" }],
+            streams: [{ fields: ["*"], instance_ids: ["forged-native-instance"], name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -736,7 +736,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
       access_mode: "continuous",
       purpose_code: "https://pdpp.dev/purpose/personalization",
       source,
-      streams: [{ instance_ids: ["cin_spotify_a"], name: "top_artists" }],
+      streams: [{ fields: ["*"], instance_ids: ["cin_spotify_a"], name: "top_artists" }],
       type: "https://pdpp.dev/data-access",
     };
     const explicitlyBound = await initiateGrant({
@@ -762,6 +762,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
               ...base,
               streams: [
                 {
+                  fields: ["id"],
                   instance_ids: ["cin_spotify_a"],
                   name: "top_artists",
                   time_range: { since: "2026-02-01T00:00:00Z", until: "2026-01-01T00:00:00Z" },
@@ -783,7 +784,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
     assert.ok(topArtists);
     topArtists.primary_key = ["id", "name"];
     const declarationProbeStarted = await driver.startPendingConsent({
-      streams: [{ instance_ids: ["cin_spotify_a"], name: "top_artists" }],
+      streams: [{ fields: ["*"], instance_ids: ["cin_spotify_a"], name: "top_artists" }],
     });
     const declarationProbeDeviceCode = parsePendingConsentRequestUri(declarationProbeStarted.request_uri);
     assert.ok(declarationProbeDeviceCode);
@@ -807,6 +808,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
               ...base,
               streams: [
                 {
+                  fields: ["*"],
                   instance_ids: ["cin_spotify_a"],
                   name: "top_artists",
                   resources: ['["artist-1"]'],
@@ -835,7 +837,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
           source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-          streams: [{ instance_ids: ["cin_spotify_work"], name: "*" }],
+          streams: [{ fields: ["*"], instance_ids: ["cin_spotify_work"], name: "*" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -909,7 +911,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
               source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-              streams: [{ connection_id: "cin_spotify_work", name: "*" }],
+              streams: [{ fields: ["*"], connection_id: "cin_spotify_work", name: "*" }],
               type: "https://pdpp.dev/data-access",
             },
           ],

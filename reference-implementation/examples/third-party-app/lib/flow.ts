@@ -38,7 +38,7 @@ interface ParRequest {
     purpose_code?: string;
     purpose_description?: string;
     source: { id: string; kind: SourceKind };
-    streams: Array<{ name: string }>;
+    streams: Array<{ name: string; fields: string[] }>;
     type: string;
   }>;
   client_display?: { name: string };
@@ -176,7 +176,7 @@ export function buildParRequest({
         ...(purposeCode ? { purpose_code: purposeCode } : {}),
         ...(purposeDescription ? { purpose_description: purposeDescription } : {}),
         ...(accessMode ? { access_mode: accessMode } : {}),
-        streams: [{ name: streamName }],
+        streams: [{ name: streamName, fields: ["*"] }],
       },
     ],
   };
