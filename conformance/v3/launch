@@ -214,11 +214,14 @@ curl_() { curl --disable --noproxy '*' -fsS "$@"; }
 as_issuer="$(curl_ --max-time 2 "$AS/.well-known/oauth-authorization-server" | json_of issuer)" || die "authorization server metadata did not carry an issuer"
 [ "$as_issuer" = "$AS" ] || die "the authorization server advertised an issuer other than its suite listener"
 rs_metadata="$(curl_ --max-time 2 "$RS/.well-known/oauth-protected-resource")" || die "resource server metadata could not be read"
-printf '%s' "$rs_metadata" | python3 -I -c '
+rs_mismatch="$(printf '%s' "$rs_metadata" | python3 -I -c '
 import json, sys
 metadata = json.load(sys.stdin)
-raise SystemExit(0 if metadata.get("resource") == sys.argv[1] and sys.argv[2] in metadata.get("authorization_servers", []) else 1)
-' "$RS" "$AS" || die "the resource server advertised identities other than its suite listeners"
+if not (metadata.get("resource") == sys.argv[1] and sys.argv[2] in metadata.get("authorization_servers", [])):
+    print("expected resource %s and authorization server %s; advertised resource %r, authorization_servers %r"
+          % (sys.argv[1], sys.argv[2], metadata.get("resource"), metadata.get("authorization_servers")))
+' "$RS" "$AS")" || die "resource server metadata was not JSON"
+[ -z "$rs_mismatch" ] || die "the resource server advertised identities other than its suite listeners: $rs_mismatch"
 
 # The owner's bearer, through the deployed owner-agent entry: sign in with the password, register a public client,
 # ask for a device code, approve it as the signed-in owner, redeem it.
