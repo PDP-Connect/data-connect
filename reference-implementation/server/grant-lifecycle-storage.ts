@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { getMany, MAX_PAGE_LIMIT, referenceQueries } from "../lib/db.ts";
+import { exec, getMany, MAX_PAGE_LIMIT, referenceQueries } from "../lib/db.ts";
 import { deriveGrantLifecycle } from "./grant-lifecycle.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { nowIso } from "./utc-timestamp.ts";
 
 type StorageRow = {
   subject_id: string;
@@ -85,4 +86,26 @@ export async function lookupGrantLifecycleByCredentialDigest(digest: string): Pr
     disabledAt: first.disabled_at,
     grants: rows.map((row) => grantObservation(row, now)),
   };
+}
+
+/**
+ * Record an explicitly authorized compromise disable, not ordinary token or grant revocation.
+ * The caller must establish owner/security authority and verified-current storage before calling.
+ * Preserves historical grant coverage and the original disable time, and stores no credential.
+ */
+export async function disableCompromisedLifecycleCredential(
+  digest: string,
+  subjectId: string,
+  clientId: string,
+): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/u.test(digest)) return false;
+  const query = referenceQueries.authGrantLifecycleDisableCompromisedCredential;
+  const parameters = [nowIso(), digest, subjectId, clientId];
+  if (isPostgresStorageBackend()) {
+    let bind = 0;
+    const sql = query.sql.replaceAll("?", () => `$${++bind}`);
+    const result = await postgresQuery(sql, parameters);
+    return result.rowCount === 1;
+  }
+  return exec(query, parameters).changes === 1;
 }

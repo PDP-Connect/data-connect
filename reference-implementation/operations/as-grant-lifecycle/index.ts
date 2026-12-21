@@ -183,16 +183,17 @@ export interface LifecycleDependencies<Credential extends LifecycleCredential> {
    */
   authenticate: (request: LifecycleRequest) => Promise<{ readonly credential: Credential } | AuthFailure | Unavailable>;
   /**
-   * The store owns the ordered transaction. Re-read currentness and disablement in that transaction before
-   * writing; check client/token grant coverage before looking at instructions. Persist first return / a successful
-   * write before returning. Fail closed when the relevant history is not known current.
+   * The store owns a single ordered transaction for this request. Recheck currentness, grant coverage,
+   * disablement and write authority inside it. Build every entry before committing any first-return record;
+   * a request-level refusal must not record that an instruction was returned. Deduplicate state changes,
+   * not responses: the output retains the exact order and multiplicity of requested identifiers.
    */
   assessOrdered: (
-    grantId: string,
+    grantIds: readonly string[],
     action: LifecycleAction,
     credential: Credential,
     requestTimeMs: number,
-  ) => Promise<LifecycleEntry | AuthFailure | Unavailable>;
+  ) => Promise<{ readonly grants: readonly LifecycleEntry[] } | AuthFailure | Unavailable>;
 }
 
 export async function executeAsGrantLifecycle<Credential extends LifecycleCredential>(
@@ -206,11 +207,12 @@ export async function executeAsGrantLifecycle<Credential extends LifecycleCreden
   if ("status" in authentication) return authentication;
   const { credential } = authentication;
   if (credential.kind === "public" && request.grantIds.length !== 1) return bad("A public client names exactly one grant");
-  const grants: LifecycleEntry[] = [];
-  for (const id of request.grantIds) {
-    const entry = await dependencies.assessOrdered(id, request.action, credential, requestTimeMs);
-    if ("status" in entry) return entry;
-    grants.push(entry);
+  const result = await dependencies.assessOrdered(request.grantIds, request.action, credential, requestTimeMs);
+  if ("status" in result) return result;
+  const { grants } = result;
+  if (grants.length !== request.grantIds.length ||
+    request.grantIds.some((id, index) => grants[index]?.grant_id !== id)) {
+    return { status: 503, body: { error: "temporarily_unavailable" }, retryAfterSeconds: 300 };
   }
   return { status: 200, body: { grants } };
 }

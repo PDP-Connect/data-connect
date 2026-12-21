@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest } from "../server/grant-lifecycle-storage.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -32,6 +33,15 @@ test("lifecycle PostgreSQL bootstrap creates durable owner-scoped history and cr
     await initPostgresStorage({ backend: "postgres", databaseUrl: url });
     const rows = await postgresQuery("SELECT retained_until FROM pdpp_lifecycle_retained_reports WHERE instruction_id = $1", [instruction]);
     assert.deepEqual(rows.rows, [{ retained_until: "unknown" }]);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-b", "client-a"), false);
+    const before = await lookupGrantLifecycleByCredentialDigest(digest);
+    assert.ok(before);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-a"), true);
+    const after = await lookupGrantLifecycleByCredentialDigest(digest);
+    assert.ok(after?.disabledAt);
+    assert.deepEqual(after.grants, before.grants);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-a"), true);
+    assert.equal((await lookupGrantLifecycleByCredentialDigest(digest))?.disabledAt, after.disabledAt);
   } finally {
     await postgresQuery("DELETE FROM pdpp_lifecycle_credential_grants WHERE token_digest = $1", [digest]);
     await postgresQuery("DELETE FROM pdpp_lifecycle_credentials WHERE token_digest = $1", [digest]);

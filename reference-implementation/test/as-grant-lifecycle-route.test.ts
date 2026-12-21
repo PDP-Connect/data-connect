@@ -44,10 +44,11 @@ test("lifecycle form preserves grant request order and emits a private JSON resp
           assert.equal(request.clientId, "fixture-client");
           return { credential: { kind: "confidential" } };
         },
-        assessOrdered: async (id, action, _client, time) => {
+        assessOrdered: async (ids, action, _client, time) => {
           assert.equal(action.kind, "query");
           assert.equal(time, NOW);
-          return { grant_id: id, error: "invalid_grant" };
+          assert.deepEqual(ids, ["second", "first", "second"]);
+          return { grants: ids.map((id) => ({ grant_id: id, error: "invalid_grant" as const })) };
         },
       };
     },

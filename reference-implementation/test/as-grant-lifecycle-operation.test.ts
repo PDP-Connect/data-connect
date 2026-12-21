@@ -23,7 +23,7 @@ test("malformed lifecycle writes fail before client authentication or storage", 
     },
     assessOrdered: async () => {
       accesses++;
-      return { grant_id: "grant-a", error: "invalid_grant" };
+      return { grants: [{ grant_id: "grant-a", error: "invalid_grant" }] };
     },
   };
   const examples = [
@@ -70,9 +70,11 @@ test("confidential queries keep request order and never decode a grant error int
   const requested = new URLSearchParams("grant_id=unknown&grant_id=own&grant_id=not-covered&grant_id=own");
   const deps: LifecycleDependencies<{ readonly kind: "confidential" }> = {
     authenticate: async () => ({ credential: { kind: "confidential" } }),
-    assessOrdered: async (id) => id === "own"
-      ? { grant_id: id, assessed_at: new Date(NOW).toISOString(), held_data: "permitted", read_state: "active" }
-      : { grant_id: id, error: "invalid_grant" },
+    assessOrdered: async (ids) => ({
+      grants: ids.map((id) => id === "own"
+        ? { grant_id: id, assessed_at: new Date(NOW).toISOString(), held_data: "permitted" as const, read_state: "active" as const }
+        : { grant_id: id, error: "invalid_grant" as const }),
+    }),
   };
   const result = await executeAsGrantLifecycle(requested, NOW, deps);
   assert.equal(result.status, 200);
@@ -82,6 +84,27 @@ test("confidential queries keep request order and never decode a grant error int
   assert.deepEqual(result.body.grants[2], { grant_id: "not-covered", error: "invalid_grant" });
   assert.equal(LIFECYCLE_SUCCESS_HEADERS["Cache-Control"], "no-store");
   assert.equal(LIFECYCLE_SUCCESS_HEADERS.Pragma, "no-cache");
+});
+
+test("unavailable history refuses the entire batch in one ordered store call", async () => {
+  const calls: string[][] = [];
+  const response = await executeAsGrantLifecycle(new URLSearchParams("grant_id=a&grant_id=b&grant_id=a"), NOW, {
+    authenticate: async () => ({ credential: { kind: "confidential" as const } }),
+    assessOrdered: async (ids) => {
+      calls.push([...ids]);
+      return { status: 503, body: { error: "temporarily_unavailable" }, retryAfterSeconds: 120 };
+    },
+  });
+  assert.deepEqual(calls, [["a", "b", "a"]]);
+  assert.deepEqual(response, { status: 503, body: { error: "temporarily_unavailable" }, retryAfterSeconds: 120 });
+});
+
+test("a misordered or incomplete store result cannot appear as a successful lifecycle reply", async () => {
+  const response = await executeAsGrantLifecycle(new URLSearchParams("grant_id=a&grant_id=b"), NOW, {
+    authenticate: async () => ({ credential: { kind: "confidential" as const } }),
+    assessOrdered: async () => ({ grants: [{ grant_id: "b", error: "invalid_grant" }] }),
+  });
+  assert.equal(response.status, 503);
 });
 
 test("public queries cannot name multiple grants, and unavailable history never gains an answer", async () => {
