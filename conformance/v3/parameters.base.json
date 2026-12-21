@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "92aabb2f1204d79405cb36ec2095ac8696a2d4a5",
+      "suite": "cff9658c66d14b01296cac23c1c321f9e0b04f07",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -38,7 +38,8 @@
     "authorizationServer": "{listener.AS}",
     "resourceServer": "{listener.RS}",
     "health": "{as}/.well-known/oauth-authorization-server",
-    "signIn": "{as}/owner/login?method=password"
+    "signIn": "{as}/owner/login?method=password",
+    "consentEntry": "{as}/oauth/authorize?client_id={clientId}&request_uri={requestUri}"
   },
   "peers": {
     "needs": [
@@ -72,7 +73,7 @@
     "connector_id": "{sourceAlias}"
   },
   "authorizationEntry": {
-    "flow": "authorization-code",
+    "flow": "pushed-authorization-request",
     "pkce": true
   },
   "timings": {
