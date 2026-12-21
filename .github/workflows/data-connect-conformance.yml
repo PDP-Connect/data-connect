@@ -130,6 +130,13 @@ jobs:
             node -e 'const r=require(process.argv[1]);console.log(JSON.stringify({failure:r.failure,notes:(r.notes??[]).slice(-12)},null,1))' \
               "$part/run.json" 2>&1 \
               | sed -E 's/[A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*/<masked>/g; s/[A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*/<masked>/g' >&2 || true
+            # What the launcher itself printed (the suite keeps a redacted tail in the result folder).
+            for log in "$part"/launcher/* "$part"/instances/*/*; do
+              [ -f "$log" ] || continue
+              echo "== ${log#"$part"/} (last 30 lines)" >&2
+              tail -n 30 -- "$log" \
+                | sed -E 's/[A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*/<masked>/g; s/[A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*/<masked>/g' >&2 || true
+            done
             exit 1
           fi
           # Receipt fields only (no records, logs or product output) so a contract failure is readable.
