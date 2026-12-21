@@ -39,8 +39,10 @@ import type { CimdFetchDependencies, CimdTransportFailureEvent } from "./cimd.ts
 import {
   OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE,
   clientAssertionIssuer,
+  type VerifiedLifecycleAssertion,
   verifyPrivateKeyJwtClientAssertion,
 } from "./oauth-client-auth.ts";
+import { claimLifecycleClientAssertionJti } from "./lifecycle-client-assertion-replay.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
@@ -7608,6 +7610,7 @@ export async function authenticateOAuthTokenClient({
   clientId,
   cimdFetchDependencies,
   audiences,
+  lifecycleIssuer,
 }: {
   baseUrl: string;
   clientAssertion: unknown;
@@ -7616,7 +7619,11 @@ export async function authenticateOAuthTokenClient({
   cimdFetchDependencies?: CimdFetchDependencies;
   /** What a private_key_jwt assertion may name as its audience: this server's token endpoint or issuer. */
   audiences: readonly string[];
+  lifecycleIssuer?: string;
 }): Promise<string | null> {
+  if (lifecycleIssuer !== undefined && clientAssertionType !== OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE) {
+    throw clientAuthenticationFailed("assertion_type_mismatch");
+  }
   const hasAssertion = clientAssertion !== undefined || clientAssertionType !== undefined;
   let resolvedClientId = isNonEmptyString(clientId) ? clientId : null;
   if (!resolvedClientId && clientAssertion !== undefined) {
@@ -7654,16 +7661,24 @@ export async function authenticateOAuthTokenClient({
     if (clientAssertionType !== OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE) {
       throw clientAuthenticationFailed("assertion_type_mismatch");
     }
+    let verified: VerifiedLifecycleAssertion | undefined;
     try {
-      await verifyPrivateKeyJwtClientAssertion({
+      verified = await verifyPrivateKeyJwtClientAssertion({
         assertion: clientAssertion,
         clientId: resolvedClientId,
         ...(cimdFetchDependencies ? { dependencies: cimdFetchDependencies } : {}),
         metadata: registeredClient.metadata,
         audiences,
+        ...(lifecycleIssuer !== undefined ? { lifecycleIssuer } : {}),
       });
     } catch (err) {
       throw clientAuthenticationFailed((err as { reason?: unknown }).reason);
+    }
+    if (lifecycleIssuer !== undefined) {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (!(verified && await claimLifecycleClientAssertionJti(resolvedClientId, verified, nowSeconds))) {
+        throw clientAuthenticationFailed("assertion_replay_or_expiry");
+      }
     }
     return resolvedClientId;
   }

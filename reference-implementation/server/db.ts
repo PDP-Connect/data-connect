@@ -1964,6 +1964,13 @@ CREATE TABLE IF NOT EXISTS scheduler_last_run_times (
   updated_at         TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pdpp_lifecycle_client_assertions (
+  client_id TEXT NOT NULL,
+  jti_digest TEXT NOT NULL,
+  valid_until_seconds INTEGER NOT NULL,
+  PRIMARY KEY (client_id, jti_digest)
+);
+
 CREATE TABLE IF NOT EXISTS oauth_clients (
   client_id                  TEXT PRIMARY KEY,
   registration_mode          TEXT NOT NULL,

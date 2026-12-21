@@ -93,5 +93,5 @@ export function mountAsGrantLifecycle<Credential extends LifecycleCredential>(
     }
     writeResult(res, result);
   };
-  app.post(AS_GRANT_LIFECYCLE_PATH, { bodyLimit: MAX_FORM_BYTES }, handler);
+  app.post(AS_GRANT_LIFECYCLE_PATH, { bodyLimit: MAX_FORM_BYTES, rawForm: true }, handler);
 }

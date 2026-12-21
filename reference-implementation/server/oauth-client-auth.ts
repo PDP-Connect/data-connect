@@ -313,6 +313,11 @@ function claimsProblem(
   return notBeforeOk ? null : "not_yet_valid";
 }
 
+export interface VerifiedLifecycleAssertion {
+  readonly jti: string;
+  readonly validUntilSeconds: number;
+}
+
 export async function verifyPrivateKeyJwtClientAssertion({
   assertion,
   clientId,
@@ -320,6 +325,7 @@ export async function verifyPrivateKeyJwtClientAssertion({
   audiences,
   dependencies = {},
   nowSeconds = Math.floor(Date.now() / 1000),
+  lifecycleIssuer,
 }: {
   assertion: unknown;
   clientId: string;
@@ -328,7 +334,9 @@ export async function verifyPrivateKeyJwtClientAssertion({
   audiences: readonly string[];
   dependencies?: CimdFetchDependencies;
   nowSeconds?: number;
-}): Promise<void> {
+  /** Opt-in lifecycle policy. The token endpoint keeps its separate compatibility rules. */
+  lifecycleIssuer?: string;
+}): Promise<VerifiedLifecycleAssertion | undefined> {
   if (metadata.token_endpoint_auth_signing_alg !== undefined && metadata.token_endpoint_auth_signing_alg !== "RS256") {
     throw invalidClient("unsupported_signing_alg");
   }
@@ -350,20 +358,30 @@ export async function verifyPrivateKeyJwtClientAssertion({
   ) {
     throw invalidClient("unsupported_header");
   }
-  const problem = claimsProblem(claims, clientId, audiences, nowSeconds);
+  const problem = claimsProblem(claims, clientId, lifecycleIssuer === undefined ? audiences : [lifecycleIssuer], nowSeconds);
   if (problem) {
     throw invalidClient(problem);
+  }
+
+  let verifiedLifecycleClaims: VerifiedLifecycleAssertion | undefined;
+  if (lifecycleIssuer !== undefined) {
+    const audience = Array.isArray(claims.aud) && claims.aud.length === 1 ? claims.aud[0] : claims.aud;
+    if (audience !== lifecycleIssuer) throw invalidClient("audience_mismatch");
+    if (typeof claims.jti !== "string" || claims.jti.trim().length === 0 || typeof claims.exp !== "number") {
+      throw invalidClient("jti_missing");
+    }
+    verifiedLifecycleClaims = { jti: claims.jti, validUntilSeconds: Math.ceil(claims.exp + CLOCK_SKEW_SECONDS) };
   }
 
   const signingInput = `${encodedHeader}.${encodedClaims}`;
   const jwks = await readJwkSet(metadata, dependencies);
   if (assertionSignatureIsValid(signingInput, encodedSignature, jwks, header.kid)) {
-    return;
+    return verifiedLifecycleClaims;
   }
   if (typeof metadata.jwks_uri === "string" && metadata.jwks === undefined) {
     const refreshedJwks = await readJwkSet(metadata, dependencies, true);
     if (assertionSignatureIsValid(signingInput, encodedSignature, refreshedJwks, header.kid)) {
-      return;
+      return verifiedLifecycleClaims;
     }
   }
   throw invalidClient("signature_mismatch");

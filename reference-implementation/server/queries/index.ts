@@ -177,6 +177,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authConsentExchangeCodesGetForRedemption: ReadOneQuery;
   readonly authConsentExchangeCodesInsert: MutationQuery;
   readonly authConsentExchangeCodesMarkRedeemed: MutationQuery;
+  readonly authGrantLifecycleClaimAssertionJti: MutationQuery;
   readonly authGrantLifecycleEnsureGrant: MutationQuery;
   readonly authGrantLifecycleInsertCredential: MutationQuery;
   readonly authGrantLifecycleInsertCredentialGrant: MutationQuery;
@@ -901,6 +902,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authTokensRevokeByRefreshFamily",
     // Auth — grant_packages
     "authGrantPackagesListAll",
+    "authGrantLifecycleClaimAssertionJti",
     "authGrantLifecycleEnsureGrant",
     "authGrantLifecycleInsertCredential",
     "authGrantLifecycleInsertCredentialGrant",
