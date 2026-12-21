@@ -177,6 +177,11 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authConsentExchangeCodesGetForRedemption: ReadOneQuery;
   readonly authConsentExchangeCodesInsert: MutationQuery;
   readonly authConsentExchangeCodesMarkRedeemed: MutationQuery;
+  readonly authGrantLifecycleEnsureGrant: MutationQuery;
+  readonly authGrantLifecycleInsertCredential: MutationQuery;
+  readonly authGrantLifecycleInsertCredentialGrant: MutationQuery;
+  readonly authGrantLifecycleLookupByDigest: ReadManyQuery;
+  readonly authGrantLifecycleRecordOwnerInstruction: MutationQuery;
   readonly authGrantPackageMembersExpiriesByPackage: SmallEnumerationQuery;
   readonly authGrantPackageMembersGetPackageIdByGrant: ReadOneQuery;
   readonly authGrantPackageMembersInsert: MutationQuery;
@@ -896,6 +901,11 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authTokensRevokeByRefreshFamily",
     // Auth — grant_packages
     "authGrantPackagesListAll",
+    "authGrantLifecycleEnsureGrant",
+    "authGrantLifecycleInsertCredential",
+    "authGrantLifecycleInsertCredentialGrant",
+    "authGrantLifecycleLookupByDigest",
+    "authGrantLifecycleRecordOwnerInstruction",
     "authGrantPackageMembersListAllByPackage",
     "authGrantPackageMembersExpiriesByPackage",
     "authGrantPackageMembersGetPackageIdByGrant",

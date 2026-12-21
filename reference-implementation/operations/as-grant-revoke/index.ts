@@ -23,6 +23,7 @@
 export interface AsGrantRevokeInput {
   readonly grantId: string;
   readonly requestId: string;
+  readonly ownerErasureSubjectId?: string;
 }
 
 export interface AsGrantRevokeRevokeResult {
@@ -33,7 +34,7 @@ export interface AsGrantRevokeRevokeResult {
 export interface AsGrantRevokeDependencies {
   revokeGrant: (
     grantId: string,
-    context: { request_id: string }
+    context: { request_id: string; ownerErasureSubjectId?: string }
   ) => Promise<AsGrantRevokeRevokeResult> | AsGrantRevokeRevokeResult;
 }
 
@@ -48,6 +49,7 @@ export async function executeAsGrantRevoke(
 ): Promise<AsGrantRevokeOutput> {
   const result = await deps.revokeGrant(input.grantId, {
     request_id: input.requestId,
+    ...(input.ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId: input.ownerErasureSubjectId }),
   });
   return {
     envelope: { revoked: true },

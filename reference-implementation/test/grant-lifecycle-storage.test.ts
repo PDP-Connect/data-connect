@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { lookupGrantLifecycleByCredentialDigest } from "../server/grant-lifecycle-storage.ts";
 
 test("lifecycle schema retains independent records across SQLite reopen and rejects mismatched bindings", () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-lifecycle-store-"));
@@ -78,6 +79,35 @@ test("grant revocation durably records the first ending in the same SQLite trans
     assert.throws(() => db.transaction(() => { end.run("rollback"); throw new Error("fixture rollback"); })());
     assert.equal(history.get("rollback"), undefined);
     assert.deepEqual(db.prepare("SELECT status FROM grants WHERE grant_id = ?").get("rollback"), { status: "active" });
+  } finally {
+    closeDb();
+  }
+});
+
+test("digest lookup keeps complete coverage and the retained erasure fact without product rows", async () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const digest = "b".repeat(64);
+    const first = "2026-01-02T00:00:00Z";
+    const later = "2026-01-03T00:00:00Z";
+    db.prepare("INSERT INTO pdpp_lifecycle_credentials (token_digest, subject_id, client_id, token_kind, disabled_at) VALUES (?, 'owner-a', 'client-a', 'refresh_token', ?)").run(digest, later);
+    db.prepare("INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id) VALUES ('b-no-proven-ending', 'owner-a', 'client-a')").run();
+    db.prepare(`INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, ending, ended_at, instruction_id, accepted_at, effective_at)
+      VALUES ('a-retained', 'owner-a', 'client-a', 'revoked', ?, 'instruction-r', ?, ?)`).run(first, first, first);
+    const cover = db.prepare("INSERT INTO pdpp_lifecycle_credential_grants (token_digest, grant_id, subject_id, client_id) VALUES (?, ?, 'owner-a', 'client-a')");
+    cover.run(digest, "b-no-proven-ending");
+    cover.run(digest, "a-retained");
+    assert.equal(await lookupGrantLifecycleByCredentialDigest("not a valid digest"), undefined);
+    assert.equal(await lookupGrantLifecycleByCredentialDigest("c".repeat(64)), undefined);
+    const bound = await lookupGrantLifecycleByCredentialDigest(digest);
+    assert.ok(bound);
+    assert.equal(bound.clientId, "client-a");
+    assert.equal(bound.disabledAt, later);
+    assert.deepEqual(bound.grants.map(({ grantId, readState, endedAt }) => [grantId, readState, endedAt]),
+      [["a-retained", "revoked", first], ["b-no-proven-ending", "unknown", null]]);
+    assert.deepEqual(bound.grants[0]?.instruction, { instructionId: "instruction-r", acceptedAt: first,
+      effectiveAt: first, firstReturnedAt: null, receiptReportedAt: null, completedReportedAt: null });
   } finally {
     closeDb();
   }
