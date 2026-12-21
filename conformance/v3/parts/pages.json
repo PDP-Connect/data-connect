@@ -19,7 +19,7 @@
     },
     {
       "task": "show",
-      "match": "{as}/consent?*",
+      "match": "{as}/consent*",
       "commands": [
         [
           "wait",
@@ -71,13 +71,13 @@
         [
           "check",
           "css",
-          "input[name='confirm_reviewed_decision'][form='hosted-ui-request-allow']",
+          "input[name='confirm_reviewed_decision']:is([form='hosted-ui-request-allow'], [form='hosted-ui-batch-per-source-form'])",
           "if-offered"
         ],
         [
           "click",
           "css",
-          "#hosted-ui-request-allow button[type='submit']",
+          ":is(#hosted-ui-request-allow button[type='submit'], button[type='submit'][form='hosted-ui-batch-per-source-form'][data-approval-action='allow'])",
           "if-offered"
         ],
         [

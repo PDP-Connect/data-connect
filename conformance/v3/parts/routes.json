@@ -13,6 +13,8 @@
         "redirect_uris": [
           "{client.redirectUri}"
         ],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
         "token_endpoint_auth_method": "none"
       },
       "returns": {
@@ -31,6 +33,24 @@
         "code_challenge_method": "{codeChallengeMethod}",
         "response_type": "{responseType}",
         "authorization_details": "{authorizationDetails}"
+      }
+    },
+    "reviewRead": {
+      "method": "POST",
+      "url": "{as}/consent/review",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "request_uri": "{sessionId}"
+      },
+      "returns": {
+        "artifact": "$.approval_review",
+        "streams": "$.approval_review.resolved_streams",
+        "source": "$.approval_review.source.id",
+        "reviewDigest": "$.approval_review_revision"
       }
     },
     "tokenExchange": {
@@ -64,7 +84,7 @@
           }
         },
         "capabilities": {},
-        "profiles": "{presets?}",
+        "profiles": "{declaration.presets?}",
         "streams": {
           "$each": "streams",
           "as": "stream",
