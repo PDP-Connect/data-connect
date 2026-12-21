@@ -17,6 +17,14 @@ existing tarball and its recorded SHA-256 remain valid. It replaces the earlier 
 `0d3deca19186a2185a6a15ab76c71352d10e627e` (`main`, 2026-09-02). SHA-256 is recorded in
 `SHA256SUMS` in this directory.
 
+**Update (2026-12-21): one-line patch for has_one relationships.** The vendored
+`dist/public/source.js` and `src/public/source.ts` check a `has_one` relationship's
+`foreign_key` against the related stream, as Core requires and as `has_many` already did
+(PDP-Connect/pdpp commit `4c607370b5e645a043f6a47325b67e7ad7fcf496`, branch
+`conf/contract-has-one-1221`). No other bytes changed: the tarball was unpacked, that line
+was edited in both files, and the same `package/` tree was repacked. Re-vendor from a
+pdpp release that contains that commit once one exists.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 
