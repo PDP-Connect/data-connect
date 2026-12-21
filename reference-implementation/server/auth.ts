@@ -66,6 +66,8 @@ import {
   readRetainedCoreConsentSnapshot,
   resolveCoreEligibleInstanceIds,
   validateCoreSelectionRequest,
+  meetsCoreSelectionMinimum,
+  readCoreSelectionMinimum,
 } from "./core-source-authorization.ts";
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
@@ -87,7 +89,7 @@ import {
 import { HostedMcpPackageCommitUnknown } from "./hosted-mcp-package-error.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
-import { parseDateValue, readBoundOfType } from "./record-filters.ts";
+import { compareRecordBounds, parseInstantParts, readBoundOfType } from "./record-filters.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
@@ -192,6 +194,7 @@ interface StreamSelection extends Record<string, unknown> {
 }
 
 interface RawStreamSelection {
+  minimum?: unknown | undefined;
   fields?: unknown[] | undefined;
   instance_ids?: unknown[] | undefined;
   name: unknown;
@@ -1075,6 +1078,7 @@ const SUPPORTED_PENDING_REQUEST_FIELDS = new Set([
 ]);
 const SUPPORTED_STREAM_SELECTION_FIELDS = new Set([
   "fields",
+  "minimum",
   "instance_ids",
   "name",
   "necessity",
@@ -1745,6 +1749,7 @@ function normalizeStreamSelection(stream: RawStreamSelection): RawStreamSelectio
   return {
     fields: Array.isArray(stream.fields) ? stream.fields : undefined,
     instance_ids: Array.isArray(stream.instance_ids) ? stream.instance_ids : undefined,
+    ...(stream.minimum === undefined ? {} : { minimum: stream.minimum }),
     name: stream.name,
     necessity: stream.necessity || undefined,
     resources: Array.isArray(stream.resources) ? stream.resources : undefined,
@@ -2646,7 +2651,10 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
       constraint &&
       isNonEmptyString(constraint.since) &&
       isNonEmptyString(constraint.until) &&
-      Date.parse(constraint.since) > Date.parse(constraint.until)
+      compareRecordBounds(
+        constraint.since, constraint.until,
+        constraint.type === "date" || (constraint.type === undefined && FULL_DATE_BOUND.test(constraint.since)) ? "date" : "date-time"
+      ) === 1
     ) {
       throw bindingError(code, `Resolved stream '${stream.name}' time_constraint.since must not follow until`);
     }
@@ -2727,6 +2735,23 @@ async function resolveSnapshotStreamsForApproval(
   return projectResolvedGrantStreams(eligibleStreams);
 }
 
+function applyRetainedSelectionMinima<T extends StreamSelection>(selection: GrantSelection, streams: T[]): T[] {
+  const requests = selection.streams ?? [];
+  const retained = streams.filter((stream) => {
+    const request = requests.find((entry) => entry.name === stream.name || entry.name === "*");
+    if (request?.minimum === undefined) return true;
+    if (meetsCoreSelectionMinimum(readCoreSelectionMinimum(request.minimum), stream)) return true;
+    if (request.necessity === "required") {
+      throw bindingError("access_denied", "The approved selection does not meet a required stream’s minimum.");
+    }
+    return false;
+  });
+  if (retained.length === 0 && streams.length > 0) {
+    throw bindingError("access_denied", "No retained stream meets the selected authorization minimum.");
+  }
+  return retained;
+}
+
 function resolvePendingRequestForApproval(
   request: Partial<PendingRequest>,
   sourceBinding: SourceBinding,
@@ -2740,7 +2765,7 @@ function resolvePendingRequestForApproval(
     storageBinding,
     subjectId,
     { acceptedRevisionFulfillment: Boolean(snapshot.accepted_revision_reference) }
-  );
+  ).then((streams) => request.selection ? applyRetainedSelectionMinima(request.selection, streams) : streams);
 }
 
 async function requirePendingRequestClientRegistration(
@@ -4777,6 +4802,14 @@ function approvalReviewClient({ client_display, client_id, registration_mode }: 
   return { client_display, client_id, registration_mode };
 }
 
+function requestedMinimums(selection: GrantSelection) {
+  return (selection.streams ?? []).flatMap((stream) =>
+    isNonEmptyString(stream.name) && stream.minimum !== undefined
+      ? [{ stream: stream.name, ...readCoreSelectionMinimum(stream.minimum) }]
+      : []
+  );
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
   client: PendingRequestClient;
@@ -4788,8 +4821,10 @@ function buildApprovalReviewArtifact(input: {
   const { request } = input;
   const snapshot = readRetainedSourceDeclarationSnapshot(request);
   const { selection } = request;
+  const minima = requestedMinimums(selection);
   const artifact = {
     access_mode: selection.access_mode,
+    ...(minima.length > 0 && { requested_minimums: minima }),
     ai_training_consented: input.aiTrainingConsented,
     client: approvalReviewClient(input.client),
     client_claims: normalizeApprovalReviewClientClaims(selection.client_claims),
@@ -4886,8 +4921,10 @@ function buildBatchApprovalReviewArtifact(input: {
     source_narrowing: input.sourceNarrowing,
     sources: input.entries.map(({ index, request, resolvedStreams }) => {
       const snapshot = readRetainedSourceDeclarationSnapshot(request);
+      const minima = requestedMinimums(request.selection);
       return {
         access_mode: request.selection.access_mode,
+        ...(minima.length > 0 && { requested_minimums: minima }),
         client_claims: normalizeApprovalReviewClientClaims(request.selection.client_claims),
         index,
         purpose_code: request.selection.purpose_code,
@@ -8081,24 +8118,22 @@ function narrowingHasAnyDirective(narrowing: unknown): narrowing is Record<strin
   );
 }
 
-function parseIsoInstant(
+function requireIsoInstant(
   value: unknown,
   { sourceLabel, streamName }: { sourceLabel: string; streamName: string }
-): number {
+): asserts value is string {
   if (!isNonEmptyString(value)) {
     throw bindingError(
       "invalid_request",
       `Narrowed time bound for '${sourceLabel}' stream '${streamName}' must be a non-empty ISO-8601 string`
     );
   }
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) {
+  if (parseInstantParts(value) === null) {
     throw bindingError(
       "invalid_request",
       `Narrowed time bound '${value}' for '${sourceLabel}' stream '${streamName}' is not a valid ISO-8601 instant`
     );
   }
-  return ms;
 }
 
 function resolveKeptStreamNames(
@@ -8196,26 +8231,7 @@ export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: u
     );
   }
   const baselineSince = baselineConstraint.since;
-  const requestedMs = parseIsoInstant(requestedSince, { sourceLabel, streamName: name });
-  if (!isNonEmptyString(requestedSince)) {
-    throw bindingError(
-      "invalid_request",
-      `Narrowed time bound for '${sourceLabel}' stream '${name}' must be a non-empty ISO-8601 string`
-    );
-  }
-  const baselineMs = parseDateValue(baselineSince);
-  if (baselineMs === null) {
-    throw bindingError(
-      "invalid_request",
-      `Cannot narrow '${sourceLabel}' stream '${name}': its staged bound '${baselineSince}' cannot be read as a date`
-    );
-  }
-  if (requestedMs < baselineMs) {
-    throw bindingError(
-      "invalid_request",
-      `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': that is earlier than the staged bound '${baselineSince}' (widening is forbidden)`
-    );
-  }
+  requireIsoInstant(requestedSince, { sourceLabel, streamName: name });
   // Core: a bound has the type of the stream's `consent_time_field` (a full-date for `date`, a date-time for
   // `date-time`) and `since` is before `until`. The staged bound is the form this stream takes.
   const type = baselineConstraint.type ?? (FULL_DATE_BOUND.test(baselineSince) ? "date" : "date-time");
@@ -8225,15 +8241,28 @@ export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: u
       `Narrowed time bound for '${sourceLabel}' stream '${name}' must be a ${type === "date" ? "full-date such as 2026-03-01" : "date-time such as 2026-03-01T00:00:00Z"}, the form of its staged bound '${baselineSince}'`
     );
   }
+  const orderFromStart = compareRecordBounds(requestedSince, baselineSince, type);
+  if (orderFromStart === null) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}': its staged bound '${baselineSince}' cannot be read as a date`
+    );
+  }
+  if (orderFromStart < 0) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': that is earlier than the staged bound '${baselineSince}' (widening is forbidden)`
+    );
+  }
   const baselineUntil = baselineConstraint.until;
-  const baselineUntilMs = isNonEmptyString(baselineUntil) ? parseDateValue(baselineUntil) : undefined;
-  if (baselineUntilMs === null) {
+  const orderToEnd = isNonEmptyString(baselineUntil) ? compareRecordBounds(requestedSince, baselineUntil, type) : undefined;
+  if (orderToEnd === null) {
     throw bindingError(
       "invalid_request",
       `Cannot narrow '${sourceLabel}' stream '${name}': its staged end '${baselineUntil}' cannot be read as a date`
     );
   }
-  if (baselineUntilMs !== undefined && requestedMs >= baselineUntilMs) {
+  if (orderToEnd !== undefined && orderToEnd >= 0) {
     throw bindingError(
       "invalid_request",
       `Cannot narrow '${sourceLabel}' stream '${name}' to start at '${requestedSince}': the start must be before the staged end '${baselineUntil}'`
@@ -8668,7 +8697,7 @@ async function buildReviewedBatchApprovalState(
         storageBinding,
         subjectId
       );
-      resolvedEntries.push({ entry, index: stagedIndex, resolvedStreams, slice, sourceBinding, storageBinding });
+      resolvedEntries.push({ entry, index: stagedIndex, resolvedStreams: applyRetainedSelectionMinima(slice.selection, resolvedStreams), slice, sourceBinding, storageBinding });
     }
   } catch (err: unknown) {
     if (!isAuthError(err)) {
@@ -9235,9 +9264,11 @@ async function resolveSingleConsentReviewStreams(
     readRetainedSourceDeclarationSnapshot(request).declaration,
     requiredStreamNames
   );
-  return opts.subjectId && storageBinding
-    ? await resolveSnapshotStreamsForApproval(narrowedStreams, sourceBinding, storageBinding, opts.subjectId)
-    : narrowedStreams;
+  if (opts.subjectId && storageBinding) {
+    const resolved = await resolveSnapshotStreamsForApproval(narrowedStreams, sourceBinding, storageBinding, opts.subjectId);
+    return applyRetainedSelectionMinima(request.selection, resolved);
+  }
+  return applyRetainedSelectionMinima(request.selection, narrowedStreams);
 }
 
 /**

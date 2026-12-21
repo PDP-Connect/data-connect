@@ -903,3 +903,105 @@ for (const batch of [false, true]) {
     } finally { await closeServer(server); }
   });
 }
+
+test("PAR rejects a missing fields or view selector and validates explicit minima", async () => {
+  const { asUrl, server } = await setup();
+  const forms = (stream: Record<string, unknown>) => {
+    const request = selection("Recommendations inside the requested period");
+    return { ...request, streams: [{ name: "top_artists", ...stream }] };
+  };
+  const start = "2026-01-01T00:00:00Z";
+  const until = "2026-01-02T00:00:00Z";
+  const minimum = { fields: ["source_updated_at"], time_range: { since: "2026-01-01T00:00:00.000Z", until: "2026-01-01T01:00:00.000Z" } };
+  const requested = { fields: ["*"], necessity: "required", time_range: { since: start, until } };
+  const send = (stream: Record<string, unknown>) => fetch(`${asUrl}/oauth/par`, {
+    body: JSON.stringify({ authorization_details: [forms(stream)], client_id: CLIENT_ID }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+  });
+  try {
+    for (const stream of [
+      {},
+      { ...requested, minimum: {} },
+      { ...requested, minimum: { resources: ["x"] } },
+      { ...requested, minimum: { fields: ["source_updated_at", "source_updated_at"] } },
+      { ...requested, minimum: { fields: ["unmapped_projection_field"] } },
+      { ...requested, minimum: { time_range: { since: start, until: "2026-01-03T00:00:00Z" } } },
+    ]) {
+      const refused = await send(stream);
+      assert.equal(refused.status, 400);
+      assert.equal((await refused.json() as { error?: string }).error, "invalid_authorization_details");
+    }
+    const uri = await stage(asUrl, [forms({ ...requested, minimum })]);
+    const reviewed = await finalizeJsonReview(asUrl, uri);
+    assert.deepEqual((reviewed.artifact as unknown as { requested_minimums?: unknown }).requested_minimums, [
+      { stream: "top_artists", ...minimum },
+    ]);
+    const ownerRequest = await stage(asUrl, [forms({ ...requested, minimum })]);
+    const reduced = await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({
+        request_uri: ownerRequest, subject_id: "owner_local",
+        source_narrowing: { 0: { since: { top_artists: "2026-01-01T00:30:00Z" } } },
+      }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    const denial = await reduced.json() as { error?: string };
+    assert.equal(denial.error, "access_denied");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("PAR, owner review and issuance preserve an exact one-nanosecond range", async () => {
+  const { asUrl, server } = await setup();
+  const since = "2026-01-01T01:00:00.123456789+01:00";
+  const until = "2026-01-01T00:00:00.123456790Z";
+  const equivalentSince = "2026-01-01T00:00:00.1234567890Z";
+  const detail = (time_range: { since: string; until: string }) => {
+    const request = selection("Recommendations within the exact window");
+    const [stream] = request.streams as Record<string, unknown>[];
+    return { ...request, streams: [{ ...stream, time_range }] };
+  };
+  try {
+    const requestUri = await stage(asUrl, [detail({ since, until })]);
+    const { artifact, revision } = await finalizeJsonReview(asUrl, requestUri);
+    const expected = { field: "source_updated_at", since, type: "date-time", until };
+    assert.deepEqual(artifact.resolved_streams?.[0]?.time_constraint, expected);
+    const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+    const html = (await technical.text()).replace(/<\/?bdi>/gu, "");
+    assert.equal(technical.status, 200, html);
+    assert.ok(html.includes(since) && html.includes(until));
+    const approved = await approveJson(asUrl, requestUri, revision);
+    const grant = approved.grant as { streams?: ReviewStream[] };
+    assert.deepEqual(grant.streams?.[0]?.time_constraint, expected);
+
+    const ownerRequest = await stage(asUrl, [detail({ since, until })]);
+    const ownerReview = await finalizeJsonReview(asUrl, ownerRequest, {
+      source_narrowing: { 0: { since: { top_artists: equivalentSince } } },
+    });
+    assert.deepEqual(ownerReview.artifact.resolved_streams?.[0]?.time_constraint, { ...expected, since: equivalentSince });
+    for (const reversed of [{ since: until, until: since }, { since, until: equivalentSince }]) {
+      const refused = await fetch(`${asUrl}/oauth/par`, {
+        body: JSON.stringify({ authorization_details: [detail(reversed)], client_id: CLIENT_ID }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(refused.status, 400, await refused.text());
+    }
+    for (const invalid of [until, "2026-01-01T00:00:00.123456788Z"]) {
+      const invalidRequest = await stage(asUrl, [detail({ since, until })]);
+      const refused = await fetch(`${asUrl}/consent/review`, {
+        body: JSON.stringify({
+          request_uri: invalidRequest, subject_id: "owner_local",
+          source_narrowing: { 0: { since: { top_artists: invalid } } },
+        }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(refused.status, 400, await refused.text());
+    }
+  } finally {
+    await closeServer(server);
+  }
+});

@@ -12,7 +12,7 @@ import {
   validateResolvedGrantSemantics,
   validateSelectionRequestSemantics,
 } from "@pdpp/reference-contract/public/source";
-import { passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
+import { compareRecordBounds, passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
 import { requireSourceDeclaration, snapshotSourceDeclaration } from "./source-declaration.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -22,7 +22,13 @@ export interface CoreSourceBinding {
   kind: "connector" | "provider_native";
 }
 
+export interface CoreSelectionMinimum {
+  readonly fields?: readonly string[];
+  readonly time_range?: { readonly since: string; readonly until: string };
+}
+
 export interface CoreStreamSelection {
+  minimum?: CoreSelectionMinimum | undefined;
   fields?: string[] | undefined;
   instance_ids?: string[] | undefined;
   name: string;
@@ -182,6 +188,9 @@ function resolveFields(
   request: CoreStreamSelection,
   stream: SourceDeclaration["streams"][number]
 ): Pick<CoreStreamSelection, "fields" | "view"> {
+  if ((request.view === undefined) === (request.fields === undefined)) {
+    fail(`Stream '${stream.name}' requires exactly one of fields or view`, [stream.name]);
+  }
   if (request.view && request.fields) {
     fail(`Stream '${stream.name}' view and fields are mutually exclusive`, [stream.name]);
   }
@@ -193,7 +202,7 @@ function resolveFields(
     return { fields: includeRequiredFields(view.fields, stream), view: request.view };
   }
   const properties = isObject(stream.schema.properties) ? stream.schema.properties : {};
-  if (!request.fields || (Array.isArray(request.fields) && request.fields.length === 1 && request.fields[0] === "*")) {
+  if (Array.isArray(request.fields) && request.fields.length === 1 && request.fields[0] === "*") {
     // JSONB does not preserve object-key insertion order. Field sets must
     // resolve identically after a pending snapshot round-trips through either
     // persistence backend.
@@ -298,7 +307,7 @@ function resolveTimeConstraint(
   }
   const type = requireBoundsOfFieldType(timeRange, stream);
   // Core: `since` must be before `until`; equal bounds select nothing.
-  if (timeRange.since && timeRange.until && Date.parse(timeRange.since) >= Date.parse(timeRange.until)) {
+  if (timeRange.since && timeRange.until && compareRecordBounds(timeRange.since, timeRange.until, type) !== -1) {
     fail(`Stream '${stream.name}' time_range.since must be before time_range.until`, [stream.name]);
   }
   return {
@@ -307,6 +316,48 @@ function resolveTimeConstraint(
     ...(timeRange.since ? { since: timeRange.since } : {}),
     ...(timeRange.until ? { until: timeRange.until } : {}),
   };
+}
+
+/** Requirements on a retained stream, not the declaration's independently frozen schema floor. */
+export function readCoreSelectionMinimum(value: unknown): CoreSelectionMinimum {
+  if (!isObject(value) || Object.keys(value).length === 0 ||
+    Object.keys(value).some((key) => key !== "fields" && key !== "time_range")) {
+    fail("Stream minimum must contain fields or time_range and no other members");
+  }
+  const fields = value.fields;
+  const bounds = value.time_range;
+  if (Object.hasOwn(value, "fields") && (!isNonEmptyStringArray(fields) || new Set(fields).size !== fields.length ||
+    fields.some((field) => field === "*"))) {
+    fail("Stream minimum.fields must contain unique concrete field names");
+  }
+  if (Object.hasOwn(value, "time_range") &&
+    (!hasExactKeys(bounds, ["since", "until"]) || !isObject(bounds) ||
+      !isNonEmptyString(bounds.since) || !isNonEmptyString(bounds.until))) {
+    fail("Stream minimum.time_range needs both since and until");
+  }
+  if (fields === undefined && bounds === undefined) fail("Stream minimum is empty");
+  if (isObject(bounds) && isNonEmptyString(bounds.since) && isNonEmptyString(bounds.until) &&
+    compareRecordBounds(bounds.since, bounds.until, "date") !== -1 &&
+    compareRecordBounds(bounds.since, bounds.until, "date-time") !== -1) {
+    fail("Stream minimum.time_range must have matching valid bounds with since before until");
+  }
+  return value as CoreSelectionMinimum;
+}
+
+export function meetsCoreSelectionMinimum(
+  minimum: CoreSelectionMinimum,
+  stream: Pick<CoreStreamSelection, "fields" | "time_constraint">,
+  type?: "date" | "date-time"
+): boolean {
+  if (minimum.fields?.some((field) => !stream.fields?.includes(field))) return false;
+  const window = minimum.time_range;
+  if (!window) return true;
+  const actual = stream.time_constraint;
+  const boundType = actual?.type ?? type ?? (/^\d{4}-\d{2}-\d{2}$/u.test(window.since) ? "date" : "date-time");
+  if (compareRecordBounds(window.since, window.until, boundType) !== -1) return false;
+  const lower = actual?.since === undefined ? -1 : compareRecordBounds(actual.since, window.since, boundType);
+  const upper = actual?.until === undefined ? 1 : compareRecordBounds(actual.until, window.until, boundType);
+  return lower !== null && lower <= 0 && upper !== null && upper >= 0;
 }
 
 function projectResolvedStream(stream: CoreStreamSelection, requireInstances: boolean): CoreStreamSelection {
@@ -361,6 +412,7 @@ export function resolveCoreSelection(
     requests = manifestStreams(declaration).map((stream) => ({
       ...(wildcard.fields ? { fields: [...wildcard.fields] } : {}),
       ...(wildcard.instance_ids ? { instance_ids: [...wildcard.instance_ids] } : {}),
+      ...(wildcard.minimum ? { minimum: cloneJson(wildcard.minimum) } : {}),
       name: stream.name,
       ...(wildcard.resources ? { resources: [...wildcard.resources] } : {}),
       ...(wildcard.time_range ? { time_range: { ...wildcard.time_range } } : {}),
@@ -379,6 +431,13 @@ export function resolveCoreSelection(
     }
     const resources = resolveResources(request.resources, stream);
     const timeConstraint = resolveTimeConstraint(request.time_range, stream);
+    if (request.minimum !== undefined) {
+      const minimum = readCoreSelectionMinimum(request.minimum);
+      const minTime = minimum.time_range ? resolveTimeConstraint(minimum.time_range, stream) : undefined;
+      if (!meetsCoreSelectionMinimum(minimum, { fields: fields.fields, time_constraint: timeConstraint }, minTime?.type)) {
+        fail(`Stream '${stream.name}' minimum does not fit the requested selection`, [stream.name]);
+      }
+    }
     return projectResolvedStream(
       {
         ...fields,
@@ -392,8 +451,27 @@ export function resolveCoreSelection(
   });
 }
 
-export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
+type CoreSelectionRequest = Omit<SelectionRequest, "streams"> & {
+  readonly streams?: Array<NonNullable<SelectionRequest["streams"]>[number] & { readonly minimum?: CoreSelectionMinimum }>;
+};
+
+export function validateCoreSelectionRequest(value: unknown): CoreSelectionRequest {
   const candidate = cloneJson(value);
+  const minima = new Map<number, CoreSelectionMinimum>();
+  // Validate the newly standardized member, then use the existing pinned schema for every other field.
+  if (isObject(candidate) && Array.isArray(candidate.streams)) {
+    for (const [index, stream] of candidate.streams.entries()) {
+      if (!isObject(stream)) continue;
+      if (Object.hasOwn(stream, "fields") === Object.hasOwn(stream, "view")) {
+        fail("Each stream request must contain exactly one of fields or view");
+      }
+      if (Object.hasOwn(stream, "minimum")) {
+        const minimum = readCoreSelectionMinimum(stream.minimum);
+        minima.set(index, minimum);
+        delete stream.minimum;
+      }
+    }
+  }
   // The pinned contract predates processing permissions. Empty is ordinary
   // access; every non-empty permission set is unsupported until a profile exists.
   if (isObject(candidate) && Object.hasOwn(candidate, "processing_permissions")) {
@@ -416,7 +494,13 @@ export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
   if (!semantic.ok) {
     fail(`Selection request semantics are invalid: ${semantic.failures.map((item) => item.code).join(", ")}`);
   }
-  return request;
+  return {
+    ...request,
+    ...(request.streams && { streams: request.streams.map((stream, index) => {
+      const minimum = minima.get(index);
+      return minimum === undefined ? stream : { ...stream, minimum };
+    }) }),
+  };
 }
 
 export function createRetainedCoreConsentSnapshot({

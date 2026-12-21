@@ -1809,6 +1809,7 @@ interface ApprovalReviewSourceDeclaration {
 }
 
 interface ApprovalReviewSourceEntry {
+  requested_minimums?: Array<{ stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }>;
   access_mode: string;
   client_claims: PendingClientClaims | null;
   index: number;
@@ -1822,6 +1823,7 @@ interface ApprovalReviewSourceEntry {
 }
 
 interface SingleApprovalReviewArtifact {
+  requested_minimums?: Array<{ stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }>;
   access_mode: string;
   ai_training_consented: boolean | null;
   client: ApprovalReviewClient;
@@ -2322,6 +2324,13 @@ function buildReviewedSelectionFacts(review: SingleApprovalReviewArtifact | Appr
     { label: "Purpose description", value: displayOptional(review.purpose_description) },
     { label: "Access mode", value: review.access_mode },
     { label: "Selection preset", value: displayOptional(review.selection_preset) },
+    ...(review.requested_minimums ?? []).flatMap((minimum) => [
+      ...(minimum.fields ? [{ label: `Minimum fields (${minimum.stream})`, value: minimum.fields.join(", ") }] : []),
+      ...(minimum.time_range ? [
+        { label: `Minimum from (${minimum.stream})`, value: minimum.time_range.since },
+        { label: `Minimum before (${minimum.stream})`, value: minimum.time_range.until },
+      ] : []),
+    ]),
     { label: "Retention duration", value: displayOptional(review.retention?.max_duration) },
     { label: "Retention on expiry", value: displayOptional(review.retention?.on_expiry) },
   ];

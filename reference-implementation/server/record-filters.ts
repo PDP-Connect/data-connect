@@ -330,7 +330,7 @@ export function parseBoundInstantKeyBigInt(
 }
 
 // RFC 3339 `date-time` and `full-date`: the two forms a grant's bound may take (Core, "Time range bounds").
-const RFC3339_DATE_TIME = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
+const RFC3339_DATE_TIME = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:[Zz]|[+-]\d{2}:\d{2})$/;
 const FULL_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -344,6 +344,23 @@ export function readBoundOfType(bound: unknown, type: "date" | "date-time"): num
   }
   const shape = type === "date" ? FULL_DATE_ONLY : RFC3339_DATE_TIME;
   return shape.test(bound) ? parseInstantKey(bound) : null;
+}
+
+/** Compare validated calendar dates or exact RFC 3339 instants without changing their wire spelling. */
+export function compareRecordBounds(left: string, right: string, type: "date" | "date-time"): -1 | 0 | 1 | null {
+  const shape = type === "date" ? FULL_DATE_ONLY : RFC3339_DATE_TIME;
+  const leftMatch = shape.exec(left);
+  const rightMatch = shape.exec(right);
+  if (!leftMatch || !rightMatch) return null;
+  const a = parseInstantParts(left, type);
+  const b = parseInstantParts(right, type);
+  if (!a || !b) return null;
+  if (a.ms !== b.ms) return a.ms < b.ms ? -1 : 1;
+  if (a.slot !== b.slot) return a.slot < b.slot ? -1 : 1;
+  // Milliseconds decide only the prefix; compare all remaining decimal digits exactly.
+  const aTail = (leftMatch[1] ?? "").slice(3).replace(/0+$/u, "");
+  const bTail = (rightMatch[1] ?? "").slice(3).replace(/0+$/u, "");
+  return aTail < bTail ? -1 : aTail > bTail ? 1 : 0;
 }
 
 export function requireTimeConstraint(value: unknown): TimeConstraint | null {
