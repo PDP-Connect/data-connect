@@ -116,7 +116,12 @@ jobs:
             --executor suite --suite-arg=--assessment-public --group "$plan" --out "$part") \
             >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
           printf 'Slice %s suite exit: %s\n' "$INDEX" "$rc" >> "$GITHUB_STEP_SUMMARY"
-          (( rc <= 2 )) || exit 1
+          if (( rc > 2 )); then
+            # A throwaway local instance and a synthetic owner; long token-like strings are masked anyway.
+            echo "Suite exit $rc; last lines of its log:" >&2
+            tail -n 60 "$RUNNER_TEMP/dc-measure.log" | sed -E 's/[A-Za-z0-9_.~+\/-]{24,}/<masked>/g' >&2
+            exit 1
+          fi
           node conformance/scripts/measure-receipts.mjs slice \
             "$part" "$RUNNER_TEMP/dc-public-part" "$plan" "$PDPP_SUITE_COMMIT" "$PRODUCT"
       - uses: actions/upload-artifact@v4
