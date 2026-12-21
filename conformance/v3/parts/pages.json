@@ -55,6 +55,12 @@
           "retention",
           "body:has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
           "text"
+        ],
+        [
+          "capture",
+          "timeExplanation",
+          "[data-approval-reviewed-sources] > .hosted-ui-consent-account-group:only-child > [data-approval-type]:not([data-approval-type] ~ [data-approval-type]):not(:has(~ [data-approval-type])) [data-approval-date-limit]",
+          "text"
         ]
       ]
     },
@@ -77,7 +83,7 @@
         [
           "wait",
           "css",
-          "#hosted-ui-final-review button[type='submit']"
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
         ],
         [
           "check",
@@ -87,7 +93,7 @@
         [
           "click",
           "css",
-          "#hosted-ui-final-review button[type='submit']"
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
         ]
       ]
     },

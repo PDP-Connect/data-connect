@@ -61,7 +61,7 @@
     },
     "provider-actions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L1785"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L3710-L3722"
     },
     "live-passthrough": {
       "answer": false,
@@ -97,7 +97,7 @@
     },
     "declaration-retrieval": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts#L124"
+      "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts#L129-L151"
     },
     "freshness-metadata": {
       "answer": true,
@@ -111,7 +111,7 @@
     },
     {
       "action": "owner-review.approve-as-grantor",
-      "reason": "Representative approval is not offered."
+      "reason": "The consent review and approval use the signed-in data owner's scope, with no representative approval (reference-implementation/server/routes/as-consent.ts:815–829,919–923)."
     },
     {
       "action": "owner-review.set-language",
@@ -119,7 +119,19 @@
     },
     {
       "action": "owner-review.narrow",
-      "reason": "The consent page offers allow or deny of the request as a whole."
+      "reason": "Ordinary single-source approval rejects batch-only choices and provides no per-stream narrowing control (reference-implementation/server/routes/as-consent.ts:830–859)."
+    },
+    {
+      "action": "identities.grantor",
+      "reason": "The grant approval flow does not provision a separately authenticated representative (reference-implementation/server/routes/as-consent.ts:815–829)."
+    },
+    {
+      "action": "declare.eligibility",
+      "reason": "The available connection controls revoke or reactivate the connection rather than changing only fixture eligibility (reference-implementation/server/index.ts:8603–8648)."
+    },
+    {
+      "action": "lifecycle.disable-token",
+      "reason": "The grant ending route revokes the grant; the token routes do not offer a lifecycle-only disable action (reference-implementation/server/routes/as-grant-revoke.ts:207–209 and reference-implementation/server/routes/as-oauth.ts:384–454)."
     }
   ]
 }
