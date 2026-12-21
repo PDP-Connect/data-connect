@@ -12,7 +12,7 @@ const product = "a".repeat(40);
 const write = (file, value) => writeFileSync(file, JSON.stringify(value));
 const receipt = (select) => ({
   format: "pdpp-run/1", executor: "suite", status: "complete", cleanup: { ok: true },
-  suite: { revision: suite }, subject: { pins: { product } }, built: { product },
+  suite: { revision: suite }, subject: { pins: { product } }, built: { reported: { product } },
   select, partial: true, exit: 2, steps: ["private-log-marker"],
 });
 
@@ -36,7 +36,7 @@ test("stages only complete public receipts for the exact plan and checkout", (t)
   assert.throws(() => stageSlice(source, part, plan, suite, product), /exact plan/);
   assert.equal(existsSync(part), false);
   const valid = receipt(["family:one"]);
-  write(join(source, "run.json"), { ...valid, built: { product: "b".repeat(40) } });
+  write(join(source, "run.json"), { ...valid, built: { reported: { product: "b".repeat(40) } } });
   assert.throws(() => stageSlice(source, part, plan, suite, product), /exact plan/);
   write(join(source, "run.json"), { ...valid, cleanup: { ok: false } });
   assert.throws(() => stageSlice(source, part, plan, suite, product), /cleanup/);

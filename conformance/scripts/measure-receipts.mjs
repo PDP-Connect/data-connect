@@ -20,7 +20,7 @@ export function stageSlice(source, out, planFile, suite, product) {
   const assessment = read(join(source, "executor", "assessment.json"));
   const planned = planIds(planFile);
   if (!planned[0] || new Set(planned).size !== planned.length ||
-      !complete(run, suite, product) || run.built?.product !== product ||
+      !complete(run, suite, product) || run.built?.reported?.product !== product ||
       run.partial !== true || !same(run.select, planned) ||
       records.format !== "pdpp-run-records/1" || assessment.suite?.revision !== suite) {
     throw new Error("Slice lacks a complete receipt for its exact plan, pins and cleanup");

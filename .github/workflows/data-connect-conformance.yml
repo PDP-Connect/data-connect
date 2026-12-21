@@ -129,7 +129,7 @@ jobs:
           fi
           # Receipt fields only (no records, logs or product output) so a contract failure is readable.
           node -e 'const r=require(process.argv[1]);const {status,exit,partial,counts,suite,subject,built,cleanup}=r;
-            console.log(JSON.stringify({status,exit,partial,counts,suite:suite?.revision,pin:subject?.pins?.product,built:built?.product,cleanup:cleanup?.ok,selected:r.select?.length}))' \
+            console.log(JSON.stringify({status,exit,partial,counts,suite:suite?.revision,pin:subject?.pins?.product,built:built?.reported?.product,cleanup:cleanup?.ok,selected:r.select?.length}))' \
             "$part/run.json" || true
           node conformance/scripts/measure-receipts.mjs slice \
             "$part" "$RUNNER_TEMP/dc-public-part" "$plan" "$PDPP_SUITE_COMMIT" "$PRODUCT"
