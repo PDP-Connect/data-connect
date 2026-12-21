@@ -131,7 +131,7 @@ jobs:
               "$part/run.json" 2>&1 \
               | sed -E 's/[A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*/<masked>/g; s/[A-Za-z0-9_~+\/=]*[A-Z][A-Za-z0-9_~+\/=]*[0-9][A-Za-z0-9_~+\/=]*/<masked>/g' >&2 || true
             # What the launcher itself printed (the suite keeps a redacted tail in the result folder).
-            for log in "$part"/launcher/* "$part"/instances/*/*; do
+            for log in "$part"/launcher/* "$part"/instances/*/* "$part"/executor/*.stderr; do
               [ -f "$log" ] || continue
               echo "== ${log#"$part"/} (last 30 lines)" >&2
               tail -n 30 -- "$log" \
