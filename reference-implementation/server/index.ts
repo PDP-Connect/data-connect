@@ -692,6 +692,7 @@ import {
 import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
 import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
+  alignPairwiseAuthorityVersionsWithCurrent,
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
   resolvePairwiseDeploymentIssuer,
@@ -10241,6 +10242,8 @@ async function startServerOwned(
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    alignAuthorityVersions: () =>
+      alignPairwiseAuthorityVersionsWithCurrent(systemScope("pairwise authority repair after a source id move")),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
     listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";

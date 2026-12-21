@@ -21,7 +21,7 @@
  * call sites to hoist statements to module scope.
  */
 
-import { parseInstantKey } from "./record-filters.ts";
+import { parseRecordInstantKeyBigInt } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -7870,14 +7870,23 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
-    // A grant's time value is decided by the one reader every backend shares (parseInstantKey), not by SQLite's own
-    // julianday, which accepts "2026-02-29" and rejects surrounding space.
-    // `pdpp_instant_key(text, type)` is an instant key: milliseconds scaled so a leap second orders. A type that is
-    // not NULL, `date` or `date-time` reads nothing.
-    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) =>
-      typeof at === "string" && (type === null || type === "date" || type === "date-time")
-        ? parseInstantKey(at, type ?? undefined)
-        : null);
+    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
+    // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
+    // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
+    // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
+    // comparison against a four-digit-year bound.
+    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) => {
+      if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
+        return null;
+      }
+      const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
+      if (key === null) {
+        return null;
+      }
+      const int64Max = BigInt("9223372036854775807");
+      const int64Min = BigInt("-9223372036854775808");
+      return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
+    });
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);

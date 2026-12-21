@@ -61,8 +61,11 @@ export function listingOf(manifest: unknown, key: string): { name: string; tier:
  */
 export function holdProblems(unlisted: readonly string[], held: readonly string[]): string[] {
   const problems: string[] = [];
-  const unnamed = unlisted.filter((key) => !held.includes(key));
-  const stale = held.filter((key) => !unlisted.includes(key));
+  // Both sides are compared as the catalog writes a key (hyphens made underscores), whichever way a folder or a --held name was written.
+  const unlistedKeys = unlisted.map(normaliseKey);
+  const heldKeys = held.map(normaliseKey);
+  const unnamed = unlisted.filter((key) => !heldKeys.includes(normaliseKey(key)));
+  const stale = held.filter((key) => !unlistedKeys.includes(normaliseKey(key)));
   if (unnamed.length > 0) problems.push(`manifest at the commit, not in the published catalog, and not named as held: ${unnamed.join(", ")} (name each with --held <key> if the connectors' publish list holds it back; otherwise refresh public/catalog.json first)`);
   if (stale.length > 0) problems.push(`--held names that are not unlisted manifests at the commit: ${stale.join(", ")} (remove them)`);
   return problems;
@@ -97,7 +100,15 @@ export function pinCatalog(published: Catalog, readManifest: (key: string) => un
   };
 }
 
-const git = (repo: string, ...args: string[]): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+const git = (repo: string, ...args: string[]): string => {
+  try {
+    return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    // The run shows what git said, so a failure is never mistaken for an answer.
+    const said = String((error as { stderr?: unknown }).stderr ?? "").trim();
+    throw new Error(`git ${args.join(" ")} failed${said ? `: ${said}` : ""}`, { cause: error });
+  }
+};
 
 function main(): void {
   const { values } = parseArgs({ args: process.argv.slice(2).filter((arg) => arg !== "--"), options: { commit: { type: "string" }, held: { multiple: true, type: "string" }, out: { type: "string" }, "pull-request": { default: "822", type: "string" }, repo: { type: "string" } } });
@@ -108,20 +119,28 @@ function main(): void {
   const target = values.out ?? new URL("../pinned/catalog.json", import.meta.url).pathname;
   const published = readCatalog(JSON.parse(readFileSync(new URL("../public/catalog.json", import.meta.url), "utf8")));
   git(repo, "cat-file", "-e", `${commit}^{commit}`);
-  // Folders under connectors/ that hold a manifest at the commit; a folder is named for its connector's key, hyphens made underscores.
-  const manifestKeys = git(repo, "ls-tree", "-d", "--name-only", commit, "connectors/")
-    .split("\n")
-    .filter(Boolean)
-    .map((path) => path.replace(/^connectors\//, ""))
-    .filter((key) => {
-      try {
-        git(repo, "cat-file", "-e", `${commit}:connectors/${key}/manifest.json`);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-  const readManifest = (key: string): unknown | null => (manifestKeys.includes(key) ? JSON.parse(git(repo, "show", `${commit}:connectors/${key}/manifest.json`)) : null);
+  // Folders under connectors/ that hold a manifest at the commit. A folder may be written with hyphens where the connector's key has underscores: the
+  // scan keys each folder by the normalised key, the one the published catalog and --held use, and keeps the folder's own name to read it with.
+  const folderOf = new Map<string, string>();
+  const clashes: string[] = [];
+  for (const folder of git(repo, "ls-tree", "-d", "--name-only", commit, "connectors/").split("\n").filter(Boolean).map((path) => path.replace(/^connectors\//, ""))) {
+    // ls-tree lists the path when it is at the commit and prints nothing when it is not; any other git failure throws, and stops the run with its message.
+    if (git(repo, "ls-tree", "--name-only", commit, `connectors/${folder}/manifest.json`).trim() === "") continue;
+    const key = normaliseKey(folder);
+    const other = folderOf.get(key);
+    if (other !== undefined) clashes.push(`connectors/${other} and connectors/${folder} are both manifests for the key ${key}`);
+    folderOf.set(key, other ?? folder);
+  }
+  if (clashes.length > 0) {
+    for (const clash of clashes) console.error(`stopped, nothing written: ${clash} (keep one folder)`);
+    process.exitCode = 1;
+    return;
+  }
+  const manifestKeys = [...folderOf.keys()];
+  const readManifest = (key: string): unknown | null => {
+    const folder = folderOf.get(key);
+    return folder === undefined ? null : JSON.parse(git(repo, "show", `${commit}:connectors/${folder}/manifest.json`));
+  };
   const pin = pinCatalog(published, readManifest, manifestKeys, { commit, pull_request: pullRequest, repository: CONNECTORS_REPOSITORY }, new Date().toISOString());
   const held = (values.held ?? []).flatMap((name) => name.split(",")).map((name) => name.trim()).filter(Boolean);
   const problems = holdProblems(pin.unlisted, held);

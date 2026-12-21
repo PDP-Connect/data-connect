@@ -15,6 +15,7 @@ const SIGNED_IN = await mintReadAuthority("person_session", "owner_local");
 import {
 	type ConsentSourceNameLookup,
 	type ConsentUiRenderer,
+	consentDisplayAccounts,
 	createConsentSourceNameLookup,
 	resolvePendingSourceNames,
 	type PendingGrant,
@@ -1127,4 +1128,18 @@ test("the server page states the app's purpose as the console does, falling back
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
   assert.doesNotMatch(facts(described), /example-client says/, "the claimed name is not the subject of the purpose sentence");
+});
+
+test("a source carrying no connection id is emitted with a null id, never a positional or first-account id", () => {
+	const accounts = consentDisplayAccounts([
+		{ name: "Spotify", accountLabel: "Backup" },
+		"Spotify",
+		{ name: "Spotify", accountLabel: "Primary", connectionId: "cin_primary" },
+		null,
+	]);
+	assert.deepEqual(
+		accounts?.map((account) => account.connectionId),
+		[null, null, "cin_primary", null],
+	);
+	assert.equal(consentDisplayAccounts(undefined), undefined);
 });

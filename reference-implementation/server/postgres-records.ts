@@ -33,7 +33,7 @@ import {
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import {
   type BulkChunkBudget,
@@ -1429,7 +1429,7 @@ function postgresJsonKeyLiteral(field: string): string {
 export function postgresInstantExpr(textExpr: string): string {
   // Trimmed, and cut to three fraction digits before any cast: Postgres would otherwise round "...59.9999999" up
   // to the next second, where the in-process reader keeps the milliseconds.
-  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
   const time = "[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?";
   const zone = "(Z|z|[+-](0[0-9]|1[0-5])(:?[0-5][0-9])?)";
   const shape = `^[0-9]{4}-[0-9]{2}-[0-9]{2}(${time}${zone}?)?$`;
@@ -1451,7 +1451,7 @@ export function postgresInstantExpr(textExpr: string): string {
  * carry a time of day. Anything else is NULL, so the row is withheld.
  */
 export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-time"): string {
-  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\v'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
   const typeGate =
     type === "date"
       ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
@@ -1489,7 +1489,26 @@ export function postgresGrantInstantExpr(field: string): string {
 export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
+  // A numeric epoch reads as in record-filters.ts: seconds below 1e12, milliseconds at or above, cut to the
+  // millisecond; within a day of the epoch is the "no date" sentinel, and a number is never a `date` full-date.
+  // A wholly-numeric string is the same epoch as the number would be, as at ingest. The value goes through
+  // double precision before truncating, as the JS/SQLite/runtime readers truncate a double, so a fractional
+  // epoch just below a bound rounds the same way everywhere; a magnitude a double cannot hold is NULL
+  // (withheld, as a non-finite JS number is), never a cast error that fails the whole read.
+  const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\x0B')`;
+  const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND length(${trimmed}) <= 1000 AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
+  const numeric = `(${numericText})::numeric`;
+  // Anything at or below 86400 (seconds) is the sentinel or earlier and withheld anyway; skipping it before the
+  // double cast also rules out float8 underflow on tiny values.
+  const numericDouble = `(CASE WHEN ${numeric} > 86400 AND ${numeric} <= 1.7976931348623157e308 THEN ${numeric}::double precision END)`;
+  // Truncate in double precision first: float8 -> numeric keeps only 15 significant digits, which would round
+  // 1772496000000 - 0.001 up to the bound, where JS Math.trunc stays below it.
+  const numericMs = `(trunc(CASE WHEN ${numericDouble} >= 1000000000000 THEN ${numericDouble} ELSE ${numericDouble} * 1000 END))::numeric`;
+  const numericKey =
+    type === "date"
+      ? "NULL"
+      : `(CASE WHEN ${numericDouble} > 0 AND ${numericMs} > ${24 * 60 * 60 * 1000} THEN ${numericMs} * ${INSTANT_KEY_SCALE} END)`;
+  return `(CASE WHEN ${numericText} IS NOT NULL THEN ${numericKey} WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
 }
 
 function childResponseRecord({
@@ -3824,10 +3843,10 @@ export async function postgresListStreams(
   grant: ConnectorGrant,
   manifest: ConnectorManifest | null = null
 ): Promise<JsonObject[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredStreams = declaredGrantedStreams(manifest, grant, null);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
-  const entries = grant.streams.map((streamGrant) => ({
+  const entries = declaredStreams.map((streamGrant) => ({
     streamGrant,
     effective: buildEffectiveFilter(streamGrant, {}) as unknown as EffectiveFilter,
   }));

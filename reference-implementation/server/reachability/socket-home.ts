@@ -953,6 +953,57 @@ async function removeAround(path: string, keep: HomeKeep | null, where: HomeWher
   }
 }
 
+/**
+ * Remove a tree, going through every entry even when one cannot be removed, then throw the first failure.
+ * With `rm(recursive)` a failure can be reported before sibling entries are removed, so whether the rest
+ * of the tree was removed depended on entry order and timing, not on what could be removed. Like
+ * `rm(force)`, an entry that is already gone is not a failure, and a folder that cannot be listed is still
+ * removed when it is empty. A symlink is removed, never followed; a folder is checked to be the same real
+ * folder (device and inode) just before it is listed, so one swapped for a link is refused, not emptied.
+ * Node has no handle-relative listing, so a swap after that check, while the folder is listed and emptied, is not
+ * caught; the old `rm(recursive)` had the same limit.
+ */
+async function removeTree(path: string): Promise<void> {
+  const info = await lstatOrGone(path);
+  if (info === null) return;
+  if (!info.isDirectory()) {
+    await rm(path, { force: true });
+    return;
+  }
+  const again = await lstatOrGone(path);
+  if (again === null) return;
+  if (!again.isDirectory() || again.dev !== info.dev || again.ino !== info.ino) {
+    throw new Error(`${path} changed while it was being removed; it was left in place`);
+  }
+  let failure: unknown = null;
+  let names: string[] = [];
+  try {
+    names = await readdir(path);
+  } catch (error) {
+    if (isGone(error)) return;
+    failure = error; // An unlistable folder may still be empty: rmdir below decides.
+  }
+  for (const name of names) {
+    try {
+      await removeTree(join(path, name));
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  try {
+    await rmdir(path);
+  } catch (error) {
+    if (isGone(error)) return;
+    throw failure ?? error;
+  }
+}
+
+const isGone = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+const lstatOrGone = (path: string) => lstat(path).catch((error: unknown) => {
+  if (isGone(error)) return null;
+  throw error;
+});
+
 /** The reset leaves a whole root it was asked to remove: it is the hand-set home or lies inside it. A root that cannot be checked is not "kept" here; the wipe leaves it and says so. */
 async function keptAsHome(root: string, keep: HomeKeep | null, identify: Identify, where: HomeWhere): Promise<boolean> {
   if (keep === null || await lstatMaybe(root, where) === null) return false;
@@ -1044,7 +1095,7 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
     return await holding(await homesToLock(dataDir, where, recorded), async () => {
       const remove = async (path: string) => {
         attempting = path;
-        await rm(path, { recursive: true, force: true });
+        await removeTree(path);
         attempting = null;
         removed.push(path);
       };

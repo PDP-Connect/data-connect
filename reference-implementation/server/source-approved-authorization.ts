@@ -3,7 +3,6 @@
 
 import type {
   ResolvedGrant,
-  ResolvedGrantStream,
   SourceDeclaration,
   SourceDeclarationStream,
 } from "@pdpp/reference-contract/public/source";
@@ -433,16 +432,4 @@ export function requireApprovedAuthorizationNarrowing(
       fail("auth.widened", `Approved stream '${stream.name}' exceeds the requested authorization`);
     }
   }
-}
-
-export function approvedAuthorizationFromStreams(
-  sourceId: string,
-  accessMode: ApprovedAuthorization["access_mode"],
-  streams: readonly ResolvedGrantStream[]
-): ApprovedAuthorization {
-  return {
-    access_mode: accessMode,
-    source_id: sourceId,
-    streams: streams.map((stream) => structuredClone(stream)),
-  };
 }

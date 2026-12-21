@@ -8,7 +8,6 @@ export const pdppCliPackageInfo = getPdppCliPackageInfo(PDPP_CLI_PROVIDER_PLACEH
 export const pdppCliConnectCommand = createPdppCliCommand(PDPP_CLI_PROVIDER_PLACEHOLDER);
 export const pdppCliInstallCommand = `npx -y ${pdppCliPackageInfo.packageSpecifier} --help`;
 export const pdppCliTokenCompletionUnavailable = pdppCliPackageInfo.noOwnerToken !== true;
-export const localCollectorPackageName = "@pdpp/local-collector";
 // Single release channel: the published package rides npm's default `latest`
 // dist-tag, so the advertised specifier is the plain package name. Kept as a
 // direct string literal (not an alias) so the owner-journey harness scanner
@@ -142,54 +141,6 @@ export function pdppLocalCollectorRunCommand(args: { baseUrl: string; connectorI
 }
 
 /**
- * Render the monorepo-only browser-collector enrollment command. Browser-bound
- * connectors are not bundled in `@pdpp/local-collector`; the owner runs
- * this from a PDPP checkout that has `packages/polyfill-connectors`.
- */
-export function pdppBrowserCollectorEnrollCommand(args: {
-  baseUrl: string;
-  code: string;
-  deviceLabel?: string | null | undefined;
-}): string {
-  const parts = [
-    "pnpm",
-    "--dir",
-    "packages/polyfill-connectors",
-    "exec",
-    "tsx",
-    "bin/local-device-exporter.ts",
-    "enroll",
-    "--base-url",
-    args.baseUrl,
-    "--code",
-    args.code,
-  ];
-  const label = args.deviceLabel?.trim();
-  if (label) {
-    parts.push("--device-label", JSON.stringify(label));
-  }
-  return parts.join(" ");
-}
-
-/**
- * Render the monorepo-only browser-collector run command. The placeholders are
- * the non-printing values returned by the enroll command: device id, device
- * token, and `source_instance_id` as `PDPP_CONNECTION_ID`.
- */
-export function pdppBrowserCollectorRunCommand(args: { baseUrl: string; connectorId: string }): string {
-  return [
-    "PDPP_CAPTURE_FIXTURES=1 \\",
-    "PDPP_BROWSER_HEADLESS=0 \\",
-    "pnpm --dir packages/polyfill-connectors exec tsx bin/local-device-exporter.ts run \\",
-    `  --base-url ${args.baseUrl} \\`,
-    `  --connector ${args.connectorId} \\`,
-    `  --device-id "$PDPP_LOCAL_DEVICE_ID" \\`,
-    `  --device-token "$PDPP_LOCAL_DEVICE_TOKEN" \\`,
-    `  --connection-id "$PDPP_CONNECTION_ID"`,
-  ].join("\n");
-}
-
-/**
  * Wrap a canonical `pdpp ...` command with `pnpm exec ` so it resolves the
  * workspace-linked binary inside a PDPP monorepo checkout.
  * Returns null for non-`pdpp ` inputs so callers can fall back gracefully.
@@ -280,9 +231,6 @@ export function pdppLocalCollectorRetryDeadLettersCommand(args?: {
 
 export const pdppCliCollectorEnrollCommand = pdppLocalCollectorEnrollCommand;
 export const pdppCliCollectorRunCommand = pdppLocalCollectorRunCommand;
-export const pdppCliCollectorDoctorCommand = pdppLocalCollectorDoctorCommand;
-export const pdppCliCollectorStatusCommand = pdppLocalCollectorStatusCommand;
-export const pdppCliCollectorRetryDeadLettersCommand = pdppLocalCollectorRetryDeadLettersCommand;
 
 /**
  * Late-bind the non-secret placeholders the runtime leaves in a remediation

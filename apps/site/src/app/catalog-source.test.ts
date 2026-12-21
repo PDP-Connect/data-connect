@@ -6,7 +6,7 @@
 // Source-level where it can be: no build needed. The same words and files are searched for in a real ordinary build's export by the build checks.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,7 +17,7 @@ import { isPinnedBuild, isPreviewMarker, PREVIEW_MARKER_PATH, pickBuiltCatalog, 
 import { readCatalog, wallState } from "./catalog.ts";
 import { OpeningParagraph } from "./count-lines.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
-import { markdownFilesUnder, previewFiles } from "../../scripts/mark-pinned-build.ts";
+import { isPublishedFile, prepareExport, previewFiles, strayFilesInPublic, unexpectedFilesUnder } from "../../scripts/mark-pinned-build.ts";
 
 const SITE = join(new URL(import.meta.url).pathname, "../../..");
 const read = (path: string) => readFileSync(join(SITE, path), "utf8");
@@ -116,24 +116,128 @@ test("the pinned copy is a catalog the page can read, and says where it came fro
   assert.ok(!Number.isNaN(Date.parse(raw.pinned_from.written_at)));
 });
 
-test("no working note is published: nothing under public/ is a .md file, and the post-build step fails the export that holds one, in both modes", () => {
+test("no working note is published: nothing under public/ is a kind of file the site does not publish, and the post-build step refuses an export that holds one, by rule and before it writes", () => {
   // What public/ holds is what the export serves, so a note there would be at its address.
-  assert.deepEqual(markdownFilesUnder(join(SITE, "public")), []);
+  assert.deepEqual(unexpectedFilesUnder(join(SITE, "public")), []);
   assert.ok(existsSync(join(SITE, "notes/shots.md")) && existsSync(join(SITE, "notes/paint.md")), "the notes live beside the site, outside public/");
+  const pinnedText = read("pinned/catalog.json");
   const dir = mkdtempSync(join(tmpdir(), "export-test-"));
   try {
-    mkdirSync(join(dir, "shots"), { recursive: true });
+    // An export as a build makes it: pages, the framework's data files, scripts, the site's own json files, and a copy of public/.
+    cpSync(join(SITE, "public"), dir, { recursive: true });
+    mkdirSync(join(dir, "_next", "static"), { recursive: true });
     writeFileSync(join(dir, "index.html"), "<html></html>");
-    assert.deepEqual(markdownFilesUnder(dir), []);
+    writeFileSync(join(dir, "index.txt"), "data");
+    writeFileSync(join(dir, "__next._tree.txt"), "data");
+    writeFileSync(join(dir, "_next", "static", "a.js"), "1");
+    assert.deepEqual(unexpectedFilesUnder(dir), []);
+    // A stray note in public/ (as .md, and as .txt, in a folder and at the top) is named, whatever its extension.
     writeFileSync(join(dir, "shots", "MAKING.md"), "a note");
     writeFileSync(join(dir, "README.MD"), "a note");
-    assert.deepEqual(markdownFilesUnder(dir).sort(), ["README.MD", join("shots", "MAKING.md")]);
-    assert.deepEqual(markdownFilesUnder(join(dir, "missing")), []);
+    writeFileSync(join(dir, "notes.txt"), "a note");
+    writeFileSync(join(dir, "shots", "scratch.json"), "{}");
+    writeFileSync(join(dir, "draft.docx"), "a note");
+    assert.deepEqual(unexpectedFilesUnder(dir).sort(), ["README.MD", "draft.docx", "notes.txt", "shots/MAKING.md", "shots/scratch.json"]);
+    assert.deepEqual(unexpectedFilesUnder(join(dir, "missing")), []);
+    // The step checks first: with the notes there it names them, exits with a problem and writes neither the pinned catalog nor the marker.
+    const before = existsSync(join(dir, "catalog.json")) ? readFileSync(join(dir, "catalog.json"), "utf8") : null;
+    const refused = prepareExport(dir, "1", pinnedText);
+    assert.deepEqual(refused.written, []);
+    assert.equal(refused.problems.length, 1);
+    for (const name of ["out/shots/MAKING.md", "out/README.MD", "out/notes.txt", "out/draft.docx", "out/shots/scratch.json"]) assert.ok(refused.problems[0]?.includes(name), name);
+    assert.equal(existsSync(join(dir, "preview-build.json")), false);
+    assert.equal(existsSync(join(dir, "catalog.json")) ? readFileSync(join(dir, "catalog.json"), "utf8") : null, before);
+    // The same in an ordinary build (no setting): still refused.
+    assert.equal(prepareExport(dir, undefined, pinnedText).problems.length, 1);
+    // Without the notes it goes on and writes the preview files (pinned build) or nothing (ordinary).
+    for (const name of ["shots/MAKING.md", "README.MD", "notes.txt", "draft.docx", "shots/scratch.json"]) rmSync(join(dir, name));
+    assert.deepEqual(prepareExport(dir, undefined, pinnedText), { problems: [], written: [] });
+    assert.deepEqual(prepareExport(dir, "1", pinnedText), { problems: [], written: ["/catalog.json", "/preview-build.json"] });
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
+  // The rule by path: a .txt is the framework's only when it is named __next.* or is the data of a page beside it; a .json only when it is the site's own.
+  const beside = new Set(["index.html", "index.txt", "notes.txt"]);
+  assert.equal(isPublishedFile("index.txt", beside), true);
+  assert.equal(isPublishedFile("notes.txt", beside), false);
+  assert.equal(isPublishedFile("approval-example/__next._full.txt", beside), true);
+  assert.equal(isPublishedFile("catalog.json", beside), true);
+  assert.equal(isPublishedFile("elsewhere/catalog.json", beside), false);
+  assert.equal(isPublishedFile("_next/static/chunks/a.js.map", beside), false);
   // The step runs after every build, with or without the setting, and refuses the export.
   const script = read("scripts/mark-pinned-build.ts");
-  assert.match(script, /markdownFilesUnder\(new URL\("\.\.\/out"/);
+  assert.match(script, /prepareExport\(root, process\.env\.SITE_PINNED_CATALOG/);
   assert.match(script, /process\.exitCode = 1/);
+});
+
+test("a note in public/ named like the framework's text files is still a stray: public/ is checked by origin, not by name", () => {
+  // The real public/ holds none, and no .txt or .md at all.
+  assert.deepEqual(strayFilesInPublic(join(SITE, "public")), []);
+  const pinnedText = read("pinned/catalog.json");
+  const dir = mkdtempSync(join(tmpdir(), "export-test-"));
+  const publicDir = mkdtempSync(join(tmpdir(), "public-test-"));
+  try {
+    // A build's export, with the framework's own payloads: an index.txt beside index.html is fine in out/ when the build wrote it.
+    writeFileSync(join(dir, "index.html"), "<html></html>");
+    writeFileSync(join(dir, "index.txt"), "data");
+    writeFileSync(join(dir, "__next._tree.txt"), "data");
+    mkdirSync(join(publicDir, "shots"), { recursive: true });
+    writeFileSync(join(publicDir, "catalog.json"), "{}");
+    assert.deepEqual(prepareExport(dir, undefined, pinnedText, publicDir), { problems: [], written: [] });
+    // A note in public/ named index.txt (copied to out/ beside index.html it would pass the export check) is refused, named.
+    for (const name of ["index.txt", "__next.notes.txt", "shots/NOTES.md", "approval-example/index.txt"]) {
+      mkdirSync(join(publicDir, name, ".."), { recursive: true });
+      writeFileSync(join(publicDir, name), "a note");
+      const copy = join(dir, name.split("/").pop() ?? name);
+      const existed = existsSync(copy);
+      if (!existed) writeFileSync(copy, "copy");
+      const refused = prepareExport(dir, "1", pinnedText, publicDir);
+      assert.deepEqual(refused.written, [], name);
+      assert.equal(refused.problems.length, 1, name);
+      assert.ok(refused.problems[0]?.includes(`public/${name}`), `${name}: ${refused.problems[0]}`);
+      assert.equal(existsSync(join(dir, "preview-build.json")), false, name);
+      rmSync(join(publicDir, name));
+      if (!existed) rmSync(copy);
+    }
+    assert.deepEqual(strayFilesInPublic(publicDir), []);
+    // Without public/ given, the export check alone is as before.
+    assert.deepEqual(prepareExport(dir, undefined, pinnedText).problems, []);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+    rmSync(publicDir, { force: true, recursive: true });
+  }
+  assert.match(read("scripts/mark-pinned-build.ts"), /new URL\("\.\.\/public", import\.meta\.url\)\.pathname\);/);
+});
+
+test("public/ has its own list of what may be there: public/preview-build.json is refused, though the export may hold the marker a pinned build writes", () => {
+  const pinnedText = read("pinned/catalog.json");
+  const dir = mkdtempSync(join(tmpdir(), "export-test-"));
+  const publicDir = mkdtempSync(join(tmpdir(), "public-test-"));
+  try {
+    writeFileSync(join(dir, "index.html"), "<html></html>");
+    for (const name of ["catalog.json", "shots/shots.json", "shots/drift-baseline.json"]) {
+      mkdirSync(join(publicDir, name, ".."), { recursive: true });
+      writeFileSync(join(publicDir, name), "{}");
+    }
+    assert.deepEqual(strayFilesInPublic(publicDir), [], "the three data files public/ keeps are allowed");
+    // The export may hold the marker (the build writes it there), so the export check alone passes it; the check on public/ must not.
+    writeFileSync(join(publicDir, "preview-build.json"), "{}");
+    writeFileSync(join(dir, "preview-build.json"), "{}");
+    assert.deepEqual(unexpectedFilesUnder(dir), []);
+    assert.deepEqual(strayFilesInPublic(publicDir), ["preview-build.json"]);
+    const refused = prepareExport(dir, undefined, pinnedText, publicDir);
+    assert.deepEqual(refused.written, []);
+    assert.equal(refused.problems.length, 1);
+    assert.ok(refused.problems[0]?.includes("public/preview-build.json"), refused.problems[0]);
+    // Other json files in public/ stay refused; the real public/ is clean.
+    rmSync(join(publicDir, "preview-build.json"));
+    writeFileSync(join(publicDir, "other.json"), "{}");
+    assert.deepEqual(strayFilesInPublic(publicDir), ["other.json"]);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+    rmSync(publicDir, { force: true, recursive: true });
+  }
+  assert.deepEqual(strayFilesInPublic(join(SITE, "public")), []);
+  // The export's list is the public/ list and the marker, so the marker is the one file the export may hold that public/ may not.
+  assert.equal(isPublishedFile("preview-build.json", new Set()), true);
 });

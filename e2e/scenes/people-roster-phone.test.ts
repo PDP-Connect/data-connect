@@ -18,8 +18,8 @@ import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
-import { type Browser, chromium } from "playwright"
-import { findChromium } from "./shoot.ts"
+import type { Browser } from "playwright"
+import { closeSceneBrowser, launchSceneBrowser } from "./shoot.ts"
 
 const WAITING = "(waiting for their next sign-in)"
 const consoleDir = fileURLToPath(new URL("../../apps/console/", import.meta.url))
@@ -95,11 +95,11 @@ function render(data: typeof roster): Page {
   return { markup: rendered.markup, styles: [bundled(resolve(consoleDir, "src/app/globals.css")), ...rendered.styles].join("\n") }
 }
 before(async () => {
-  browser = await chromium.launch({ executablePath: findChromium() })
+  browser = await launchSceneBrowser()
   page = render(roster)
   longPage = render(longRoster)
 })
-after(() => browser.close())
+after(() => closeSceneBrowser(browser))
 
 type Rect = { top: number; bottom: number; left: number; right: number; width: number }
 type Box = Rect & { inViewport: boolean; shown: boolean; text: string }

@@ -12,7 +12,7 @@ import { getDb } from "./db.ts";
 import { placementSqlFor } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
 import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
 
@@ -154,7 +154,7 @@ import {
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
   parseDateValue as parseInstantValue,
-  parseInstantKey,
+  parseBoundInstantKeyBigInt,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -3968,8 +3968,8 @@ function sqliteTopLevelJsonExpr(field: string): string {
 }
 
 /** A grant bound as its instant key; a `since` rounds up to the next millisecond, an `until` is cut. */
-function requireBoundKey(bound: string, rounding: "down" | "up"): number {
-  const key = parseInstantKey(bound, undefined, rounding);
+function requireBoundKey(bound: string, rounding: "down" | "up"): bigint {
+  const key = parseBoundInstantKeyBigInt(bound, rounding);
   if (key === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
@@ -3991,7 +3991,7 @@ function appendSqliteGrantTimeConstraint(
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
   // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
   const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
-  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
+  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
     whereParts.push(`${instantExpr} >= ${placeholder(whereBinds.push(requireBoundKey(constraint.since, "up")))}`);
@@ -7257,18 +7257,23 @@ export async function listStreams(
   grant: ReadGrant,
   manifest: ReadManifest | null = null
 ): Promise<StreamListEntry[]> {
-  // Authority is checked before either backend enumerates physical history.
-  // A stale grant is a closed rejection, never an empty filtered list.
-  assertGrantedManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, grant, null);
+  // Authority is checked before either backend enumerates physical history. A granted stream the current manifest
+  // no longer declares is left out; a grant with none left is a closed rejection, never an empty list.
+  const declaredGrant = {
+    ...grant,
+    streams: declaredGrantedStreams(manifest?.streams ? { streams: manifest.streams } : null, grant, null),
+  };
   if (isPostgresStorageBackend()) {
-    return requireStreamList(await Reflect.apply(postgresListStreams, undefined, [storageTarget, grant, manifest]));
+    return requireStreamList(
+      await Reflect.apply(postgresListStreams, undefined, [storageTarget, declaredGrant, manifest])
+    );
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const result: StreamListEntry[] = [];
 
-  for (const sg of grant.streams) {
+  for (const sg of declaredGrant.streams) {
     const rows = iterate<StreamVisibleRow>(referenceQueries.recordsListStreamVisibleCandidates, [
       connectorInstanceId,
       sg.name,
@@ -9048,7 +9053,7 @@ export async function listStreamsAcrossBindings(
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ): Promise<StreamListEntry[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredGrant = { ...grant, streams: declaredGrantedStreams(manifest, grant, null) };
   ensureBindingsOrThrow(defaultBindings, { connectorId: defaultBindings?.[0]?.connectorId });
 
   const resolveBindingsForStream =
@@ -9064,7 +9069,7 @@ export async function listStreamsAcrossBindings(
       fanInReadConcurrency(opts),
       async (binding) => {
         const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, grant, manifest);
+        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, declaredGrant, manifest);
         return perBinding.map((summary) => decorateStreamSummary(summary, binding));
       },
       fanInMapOptions(opts)
@@ -9075,64 +9080,7 @@ export async function listStreamsAcrossBindings(
     return summaries;
   }
 
-  return listStreamsByResolvedBindings(grant, manifest, resolveBindingsForStream, opts);
-}
-
-/**
- * Fan-in stream-detail summaries across multiple bindings.
- *
- * Returns a single stream view aggregating record counts and last_updated
- * across bindings, plus `available_connections` so callers can disambiguate
- * if they want to follow up with a `connection_id` filter.
- */
-export async function getStreamDetailAcrossBindings(
-  bindings: readonly ReadBinding[],
-  streamName: string,
-  grant: ReadGrant,
-  manifest: ReadManifest | null,
-  opts: FanInOptions = {}
-) {
-  assertManifestReadAuthority(manifest, streamName, { actor: "internal" });
-  ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
-
-  let recordCount = 0;
-  let lastUpdated: string | null = null;
-  const available: Array<{ connection_id: string; display_name?: string }> = [];
-  const perBindingResults = await mapWithConcurrency(
-    bindings,
-    fanInReadConcurrency(opts),
-    async (binding) => {
-      const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      const summaries = await listStreams(
-        target,
-        { streams: grant.streams.filter((s) => s.name === streamName) },
-        manifest
-      );
-      const wire = projectReadBindingForWire(binding);
-      return { summaries, wire };
-    },
-    fanInMapOptions(opts)
-  );
-
-  for (const { summaries, wire } of perBindingResults) {
-    const summary = summaries.find((s) => s.name === streamName);
-    if (summary) {
-      recordCount += Number(summary.record_count || 0);
-      if (!lastUpdated || (summary.last_updated && summary.last_updated > lastUpdated)) {
-        lastUpdated = summary.last_updated || lastUpdated;
-      }
-    }
-    if (wire) {
-      available.push(wire);
-    }
-  }
-  return {
-    available_connections: available,
-    last_updated: lastUpdated,
-    name: streamName,
-    object: "stream",
-    record_count: recordCount,
-  };
+  return listStreamsByResolvedBindings(declaredGrant, manifest, resolveBindingsForStream, opts);
 }
 
 /**
