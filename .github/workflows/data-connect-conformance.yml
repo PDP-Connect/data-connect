@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # As in client-tests.yml: skip the onnxruntime-node CUDA download, the install flake on CPU runners.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -83,12 +87,18 @@ jobs:
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan
+      # The repository's own install path (pnpm version, store and installed-tree cache), as the test lanes use it.
       - name: Install DataConnect dependencies
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
+      # A restored tree skips the workspace prepare scripts; build them as client-tests.yml does.
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
         run: |
-          if ! corepack pnpm install --frozen-lockfile >"$RUNNER_TEMP/dc-install.log" 2>&1; then
-            echo "DataConnect dependency installation failed; private log withheld" >&2
-            exit 1
-          fi
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
       - name: Measure throwaway AS and RS
         env:
           SUITE: ${{ steps.setup.outputs.suite }}
