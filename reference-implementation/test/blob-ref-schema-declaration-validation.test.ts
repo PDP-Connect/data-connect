@@ -24,7 +24,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { validateBlobRefSchemaDeclaration } from "../server/connector-manifest-validation.ts";
+import { isOpaqueStringCursorSchema, validateBlobRefSchemaDeclaration } from "../server/connector-manifest-validation.ts";
 
 const CODE = "invalid_connector_manifest";
 const STREAM = { name: "attachments" };
@@ -119,4 +119,14 @@ test("validateBlobRefSchemaDeclaration: rejects when required does not include b
   assertRejects(validBlobRefSchema({ required: ["mime_type"] }), "blob_ref must require blob_id");
   // required absent entirely (not an array) also fails the blob_id requirement.
   assertRejects(validBlobRefSchema({ required: undefined }), "blob_ref must require blob_id");
+});
+
+// --- opaque string cursor ---------------------------------------------------
+
+test("isOpaqueStringCursorSchema: a plain string cursor is accepted, other shapes are not", () => {
+  assert.equal(isOpaqueStringCursorSchema({ type: "string" }), true);
+  assert.equal(isOpaqueStringCursorSchema({ type: ["string", "null"] }), true);
+  assert.equal(isOpaqueStringCursorSchema({ type: "integer" }), false);
+  assert.equal(isOpaqueStringCursorSchema({ type: ["string", "integer"] }), false);
+  assert.equal(isOpaqueStringCursorSchema(undefined), false);
 });
