@@ -25,6 +25,13 @@ existing tarball and its recorded SHA-256 remain valid. It replaces the earlier 
 was edited in both files, and the same `package/` tree was repacked. Re-vendor from a
 pdpp release that contains that commit once one exists.
 
+**Update (2026-12-21, later): has_one accepts the key on either side.** Published
+connectors declare most `has_one` links with the key on their own stream (a reference to
+the related record), not on the related stream as Core states. The strict check above
+refused those connectors. `dist/public/source.js` and `src/public/source.ts` now accept a
+`has_one` key found on either stream; `has_many` keeps the related-stream rule. Unpacked,
+those two files edited, repacked with the same file order, owner and dates.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 
