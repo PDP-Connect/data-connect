@@ -67,11 +67,14 @@ The public artifact is the suite's assessment, not server logs, and a complete m
 
 CI compares the joined public assessment to `conformance/reports/assessment.json`. Loss of a measured pass or a new fail is red; unchanged known fails, inconclusive and not-run records are not passes but do not fail the comparison. Missing or incompatible evidence is red separately.
 
-To record the first baseline or refresh it with a suite pin or Core text change, download the `dataconnect-conformance-assessment` artifact from a trusted, complete run at the intended pins (for example, run 50725378368 for the original pins). Review its verdicts and provenance, then commit only its public `assessment.json`:
+To record or refresh the baseline, download `dataconnect-conformance-assessment` from one trusted, complete run at the intended pins. Check the suite revision, Core text, run date, verdicts and evidence gaps. Commit the suite-generated JSON and Markdown **together**, from that same artifact.
 
 ```sh
 mkdir -p conformance/reports
 cp /path/to/extracted/assessment.json conformance/reports/assessment.json
+cp /path/to/extracted/assessment.md conformance/reports/assessment.md
 ```
+
+**First publication:** older artifacts had JSON only. Use the next complete run that uploads both files, not a hand-written Markdown summary, and remove the first-publication note from the repository README when committing the pair.
 
 The workflow uploads the joined assessment before running the gate, so a complete measurement can supply the artifact even when the old baseline is missing or incompatible. Do not refresh to suppress an unexplained regression. A targeted re-measurement of regressions is a follow-up; this workflow uses the joined verdict directly.

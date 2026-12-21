@@ -60,8 +60,11 @@ export function stageJoined(source, out, suite, product) {
   if (!complete(run, suite, product) || run.partial !== false || assessment.suite?.revision !== suite) {
     throw new Error("The joined assessment is not complete for the measured pins");
   }
+  const markdown = readFileSync(join(source, "assessment.md"), "utf8");
+  if (!markdown.trim()) throw new Error("The joined public Markdown assessment is empty");
   mkdirSync(out, { recursive: true });
   put(join(out, "assessment.json"), assessment);
+  writeFileSync(join(out, "assessment.md"), markdown);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

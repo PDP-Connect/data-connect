@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -47,6 +47,13 @@ test("stages only complete public receipts for the exact plan and checkout", (t)
   write(join(source, "assessment.json"), { suite: { revision: suite } });
   assert.throws(() => stageJoined(source, join(root, "public"), suite, product), /not complete/);
   write(join(source, "run.json"), { ...valid, partial: false });
-  stageJoined(source, join(root, "public"), suite, product);
-  assert.ok(existsSync(join(root, "public", "assessment.json")));
+  const output = join(root, "public");
+  assert.throws(() => stageJoined(source, output, suite, product), { code: "ENOENT" });
+  assert.equal(existsSync(output), false);
+  const markdown = "# Public assessment\n";
+  writeFileSync(join(source, "assessment.md"), markdown);
+  stageJoined(source, output, suite, product);
+  assert.ok(existsSync(join(output, "assessment.json")));
+  assert.equal(readFileSync(join(output, "assessment.md"), "utf8"), markdown);
+  assert.deepEqual(readdirSync(output).sort(), ["assessment.json", "assessment.md"]);
 });

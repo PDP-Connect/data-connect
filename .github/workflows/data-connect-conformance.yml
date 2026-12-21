@@ -194,7 +194,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dataconnect-conformance-assessment
-          path: ${{ runner.temp }}/dc-public-assessment/assessment.json
+          path: |
+            ${{ runner.temp }}/dc-public-assessment/assessment.json
+            ${{ runner.temp }}/dc-public-assessment/assessment.md
           if-no-files-found: error
       - name: Compare against the committed assessment
         run: |
