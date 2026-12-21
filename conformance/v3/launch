@@ -73,12 +73,19 @@ try:
         fields = raw.rsplit(")", 1)[1].split()
         if fields[19] != expected_start or fields[0] == "Z":
             sys.exit(0)
-        environment = (proc / "environ").read_bytes().split(b"\0")
     except FileNotFoundError:
         sys.exit(0)
     owned_child = launcher_pid.isdecimal() and fields[1] == launcher_pid
-    if not owned_child and os.fsencode("PDPP_DATA_DIR=" + state + "/data") not in environment:
-        raise SystemExit("server state identity does not match; no process signalled")
+    if not owned_child:
+        # Only a server this launcher did not start needs its data directory checked.
+        try:
+            environment = (proc / "environ").read_bytes().split(b"\0")
+        except FileNotFoundError:
+            sys.exit(0)
+        except PermissionError:
+            raise SystemExit("server state identity cannot be read; no process signalled")
+        if os.fsencode("PDPP_DATA_DIR=" + state + "/data") not in environment:
+            raise SystemExit("server state identity does not match; no process signalled")
     poll = select.poll()
     poll.register(descriptor, select.POLLIN)
     if not poll.poll(0):
@@ -168,7 +175,7 @@ cleanup_instance() {
   local status=$?
   trap - EXIT
   if [ -n "$pid" ] && [ -n "$child_stamp" ]; then
-    if ! stop_instance "$pid" "$child_stamp" "$STATE" "$"; then
+    if ! stop_instance "$pid" "$child_stamp" "$STATE" "$$"; then
       printf '[launch] server stop was not confirmed; keeping its identity receipt\n' >&2
       exit 1
     fi
