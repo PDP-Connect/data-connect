@@ -1035,3 +1035,31 @@ test("as.grant.revoke tolerates revokeGrant returning no trace_id", async () => 
   assert.equal(out.traceId, null);
   assert.deepEqual(out.envelope, { revoked: true });
 });
+
+test("as.polyfill.connector.register names the retained revision, not the content just sent", async () => {
+  const outcome = await executeAsPolyfillConnectorRegister(
+    { manifest: { connector_id: "eqv", version: "v1" } },
+    { ...registerDepsStub, getAcceptedDeclarationDigest: () => null, registerConnector: () => "eqv" }
+  );
+  assert.equal(outcome.outcome === "success" && "accepted_declaration" in outcome.envelope, false);
+  const manifest = { connector_id: "eqv", version: "v1" };
+  const digest = registerDepsStub.declarationDigest(manifest);
+  const kept = await executeAsPolyfillConnectorRegister(
+    { manifest },
+    { ...registerDepsStub, getAcceptedDeclarationDigest: () => digest, registerConnector: () => "eqv" }
+  );
+  assert.deepEqual(kept.outcome === "success" && kept.envelope.accepted_declaration, { digest, version: "v1" });
+});
+
+test("as.polyfill.connector.register refuses a source that claims to be this server's own resource", async () => {
+  for (const manifest of [
+    { connector_id: "eqv", source_declaration: { source: { id: "https://other.example/data", kind: "provider_native" } }, version: "v1" },
+    { connector_id: "eqv", source: { id: "https://other.example/data", kind: "provider_native" }, version: "v1" },
+  ]) {
+    const outcome = await executeAsPolyfillConnectorRegister(
+      { manifest },
+      { ...registerDepsStub, registerConnector: () => assert.fail("must not register") }
+    );
+    assert.equal(outcome.outcome === "failure" && outcome.status, 400);
+  }
+});
