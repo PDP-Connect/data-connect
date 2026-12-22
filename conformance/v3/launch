@@ -270,14 +270,17 @@ code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR
 case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
 OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
   --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token)" || die "owner token redemption failed"
+# The signed-in browser session the owner's own pages and controls take. It lasts longer than any run.
+OWNER_SESSION="$(awk '$6 == "pdpp_owner_session" { print $7 }' "$JAR")"
+[ -n "$OWNER_SESSION" ] || die "the owner session cookie has no value"
 rm -f -- "$JAR"
 
 # The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
 ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
-OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" \
+OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
   RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
 import json, os
-print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD", "RS_CLIENT_ID", "RS_CLIENT_SECRET")}))' > "$ENV_TMP"
+print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "RS_CLIENT_ID", "RS_CLIENT_SECRET")}))' > "$ENV_TMP"
 chmod 600 -- "$ENV_TMP"
 mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
 

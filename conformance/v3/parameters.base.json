@@ -25,6 +25,7 @@
     "envNames": [
       "OWNER_TOKEN",
       "OWNER_PASSWORD",
+      "OWNER_SESSION",
       "RS_CLIENT_ID",
       "RS_CLIENT_SECRET"
     ]
@@ -59,7 +60,12 @@
       },
       "login": "owner",
       "secret": "${OWNER_PASSWORD}",
-      "signIn": "page"
+      "signIn": "page",
+      "pageSession": {
+        "name": "pdpp_owner_session",
+        "credential": "${OWNER_SESSION}",
+        "at": "{as}/device"
+      }
     }
   },
   "clients": [
