@@ -220,6 +220,14 @@
                 "selector": "[data-approval-reviewed-type-name] bdi"
               },
               {
+                "name": "stream-label:fixture_items",
+                "selector": "[data-approval-type='fixture_items'] [data-approval-reviewed-type-name] bdi"
+              },
+              {
+                "name": "stream-label:notes",
+                "selector": "[data-approval-type='notes'] [data-approval-reviewed-type-name] bdi"
+              },
+              {
                 "name": "purpose",
                 "selector": "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption bdi"
               },
