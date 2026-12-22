@@ -2654,6 +2654,17 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const manifestStream = manifest.streams?.find((s) => s.name === name);
             const streamGrant =
               tokenInfo.pdpp_token_kind === "client" ? tokenInfo.grant?.streams?.find((s) => s.name === name) : null;
+            if (streamGrant?.instance_ids?.length) {
+              // The reply names the stream's instances: one whose connection was deleted refuses it, as a record read does.
+              await ctx.resolveReadRequestBindings({
+                grant: tokenInfo.grant ?? null,
+                ownerRead: false,
+                person: personScopeFromBearer(tokenInfo),
+                requestParams: req.query as Record<string, unknown>,
+                storageBinding,
+                streamName: name,
+              });
+            }
             const moneyFields = streamGrant
               ? (await readGrantedMoneyFields(tokenInfo.grant, name)).get(name)
               : undefined;

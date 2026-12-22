@@ -104,14 +104,15 @@ test(
     });
     assert.deepEqual(active, [], "no active binding exists for an unconnected connector");
 
-    const { bindings } = await resolveFanInBindings({
-      authorizedInstanceIds: ["cin_unconnected"],
-      connectorId: CONNECTOR_ID,
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
-    });
-    assert.equal(bindings.length, 1, "resolved grant retains its one frozen instance handle");
-    assert.equal(bindings[0]?.connectorId, CONNECTOR_ID);
-    assert.equal(bindings[0]?.connectorInstanceId, "cin_unconnected");
+    await assert.rejects(
+      resolveFanInBindings({
+        authorizedInstanceIds: ["cin_unconnected"],
+        connectorId: CONNECTOR_ID,
+        ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      }),
+      { code: "grant_invalid" },
+      "a grant over an instance of which nothing is stored is refused"
+    );
     assert.equal(
       store.listByOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID).length,
       0,
@@ -157,7 +158,7 @@ test(
     assert.deepEqual(await offered("person_fan_in_a"), ["cin_owned_by_a"], "control: discovery offers its owner the connection");
     assert.deepEqual(await offered("person_fan_in_b"), [], "discovery offers another person nothing the read would refuse");
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_owned_by_a");
-    assert.deepEqual(await read("person_fan_in_a"), [], "once its row is gone, its owner's grant reads nothing");
-    assert.deepEqual(await offered("person_fan_in_a"), [], "and discovery offers nothing");
+    await assert.rejects(read("person_fan_in_a"), { code: "grant_invalid" }, "once it is deleted, its owner's grant is refused");
+    await assert.rejects(offered("person_fan_in_a"), { code: "grant_invalid" }, "and so is discovery");
   })
 );

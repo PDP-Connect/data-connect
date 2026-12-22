@@ -441,12 +441,15 @@ export async function listSubjectVisibleStreamSummaries({
   manifest,
   grant,
   person,
+  connectionId = null,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant: Record<string, unknown> | null;
   person: PersonScope;
+  /** The request's connection selector: counts and update times come from that connection only. */
+  connectionId?: string | null;
 }): Promise<Record<string, unknown>[]> {
   const manifestStreams = Array.isArray(manifest.streams) ? (manifest.streams as Record<string, unknown>[]) : [];
   const effectiveGrant = grant ?? {
@@ -471,7 +474,7 @@ export async function listSubjectVisibleStreamSummaries({
         grant: typedGrant as unknown as Record<string, unknown>,
         ownerRead: grant === null,
         person,
-        requestParams: {},
+        requestParams: connectionId ? { connection_id: connectionId } : {},
         storageBinding,
         streamName: streamGrant.name,
       })
@@ -500,6 +503,7 @@ export async function buildConnectorSchemaItem({
 }) {
   const connectorId = (storageBinding.connector_id as string | null | undefined) ?? null;
   const rawStreamSummaries = await listSubjectVisibleStreamSummaries({
+    connectionId,
     grant,
     manifest,
     person,
@@ -539,9 +543,9 @@ export async function buildConnectorSchemaItem({
       const streamGrant = grantStreamByName ? grantStreamByName.get(streamName) || null : null;
       let grantedConnections: unknown[] | null = null;
       if (connectorId) {
-        const authorizedInstanceIds = Array.isArray(streamGrant?.instance_ids)
-          ? (streamGrant.instance_ids as string[])
-          : [];
+        const granted = Array.isArray(streamGrant?.instance_ids) ? (streamGrant.instance_ids as string[]) : [];
+        // A request that selects one connection needs that one only.
+        const authorizedInstanceIds = connectionId && granted.includes(connectionId) ? [connectionId] : granted;
         grantedConnections = await listGrantedConnectionsForStream({
           authorizedInstanceIds: grant ? authorizedInstanceIds : null,
           connectorId,

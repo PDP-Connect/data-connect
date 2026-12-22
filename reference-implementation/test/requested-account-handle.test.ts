@@ -43,7 +43,7 @@ async function grantedAccounts(flow: Flow): Promise<string[]> {
   return [...new Set(mustExist(element, "one element").grant.streams.flatMap((stream) => stream.instance_ids))];
 }
 
-async function consentPageStatus({ asUrl, client, manifest }: Flow, account: string): Promise<number> {
+async function consentPage({ asUrl, client, manifest }: Flow, account: string): Promise<{ refused: boolean; status: number }> {
   const url = new URL(`${asUrl}/oauth/authorize`);
   const details = hostedMcpAuthorizationDetails(manifest).map((detail) => ({
     ...detail,
@@ -61,7 +61,8 @@ async function consentPageStatus({ asUrl, client, manifest }: Flow, account: str
   }
   const authorize = await fetch(url, { redirect: "manual" });
   assert.equal(authorize.status, 302);
-  return (await fetch(new URL(mustExist(authorize.headers.get("location"), "the consent address"), asUrl))).status;
+  const page = await fetch(new URL(mustExist(authorize.headers.get("location"), "the consent address"), asUrl));
+  return { refused: (await page.text()).includes("data-consent-refusal"), status: page.status };
 }
 
 test("a request that names an account by a handle the app or the person knows covers that account", async () => {
@@ -96,9 +97,9 @@ test("a request that names an account by a handle the app or the person knows co
 
     const other = await registerAuthCodeClient(asUrl);
     for (const unknown of [own, "inst_v1_nobody"]) {
-      assert.equal(await consentPageStatus({ ...flow, client: other }, unknown), 404, `unknown to another app: ${unknown}`);
+      assert.deepEqual(await consentPage({ ...flow, client: other }, unknown), { refused: true, status: 200 }, `unknown to another app: ${unknown}`);
     }
-    assert.equal(await consentPageStatus(flow, own), 200);
+    assert.deepEqual(await consentPage(flow, own), { refused: false, status: 200 });
   } finally {
     await closeServer(server);
   }
