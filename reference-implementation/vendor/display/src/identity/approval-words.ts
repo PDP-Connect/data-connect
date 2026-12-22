@@ -743,7 +743,8 @@ export function approvalRetention(
   retention: { max_duration?: string | null; on_expiry?: string | null } | null | undefined,
 ): string {
   if (!retention?.max_duration) {
-    return "";
+    // §6:1290: a request that states no limit says so, and says what that allows.
+    return `${app} states no limit for keeping your data. It may keep the data until it receives a deletion request.`;
   }
   const duration = retention.max_duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
   const { on_expiry: onExpiry } = retention;
