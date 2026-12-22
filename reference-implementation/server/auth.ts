@@ -11464,6 +11464,7 @@ function prepareChildGrantForPackage({
   resolvedStreams,
   traceContext,
   reviewDigest = null,
+  reviewDisplayValues = [],
   grantExpiresAt = null,
 }: {
   request: PendingRequest;
@@ -11490,6 +11491,7 @@ function prepareChildGrantForPackage({
    * flow — see as-authorize.ts's `buildPackageAndRedirect`).
    */
   reviewDigest?: string | null;
+  reviewDisplayValues?: readonly { readonly id: string; readonly language: string | null; readonly value: string }[];
 }): { grant: GrantEnvelope; expiresAt: string | null; grantIssuedEvent: AuthSpineEventInput } {
   const { selection } = request;
 
@@ -11539,6 +11541,7 @@ function prepareChildGrantForPackage({
       // exact resolved authorization_details before this call. `null` for
       // every other issuance path (unchanged).
       review_digest: reviewDigest,
+      ...(reviewDisplayValues.length > 0 ? { display_values: reviewDisplayValues } : {}),
       source: describeGrantSource(grant),
       ...buildResolvedSnapshotEvidence(request, resolvedStreams),
       stream_names: resolvedStreams.map((stream) => stream.name),
@@ -11765,6 +11768,8 @@ export async function createHostedMcpGrantPackage({
      * every child grant's `grant.issued` spine event.
      */
     reviewDigest?: string | null;
+    /** Verified hosted-picker display rows; retained only in the existing owner-visible issuance event. */
+    reviewDisplayValues?: readonly { readonly id: string; readonly language: string | null; readonly value: string }[];
     /**
      * Owner-chosen grant expiry (`expires_at`) as an ISO instant, applied to
      * every `continuous` child grant in the package. `null`/absent means no
@@ -11840,6 +11845,7 @@ export async function createHostedMcpGrantPackage({
       request,
       resolvedStreams,
       reviewDigest: opts.reviewDigest ?? null,
+      ...(opts.reviewDisplayValues?.length ? { reviewDisplayValues: opts.reviewDisplayValues } : {}),
       subjectId,
       traceContext,
     });

@@ -27,10 +27,12 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, approvalSourceMatches, approvalSourceWords, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, isApprovalOfferedKind, unverifiedAppWarning } from "@pdpp/display";
 
+import { redactSpineEventForPublic } from "../operations/ref-spine-events-page/index.ts";
 import { grantExpiryDateBounds } from "../server/hosted-mcp-grant-expiry.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -58,6 +60,8 @@ import {
   HOSTED_MCP_PICKER_PURPOSE_CODE,
   HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
   listHostedMcpPickerRows,
+  resolveHostedMcpPickerSnapshot,
+  computeHostedMcpPickerReviewDigest,
   resolvePendingSourceNames,
   renderHostedMcpSourceSelection,
   renderPurposeLines,
@@ -189,6 +193,61 @@ async function renderPicker(
     ...opts,
   });
 }
+
+test("picker snapshot binds the exact offered detail and its chosen language, omitting empty and unshown rows", async () => {
+  const account = { _display: "Example account", connectorInstanceId: "cin_detail" };
+  const connector = "https://example.test/source/notes";
+  const capsFor = (detail?: unknown) => makeCaps({
+    getConnectorManifest: () => Promise.resolve({
+      display_name: "Example source",
+      source_declaration: {
+        display: { default_language: "en" },
+        source: { id: connector, kind: "connector" },
+        streams: [{ name: "saved_tracks", display: detail === undefined ? {} : { detail } }],
+      },
+      streams: [
+        { name: "saved_tracks", description: "Engineering only" },
+        { name: "top_artists", display: { detail: "  " } },
+      ],
+    }),
+    listActiveBindingsForGrant: () => Promise.resolve([account]),
+    listRegisteredConnectorIds: () => Promise.resolve([connector]),
+  });
+  const caps = capsFor({ en: " A shown line. ", fr: "Une ligne affichée." });
+  const french = await resolveHostedMcpPickerSnapshot(caps, "owner_local", null, "fr");
+  const english = await resolveHostedMcpPickerSnapshot(caps, "owner_local", null, "en");
+  const exactId = `sources[${hostedMcpSourceKey({ connectorId: connector, connectionId: "cin_detail" })}].streams[saved_tracks].display.detail`;
+  assert.deepEqual(french.displayValues, [{ id: exactId, language: "fr", value: "Une ligne affichée." }]);
+  assert.deepEqual(english.displayValues, [{ id: exactId, language: "en", value: "A shown line." }]);
+  assert.notEqual(english.digest, french.digest);
+  const sameText = capsFor({ en: "Same line", fr: "Same line" });
+  assert.notEqual(
+    (await resolveHostedMcpPickerSnapshot(sameText, "owner_local", null, "en")).digest,
+    (await resolveHostedMcpPickerSnapshot(sameText, "owner_local", null, "fr")).digest,
+  );
+  const rendered = await renderHostedMcpSourceSelection(
+    "owner_local", { ...AUTHORIZE_QUERY, ui_locales: "fr" }, "csrf-token", "PDPP", caps, ui,
+  );
+  assert.match(rendered, /data-approval-stream-description[^>]*>Une ligne affichée\./u);
+  assert.ok(rendered.includes(`name="review_digest" value="${french.digest}"`));
+  const none = await resolveHostedMcpPickerSnapshot(capsFor(), "owner_local", null);
+  const blank = await resolveHostedMcpPickerSnapshot(capsFor(" "), "owner_local", null);
+  assert.deepEqual(none.displayValues, []);
+  assert.equal(none.digest, blank.digest);
+});
+
+test("hosted issuance digest keeps its old bytes without detail and covers shown detail when present", () => {
+  const terms = { authorizationDetails: [{ streams: [] }], clientId: "fixture-client" };
+  const legacyDigest = `sha256:${createHash("sha256").update(JSON.stringify(terms)).digest("base64url")}`;
+  assert.equal(computeHostedMcpPickerReviewDigest(terms), legacyDigest);
+  assert.equal(computeHostedMcpPickerReviewDigest({ ...terms, display_values: [] }), legacyDigest);
+  const detail = { id: "sources[fixture].streams[notes].display.detail", language: "en", value: "A shown line." };
+  assert.notEqual(computeHostedMcpPickerReviewDigest({ ...terms, display_values: [detail] }), legacyDigest);
+  const retained = { review_digest: computeHostedMcpPickerReviewDigest({ ...terms, display_values: [detail] }), display_values: [detail] };
+  assert.deepEqual(redactSpineEventForPublic({ object_id: "grant-a", object_type: "grant", data: retained }).data, retained);
+  const old = { review_digest: legacyDigest };
+  assert.deepEqual(redactSpineEventForPublic({ object_id: "grant-old", object_type: "grant", data: old }).data, old);
+});
 
 // A CIMD client whose self-described `client_display.name` ("ChatGPT")
 // differs from its verified origin identity ("https://chatgpt.com") — the
