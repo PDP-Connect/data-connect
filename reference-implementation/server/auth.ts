@@ -42,7 +42,7 @@ import {
   type VerifiedLifecycleAssertion,
   verifyPrivateKeyJwtClientAssertion,
 } from "./oauth-client-auth.ts";
-import { claimLifecycleClientAssertionJti } from "./lifecycle-client-assertion-replay.ts";
+import { claimLifecycleClientAssertionJti } from "./stores/lifecycle-client-assertion-replay.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
@@ -85,7 +85,7 @@ import {
   lifecycleRefreshDigest,
   recordPostgresLifecycleCredential,
   recordSqliteLifecycleCredential,
-} from "./grant-lifecycle-credentials.ts";
+} from "./stores/grant-lifecycle-credentials.ts";
 import {
   base64UrlSha256,
   generateOAuthRefreshToken,
@@ -95,6 +95,7 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { HostedMcpPackageCommitUnknown } from "./hosted-mcp-package-error.ts";
+import { requestedInstanceHandleSql, resolveRequestedInstanceHandles } from "./pairwise-identity.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { compareRecordBounds, parseInstantParts, readBoundOfType } from "./record-filters.ts";
@@ -2769,15 +2770,38 @@ function resolvePendingRequestAgainstSnapshot(request: Partial<PendingRequest> =
   return cloneJson(snapshot.resolved_streams);
 }
 
+/** An app names an account by the handle it knows; from here on the review and the grant use the stored connection id. */
+async function namedConnectionsAsStored(
+  streams: StreamSelection[],
+  storedNames: (names: readonly string[]) => Promise<ReadonlyMap<string, string>>
+): Promise<StreamSelection[]> {
+  const names = streams.flatMap((stream) => stream.instance_ids ?? []);
+  if (names.length === 0) {
+    return streams;
+  }
+  const stored = await storedNames(names);
+  if (stored.size === 0) {
+    return streams;
+  }
+  return streams.map((stream) =>
+    stream.instance_ids
+      ? { ...stream, instance_ids: [...new Set(stream.instance_ids.map((name) => stored.get(name) ?? name))] }
+      : stream
+  );
+}
+
 async function resolveSnapshotStreamsForApproval(
   streams: StreamSelection[],
   sourceBinding: SourceBinding,
   storageBinding: StorageBinding,
   subjectId: string,
+  clientId: string | null | undefined,
   opts: { acceptedRevisionFulfillment?: boolean } = {}
 ): Promise<ResolvedGrantStream[]> {
   const eligibleStreams = await resolveEligibleInstanceIdsForApproval(
-    streams,
+    clientId
+      ? await namedConnectionsAsStored(streams, (names) => resolveRequestedInstanceHandles({ clientId, names, subjectId }))
+      : streams,
     sourceBinding,
     storageBinding,
     subjectId,
@@ -2815,6 +2839,7 @@ function resolvePendingRequestForApproval(
     sourceBinding,
     storageBinding,
     subjectId,
+    request.client?.client_id,
     { acceptedRevisionFulfillment: Boolean(snapshot.accepted_revision_reference) }
   ).then((streams) => request.selection ? applyRetainedSelectionMinima(request.selection, streams) : streams);
 }
@@ -4569,6 +4594,9 @@ export async function getPersonalPendingConsent(
   const parentPackageId = postgres
     ? "NULLIF(pending.params_json->>'parent_package_id', '')"
     : `NULLIF(json_extract(${sqliteReadableParams}, '$.parent_package_id'), '')`;
+  const requestClient = postgres
+    ? "(pending.params_json->'client'->>'client_id')"
+    : `json_extract(${sqliteReadableParams}, '$.client.client_id')`;
   // A damaged request can hold a scalar where a list belongs. Only expand
   // arrays, and never pass an unreadable SQLite request into a JSON reader.
   const explicitConnections = postgres
@@ -4607,6 +4635,12 @@ export async function getPersonalPendingConsent(
                  SELECT 1 FROM connector_instances connection
                   WHERE connection.connector_instance_id = requested.connection_id
                     AND connection.owner_subject_id = ${owner}
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM pairwise_identity_handles h
+                  JOIN connector_instances connection ON connection.connector_instance_id = h.internal_id
+                    AND connection.owner_subject_id = ${owner}
+                  WHERE ${requestedInstanceHandleSql({ client: requestClient, handle: "requested.connection_id", subject: owner })}
                )
              )
           )
@@ -8805,7 +8839,8 @@ async function buildReviewedBatchApprovalState(
         narrowedStreams,
         sourceBinding,
         storageBinding,
-        subjectId
+        subjectId,
+        registeredClient.client_id
       );
       resolvedEntries.push({ entry, index: stagedIndex, resolvedStreams: applyRetainedSelectionMinima(slice.selection, resolvedStreams), slice, sourceBinding, storageBinding });
     }
@@ -9389,7 +9424,13 @@ async function resolveSingleConsentReviewStreams(
     requiredStreamNames
   );
   if (opts.subjectId && storageBinding) {
-    const resolved = await resolveSnapshotStreamsForApproval(narrowedStreams, sourceBinding, storageBinding, opts.subjectId);
+    const resolved = await resolveSnapshotStreamsForApproval(
+      narrowedStreams,
+      sourceBinding,
+      storageBinding,
+      opts.subjectId,
+      request.client?.client_id
+    );
     return applyRetainedSelectionMinima(request.selection, resolved);
   }
   return applyRetainedSelectionMinima(request.selection, narrowedStreams);

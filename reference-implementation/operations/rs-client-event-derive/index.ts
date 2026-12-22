@@ -134,26 +134,13 @@ function subscriptionCanSeeChange(sub: ActiveSubscription, change: RecordChangeD
   return inGrantScope(sub.scope, change);
 }
 
-function encodeChangesSinceCursor(version: number): string {
-  // SQLite currently emits `{ kind, version }`; Postgres emits `{ v }`.
-  // Include both names so event hints are readable by either existing backend
-  // while remaining opaque to clients.
-  return Buffer.from(JSON.stringify({ kind: "changes_since", v: version, version })).toString("base64");
-}
-
-/**
- * Compute the opaque `changes_since` cursor a client can pass back to
- * `rs.records.list` to enumerate the notified change. The records API returns
- * changes with versions greater than the cursor version, so the hint points to
- * the high-water mark immediately before this change.
- */
-export function changeCursorBefore(change: Pick<RecordChangeDescriptor, "version">): string {
-  return encodeChangesSinceCursor(Math.max(0, change.version - 1));
-}
+/** Makes the opaque token with which this subscriber reads the changes after `version`. */
+export type ChangeTokenIssuer = (subscription: ActiveSubscription, change: RecordChangeDescriptor, version: number) => string;
 
 export function deriveClientEventsFromRecordChange(
   change: RecordChangeDescriptor,
-  subscriptions: readonly ActiveSubscription[]
+  subscriptions: readonly ActiveSubscription[],
+  changesAfter: ChangeTokenIssuer
 ): readonly DerivedEvent[] {
   const out: DerivedEvent[] = [];
   for (const sub of subscriptions) {
@@ -174,7 +161,8 @@ export function deriveClientEventsFromRecordChange(
         stream: change.stream,
         ...(includeConnectionId ? { connection_id: change.connectionId ?? null } : {}),
         change_count_hint: 1,
-        changes_since: changeCursorBefore(change),
+        // The records list answers with versions above the token's, so it points just before this change.
+        changes_since: changesAfter(sub, change, Math.max(0, change.version - 1)),
       },
       occurredAt: change.emittedAt,
       subscriptionId: sub.subscriptionId,

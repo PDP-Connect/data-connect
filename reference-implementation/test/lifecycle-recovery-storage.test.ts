@@ -8,15 +8,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { introspect } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { lifecycleCredentialDigest } from "../server/grant-lifecycle-credentials.ts";
-import { lookupGrantLifecycleByCredentialDigest } from "../server/grant-lifecycle-storage.ts";
+import { lifecycleCredentialDigest } from "../server/stores/grant-lifecycle-credentials.ts";
+import { lookupGrantLifecycleByCredentialDigest } from "../server/stores/grant-lifecycle-storage.ts";
 import {
   LIFECYCLE_RECOVERY_TYPE,
   parseLifecycleRecoveryAuthorizationDetails,
   redeemApprovedLifecycleRecoveryCode,
   storeApprovedLifecycleRecoveryCode,
-} from "../server/lifecycle-recovery.ts";
-import { readLifecycleRecoveryReview, renderLifecycleRecoveryDisclosure } from "../server/lifecycle-recovery-review.ts";
+} from "../server/stores/lifecycle-recovery.ts";
+import { readLifecycleRecoveryReview, renderLifecycleRecoveryDisclosure } from "../server/stores/lifecycle-recovery-review.ts";
 import { base64UrlSha256 } from "../server/oauth-substrate/primitives.ts";
 import { personScopeFromOwnerSession } from "../server/person-scope.ts";
 

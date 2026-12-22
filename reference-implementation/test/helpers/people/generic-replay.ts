@@ -1478,6 +1478,8 @@ function build(
 	else if (/^\/_ref\/app-history/.test(template) || template === "/_ref/sync-history")
 		query = "first=2026-01-01&last=2026-12-31";
 	else if (template === "/_ref/sync-history/scheduled-waits") query = `connections=${A.connectionId}`;
+	else if (template === "/_ref/source-declaration")
+		query = `source=${encodeURIComponent(gmailManifest().source.id)}&connector_id=gmail`;
 	return {
 		...(body === undefined ? {} : { body }),
 		credential,

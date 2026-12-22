@@ -494,11 +494,24 @@ export const RECORDS_LIST_ORDER_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+/**
+ * The order of a change session: canonical record key by code point (postgres-records.ts,
+ * `buildPostgresChangeCandidatesSql`). A client's first sync reads every record in this order, a page at a time.
+ */
+export const RECORDS_KEY_ORDER_INDEXES = [
+  {
+    name: "idx_pg_records_key_order",
+    table: "records",
+    columns: 'connector_instance_id, stream, record_key COLLATE "C"',
+  },
+] as const satisfies readonly ReadPathIndex[];
+
 // The existing after-listen maintenance owns concurrent build, cancellation and invalid-index repair.
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
   ...RUN_HISTORY_INSTANCE_INDEXES,
   ...SPINE_HOME_READ_INDEXES,
   ...RECORDS_LIST_ORDER_INDEXES,
+  ...RECORDS_KEY_ORDER_INDEXES,
   ...EXPLORE_PLACEMENT_READ_INDEXES,
 ];
 // The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed

@@ -135,7 +135,26 @@ async function introspectToken(token: string) {
 const AUTHORIZATION_CODE_PROOF = "an authorization code, its access token and its refresh token reach only the person who approved it";
 const DEVICE_CODE_PROOF = "a device code polled for one person is answered with that person's token and no other's";
 const INTROSPECT_PROOF = "introspection answers about the token it is given and names no other person's grant";
+const LIFECYCLE_PROOF = "a question about how access ended is answered for the credential it is asked with, and for no other person's grant";
 const AUTHORIZE_PROOF = "a consent challenge or authorization request made for one person cannot be read or decided by the other";
+
+test(LIFECYCLE_PROOF, async () => {
+  const { B } = world.people;
+  const client = await registerClient();
+  const tokenA = await exchange(client, await approveFor("A", client));
+  const tokenB = await exchange(client, await approveFor("B", client));
+  const ask = (token: string, grantId: string) =>
+    send("/oauth/grant-lifecycle", { cookie: B.sessionCookie, form: { client_id: client.client_id, grant_id: grantId, token } });
+  const own = await ask(tokenB.body.access_token, tokenB.body.grant_id);
+  assert.equal(own.status, 200, own.text);
+  assert.equal(own.body.grants[0].read_state, "active");
+  // The same app, holding B's credential, learns nothing about A's grant: the answer is that of a grant that does not exist.
+  const others = await ask(tokenB.body.access_token, tokenA.body.grant_id);
+  const unknown = await ask(tokenB.body.access_token, "grant_unknown");
+  assert.deepEqual(others.body.grants, [{ error: "invalid_grant", grant_id: tokenA.body.grant_id }]);
+  assert.deepEqual(unknown.body.grants, [{ error: "invalid_grant", grant_id: "grant_unknown" }]);
+  assert.equal(others.status, unknown.status);
+});
 
 test(AUTHORIZATION_CODE_PROOF, async () => {
   const { A, B } = world.people;

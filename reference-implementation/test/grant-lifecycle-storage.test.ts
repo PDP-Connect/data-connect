@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest } from "../server/grant-lifecycle-storage.ts";
+import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest } from "../server/stores/grant-lifecycle-storage.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 test("lifecycle schema retains independent records across SQLite reopen and rejects mismatched bindings", () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-lifecycle-store-"));
@@ -92,16 +93,16 @@ test("explicit compromise disable is owner-and-client bound and never ends the g
     db.prepare("INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id) VALUES ('held-grant', 'owner-a', 'client-a')").run();
     db.prepare("INSERT INTO pdpp_lifecycle_credentials (token_digest, subject_id, client_id, token_kind) VALUES (?, 'owner-a', 'client-a', 'access_token')").run(digest);
     db.prepare("INSERT INTO pdpp_lifecycle_credential_grants (token_digest, grant_id, subject_id, client_id) VALUES (?, 'held-grant', 'owner-a', 'client-a')").run(digest);
-    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-b", "client-a"), false);
-    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-b"), false);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, scopeFor("owner-b"), "client-a"), false);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, scopeFor("owner-a"), "client-b"), false);
     const before = await lookupGrantLifecycleByCredentialDigest(digest);
     assert.ok(before);
     assert.equal(before.disabledAt, null);
-    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-a"), true);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, scopeFor("owner-a"), "client-a"), true);
     const after = await lookupGrantLifecycleByCredentialDigest(digest);
     assert.ok(after?.disabledAt);
     assert.deepEqual(after.grants, before.grants);
-    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-a"), true);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, scopeFor("owner-a"), "client-a"), true);
     assert.equal((await lookupGrantLifecycleByCredentialDigest(digest))?.disabledAt, after.disabledAt);
   } finally {
     closeDb();

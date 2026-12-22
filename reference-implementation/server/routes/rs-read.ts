@@ -96,6 +96,7 @@ import {
   storedIdsOf,
   translateClientSelector,
 } from "../pairwise-rs-list.ts";
+import { ownerConnectionReadHandles } from "../owner-connection-read-handles.ts";
 import {
   clientGrantForPairwiseDetail,
   pairwiseClientReadMap,
@@ -116,6 +117,7 @@ import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/i
 import { parsePageOrder, rejectListOnlyParamsForChangesFeed, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
 import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
+import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
 import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
@@ -331,9 +333,19 @@ function isUnboundSyncToken(token: string): boolean {
   }
 }
 
+/** The storage cursor behind an event's token, when this request reads the one connection the event was about. */
+function openEventSyncToken(context: RecordListCursorContext, token: string, key: Buffer): string | null {
+  const [connectorInstanceId, ...others] = context.bindings;
+  if (connectorInstanceId === undefined || others.length > 0) return null;
+  const { grant_id: grantId, subject_id: subjectId } = context.authority;
+  const version = openClientEventToken(key, { connectorInstanceId, grantId, stream: context.stream, subjectId }, token);
+  return version === null ? null : Buffer.from(JSON.stringify({ kind: "changes_since", version })).toString("base64");
+}
+
 async function readBoundRecordsPage(
   context: RecordListCursorContext,
   params: Record<string, unknown>,
+  eventTokenKey: () => Buffer,
   run: (internal: Record<string, unknown>) => Promise<unknown>
 ): Promise<unknown> {
   // A request the changes feed never accepts is refused as such, whatever its token is bound to.
@@ -350,6 +362,12 @@ async function readBoundRecordsPage(
     if (token === undefined || token === null || (param === "changes_since" && token === "beginning")) continue;
     if (param === "changes_since" && typeof token === "string" && isUnboundSyncToken(token)) {
       throw Object.assign(new Error("changes_since token is no longer held; start again from beginning"), { code: "cursor_expired", param });
+    }
+    if (param === "changes_since" && typeof token === "string" && isClientEventToken(token)) {
+      const cursor = openEventSyncToken(context, token, eventTokenKey());
+      if (cursor === null) throw invalidPublicCursor(param);
+      internal[param] = cursor;
+      continue;
     }
     if (typeof token !== "string" || !/^pdc_[A-Za-z0-9_-]{32}$/.test(token)) throw invalidPublicCursor(param);
     // biome-ignore lint/performance/noAwaitInLoops: cursor and bookmark validation are ordered.
@@ -541,6 +559,8 @@ type QueryContext = Record<string, unknown> & {
 // permissive `unknown` returns keep the adapter from re-stating each helper's
 // internal shape while still type-checking the wiring.
 export interface MountRsReadContext {
+  /** The key that opens the change token of an event (client-event-tokens.ts). */
+  clientEventTokenKey: () => Buffer;
   AmbiguousConnectionError: AmbiguousConnectionErrorCtor;
   aggregateRecordsAcrossBindings: (
     bindings: ReadRequestBinding[],
@@ -663,7 +683,11 @@ export interface MountRsReadContext {
     grant: GrantLike | null,
     params: Record<string, unknown>,
     manifest: ManifestLike,
-    options: { cursorAuthority: unknown; extraWarnings: ResolverWarning[] }
+    options: {
+      connectionHandles: ReadonlyMap<string, string>;
+      cursorAuthority: unknown;
+      extraWarnings: ResolverWarning[];
+    }
   ) => Promise<unknown>;
   rejectQuery: (
     res: unknown,
@@ -2907,7 +2931,11 @@ function buildRecordsListDeps(
       });
       const context = recordListCursorContext(tokenInfo, grant, stream, params, bindings,
         m.streams?.find((entry) => entry.name === stream), sourceDescriptor, refs.rawView, refs.version);
-      return readBoundRecordsPage(context, params, (internal) => ctx.queryRecordsAcrossBindings(bindings, stream, grant, internal, m, {
+      return readBoundRecordsPage(context, params, ctx.clientEventTokenKey, (internal) => ctx.queryRecordsAcrossBindings(bindings, stream, grant, internal, m, {
+        connectionHandles:
+          tokenInfo.pdpp_token_kind === "owner"
+            ? ownerConnectionReadHandles(tokenInfo)
+            : clientListReadMap(tokenInfo, stream).byInternalId,
         cursorAuthority: context.authority,
         extraWarnings: resolverWarnings || [],
       }));

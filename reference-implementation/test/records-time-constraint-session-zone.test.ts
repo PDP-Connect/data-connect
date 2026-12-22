@@ -212,14 +212,17 @@ async function readEverything(): Promise<Record<string, unknown>> {
     manifest
   );
   out.oddRangeFilter = oddFiltered.data.map((row) => row.id).sort();
-  const dateOffsetFilter = await queryRecords(
+  // A filter's bound takes the field's own form (Core, "Owner range filters"): an instant on a date field is refused.
+  out.dateOffsetRangeFilter = await queryRecords(
     target,
     DATE_STREAM,
     { streams: [{ fields: ["id", "day"], name: DATE_STREAM }] },
     { filter: { day: { lte: "2026-03-01T00:00:00+13:00" } }, order: "asc" },
     manifest
+  ).then(
+    () => "read",
+    (error: { code?: string }) => error.code
   );
-  out.dateOffsetRangeFilter = dateOffsetFilter.data.map((row) => row.id).sort();
   // The window the person sees over a limited date field.
   const window = await queryRecords(
     target,
@@ -254,8 +257,7 @@ const EXPECTED = {
   nullBounds: ["grant_invalid", "grant_invalid"],
   zonelessBound: ["lowerCaseZ", "spaceSeparator", "subms", "zoneless"],
   dateOffsetBound: ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
-  // 2026-03-01T00:00+13:00 is 2026-02-28T11:00Z: the 28th (00:00Z) is before it, the 1st (00:00Z) is after.
-  dateOffsetRangeFilter: ["2026-02-28"],
+  dateOffsetRangeFilter: "invalid_request",
   oddGrant: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
   oddRangeFilter: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
   // An all-digit string is an epoch, as coerceSemanticTimeValue reads it at ingest: "20260303" is 1970-08-23.

@@ -2062,7 +2062,9 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. The connector key and each stream's capabilities are compared with the shipped manifest and the connector id, so a foreign value or an extra field inside capabilities is wrong. Not compared: each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
-			"partial": ["data.streams.freshness"],
+			"partial": [
+				"data.streams.freshness"
+			],
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
@@ -4743,6 +4745,32 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"AS POST /oauth/grant-lifecycle": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the app credential presented, looked up by hash; the answer names only the grants that credential was issued for. Proof: test/people-protocol-credentials.test.ts \"a question about how access ended is answered for the credential it is asked with, and for no other person's grant\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the app credential presented, looked up by hash; the answer names only the grants that credential was issued for",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a question about how access ended is answered for the credential it is asked with, and for no other person's grant",
+					"asserts": [
+						"others.body.grants"
+					]
+				}
+			]
+		},
+		"AS GET /_ref/source-declaration": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: it is the public source declaration of a connector the caller has connected. The route answers 404 unless the read authority's person has a connection of that connector",
+			"readAuthority": "function"
 		}
 	}
 }

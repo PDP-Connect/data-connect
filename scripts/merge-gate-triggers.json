@@ -23,6 +23,20 @@
     "mergeGroup": {}
   },
   {
+    "name": "DataConnect conformance",
+    "pullRequest": {
+      "paths": [
+        "conformance/**",
+        "reference-implementation/**",
+        "packages/**",
+        "pnpm-lock.yaml",
+        ".github/workflows/data-connect-conformance.yml",
+        ".github/actions/dc-conformance-setup/**"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
     "name": "deploy-tooling",
     "pullRequest": {
       "branches-ignore": [

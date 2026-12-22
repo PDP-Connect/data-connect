@@ -9,6 +9,7 @@ import {
 } from "./pairwise-as-context.ts";
 import {
   getPairwiseV1Handle,
+  OWNER_READ_CLIENT_ID,
   type PairwiseGrant,
   PairwiseIdentityContextError,
   type PairwiseInstanceBinding,
@@ -26,7 +27,6 @@ import {
  * issuer, so owner handles are stable across requests and unique across
  * sources because the handle input is the stored instance id.
  */
-const OWNER_CLIENT_ID = "@owner";
 
 export interface PairwiseBindingInstance {
   connectorId: string;
@@ -342,7 +342,7 @@ export function createPairwiseBindingProducer(
 
   async function ownerBindings(info: IntrospectionInfo): Promise<readonly PairwiseInstanceBinding[]> {
     const subjectId = info.subject_id as string;
-    const clientSector = context.resolveClientSector(OWNER_CLIENT_ID);
+    const clientSector = context.resolveClientSector(OWNER_READ_CLIENT_ID);
     const bindings: PairwiseInstanceBinding[] = [];
     const missingSources = new Set<string>();
     for (const instance of await sources.listOwnerInstances(info)) {
@@ -366,7 +366,7 @@ export function createPairwiseBindingProducer(
         stage = "owner_handle";
         bindings.push({
           instance_id: await getPairwiseV1Handle({
-            clientId: OWNER_CLIENT_ID,
+            clientId: OWNER_READ_CLIENT_ID,
             clientSector,
             internalId: instance.connectorInstanceId,
             issuer: context.issuer,

@@ -186,10 +186,13 @@ test("real authorization-code PKCE flow preserves narrowed approval and policy t
     const invalidResponse = await fetch(authorizeUrl(asUrl, clientId, verifier, invalidDetail), {
       redirect: "manual",
     });
-    const invalidBody = (await invalidResponse.json()) as { error: string };
+    // The app and its return address are known, so the refusal goes back to the app.
+    const invalidAnswer = new URL(invalidResponse.headers.get("location") ?? asUrl);
+    const invalidError = invalidAnswer.searchParams.get("error");
     await t.test("invalid Source selection maps to invalid_authorization_details", () => {
-      assert.equal(invalidResponse.status, 400, JSON.stringify(invalidBody));
-      assert.equal(invalidBody.error, "invalid_authorization_details");
+      assert.equal(invalidResponse.status, 302);
+      assert.equal(`${invalidAnswer.origin}${invalidAnswer.pathname}`, REDIRECT_URI);
+      assert.equal(invalidError, "invalid_authorization_details");
     });
 
     const authorize = await fetch(authorizeUrl(asUrl, clientId, verifier, requestDetail), {
@@ -320,7 +323,7 @@ test("real authorization-code PKCE flow preserves narrowed approval and policy t
           authorization_details: tokenBody.authorization_details,
           status: tokenResponse.status,
         },
-        { error: invalidBody.error, status: invalidResponse.status },
+        { error: invalidError, status: invalidResponse.status },
         { error: "grant_stream_not_allowed", status: 403 },
       ],
       schema: "pdpp.pr89.case-output.v1",

@@ -533,6 +533,7 @@ async function withHttpHarness(
 
 interface WireStream {
   consent_time_field?: string;
+  sort_field?: string;
   field_capabilities?: Record<string, unknown>;
   freshness?: { captured_at?: string; status?: string };
   granted_connections?: GrantedConnection[];
@@ -816,7 +817,10 @@ test("client schema and stream metadata remain a closed resolved-grant projectio
           assert.equal(schema.additionalProperties, false);
           assert.equal("patternProperties" in schema, false);
           assert.equal("allOf" in schema, false);
-          assert.equal(stream.consent_time_field, "received_at");
+          // Stream metadata is Core's closed set and names the frozen order; the schema list names the time field.
+          const frozen = url.endsWith("/schema") ? stream.consent_time_field : stream.sort_field;
+          assert.equal(frozen, "received_at");
+          assert.equal("cursor_field" in body, false);
           assertHandlesOnly(stream.instance_ids ?? [], 1, JSON.stringify(stream));
           assert.deepEqual(stream.time_constraint, {
             field: "received_at",

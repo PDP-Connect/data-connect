@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   LIFECYCLE_RECOVERY_TYPE,
   parseLifecycleRecoveryAuthorizationDetails,
-} from "../server/lifecycle-recovery.ts";
+} from "../server/stores/lifecycle-recovery.ts";
 
 test("recovery selection recognizes only its dedicated non-read authorization detail", () => {
   const detail = { type: LIFECYCLE_RECOVERY_TYPE, grant_ids: ["fixture-grant-a", "fixture-grant-b"] };

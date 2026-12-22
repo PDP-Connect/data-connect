@@ -1022,7 +1022,7 @@ fanInCase("F2 sparse request filters scan to the match without a raw scan budget
   }
 });
 
-fanInCase("F3 multipart numeric keys retain typed order through change cursors and tombstones", async (backend) => {
+fanInCase("F3 multipart numeric keys keep one order through change cursors and tombstones", async (backend) => {
   if (backend.name !== "sqlite") {
     return;
   }
@@ -1033,6 +1033,10 @@ fanInCase("F3 multipart numeric keys retain typed order through change cursors a
     }
   }
   let since = "beginning";
+  const byKeyString = {
+    asc: [10, 2, 10, 2].map((n) => JSON.stringify(["x", n])),
+    desc: [2, 10, 2, 10].map((n) => JSON.stringify(["x", n])),
+  };
   for (const order of ["asc", "desc"] as const) {
     const ordinary = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), { limit: 1, order });
     assert.deepEqual(
@@ -1044,10 +1048,7 @@ fanInCase("F3 multipart numeric keys retain typed order through change cursors a
       limit: 1,
       order,
     });
-    assert.deepEqual(
-      ids(pages),
-      (order === "asc" ? [2, 2, 10, 10] : [10, 10, 2, 2]).map((n) => JSON.stringify(["x", n]))
-    );
+    assert.deepEqual(ids(pages), byKeyString[order], `${order}: change pages follow the canonical key string`);
     since = String(pages.at(-1)?.next_changes_since);
   }
   for (const label of ["a", "b"]) {
@@ -1062,10 +1063,7 @@ fanInCase("F3 multipart numeric keys retain typed order through change cursors a
       order,
     });
     assert.ok(pages.flatMap((p) => p.data).every((r) => r.deleted === true));
-    assert.deepEqual(
-      ids(pages),
-      (order === "asc" ? [2, 2, 10, 10] : [10, 10, 2, 2]).map((n) => JSON.stringify(["x", n]))
-    );
+    assert.deepEqual(ids(pages), byKeyString[order], `${order}: tombstones keep the same place`);
   }
 });
 
@@ -1591,7 +1589,7 @@ fanInCase("review P1-4 tied sort keys never re-emit the boundary row", async (ba
   }
 });
 
-fanInCase("review P1-5 numeric primary keys keep their type through tombstones and cursors", async (backend) => {
+fanInCase("review P1-5 numeric primary keys keep one order through tombstones and cursors", async (backend) => {
   const f = await fixture(backend, ["a", "b"]);
   await f.ingest(f.instance("a"), ITEMS, { n: 1, v: "x" });
   await f.ingest(f.instance("b"), ITEMS, { n: 2, v: "x" });
@@ -1601,13 +1599,97 @@ fanInCase("review P1-5 numeric primary keys keep their type through tombstones a
   await f.ingest(f.instance("b"), ITEMS, { n: 2, v: "y" });
   await f.ingest(f.instance("a"), ITEMS, { n: 3, v: "y" });
   for (const [order, expected] of [
-    ["asc", ["1", "2", "3"]],
-    ["desc", ["3", "2", "1"]],
+    ["asc", ["1", "3", "2"]],
+    ["desc", ["2", "3", "1"]],
   ] as const) {
     const delta = await traverse((p) => changes(f, ITEMS, p), { changes_since: first.next, limit: 1, order });
-    assert.deepEqual(ids(delta), expected, `${order}: tombstone 1 sorts by its numeric key`);
+    assert.deepEqual(ids(delta), expected, `${order}: connection, then record key, tombstone or not`);
     assert.equal(delta.flatMap((p) => p.data).find((r) => r.id === "1")?.deleted, true);
   }
+});
+
+// ─── Change session order and mid-session deletions (Core §8) ───────────────
+
+fanInCase("changes follow the handle the caller sees, then the record key, never the cursor field", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const [a, b] = [f.instance("a"), f.instance("b")];
+  await f.ingest(a, EVENTS, { id: "k2", occurred_at: iso(1) });
+  await f.ingest(a, EVENTS, { id: "k1", occurred_at: iso(9) });
+  await f.ingest(b, EVENTS, { id: "k3", occurred_at: iso(5) });
+  const read = (connectionHandles: Map<string, string>, order: string, limit = 1) =>
+    traverse(
+      (params) =>
+        queryRecordsAcrossBindings(f.bindings as never, EVENTS, f.grant(EVENTS) as never, params as never, f.manifest as never, {
+          connectionHandles,
+          cursorAuthority: authorityFor(f),
+        } as never) as unknown as Promise<ListPage>,
+      { changes_since: "beginning", limit, order }
+    );
+  const swapped = new Map([
+    [a, "inst_z"],
+    [b, "inst_a"],
+  ]);
+  assert.deepEqual(ids(await read(swapped, "asc")), ["k3", "k1", "k2"]);
+  assert.deepEqual(ids(await read(swapped, "desc")), ["k2", "k1", "k3"]);
+  assert.deepEqual(ids(await read(new Map(), "asc")), ["k1", "k2", "k3"]);
+  // The token names each connection's own point, whatever order the next session reads them in.
+  const held = String((await read(swapped, "asc")).at(-1)?.next_changes_since);
+  await f.ingest(b, EVENTS, { id: "k4", occurred_at: iso(2) });
+  assert.deepEqual(ids([await fanIn(f, f.bindings, EVENTS, f.grant(EVENTS), { changes_since: held })]), ["k4"]);
+});
+
+fanInCase("a record deleted after page 1 is held back and told in the next session", async (backend) => {
+  for (const labels of [["a"], ["a", "b"]]) {
+    for (const reinsert of [false, true]) {
+      const f = await fixture(backend, labels);
+      const last = f.instance(labels.at(-1) as string);
+      for (const id of ["k1", "k2", "k3"]) {
+        await f.ingest(last, EVENTS, { id, occurred_at: iso(1), title: "same" });
+      }
+      const read = (params: Json) => fanIn(f, f.bindings, EVENTS, f.grant(EVENTS), params);
+      const pages = await traverse(
+        read,
+        { changes_since: "beginning", limit: 1, order: "asc" },
+        {
+          between: async (index) => {
+            if (index === 0) {
+              await f.ingest(last, EVENTS, { id: "k2" }, { op: "delete" });
+              if (reinsert) {
+                await f.ingest(last, EVENTS, { id: "k2", occurred_at: iso(1), title: "same" });
+              }
+            }
+          },
+        }
+      );
+      assert.deepEqual(ids(pages), ["k1", "k3"], "a deleted record is not served on a later page");
+      const since = String(pages.at(-1)?.next_changes_since);
+      const next = await read({ changes_since: since });
+      assert.deepEqual(
+        next.data.map((record) => [record.id, record.deleted === true]),
+        [["k2", !reinsert]],
+        "the next session tells its deletion, or its state when it is back, even with an equal projection"
+      );
+      const after = await read({ changes_since: String(next.next_changes_since) });
+      assert.deepEqual(after.data, [], "told once");
+    }
+  }
+});
+
+fanInCase("one connection pages its changes at the requested limit", async (backend) => {
+  const f = await fixture(backend, ["a"]);
+  for (let i = 0; i < 5; i += 1) {
+    await f.ingest(f.instance("a"), EVENTS, { id: `k${i}`, occurred_at: iso(9 - i) });
+  }
+  const pages = await traverse((p) => single(f, f.instance("a"), EVENTS, p), {
+    changes_since: "beginning",
+    limit: 2,
+    order: "asc",
+  });
+  assert.deepEqual(
+    pages.map((page) => ids([page])),
+    [["k0", "k1"], ["k2", "k3"], ["k4"]]
+  );
+  assert.ok(pages.slice(0, -1).every((page) => page.next_changes_since === undefined));
 });
 
 // ─── Backends ───────────────────────────────────────────────────────────────

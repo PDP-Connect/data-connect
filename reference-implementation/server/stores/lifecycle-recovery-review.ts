@@ -1,11 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { getOne, referenceQueries } from "../lib/db.ts";
+import { getOne, referenceQueries } from "../../lib/db.ts";
 import type { FrozenLifecycleRecoveryApproval } from "./lifecycle-recovery.ts";
-import { type PersonScope, requirePersonScope } from "./person-scope.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import type { ConsentUiRenderer } from "./routes/as-consent-ui-helpers.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import type { ConsentUiRenderer } from "../routes/as-consent-ui-helpers.ts";
 
 type StoredRecoveryRow = Record<
   "grantId" | "issuedAt" | "source" | "purposeCode" | "purposeDescription" |

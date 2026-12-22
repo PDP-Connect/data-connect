@@ -46,6 +46,7 @@ export const BY_OWNER_COLUMN: Readonly<Record<string, string>> = {
   pdpp_lifecycle_retained_reports: "subject_id",
   pdpp_lifecycle_credentials: "subject_id",
   pdpp_lifecycle_credential_grants: "subject_id",
+  pdpp_lifecycle_recovery_codes: "subject_id",
   manual_import_sets: "owner_subject_id",
   manual_upload_artifacts: "owner_subject_id",
   oauth_refresh_tokens: "subject_id",
@@ -187,6 +188,7 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   people_invites: "invitations an admin issued to join the install",
   people_sign_in_help_links:
     "one-use links an admin made for a person who turned on admin help; read only by the two people named on the row (people-sign-in-help.ts), admin-only to make",
+  pdpp_lifecycle_client_assertions: "one-use ids of the signed statements apps have signed in with, kept until each expires",
   pairwise_identity_deployment: "pairwise identifier keys",
   pairwise_identity_issuer_migrations: "pairwise identifier key migrations",
   pairwise_identity_legacy_backfills: "pairwise identifier backfill state",

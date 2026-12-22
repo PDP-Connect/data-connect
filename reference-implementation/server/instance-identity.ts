@@ -25,8 +25,9 @@ export const INSTANCE_PROOF_DOMAIN = "dataconnect-instance-proof-v1";
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const FINGERPRINT_BYTES = 10;
 const KEY_DERIVATION_SALT = "pdpp-instance-key-derivation-v1";
-/** HKDF context for the invitation-link key. The only label there is: add a method here, not a parameter, for a new purpose. */
+// One HKDF context per purpose. For a new purpose add a label and a method here, not a parameter.
 const PEOPLE_INVITE_LINK_KEY_LABEL = "pdpp/people-invite-link/v1";
+const CLIENT_EVENT_TOKEN_KEY_LABEL = "pdpp/client-event-token/v1";
 
 export interface InstanceIdentity {
   /** 32 raw bytes, base64url, no padding. */
@@ -42,6 +43,8 @@ export interface InstanceIdentity {
    * The identity file lives in the data directory, outside the database.
    */
   readonly peopleInviteKey: () => Buffer;
+  /** The 32-byte key that encrypts the change token in an event sent to an app, derived the same way. */
+  readonly clientEventTokenKey: () => Buffer;
 }
 
 /** RFC 4648 base32 without padding. */
@@ -81,14 +84,16 @@ function rawPublicKeyOf(publicKey: crypto.KeyObject): Buffer {
 
 function fromPrivateKey(privateKey: crypto.KeyObject): InstanceIdentity {
   const raw = rawPublicKeyOf(crypto.createPublicKey(privateKey));
+  const derived = (label: string): Buffer => {
+    const material = privateKey.export({ format: "der", type: "pkcs8" });
+    return Buffer.from(crypto.hkdfSync("sha256", material, KEY_DERIVATION_SALT, label, 32));
+  };
   return {
     publicKey: raw.toString("base64url"),
     fingerprint: instanceFingerprint(raw),
     sign: (message) => crypto.sign(null, Buffer.from(message, "utf8"), privateKey).toString("base64url"),
-    peopleInviteKey: () => {
-      const material = privateKey.export({ format: "der", type: "pkcs8" });
-      return Buffer.from(crypto.hkdfSync("sha256", material, KEY_DERIVATION_SALT, PEOPLE_INVITE_LINK_KEY_LABEL, 32));
-    },
+    peopleInviteKey: () => derived(PEOPLE_INVITE_LINK_KEY_LABEL),
+    clientEventTokenKey: () => derived(CLIENT_EVENT_TOKEN_KEY_LABEL),
   };
 }
 

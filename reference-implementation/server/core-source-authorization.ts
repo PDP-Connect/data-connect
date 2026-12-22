@@ -536,7 +536,9 @@ export function validateCoreSelectionRequest(value: unknown): CoreSelectionReque
     const { since, until } = stream.time_range ?? {};
     if (since && until) {
       const comparison = compareRecordBounds(since, until, "date") ?? compareRecordBounds(since, until, "date-time");
-      if (comparison !== null && comparison !== -1) fail("time_range.since must be before time_range.until");
+      if (comparison !== null && comparison !== -1) {
+        fail("Selection request semantics are invalid: source.selection.invalid_time_range (since must be before until)");
+      };
     }
   }
   const semantic = validateSelectionRequestSemantics(request);

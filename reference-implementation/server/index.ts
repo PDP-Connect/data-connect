@@ -106,6 +106,7 @@ import {
   listVerifiedActiveConnectors,
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
+import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
@@ -470,7 +471,7 @@ import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
 import { mountAsDeviceUi } from "./routes/as-device-ui.ts";
-import { grantLifecycleDependencies } from "./grant-lifecycle-operation.ts";
+import { grantLifecycleDependencies } from "./stores/grant-lifecycle-operation.ts";
 import { mountAsGrantLifecycle } from "./routes/as-grant-lifecycle.ts";
 import { buildApplyGrantRevokeSideEffects, mountAsGrantRevoke } from "./routes/as-grant-revoke.ts";
 import { mountAsDeviceAuthorization, mountAsIntrospect, mountAsToken } from "./routes/as-oauth.ts";
@@ -7976,6 +7977,7 @@ function createOwnerConnectorInstallService(
 }
 
 function buildRsApp(opts: ServerOpts = {}) {
+  const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
@@ -8402,6 +8404,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // blob-read route (`GET /v1/blobs/:blob_id`) mounts after `POST /v1/blobs`
   // below, preserving the original registration order.
   const rsReadContext = {
+    clientEventTokenKey: () => instanceIdentity().clientEventTokenKey(),
     AmbiguousConnectionError,
     aggregateRecordsAcrossBindings,
     buildClientSourceDescriptor,
@@ -10278,7 +10281,13 @@ async function startServerOwned(
           status: "active",
           subjectId: row.subject_id,
           subscriptionId: row.subscription_id,
-        }))
+        })),
+        (sub, { connectorInstanceId, stream }, version) =>
+          sealClientEventToken(
+            instanceIdentity().clientEventTokenKey(),
+            { connectorInstanceId, grantId: sub.grantId, stream, subjectId: sub.subjectId ?? null },
+            version
+          )
       );
       const now = new Date().toISOString();
       for (const ev of events) {
@@ -10599,6 +10608,7 @@ async function startServerOwned(
   reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
     recoveryOwnerAuth: recoveryAuthBridge.current,

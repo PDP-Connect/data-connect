@@ -154,6 +154,7 @@ export const SKIP_RULES: readonly SkipRule[] = [
 	{ expects: "token", jsonOnly: true, match: "name", reason: "inside a grant or a request, the name of a stream or a field; the server matches it against the manifest" },
 	{ expects: "token", jsonOnly: true, match: "fields", reason: "the names of the fields a grant covers; the server matches them against the manifest" },
 	{ expects: "token", jsonOnly: true, match: "required_fields", reason: "the names of the fields a grant always returns; the server checks them against the grant's fields" },
+	{ expects: "token", jsonOnly: true, match: "sort_field", reason: "the name of the field a grant sorts by; the server checks it against the grant's fields" },
 	{ expects: "tokens", match: "scope", reason: "a scope the server joins on" },
 	{ expects: "token", match: "scope_key", reason: "a key the server joins on" },
 	{ expects: "token", match: "record_family", reason: NAME },

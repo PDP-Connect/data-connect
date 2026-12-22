@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
-import { claimLifecycleClientAssertionJti } from "../server/lifecycle-client-assertion-replay.ts";
+import { claimLifecycleClientAssertionJti } from "../server/stores/lifecycle-client-assertion-replay.ts";
 import { verifyPrivateKeyJwtClientAssertion } from "../server/oauth-client-auth.ts";
 
 test("lifecycle verification accepts only the issuer audience and returns verified replay claims", async () => {

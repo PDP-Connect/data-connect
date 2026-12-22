@@ -84,9 +84,7 @@ export function invalidQueryError(message: string, code = "invalid_request"): Qu
 
 export function rejectListOnlyParamsForChangesFeed(requestParams: Record<string, unknown>): void {
   const unsupported: string[] = [];
-  for (const key of ["sort", "count", "order", "window"]) {
-    // Explicitly asking for the default session direction does not change its shape.
-    if (key === "order" && requestParams.order === "desc") continue;
+  for (const key of ["sort", "count", "window"]) {
     if (requestParams[key] !== null && requestParams[key] !== undefined && requestParams[key] !== "") {
       unsupported.push(key);
     }

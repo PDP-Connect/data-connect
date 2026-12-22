@@ -495,7 +495,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsListStreamVisibleCandidates: IterateQuery;
   // Records — change-log snapshot/page reads for /changes feed.
   readonly recordsSnapshotsGetSnapshotAtVersion: ReadOneQuery;
-  readonly recordsSnapshotsListChangeGroups: IterateQuery;
   readonly recordsSyncStateGetConnectorManifestGeneration: ReadOneQuery;
   // Records — Collection Profile sync-state (owner-authenticated).
   readonly recordsSyncStateListConnectorState: SmallEnumerationQuery;
@@ -971,7 +970,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsGetFieldWindow",
     // Records — change-log snapshot/page.
     "recordsSnapshotsGetSnapshotAtVersion",
-    "recordsSnapshotsListChangeGroups",
     // Records — deletion.
     "recordsDeleteCountRecordsByStream",
     "recordsDeleteCountRecordsByInstance",

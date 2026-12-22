@@ -630,18 +630,18 @@ export function safeClientListError(
 
 // Core 8, "Get stream metadata": an app's answer is a closed projection of its grant. What the source can do today
 // (query, views, relationships, capabilities, cursor, key) is owner metadata, so a member not named here never leaves.
-const CLIENT_STREAM_METADATA_MEMBERS = [
-	"object",
-	"name",
-	"schema",
-	"availability",
-	"instance_ids",
-	"resources",
-	"time_constraint",
-	"links",
-	"meta",
-	"warnings",
-] as const;
+const CLIENT_STREAM_METADATA_MEMBERS = Object.keys({
+	object: true,
+	name: true,
+	schema: true,
+	availability: true,
+	instance_ids: true,
+	resources: true,
+	time_constraint: true,
+	links: true,
+	meta: true,
+	warnings: true,
+});
 
 /** Stream metadata: the granted facts only; `instance_ids` (stored) become the app's handles. */
 export function projectClientStreamMetadata(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {

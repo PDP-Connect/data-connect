@@ -22,6 +22,7 @@
 		"test-scratch-lifecycle passed"
 	],
 	"advisory": {
+		"data-connect-conformance.yml": "A measurement of the server against the PDPP conformance suite. It ends red while any rule is unmet or unmeasured, so it reports progress and does not block a merge.",
 		"merge-gate.yml": "The single check the branch rules used to require. It polls the API for every other run and stops after 60 minutes; the required checks below give the same verdict natively. It keeps running as a summary.",
 		"mutation.yml": "Mutation evidence for reviewers. The workflow says it does not block merges, and a run may take up to 360 minutes, longer than a merge queue waits."
 	}

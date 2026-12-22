@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { exec, referenceQueries } from "../lib/db.ts";
-import type { VerifiedLifecycleAssertion } from "./oauth-client-auth.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { exec, referenceQueries } from "../../lib/db.ts";
+import type { VerifiedLifecycleAssertion } from "../oauth-client-auth.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 /** Call only after signature, client/issuer and assertion lifetime have been verified. */
 export async function claimLifecycleClientAssertionJti(

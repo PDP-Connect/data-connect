@@ -607,6 +607,8 @@ const OPEN_WRITES = new Set([
   "POST /oauth/token",
   "POST /oauth/revoke",
   "POST /oauth/introspect",
+  // The caller shows the token whose grants it asks about.
+  "POST /oauth/grant-lifecycle",
   "POST /agent-connect",
   "POST /consent/exchange",
   // A collector enrolls with a one-time code the owner issued.

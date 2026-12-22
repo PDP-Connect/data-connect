@@ -223,11 +223,12 @@ test("served client tombstone is exactly Core; the owner tombstone also describe
       display_name: "GitHub",
       emitted_at: ownerTombstone.emitted_at,
       id: "repo-1",
-      instance_id: expectedInstanceId,
+      instance_id: ownerTombstone.instance_id,
       object: "record",
       removal: "deleted",
       stream: STREAM,
     });
+    assert.match(String(ownerTombstone.instance_id), /^inst_v1_/, "the owner's reads name the account by its handle too");
     assert.equal(ownerTombstone.deleted, true);
     assert.equal(typeof ownerTombstone.emitted_at, "string", "owner tombstone keeps emitted_at");
     assert.equal(typeof ownerTombstone.deleted_at, "string", "owner tombstone keeps deleted_at");

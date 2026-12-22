@@ -15,18 +15,18 @@ import type {
   LifecycleEntry,
   LifecycleReport,
   LifecycleRequest,
-} from "../operations/as-grant-lifecycle/index.ts";
-import { exec, getMany, getOne, MAX_PAGE_LIMIT, referenceQueries, writeTransaction } from "../lib/db.ts";
-import { endGrantInPostgresTransaction, endGrantInSqliteTransaction, generateId } from "./auth.ts";
-import { classifyGrantDeadline, isGrantLive } from "./grant-lifecycle.ts";
+} from "../../operations/as-grant-lifecycle/index.ts";
+import { exec, getMany, getOne, MAX_PAGE_LIMIT, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { endGrantInPostgresTransaction, endGrantInSqliteTransaction, generateId } from "../auth.ts";
+import { classifyGrantDeadline, isGrantLive } from "../grant-lifecycle.ts";
 import {
   lifecycleCredentialDigest,
   recordPostgresLifecycleCredential,
   recordSqliteLifecycleCredential,
 } from "./grant-lifecycle-credentials.ts";
-import { hashOAuthRefreshToken } from "./oauth-substrate/primitives.ts";
-import { isPostgresStorageBackend, type PostgresTransactionClient, withPostgresTransaction } from "./postgres-storage.ts";
-import type { MutationQuery, ReadManyQuery, ReadOneQuery } from "./queries/index.ts";
+import { hashOAuthRefreshToken } from "../oauth-substrate/primitives.ts";
+import { isPostgresStorageBackend, type PostgresTransactionClient, withPostgresTransaction } from "../postgres-storage.ts";
+import type { MutationQuery, ReadManyQuery, ReadOneQuery } from "../queries/index.ts";
 
 /** Core: use stops no later than 48 hours after an erasure instruction takes effect. */
 const STOP_USE_MS = 48 * 60 * 60 * 1000;
@@ -235,7 +235,7 @@ function* recordReport(grantId: string, row: GrantRow, report: LifecycleReport, 
   const record = report.kind === "received"
     ? referenceQueries.authGrantLifecycleRecordReceived
     : referenceQueries.authGrantLifecycleRecordCompleted;
-  yield* run(record, [report.reportedAt, grantId]);
+  yield* run(record, [report.reportedAt, grantId, row.subject_id]);
 }
 
 class LifecycleHistoryUnavailable extends Error {}
@@ -270,7 +270,7 @@ function* assess(
         if (row.current_status === "active") ended.push(grantId);
         yield { grantId, kind: "erase", subjectId: row.subject_id };
         if (action.reportedAt !== undefined) {
-          yield* run(referenceQueries.authGrantLifecycleRecordReceived, [action.reportedAt, grantId]);
+          yield* run(referenceQueries.authGrantLifecycleRecordReceived, [action.reportedAt, grantId, row.subject_id]);
         }
       } else if (row.instruction_id !== action.instructionId) {
         entries.set(grantId, { error: "invalid_instruction", grant_id: grantId });
@@ -285,7 +285,7 @@ function* assess(
     if (!answer) throw new LifecycleHistoryUnavailable();
     if (answer.held_data === "erase") {
       yield* run(referenceQueries.authGrantLifecycleMarkReturned, [
-        answer.assessed_at, answer.erasure.effective_at, grantId,
+        answer.assessed_at, answer.erasure.effective_at, grantId, row.subject_id,
       ]);
     }
     entries.set(grantId, answer);

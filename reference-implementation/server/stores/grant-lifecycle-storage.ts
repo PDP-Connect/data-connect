@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { exec, getMany, MAX_PAGE_LIMIT, referenceQueries } from "../lib/db.ts";
-import { deriveGrantLifecycle } from "./grant-lifecycle.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import { nowIso } from "./utc-timestamp.ts";
+import { exec, getMany, MAX_PAGE_LIMIT, referenceQueries } from "../../lib/db.ts";
+import { deriveGrantLifecycle } from "../grant-lifecycle.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import { nowIso } from "../utc-timestamp.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 
 type StorageRow = {
   subject_id: string;
@@ -95,12 +96,12 @@ export async function lookupGrantLifecycleByCredentialDigest(digest: string): Pr
  */
 export async function disableCompromisedLifecycleCredential(
   digest: string,
-  subjectId: string,
+  owner: PersonScope,
   clientId: string,
 ): Promise<boolean> {
   if (!/^[0-9a-f]{64}$/u.test(digest)) return false;
   const query = referenceQueries.authGrantLifecycleDisableCompromisedCredential;
-  const parameters = [nowIso(), digest, subjectId, clientId];
+  const parameters = [nowIso(), digest, requirePersonScope(owner).personId, clientId];
   if (isPostgresStorageBackend()) {
     let bind = 0;
     const sql = query.sql.replaceAll("?", () => `$${++bind}`);

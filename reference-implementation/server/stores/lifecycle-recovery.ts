@@ -1,14 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { exec, execReturningOne, getOne, referenceQueries, writeTransaction } from "../lib/db.ts";
+import { exec, execReturningOne, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import {
   lifecycleCredentialDigest,
   recordPostgresLifecycleCredential,
   recordSqliteLifecycleCredential,
 } from "./grant-lifecycle-credentials.ts";
-import { base64UrlSha256, generateToken, PKCE_CODE_VERIFIER_RE } from "./oauth-substrate/primitives.ts";
-import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { base64UrlSha256, generateToken, PKCE_CODE_VERIFIER_RE } from "../oauth-substrate/primitives.ts";
+import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 
 export const LIFECYCLE_RECOVERY_TYPE = "https://pdpp.dev/grant-lifecycle";
 const RECOVERY_CODE_TTL_MS = 5 * 60 * 1000;

@@ -298,9 +298,10 @@ function streamProblem(who: "A" | "B", answer: McpAnswer): string | undefined {
 		return "the stream description is not JSON";
 	}
 	if (doc.name !== thingsOf(who).stream) return `the stream is named ${String(doc.name)}`;
-	const fields = grantedFields(doc.field_capabilities);
-	if (JSON.stringify(fields && Object.entries(fields).sort()) !== JSON.stringify(Object.entries(STREAM_FIELDS).sort()))
-		return `the stream's fields are ${JSON.stringify(fields)}, expected ${JSON.stringify(STREAM_FIELDS)}`;
+	// An app is told only which fields its grant covers, never what the source can do today (Core 8, "Get stream metadata").
+	const fields = Object.keys((doc.schema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {}).sort();
+	if (JSON.stringify(fields) !== JSON.stringify(Object.keys(STREAM_FIELDS).sort()))
+		return `the stream's fields are ${JSON.stringify(fields)}, expected ${JSON.stringify(Object.keys(STREAM_FIELDS))}`;
 	if (JSON.stringify(doc.instance_ids) !== JSON.stringify([thingsOf(who).connectionId]))
 		return `the stream's connections are ${JSON.stringify(doc.instance_ids)}, expected only ${thingsOf(who).connectionId}`;
 	return undefined;
