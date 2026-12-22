@@ -34,6 +34,7 @@ const RETRY_SECONDS = 300;
 
 type Value = string | number | null;
 type Step =
+  | { readonly kind: "lock-instruction"; readonly grantId: string; readonly subjectId: string; readonly instructionId: string }
   | { readonly kind: "one"; readonly query: ReadOneQuery; readonly params: readonly Value[] }
   | { readonly kind: "run"; readonly query: MutationQuery; readonly params: readonly Value[] }
   | { readonly kind: "all"; readonly query: ReadManyQuery; readonly key: string }
@@ -95,6 +96,9 @@ function* coverageOf(token: string): Work<readonly CoverageRow[]> {
 
 function sqliteStep(step: Step): unknown {
   switch (step.kind) {
+    case "lock-instruction":
+      // writeTransaction already serializes this read against competing report writers.
+      return null;
     case "one":
       return getOne(step.query, step.params);
     case "run":
@@ -113,6 +117,15 @@ function sqliteStep(step: Step): unknown {
 
 async function postgresStep(client: PostgresTransactionClient, step: Step): Promise<unknown> {
   switch (step.kind) {
+    case "lock-instruction": {
+      // Lock in a separate statement, so the next read sees the preceding writer's commit.
+      const lock = await client.query(
+        "SELECT grant_id FROM pdpp_lifecycle_grants WHERE grant_id = $1 AND subject_id = $2 AND instruction_id = $3 FOR NO KEY UPDATE",
+        [step.grantId, step.subjectId, step.instructionId]
+      );
+      if (lock.rows.length !== 1) throw new LifecycleHistoryUnavailable();
+      return null;
+    }
     case "one":
       return (await client.query(numbered(step.query.sql), [...step.params])).rows[0] ?? null;
     case "run":
@@ -226,8 +239,14 @@ function answerFrom(grantId: string, row: GrantRow, now: number): Extract<Lifecy
   };
 }
 
-function* recordReport(grantId: string, row: GrantRow, report: LifecycleReport, now: number): Work<void> {
+function* recordReport(grantId: string, row: GrantRow, report: LifecycleReport, now: number): Work<number | undefined> {
   if (report.kind === "retained") {
+    yield { grantId, instructionId: report.instructionId, kind: "lock-instruction", subjectId: row.subject_id };
+    const match = yield* one<{ arrived_at: string }>(referenceQueries.authGrantLifecycleFindEqualRetainedReport, [
+      report.instructionId, row.subject_id, report.reportedAt, report.retainedUntil,
+      report.retentionBasis ?? null, report.retentionScope ?? null,
+    ]);
+    if (match) return Date.parse(match.arrived_at);
     yield* run(referenceQueries.authGrantLifecycleInsertRetainedReport, [
       generateId("ret"), report.instructionId, row.subject_id, new Date(now).toISOString(), report.reportedAt,
       report.retainedUntil, report.retentionBasis ?? null, report.retentionScope ?? null,
@@ -238,6 +257,7 @@ function* recordReport(grantId: string, row: GrantRow, report: LifecycleReport, 
     ? referenceQueries.authGrantLifecycleRecordReceived
     : referenceQueries.authGrantLifecycleRecordCompleted;
   yield* run(record, [new Date(now).toISOString(), report.reportedAt, grantId, row.subject_id]);
+  return undefined;
 }
 
 class LifecycleHistoryUnavailable extends Error {}
@@ -263,14 +283,15 @@ function* assess(
       entries.set(grantId, { error: "invalid_grant", grant_id: grantId });
       continue;
     }
+    let replayedAt: number | undefined;
     if (action.kind !== "query") {
       if (!mayWrite) {
         entries.set(grantId, { error: "current_authentication_required", grant_id: grantId });
         continue;
       }
       if (action.kind === "delete") {
-        if (row.current_status === "active") ended.push(grantId);
-        yield { grantId, kind: "erase", subjectId: row.subject_id };
+        const changed = yield { grantId, kind: "erase", subjectId: row.subject_id };
+        if (changed === true) ended.push(grantId);
         if (action.reportedAt !== undefined) {
           yield* run(referenceQueries.authGrantLifecycleRecordReceived, [
             new Date(now).toISOString(), action.reportedAt, grantId, row.subject_id,
@@ -280,14 +301,15 @@ function* assess(
         entries.set(grantId, { error: "invalid_instruction", grant_id: grantId });
         continue;
       } else {
-        yield* recordReport(grantId, row, action, now);
+        replayedAt = yield* recordReport(grantId, row, action, now);
       }
       row = (yield* read(grantId)) as GrantRow;
     }
-    const answer = answerFrom(grantId, row, now);
+    // An equal retained report gets the same assessment and does not record another delivery.
+    const answer = answerFrom(grantId, row, replayedAt ?? now);
     // One transaction answers the whole request, so nothing is recorded as returned when any part cannot be answered.
     if (!answer) throw new LifecycleHistoryUnavailable();
-    if (answer.held_data === "erase") {
+    if (answer.held_data === "erase" && replayedAt === undefined) {
       yield* run(referenceQueries.authGrantLifecycleMarkReturned, [
         answer.assessed_at, answer.erasure.effective_at, grantId, row.subject_id,
       ]);
@@ -311,6 +333,27 @@ export interface GrantLifecycleContext {
   readonly clientMustAuthenticate: (clientId: string) => Promise<boolean>;
   /** Runs after commit, once for each grant this request ended. */
   readonly onGrantEnded: (grantId: string) => Promise<void>;
+  readonly warnFollowUp?: (details: { error_class: string }, message: string) => void;
+}
+
+/** Only call after a successful commit. A follow-up is not part of the ending receipt. */
+export async function notifyLifecycleEndings(
+  ended: readonly string[],
+  onGrantEnded: GrantLifecycleContext["onGrantEnded"],
+  warn: (details: { error_class: string }, message: string) => void = console.warn,
+): Promise<void> {
+  for (const grantId of ended) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: preserve notification order.
+      await onGrantEnded(grantId);
+    } catch (error) {
+      try {
+        warn({ error_class: error instanceof Error ? error.name : typeof error }, "grant lifecycle ending saved but follow-up failed");
+      } catch {
+        // A logging failure also cannot change an already committed result.
+      }
+    }
+  }
 }
 
 export function grantLifecycleDependencies(ctx: GrantLifecycleContext): LifecycleDependencies<Presented> {
@@ -326,10 +369,7 @@ export function grantLifecycleDependencies(ctx: GrantLifecycleContext): Lifecycl
         }
         throw err;
       }
-      for (const grantId of result.ended) {
-        // biome-ignore lint/performance/noAwaitInLoops: a write names one grant.
-        await ctx.onGrantEnded(grantId);
-      }
+      await notifyLifecycleEndings(result.ended, ctx.onGrantEnded, ctx.warnFollowUp);
       return { grants: grantIds.map((id) => result.entries.get(id) as LifecycleEntry) };
     },
     authenticate: async (request) => {

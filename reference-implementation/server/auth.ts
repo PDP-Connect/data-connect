@@ -15710,17 +15710,20 @@ export async function endGrantInPostgresTransaction(
   client: PostgresTransactionClient,
   grantId: string,
   ownerErasureSubjectId?: string
-): Promise<void> {
+): Promise<boolean> {
   // The person's key, the grant's key, then the rows in the order above (`lockAccessRows`).
   const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [grantId]);
   if (ownerErasureSubjectId !== undefined && owner.rows[0]?.subject_id !== ownerErasureSubjectId) {
     throw bindingError("access_denied", "Not permitted to revoke this grant");
   }
   if (!owner.rows[0]) {
-    return;
+    return false;
   }
   const subject = owner.rows[0].subject_id;
   await lockAccessRows(client, { grantIds: [grantId], personKey: subject });
+  const state = await client.query<{ status: string }>(
+    "SELECT status FROM grants WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]
+  );
   await client.query(
     "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
     [nowIso(), grantId, subject]
@@ -15740,13 +15743,15 @@ export async function endGrantInPostgresTransaction(
     );
     if (written.rowCount !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
   }
+  return state.rows[0]?.status === "active";
 }
 
 /** The same ending for SQLite, inside the caller's transaction. */
-export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string): void {
-  if (ownerErasureSubjectId !== undefined) {
-    const owner = getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
-    if (owner?.subject_id !== ownerErasureSubjectId) throw bindingError("access_denied", "Not permitted to revoke this grant");
+export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string): boolean {
+  const row = getDb().prepare("SELECT subject_id, status FROM grants WHERE grant_id = ?")
+    .get(grantId) as { subject_id: string; status: string } | undefined;
+  if (ownerErasureSubjectId !== undefined && row?.subject_id !== ownerErasureSubjectId) {
+    throw bindingError("access_denied", "Not permitted to revoke this grant");
   }
   exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
   crashPoint("grant-revoke:in-cascade");
@@ -15758,6 +15763,7 @@ export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubject
       [generateId("ers"), acceptedAt, acceptedAt, grantId, ownerErasureSubjectId]);
     if (written.changes !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
   }
+  return row?.status === "active";
 }
 
 async function revokeGrantStorage(grantId: string, ownerErasureSubjectId?: string): Promise<void> {
