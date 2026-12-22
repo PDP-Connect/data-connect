@@ -265,6 +265,12 @@ export class ActiveBindingLookupError extends Error {
 
 // Picker row shape.
 
+export interface HostedMcpPickerDisplayValue {
+  readonly id: string;
+  readonly language: string | null;
+  readonly value: string;
+}
+
 export interface HostedMcpPickerRow {
   /** An archived entry: records saved from a data source that was removed. Both choosers show its sentence. */
   archived?: true;
@@ -281,6 +287,8 @@ export interface HostedMcpPickerRow {
   streams: Array<{
     name: string;
     detail: string;
+    /** The language tag of the exact detail rendered by the picker, when the declaration supplies one. */
+    detailLanguage?: string | null;
     /** In the one language chosen for this request. */
     display?: ShownStreamDisplay | null;
     // A JSON Schema property is an arbitrary value, so it stays `unknown` here
@@ -646,6 +654,7 @@ function canonicalizeForDigest(value: unknown): unknown {
 export interface HostedMcpPickerReviewDecision {
   authorizationDetails: unknown[];
   clientId: string;
+  display_values?: readonly HostedMcpPickerDisplayValue[];
 }
 
 // ─── The owner's submitted decision (the approval artifact) ───────────────
@@ -692,7 +701,11 @@ export { computeHostedMcpDecisionDigest } from "../hosted-mcp-decision-digest.ts
  * any change to what would actually be granted changes it.
  */
 export function computeHostedMcpPickerReviewDigest(decision: HostedMcpPickerReviewDecision): string {
-  const canonicalJson = JSON.stringify(canonicalizeForDigest(decision));
+  const { display_values, ...terms } = decision;
+  const canonicalJson = JSON.stringify(canonicalizeForDigest({
+    ...terms,
+    ...(display_values?.length ? { display_values } : {}),
+  }));
   return `sha256:${base64UrlSha256(canonicalJson)}`;
 }
 
@@ -735,9 +748,22 @@ export interface HostedMcpPickerSnapshotClientFacts {
   titleName: string;
 }
 
+function hostedMcpPickerDisplayValues(rows: readonly HostedMcpPickerRow[]): HostedMcpPickerDisplayValue[] {
+  return [...rows].sort((a, b) => a.sourceKey.localeCompare(b.sourceKey)).flatMap((row) =>
+    [...row.streams].sort((a, b) => a.name.localeCompare(b.name)).flatMap((stream) =>
+      stream.detail ? [{
+        id: `sources[${row.sourceKey}].streams[${stream.name}].display.detail`,
+        language: stream.detailLanguage ?? null,
+        value: stream.detail,
+      }] : []
+    )
+  );
+}
+
 function computeHostedMcpPickerSnapshotDigest(
   rows: HostedMcpPickerRow[],
-  client: HostedMcpPickerSnapshotClientFacts | null
+  client: HostedMcpPickerSnapshotClientFacts | null,
+  displayValues = hostedMcpPickerDisplayValues(rows)
 ): string {
   const sortedRows = [...rows]
     .sort((a, b) => a.sourceKey.localeCompare(b.sourceKey))
@@ -771,6 +797,7 @@ function computeHostedMcpPickerSnapshotDigest(
           titleName: client.titleName,
         }
       : null,
+    ...(displayValues.length > 0 ? { display_values: displayValues } : {}),
     purposeCode: HOSTED_MCP_PICKER_PURPOSE_CODE,
     purposeDescription: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     retention: HOSTED_MCP_PICKER_RETENTION,
@@ -787,13 +814,24 @@ function computeHostedMcpPickerSnapshotDigest(
  * route-layer POST handler (as-authorize.ts) can call it without
  * duplicating the row-resolution + digest logic.
  */
+export async function resolveHostedMcpPickerSnapshot(
+  caps: ConsentPickerCapabilities,
+  ownerSubjectId: string,
+  client: HostedMcpPickerSnapshotClientFacts | null,
+  uiLocales?: unknown
+): Promise<{ digest: string; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
+  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId, uiLocales);
+  const displayValues = hostedMcpPickerDisplayValues(rows);
+  return { digest: computeHostedMcpPickerSnapshotDigest(rows, client, displayValues), displayValues };
+}
+
 export async function resolveHostedMcpPickerSnapshotDigest(
   caps: ConsentPickerCapabilities,
   ownerSubjectId: string,
-  client: HostedMcpPickerSnapshotClientFacts | null
+  client: HostedMcpPickerSnapshotClientFacts | null,
+  uiLocales?: unknown
 ): Promise<string> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId);
-  return computeHostedMcpPickerSnapshotDigest(rows, client);
+  return (await resolveHostedMcpPickerSnapshot(caps, ownerSubjectId, client, uiLocales)).digest;
 }
 
 /**
@@ -1082,10 +1120,13 @@ async function buildConnectorPickerRows(
   // this offered list, on both approval pages.
   const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => {
-    const display = displayInLanguage(declared.get(stream.name) ?? stream.display, languages, defaultLanguage);
+    const declaredDisplay = declared.get(stream.name) ?? stream.display;
+    const display = displayInLanguage(declaredDisplay, languages, defaultLanguage);
+    const detail = lookupDisplayText(declaredDisplay?.detail, languages, defaultLanguage);
     return ({
     // Both pickers draw the authored display line. The stream's engineering description stays in the manifest.
-    detail: display?.detail?.trim() || "",
+    detail: detail?.text.trim() || "",
+    ...(detail?.text.trim() ? { detailLanguage: detail.languageTag } : {}),
     ...(display ? { display } : {}),
     name: stream.name,
     // Omit the key entirely when the declaration has no schema, rather than
@@ -2610,7 +2651,8 @@ function buildBatchSourceCards(
   cards: PendingConsentCard[],
   ui: ConsentUiRenderer,
   selectionFormId?: string,
-  sourceNames?: ConsentSourceName[]
+  sourceNames?: ConsentSourceName[],
+  appName = "This app"
 ): string {
   return cards
     .map((card, position) => {
@@ -2627,7 +2669,7 @@ function buildBatchSourceCards(
             rowLabel
           )}" data-record-count="${streams.length}" /><span data-approval-reviewed-source-name><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
         : "";
-      const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId, new Set(card.requiredStreams)) : "";
+      const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId, new Set(card.requiredStreams), appName) : "";
       // The one list a person can change: the types are named visibly under the
       // source card (not only inside "Choose types of data"), carrying the
       // data-approval-source/type hooks the live-count script reads.
@@ -2698,7 +2740,8 @@ function buildSourceNarrowingControls(
   card: PendingConsentCard,
   ui: ConsentUiRenderer,
   formId: string,
-  requiredStreams: ReadonlySet<string> = new Set()
+  requiredStreams: ReadonlySet<string>,
+  appName: string
 ): string {
   const streams = Array.isArray(card.resolvedStreams) ? card.resolvedStreams : [];
   if (streams.length === 0) {
@@ -2717,14 +2760,23 @@ function buildSourceNarrowingControls(
 
       const fields = Array.isArray(stream.fields) ? stream.fields : null;
       const required = new Set(card.consentDisplay?.requiredFields?.[stream.name]);
+      const minimum = new Set((card.consentDisplay?.requestedMinimums ?? [])
+        .filter(entry => entry.stream === stream.name)
+        .flatMap(entry => entry.fields ?? []));
       const fieldName = `narrow_fields_${index}__${encoded}`;
       const fieldControls = fields?.length
         ? `<div class="hosted-ui-narrow-fields" aria-label="Fields for ${ui.escapeHtml(stream.name)}">${fields
             .map(field => {
-              const alwaysIncluded = required.has(field);
+              const appNeeds = minimum.has(field);
+              const alwaysIncluded = required.has(field) || (locked && appNeeds);
+              const caption = appNeeds && alwaysIncluded
+                ? `${appName} needs this field.`
+                : appNeeds
+                  ? `Without this field, ${appName} gets none of these records.`
+                  : alwaysIncluded ? "Always included" : null;
               const name = ui.escapeHtml(fieldName);
               const value = ui.escapeHtml(field);
-              return `<label class="hosted-ui-narrow-field"><input type="checkbox" name="${name}" value="${value}" checked${alwaysIncluded ? " disabled" : ""}${formAttribute} /> <bdi>${ui.escapeHtml(humanizeStreamLabel(field))}</bdi>${alwaysIncluded ? ' <span class="pdpp-caption">Always included</span>' : ""}</label>${alwaysIncluded ? `<input type="hidden" name="${name}" value="${value}"${formAttribute} />` : ""}`;
+              return `<label class="hosted-ui-narrow-field"><input type="checkbox" name="${name}" value="${value}" checked${alwaysIncluded ? " disabled" : ""}${formAttribute} /> <bdi>${ui.escapeHtml(humanizeStreamLabel(field))}</bdi>${caption ? ` <span class="pdpp-caption">${ui.escapeHtml(caption)}</span>` : ""}</label>${alwaysIncluded ? `<input type="hidden" name="${name}" value="${value}"${formAttribute} />` : ""}`;
             })
             .join("")}<p class="pdpp-caption">${recordIdentifierDisclosure}</p></div>`
         : "";
@@ -2765,7 +2817,7 @@ function buildSingleSourceNarrowing(pending: PendingGrant, streams: StreamItem[]
     return (streams.length > 1 && !required.has(stream.name)) || Boolean(stream.time_constraint?.since) || Boolean(stream.fields?.some(field => !fixed.has(field)));
   });
   return canNarrow
-    ? buildSourceNarrowingControls({ consentDisplay: pending.consentDisplay, index: 0, resolvedStreams: streams }, ui, REQUEST_ALLOW_FORM_ID, required)
+    ? buildSourceNarrowingControls({ consentDisplay: pending.consentDisplay, index: 0, resolvedStreams: streams }, ui, REQUEST_ALLOW_FORM_ID, required, buildConsentClientDisplay(pending.request.client || {}, ui).displayName)
     : "";
 }
 
@@ -3101,7 +3153,7 @@ function renderBatchConsentHtml(
   const perSourceForm = sourceFormId
     ? buildPerSourceConfirmForm(requestUri, null, csrfToken, csrfFieldName, ui)
     : "";
-  const sourceCards = buildBatchSourceCards(cards, ui, sourceFormId ?? undefined, sourceNames);
+  const sourceCards = buildBatchSourceCards(cards, ui, sourceFormId ?? undefined, sourceNames, clientDisplay.displayName);
   const allowButton = sourceFormId
     ? `<button type="submit" form="${ui.escapeHtml(sourceFormId)}" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>`
     : "";

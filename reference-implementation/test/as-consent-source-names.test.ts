@@ -17,6 +17,7 @@ import {
 	type ConsentUiRenderer,
 	consentDisplayAccounts,
 	createConsentSourceNameLookup,
+	renderPendingGrantConsentHtml,
 	resolvePendingSourceNames,
 	type PendingGrant,
 } from "../server/routes/as-consent-ui-helpers.ts";
@@ -90,6 +91,50 @@ const SINGLE_PENDING = {
 		source_binding: { id: "spotify", kind: "connector" },
 	},
 } as unknown as PendingGrant;
+
+test("picker marks client field minima without adding a second lock or changing no-minimum fields", () => {
+	const appName = "Example & App";
+	function render(necessity: "required" | "optional", hasMinimum: boolean, schemaRequired = false) {
+		const streams = [{ name: "saved_tracks", fields: ["title", "artist"], necessity }];
+		const pending = {
+			request: {
+				client: { client_display: { name: appName }, client_id: "example-client" },
+				selection: { access_mode: "one_time", streams },
+				source_binding: { id: "spotify", kind: "connector" },
+			},
+			resolvedStreams: streams,
+			consentDisplay: {
+				requestedMinimums: hasMinimum ? [{ stream: "saved_tracks", fields: ["title"] }] : [],
+				requiredFields: { saved_tracks: schemaRequired ? ["title"] : [] },
+				streamLabels: {},
+			},
+		} as unknown as PendingGrant;
+		const html = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", consentUi);
+		return {
+			field: html.match(/<label class="hosted-ui-narrow-field"><input[^>]+value="title"[^>]*>[^]*?<\/label>/u)?.[0] ?? "",
+			postCopies: html.match(/<input type="hidden" name="narrow_fields_[^"]+" value="title"/gu)?.length ?? 0,
+		};
+	}
+	const required = render("required", true);
+	assert.match(required.field, /checked disabled/u);
+	assert.match(required.field, /Example &amp; App needs this field\./u);
+	assert.equal(required.postCopies, 1);
+
+	const optional = render("optional", true);
+	assert.match(optional.field, /Without this field, Example &amp; App gets none of these records\./u);
+	assert.doesNotMatch(optional.field, /disabled/u);
+	assert.equal(optional.postCopies, 0);
+
+	const noMinimum = render("required", false);
+	assert.match(noMinimum.field, /checked/u);
+	assert.doesNotMatch(noMinimum.field, /disabled|needs this field|Without this field/u);
+	assert.equal(noMinimum.postCopies, 0);
+
+	const overlap = render("required", true, true);
+	assert.equal(overlap.field.match(/disabled/gu)?.length, 1);
+	assert.equal(overlap.field.match(/class="pdpp-caption"/gu)?.length, 1);
+	assert.equal(overlap.postCopies, 1);
+});
 
 /** The full name on each source row, keyed by that row’s frozen account ids. */
 function accountLines(html: string): Record<string, string> {

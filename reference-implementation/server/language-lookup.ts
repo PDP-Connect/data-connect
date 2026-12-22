@@ -26,13 +26,18 @@ export function isValidLanguageTag(tag: unknown): tag is string {
   return typeof tag === "string" && LANGUAGE_TAG.test(tag);
 }
 
-/** Parse an OAuth `ui_locales` value: space-separated tags, invalid ones dropped, order kept. */
+/** An app supplies the list and every display text is looked up in it, so a request may not make it arbitrarily long. */
+const MAX_UI_LOCALES = 20;
+const MAX_REQUESTED_TAG_LENGTH = 64;
+
+/** Parse an OAuth `ui_locales` value: space-separated tags, invalid ones dropped, order kept, the first 20 used. */
 export function parseUiLocales(value: unknown): string[] {
   if (typeof value !== "string") return [];
   const seen = new Set<string>();
   const tags: string[] = [];
   for (const tag of value.split(/\s+/)) {
-    if (!isValidLanguageTag(tag)) continue;
+    if (tags.length === MAX_UI_LOCALES) break;
+    if (tag.length > MAX_REQUESTED_TAG_LENGTH || !isValidLanguageTag(tag)) continue;
     const key = tag.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -80,7 +85,7 @@ export function lookupDisplayText(
         return hit;
       }
       // RFC 4647 section 3.4: a single-letter subtag left at the end goes with the one after it.
-      candidate = candidate.slice(0, Math.max(0, candidate.lastIndexOf("-"))).replace(/-[a-z0-9]$/, "");
+      candidate = candidate.slice(0, Math.max(0, candidate.lastIndexOf("-"))).replace(/(?:^|-)[a-z0-9]$/, "");
     }
   }
   // The contract requires a version in `default_language`. A map that never passed it is not guessed at.

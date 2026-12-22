@@ -9661,7 +9661,7 @@ async function persistApprovedBatchRowsAtomically(input: {
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
            ) VALUES($1, $2, $3, $4::jsonb, 'active', $5, NULL)`,
-          [input.packageId, child.grant.grant_id, tokenId, JSON.stringify(child.source), input.createdAt]
+          [input.packageId, child.grant.grant_id, tokenId, serializeReviewedMemberSource(child.source, index), input.createdAt]
         );
         await postgresEmitSpineEventInTransaction(
           client,
@@ -9808,7 +9808,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         input.packageId,
         child.grant.grant_id,
         tokenId,
-        JSON.stringify(child.source),
+        serializeReviewedMemberSource(child.source, index),
         input.createdAt,
       ]);
       emitRawSpineEvent(
@@ -11410,6 +11410,19 @@ function isRawConnectionDisplayName(source: Record<string, unknown> | null | und
   return isNonEmptyString(source?.connection_id) && source?.display_name === source?.connection_id;
 }
 
+function serializeReviewedMemberSource(source: Record<string, unknown> | null, index: number): string {
+  return JSON.stringify(source && { ...source, review_member_index: index });
+}
+
+/** The review membership position is private bookkeeping, not part of the app's source. */
+function parsePackageMemberSource(raw: unknown): Record<string, unknown> | null {
+  const source = parsePackageJson(raw);
+  if (source && Object.hasOwn(source, "review_member_index")) {
+    delete source.review_member_index;
+  }
+  return source;
+}
+
 async function normalizePersistedPackageMemberSource(
   source: Record<string, unknown> | null,
   { ownerSubjectId = null }: { ownerSubjectId?: string | null } = {}
@@ -11451,6 +11464,7 @@ function prepareChildGrantForPackage({
   resolvedStreams,
   traceContext,
   reviewDigest = null,
+  reviewDisplayValues = [],
   grantExpiresAt = null,
 }: {
   request: PendingRequest;
@@ -11477,6 +11491,7 @@ function prepareChildGrantForPackage({
    * flow — see as-authorize.ts's `buildPackageAndRedirect`).
    */
   reviewDigest?: string | null;
+  reviewDisplayValues?: readonly { readonly id: string; readonly language: string | null; readonly value: string }[];
 }): { grant: GrantEnvelope; expiresAt: string | null; grantIssuedEvent: AuthSpineEventInput } {
   const { selection } = request;
 
@@ -11526,6 +11541,7 @@ function prepareChildGrantForPackage({
       // exact resolved authorization_details before this call. `null` for
       // every other issuance path (unchanged).
       review_digest: reviewDigest,
+      ...(reviewDisplayValues.length > 0 ? { display_values: reviewDisplayValues } : {}),
       source: describeGrantSource(grant),
       ...buildResolvedSnapshotEvidence(request, resolvedStreams),
       stream_names: resolvedStreams.map((stream) => stream.name),
@@ -11752,6 +11768,8 @@ export async function createHostedMcpGrantPackage({
      * every child grant's `grant.issued` spine event.
      */
     reviewDigest?: string | null;
+    /** Verified hosted-picker display rows; retained only in the existing owner-visible issuance event. */
+    reviewDisplayValues?: readonly { readonly id: string; readonly language: string | null; readonly value: string }[];
     /**
      * Owner-chosen grant expiry (`expires_at`) as an ISO instant, applied to
      * every `continuous` child grant in the package. `null`/absent means no
@@ -11827,6 +11845,7 @@ export async function createHostedMcpGrantPackage({
       request,
       resolvedStreams,
       reviewDigest: opts.reviewDigest ?? null,
+      ...(opts.reviewDisplayValues?.length ? { reviewDisplayValues: opts.reviewDisplayValues } : {}),
       subjectId,
       traceContext,
     });
@@ -11963,7 +11982,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
       return;
     }
     const persistedSource = await normalizePersistedPackageMemberSource(
-      parsePackageJson(row.source_json) || describeGrantSource(grantState.grant),
+      parsePackageMemberSource(row.source_json) || describeGrantSource(grantState.grant),
       { ownerSubjectId: grantPackage.subject_id }
     );
     activeMembers.push({
@@ -12279,7 +12298,7 @@ export async function getGrantPackageForOwner(packageId: unknown, scope: PersonS
       grant_status: deriveGrantLifecycle(row.grant_status, row.grant_expires_at, nowMs),
       member_status: row.member_status,
       revoked_at: row.member_revoked_at || null,
-      source: await normalizePersistedPackageMemberSource(parsePackageJson(row.source_json) || null, {
+      source: await normalizePersistedPackageMemberSource(parsePackageMemberSource(row.source_json) || null, {
         ownerSubjectId: grantPackage.subject_id,
       }),
     }))
@@ -14137,7 +14156,7 @@ function buildConsentPackageGrant(
   return {
     child_grants: memberRows.map((row) => ({
       grant_id: row.grant_id,
-      source: parsePackageJson(row.source_json),
+      source: parsePackageMemberSource(row.source_json),
     })),
     grant_id: packageId,
     package: true,
@@ -15697,17 +15716,20 @@ export async function endGrantInPostgresTransaction(
   client: PostgresTransactionClient,
   grantId: string,
   ownerErasureSubjectId?: string
-): Promise<void> {
+): Promise<boolean> {
   // The person's key, the grant's key, then the rows in the order above (`lockAccessRows`).
   const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [grantId]);
   if (ownerErasureSubjectId !== undefined && owner.rows[0]?.subject_id !== ownerErasureSubjectId) {
     throw bindingError("access_denied", "Not permitted to revoke this grant");
   }
   if (!owner.rows[0]) {
-    return;
+    return false;
   }
   const subject = owner.rows[0].subject_id;
   await lockAccessRows(client, { grantIds: [grantId], personKey: subject });
+  const state = await client.query<{ status: string }>(
+    "SELECT status FROM grants WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]
+  );
   await client.query(
     "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
     [nowIso(), grantId, subject]
@@ -15727,13 +15749,15 @@ export async function endGrantInPostgresTransaction(
     );
     if (written.rowCount !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
   }
+  return state.rows[0]?.status === "active";
 }
 
 /** The same ending for SQLite, inside the caller's transaction. */
-export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string): void {
-  if (ownerErasureSubjectId !== undefined) {
-    const owner = getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
-    if (owner?.subject_id !== ownerErasureSubjectId) throw bindingError("access_denied", "Not permitted to revoke this grant");
+export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string): boolean {
+  const row = getDb().prepare("SELECT subject_id, status FROM grants WHERE grant_id = ?")
+    .get(grantId) as { subject_id: string; status: string } | undefined;
+  if (ownerErasureSubjectId !== undefined && row?.subject_id !== ownerErasureSubjectId) {
+    throw bindingError("access_denied", "Not permitted to revoke this grant");
   }
   exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
   crashPoint("grant-revoke:in-cascade");
@@ -15745,6 +15769,7 @@ export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubject
       [generateId("ers"), acceptedAt, acceptedAt, grantId, ownerErasureSubjectId]);
     if (written.changes !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
   }
+  return row?.status === "active";
 }
 
 async function revokeGrantStorage(grantId: string, ownerErasureSubjectId?: string): Promise<void> {

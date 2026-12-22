@@ -7,8 +7,59 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { grantLifecycleDependencies } from "../server/stores/grant-lifecycle-operation.ts";
 import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest, readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
+
+test("SQLite retained report replays preserve the answer, content, and grant boundary", async (t) => {
+  initDb(":memory:");
+  try {
+    let now = Date.parse("2026-01-05T00:00:00.000Z");
+    t.mock.method(Date, "now", () => now);
+    const insert = getDb().prepare(`INSERT INTO pdpp_lifecycle_grants
+      (grant_id, subject_id, client_id, ended_at, ending, instruction_id, accepted_at, effective_at)
+      VALUES (?, 'owner-a', 'client-a', '2026-01-02T00:00:00Z', 'revoked', ?,
+        '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')`);
+    insert.run("grant-one", "instruction-one");
+    insert.run("grant-two", "instruction-two");
+    const { assessOrdered } = grantLifecycleDependencies({
+      authenticateConfidentialClient: async () => "client-a",
+      clientMustAuthenticate: async () => true,
+      onGrantEnded: async () => assert.fail("a report must not end a grant"),
+    });
+    const client = { kind: "confidential", clientId: "client-a" } as const;
+    const report = {
+      kind: "retained", instructionId: "instruction-one",
+      reportedAt: "2026-01-03T00:00:00Z", retainedUntil: "2026-02-01T00:00:00Z",
+      retentionBasis: "fixture basis",
+    } as const;
+    const first = await assessOrdered(["grant-one"], report, client, now);
+    assert.ok("grants" in first);
+    now += 2000;
+    assert.deepEqual(await assessOrdered(["grant-one"], {
+      retainedUntil: report.retainedUntil, reportedAt: report.reportedAt, retentionBasis: report.retentionBasis,
+      instructionId: report.instructionId, kind: report.kind,
+    }, client, now), first);
+    const counts = async () => {
+      const visible = await readOwnerGrantLifecycles(["grant-one", "grant-two"], scopeFor("owner-a"));
+      return ["grant-one", "grant-two"].map((id) => visible.get(id)?.erasure?.exceptions.length);
+    };
+    assert.deepEqual(await counts(), [1, 0]);
+
+    const different = await assessOrdered(["grant-one"], { ...report, retainedUntil: "2026-03-01T00:00:00Z" }, client, now);
+    assert.ok("grants" in different);
+    assert.deepEqual(await counts(), [2, 0]);
+
+    const other = { ...report, instructionId: "instruction-two" };
+    const otherFirst = await assessOrdered(["grant-two"], other, client, now);
+    assert.ok("grants" in otherFirst);
+    now += 2000;
+    assert.deepEqual(await assessOrdered(["grant-two"], other, client, now), otherFirst);
+    assert.deepEqual(await counts(), [2, 1]);
+  } finally {
+    closeDb();
+  }
+});
 
 test("lifecycle schema retains independent records across SQLite reopen and rejects mismatched bindings", () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-lifecycle-store-"));

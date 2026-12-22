@@ -74,7 +74,8 @@ import {
   renderHostedMcpSourceSelection,
   requireAuthorizeString,
   requireRegisteredRedirectUri,
-  resolveHostedMcpPickerSnapshotDigest,
+  type HostedMcpPickerDisplayValue,
+  resolveHostedMcpPickerSnapshot,
   resolveHostedMcpSourceDescriptor,
   validateAuthorizePkce,
 } from "./as-consent-ui-helpers.ts";
@@ -299,7 +300,11 @@ export interface MountAsAuthorizeContext {
      * `reviewDigest` binds the final-approval digest (AS-conformance #15) onto every child grant's `grant.issued` event.
      * `grantExpiresAt` is the owner's chosen expiry, applied to continuous child grants.
      */
-    opts: { reviewDigest?: string | null; grantExpiresAt?: string | null };
+    opts: {
+      reviewDigest?: string | null;
+      grantExpiresAt?: string | null;
+      reviewDisplayValues?: readonly HostedMcpPickerDisplayValue[];
+    };
     sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
     storageBindings: Array<{ connector_id: string }>;
     subjectId: string;
@@ -1016,22 +1021,22 @@ function rejectMissingHostedMcpSelection(
 // request that DID carry a digest fail closed when that digest turns out
 // to be wrong; it never changes what happens to a request that never
 // claimed to have reviewed anything.
-async function rejectIfHostedMcpReviewDigestStale(
+async function verifyHostedMcpPickerReview(
   req: RouteRequest,
   res: RouteResponse,
   body: Record<string, unknown>,
   ownerSubjectId: string,
   client: OAuthClient,
   ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">
-): Promise<boolean> {
+): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
   const carriedDigest = typeof body.review_digest === "string" ? body.review_digest : null;
   if (!carriedDigest) {
-    return false;
+    return { stale: false, displayValues: [] };
   }
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
-  let freshDigest: string;
+  let fresh: Awaited<ReturnType<typeof resolveHostedMcpPickerSnapshot>>;
   try {
-    freshDigest = await resolveHostedMcpPickerSnapshotDigest(ctx.consentPickerCaps, ownerSubjectId, clientDisplay);
+    fresh = await resolveHostedMcpPickerSnapshot(ctx.consentPickerCaps, ownerSubjectId, clientDisplay, body.ui_locales);
   } catch (err) {
     if (req.wantsJson && err instanceof ActiveBindingLookupError) throw err;
     await renderHostedMcpPickerValidationPage(
@@ -1041,9 +1046,9 @@ async function rejectIfHostedMcpReviewDigestStale(
       "Unable to verify this request is still current. Review and approve again.",
       client
     );
-    return true;
+    return { stale: true };
   }
-  if (carriedDigest !== freshDigest) {
+  if (carriedDigest !== fresh.digest) {
     await renderHostedMcpPickerValidationPage(
       req,
       res,
@@ -1051,9 +1056,9 @@ async function rejectIfHostedMcpReviewDigestStale(
       "This request changed since you loaded the page. Reload this page, review the current request, and approve again.",
       client
     );
-    return true;
+    return { stale: true };
   }
-  return false;
+  return { stale: false, displayValues: fresh.displayValues };
 }
 
 async function renderHostedMcpChallengePicker(
@@ -1185,9 +1190,13 @@ async function buildPackageAndRedirect(
     "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName" | "resolveTrustedResourceBase"
   >,
   client: OAuthClient,
-  approval: HostedMcpApprovalLifecycle & { body: Record<string, unknown>; packageAccessMode: string }
+  approval: HostedMcpApprovalLifecycle & {
+    body: Record<string, unknown>;
+    packageAccessMode: string;
+    displayValues: readonly HostedMcpPickerDisplayValue[];
+  }
 ): Promise<unknown> {
-  const { body, packageAccessMode } = approval;
+  const { body, packageAccessMode, displayValues } = approval;
   if (acc.sourcesWithEmptyStreams.length > 0) {
     // A checked source without checked streams is ambiguous owner intent. Re-render
     // the picker instead of silently dropping it or returning a raw JSON error.
@@ -1244,13 +1253,18 @@ async function buildPackageAndRedirect(
   const reviewDigest = computeHostedMcpPickerReviewDigest({
     authorizationDetails,
     clientId: pkce.clientId,
+    ...(displayValues.length > 0 ? { display_values: displayValues } : {}),
   });
 
   const grant: HostedMcpGrant = {
     authorizationDetails,
     clientId: pkce.clientId,
     connectionIds: acc.connectionIds,
-    opts: { grantExpiresAt: expiryResult.expiresAt, reviewDigest },
+    opts: {
+      grantExpiresAt: expiryResult.expiresAt,
+      reviewDigest,
+      ...(displayValues.length > 0 ? { reviewDisplayValues: displayValues } : {}),
+    },
     sourceMetadata: acc.sourceMetadata,
     storageBindings: acc.storageBindings,
     subjectId: ownerSubjectId,
@@ -1442,7 +1456,8 @@ async function handleHostedMcpPackageApproval(
 
   const ownerSubjectId = consentScopeFromRequest(req).personId;
 
-  if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
+  const pickerReview = await verifyHostedMcpPickerReview(req, res, body, ownerSubjectId, client, ctx);
+  if (pickerReview.stale) {
     return;
   }
 
@@ -1468,7 +1483,7 @@ async function handleHostedMcpPackageApproval(
     ownerSubjectId,
     ctx,
     client,
-    { ...approval, body, packageAccessMode }
+    { ...approval, body, packageAccessMode, displayValues: pickerReview.displayValues }
   );
 }
 
@@ -2005,7 +2020,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ...req,
         body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
       };
-      if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)) return;
+      if ((await verifyHostedMcpPickerReview(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)).stale) return;
       return await issueHostedMcpDecision(req, res, withIssuerOfChallenge(ctx, req, challenge), {
         clientId,
         redirectUri,

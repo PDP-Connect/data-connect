@@ -106,6 +106,11 @@ export function mountRefAccessEndings(app: App, ctx: AccessEndingsRouteContext):
         { ...input, dispositions: jsonObject(body.dispositions) },
         {
           listOwnerGrants: () => ctx.listOwnerGrants(scope),
+          onRecheckFailed: (error) =>
+            ctx.warn(
+              { error_class: error instanceof Error ? error.name : typeof error },
+              "access ended but the check for later approvals failed"
+            ),
           endAccess: async ({ grantIds, packageIds, eraseGrantIds }) => {
             const ended = await ctx.endAccess(
               scope,

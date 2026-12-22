@@ -91,3 +91,46 @@ test("lifecycle fails closed and never publishes a backend diagnostic", async ()
   assert.equal(response.headers["retry-after"], "300");
   assert.deepEqual(response.body, { error: "temporarily_unavailable" });
 });
+
+test("a saved lifecycle ending survives one follow-up failure and a repeat does not send it again", async () => {
+  const { initDb, closeDb, getDb } = await import("../server/db.ts");
+  const { grantLifecycleDependencies } = await import("../server/stores/grant-lifecycle-operation.ts");
+  initDb();
+  try {
+    const id = "fixture-lifecycle-follow-up";
+    const owner = "fixture-lifecycle-owner";
+    const clientId = "fixture-lifecycle-client";
+    const issuedAt = new Date(NOW - 60000).toISOString();
+    getDb().prepare(
+      "INSERT INTO grants(grant_id,subject_id,client_id,grant_json,storage_binding_json,access_mode,status,issued_at) VALUES(?,?,?,?,?,'continuous','active',?)",
+    ).run(id, owner, clientId, JSON.stringify({ grant_id: id, subject: { id: owner }, client: { client_id: clientId }, issued_at: issuedAt }), "{}", issuedAt);
+    const sent: string[] = [];
+    const warnings: unknown[] = [];
+    const ordered = grantLifecycleDependencies({
+      authenticateConfidentialClient: async () => clientId,
+      clientMustAuthenticate: async () => true,
+      onGrantEnded: async (grantId) => {
+        sent.push(grantId);
+        throw new TypeError("private fixture diagnostic");
+      },
+      warnFollowUp: (details) => { warnings.push(details); },
+    });
+    const route = fixture({
+      now: () => NOW,
+      dependenciesFor: () => ({
+        // Identity is synthetic; the ordered store is real.
+        authenticate: async () => ({ credential: { kind: "confidential" } }),
+        assessOrdered: (ids, action, _credential, time) => ordered.assessOrdered(ids, action, { kind: "confidential", clientId }, time),
+      }),
+    });
+    const body = new URLSearchParams({ grant_id: id, pdpp_disposition: "delete" }).toString();
+    const first = await route(body);
+    assert.equal(first.status, 200);
+    assert.equal((first.body as { grants: { read_state: string }[] }).grants[0]?.read_state, "revoked");
+    const second = await route(body);
+    assert.equal(second.status, 200);
+    assert.equal((second.body as { grants: { read_state: string }[] }).grants[0]?.read_state, "revoked");
+    assert.deepEqual(sent, [id]);
+    assert.deepEqual(warnings, [{ error_class: "TypeError" }]);
+  } finally { closeDb(); }
+});

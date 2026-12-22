@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { grantLifecycleDependencies } from "../server/stores/grant-lifecycle-operation.ts";
 import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest, readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
@@ -11,6 +12,46 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const url = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+test("PostgreSQL serializes equal retained reports for one instruction", { skip: url ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
+  assert.ok(url);
+  const grant = `retained-grant-${randomUUID()}`;
+  const instruction = `retained-instruction-${randomUUID()}`;
+  await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+  try {
+    let now = Date.parse("2026-01-05T00:00:00.000Z");
+    t.mock.method(Date, "now", () => now);
+    await postgresQuery(`INSERT INTO pdpp_lifecycle_grants
+      (grant_id, subject_id, client_id, ended_at, ending, instruction_id, accepted_at, effective_at)
+      VALUES ($1, 'owner-a', 'client-a', '2026-01-02T00:00:00Z', 'revoked', $2,
+        '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')`, [grant, instruction]);
+    const { assessOrdered } = grantLifecycleDependencies({
+      authenticateConfidentialClient: async () => "client-a",
+      clientMustAuthenticate: async () => true,
+      onGrantEnded: async () => assert.fail("a report must not end a grant"),
+    });
+    const client = { kind: "confidential", clientId: "client-a" } as const;
+    const report = {
+      kind: "retained", instructionId: instruction,
+      reportedAt: "2026-01-03T00:00:00Z", retainedUntil: "unknown",
+      retentionScope: "fixture scope",
+    } as const;
+    const [first, concurrent] = await Promise.all([
+      assessOrdered([grant], report, client, now),
+      assessOrdered([grant], { ...report }, client, now),
+    ]);
+    assert.ok("grants" in first);
+    assert.deepEqual(concurrent, first);
+    now += 2000;
+    assert.deepEqual(await assessOrdered([grant], report, client, now), first);
+    const owner = await readOwnerGrantLifecycles([grant], scopeFor("owner-a"));
+    assert.equal(owner.get(grant)?.erasure?.exceptions.length, 1);
+  } finally {
+    await postgresQuery("DELETE FROM pdpp_lifecycle_retained_reports WHERE instruction_id = $1", [instruction]);
+    await postgresQuery("DELETE FROM pdpp_lifecycle_grants WHERE grant_id = $1", [grant]);
+    await closePostgresStorage();
+  }
+});
+
 test("lifecycle PostgreSQL bootstrap creates durable owner-scoped history and credential tables", { skip: url ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(url);
   const grant = `lifecycle-grant-${randomUUID()}`;

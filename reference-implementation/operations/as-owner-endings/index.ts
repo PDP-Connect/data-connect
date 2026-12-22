@@ -88,6 +88,8 @@ export interface EndOwnerAccessDependencies extends ReviewOwnerEndingDependencie
     readonly packageIds: readonly string[];
     readonly eraseGrantIds: readonly string[];
   }) => Promise<unknown>;
+  /** The ending is saved, but the read that looks for later approvals failed. */
+  readonly onRecheckFailed: (error: unknown) => void;
 }
 
 const UNDELIVERED_DELETE =
@@ -193,10 +195,19 @@ export async function endOwnerAccess(
   );
   if (grantIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds });
   // An approval that landed after the review is not covered by the owner's choices, so the action says it is not done.
-  const left = input.action === "revoke" ? [] : affected(input, await deps.listOwnerGrants());
+  // The endings are saved by now: a failed second read must not hide them, so it answers "not complete" as well.
+  let complete = true;
+  if (input.action !== "revoke") {
+    try {
+      complete = !affected(input, await deps.listOwnerGrants()).some(mayStillRead);
+    } catch (error) {
+      complete = false;
+      deps.onRecheckFailed(error);
+    }
+  }
   return {
     object: "access_ending_result" as const,
-    complete: !left.some(mayStillRead),
+    complete,
     grants: grants.map((grant) => ({
       grant_id: grant.grant_id,
       state: "recorded" as const,

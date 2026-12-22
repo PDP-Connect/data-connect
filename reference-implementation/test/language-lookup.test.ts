@@ -55,3 +55,13 @@ test("displayInLanguage chooses one version of every value and leaves absent one
   );
   assert.equal(displayInLanguage(undefined, [], "en"), undefined);
 });
+
+test("a request cannot make the language list arbitrarily long", () => {
+  const many = Array.from({ length: 1000 }, (_, index) => `aa-${index}`);
+  assert.deepEqual(parseUiLocales(many.join(" ")), many.slice(0, 20));
+  assert.deepEqual(parseUiLocales(`${"aa-".repeat(1000)}aa fr`), ["fr"]);
+});
+
+test("shortening a requested tag never ends at a single letter", () => {
+  assert.equal(lookupDisplayText({ en: "Artists", x: "Private" }, ["x-private"], "en")?.text, "Artists");
+});

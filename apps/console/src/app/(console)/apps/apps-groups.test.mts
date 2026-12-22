@@ -196,6 +196,30 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   await React.act(async()=>fireEvent.click(submit));
   assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds),pdpp_disposition:"delete"}]);
 });
+test("a keep-or-delete answer never carries over to a different set of apps", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
+  fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
+  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  const ticks = view.getAllByRole("checkbox");
+  const ask = (count: number) => {
+    fireEvent.click(view.getByRole("button", { name: `Remove access for ${count} apps` }));
+    const question = view.getByRole("alertdialog");
+    assert.equal(question.querySelectorAll("input:checked").length, 0, "nothing is chosen for the person");
+    assert.equal(question.querySelector<HTMLButtonElement>("button[data-ending-submit]")?.disabled, true);
+    fireEvent.click(question.querySelector('[data-ending-choice="delete"]')!);
+    assert.equal(question.querySelector<HTMLButtonElement>("button[data-ending-submit]")?.disabled, false);
+    return question;
+  };
+  fireEvent.click(ticks[0]!);
+  const first = ask(1);
+  fireEvent.click([...first.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+  fireEvent.click(ticks[1]!);
+  ask(2);
+  fireEvent.click(ticks[2]!);
+  assert.equal(view.queryByRole("alertdialog"), null, "changing the apps closes the question");
+  ask(3);
+});
 test("unused registrations grouped under a recent sibling can still be removed", () => {
   const { apps } = buildAppPractice("one");
   const common = { ...apps[0]!, since: "2026-10-01", presentationIdentity: "fixture.shared", name: "Shared app" };

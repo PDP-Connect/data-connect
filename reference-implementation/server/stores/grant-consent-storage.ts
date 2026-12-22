@@ -28,27 +28,47 @@ function json(value: unknown): unknown {
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
-
-function canonical(value: unknown): string | undefined {
-  return JSON.stringify(value, (_key, child) => {
-    const row = object(child);
-    return row ? Object.fromEntries(Object.keys(row).sort().map(key => [key, row[key]])) : child;
-  });
+function reviewedConnectionId(entry: Record<string, unknown>, source: Record<string, unknown>): string | undefined {
+  if (typeof source.connection_id === "string") return source.connection_id;
+  // Older reviews retain the resolved accounts on their streams, not on the source.
+  const streams = Array.isArray(entry.resolved_streams) ? entry.resolved_streams : [];
+  const ids = new Set<string>();
+  for (const value of streams) {
+    const stream = object(value);
+    if (!Array.isArray(stream?.instance_ids)) continue;
+    for (const id of stream.instance_ids) if (typeof id === "string" && id) ids.add(id);
+  }
+  return ids.size === 1 ? ids.values().next().value : undefined;
 }
 
-/** Exact retained membership identity only. Missing or ambiguous evidence is not re-created from a current grant. */
+/** Match private retained membership only. A bad stored index must never fall back. */
 function sourceIndex(raw: unknown, memberSource: unknown): number | undefined {
   const review = object(json(raw));
   const source = object(json(memberSource));
   if (!review || !source || !Array.isArray(review.sources) || !Array.isArray(review.approved_source_indexes)) return undefined;
-  const identity = canonical(source);
+  if (typeof source.id !== "string" || (source.kind !== "connector" && source.kind !== "provider_native")) return undefined;
   const approved = review.approved_source_indexes;
-  const matches = review.sources.map(object).filter(entry => {
-    if (!entry || typeof entry.index !== "number" || !approved.includes(entry.index)) return false;
+  const matches = (value: unknown): number | undefined => {
+    const entry = object(value);
+    if (!entry || typeof entry.index !== "number" || !Number.isSafeInteger(entry.index) ||
+        entry.index < 0 || !approved.includes(entry.index)) return undefined;
     const retained = object(entry.source);
-    return retained !== null && canonical(retained) === identity;
-  });
-  return matches.length === 1 && typeof matches[0]?.index === "number" ? matches[0].index : undefined;
+    if (!retained || retained.id !== source.id || retained.kind !== source.kind) return undefined;
+    const connectionId = reviewedConnectionId(entry, retained);
+    if (connectionId !== undefined && connectionId !== source.connection_id) return undefined;
+    return entry.index;
+  };
+
+  if (Object.hasOwn(source, "review_member_index")) {
+    const index = source.review_member_index;
+    if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || index >= review.sources.length) {
+      return undefined;
+    }
+    return matches(review.sources[index]);
+  }
+
+  const candidates = review.sources.map(matches).filter((index): index is number => index !== undefined);
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 /**

@@ -97,7 +97,7 @@ export function AppsGroups({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const [ending, setEnding] = useState<EndingDisposition | null>(null);
+  const [answer, setAnswer] = useState<{ choice: EndingDisposition; apps: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
@@ -118,11 +118,21 @@ export function AppsGroups({
   const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
   const visibleUnused = sortedUnused.filter((app) => matches(app, query));
   const chosen = visibleUnused.filter((app) => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
+  // The keep-or-delete answer belongs to the exact registrations it was asked about, also after a refresh.
+  const asked = JSON.stringify(chosen.map((app) => app.clientIds));
+  const ending = answer?.apps === asked ? answer.choice : null;
+  function closeConfirm() {
+    setConfirm(false);
+    setAnswer(null);
+  }
+  function select(next: (previous: string[]) => string[]) {
+    setSelected(next);
+    closeConfirm();
+  }
   function filterApps(next: string) {
     const visibleIds = new Set(unused.filter((app) => matches(app, next)).map((app) => app.hrefId));
     setQuery(next);
-    setSelected((previous) => previous.filter((id) => visibleIds.has(id)));
-    setConfirm(false);
+    select((previous) => previous.filter((id) => visibleIds.has(id)));
   }
   const activeIdentities = new Set(reading.flatMap((app) => app.presentationIdentity ? [app.presentationIdentity] : []));
   const stoppedCandidates = apps.filter((app) =>
@@ -144,7 +154,7 @@ export function AppsGroups({
       const result = await removeUnusedApps(chosen, ending, demo ? () => Promise.resolve({ ok: true, message: null }) : removeAppAction);
       setFailed(result.failedNames);
       if (result.ok) {
-        setConfirm(false);
+        closeConfirm();
         setRemoved((previous) => [...previous, ...chosen.map((app) => app.hrefId)]);
       }
       if (!demo) {
@@ -194,10 +204,10 @@ export function AppsGroups({
               {foldShown ? (
                 <RowGroup note="Don’t recognize an app, or no longer use it? Remove its access. You choose what happens to the data it already has.">
                   {choosing ? <div className="rr-g-buttons">
-                    <Button tone="outlined" onClick={() => setSelected(visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
-                    <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
+                    <Button tone="outlined" onClick={() => select(() => visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
+                    <Button tone="outlined" onClick={() => {setChoosing(false);select(() => []);}}>Cancel</Button>
                     <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {formatCount(chosen.length, language)} apps</Button>
-                  </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
+                  </div> : <Button tone="outlined" onClick={() => { setChoosing(true); select(() => []); }}>Choose apps to remove</Button>}
                   {confirm ? (
                     <div
                       aria-label="Remove unused apps"
@@ -210,13 +220,13 @@ export function AppsGroups({
                         app={approvalEachApp}
                         id="remove-unused"
                         retention={chosen.flatMap((app) => endingRetention(app.name, app.sourceAccess))}
-                        onChange={setEnding}
+                        onChange={(choice) => setAnswer({ apps: asked, choice })}
                         value={ending}
                       />
                       <Button data-ending-submit="" tone="danger" disabled={busy || ending === null} onClick={remove}>
                         Remove access for {formatCount(chosen.length, language)} apps
                       </Button>
-                      <Button tone="outlined" disabled={busy} onClick={() => setConfirm(false)}>
+                      <Button tone="outlined" disabled={busy} onClick={closeConfirm}>
                         Cancel
                       </Button>
                     </div>
@@ -229,7 +239,7 @@ export function AppsGroups({
                       </Button>
                     </div>
                   ) : null}
-                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>

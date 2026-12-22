@@ -39,6 +39,16 @@ import {
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { GRANT_LIFECYCLE_SCHEMA, SQLITE_GRANT_FIRST_ENDING_SCHEMA } from "./grant-lifecycle-schema.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
+import {
+  GRANT_REQUIRED_FIELDS_EVIDENCE_SQL,
+  GRANT_REQUIRED_FIELDS_ISSUANCE_SQL,
+  GRANT_REQUIRED_FIELDS_MIGRATION_ID,
+  type GrantRequiredFieldsEvidence,
+  retainedFieldsFor,
+  upgradeGrantReplayCopy,
+  upgradeGrantReplayResponse,
+} from "./required-fields-upgrade-evidence.ts";
+import { upgradeGrantRequiredFields } from "./required-fields-upgrade.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
@@ -6644,6 +6654,52 @@ function migrateSpineEventsConnectorInstanceIdBackfill(
 }
 
 /**
+ * Permissions stored before `required_fields` existed get it once, from the source description the person approved.
+ * A row that loses the member later is damaged, not old, so the COMPLETE receipt keeps this from hiding it.
+ */
+function migrateGrantRequiredFields(raw: SqliteDatabase): void {
+  raw.transaction(() => {
+    if (raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id=? AND status='complete'")
+      .get(GRANT_REQUIRED_FIELDS_MIGRATION_ID)) return;
+    const evidence = raw.prepare(GRANT_REQUIRED_FIELDS_EVIDENCE_SQL);
+    const issuance = raw.prepare(GRANT_REQUIRED_FIELDS_ISSUANCE_SQL);
+    const updateGrant = raw.prepare("UPDATE grants SET grant_json=? WHERE grant_id=?");
+    const attempts = raw.prepare("SELECT id, grant_id, grant_json, response_json FROM agent_connect_attempts WHERE grant_id IS NOT NULL");
+    const updateAttempt = raw.prepare("UPDATE agent_connect_attempts SET grant_json=COALESCE(?,grant_json), response_json=COALESCE(?,response_json) WHERE id=?");
+    type Attempt = { id: string; grant_id: string; grant_json: string | null; response_json: string | null };
+    const copies = new Map<string, Attempt[]>();
+    for (const row of attempts.all<Attempt>()) {
+      const list = copies.get(row.grant_id) ?? [];
+      list.push(row);
+      copies.set(row.grant_id, list);
+    }
+    let changedRows = 0;
+    for (const row of raw.prepare("SELECT grant_id, grant_json FROM grants").all<{ grant_id: string; grant_json: string }>()) {
+      const empty = upgradeGrantRequiredFields(row.grant_json, () => undefined);
+      if (empty === undefined) continue;
+      const rows = evidence.all<GrantRequiredFieldsEvidence>(row.grant_id);
+      const issueData = issuance.get<{ data_json: unknown }>(row.grant_id)?.data_json;
+      const requiredFor = retainedFieldsFor(row.grant_json, rows, issueData);
+      const upgraded = rows.length === 0 && issueData === undefined ? empty : upgradeGrantRequiredFields(row.grant_json, requiredFor);
+      if (upgraded === undefined) continue;
+      updateGrant.run(upgraded, row.grant_id);
+      for (const copy of copies.get(row.grant_id) ?? []) {
+        const grant = upgradeGrantReplayCopy(copy.grant_json, row.grant_id, requiredFor);
+        const response = upgradeGrantReplayResponse(copy.response_json, row.grant_id, requiredFor);
+        if (grant !== undefined || response !== undefined) updateAttempt.run(grant ?? null, response ?? null, copy.id);
+      }
+      changedRows += 1;
+    }
+    const now = new Date().toISOString();
+    raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+      VALUES(?,'complete',1,?,?,?,?) ON CONFLICT(migration_id) DO UPDATE SET
+        status='complete',attempt_count=attempt_count+1,changed_rows=excluded.changed_rows,
+        updated_at=excluded.updated_at,completed_at=excluded.completed_at`)
+      .run(GRANT_REQUIRED_FIELDS_MIGRATION_ID, changedRows, now, now, now);
+  }).immediate();
+}
+
+/**
  * Set `run_history.scheduler_managed = 0` on the rows a device wrote. The
  * Postgres twin (`migratePostgresRunHistoryDeviceRunProvenance`) explains the
  * rule and why server rows are left alone.
@@ -7704,6 +7760,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   // connector-summary-read-model.ts exactly: `data.connector_instance_id`
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(scope, raw, opts);
+  migrateGrantRequiredFields(raw);
   migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(scope, raw);
   // Index gives us a fast lookup-by-approval-id and approximates the
