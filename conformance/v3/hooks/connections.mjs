@@ -28,12 +28,12 @@ async function post(path, body) {
   return reply.json();
 }
 
-/** Only a connection that holds a record can be disconnected and connected again; an unused draft is discarded. */
-async function useAndDisconnect(connector, id) {
+/** One first record makes a connection active. Only then can it be disconnected and connected again. */
+async function use(connector, id, { disconnect = false } = {}) {
   const record = { data: { id: "first" }, emitted_at: "2026-01-01T00:00:00Z", key: "first", stream: "placeholder", type: "RECORD" };
   const steps = [
     [`/v1/ingest/placeholder?connector_id=${connector}&connector_instance_id=${id}`, "application/x-ndjson", `${JSON.stringify(record)}\n`],
-    [`/v1/owner/connections/${id}/revoke`, "application/json", "{}"],
+    ...(disconnect ? [[`/v1/owner/connections/${id}/revoke`, "application/json", "{}"]] : []),
   ];
   for (const [path, type, body] of steps) {
     const headers = { authorization: `Bearer ${OWNER_TOKEN}`, "content-type": type };
@@ -94,6 +94,8 @@ for (const [name, [connector, source, account]] of Object.entries(targets)) {
     throw new Error("The second owner fixture returned no connection id");
   }
   ids[name] = draft.connection_id;
-  if (name === "SELECTION_SECOND_CONNECTION") await useAndDisconnect(connector, draft.connection_id);
+  if (name === "SELECTION_SECOND_CONNECTION") await use(connector, draft.connection_id, { disconnect: true });
+  // The suite writes nothing here: an app asks for this other source as it is.
+  if (name === "ALTERNATE_CONNECTION") await use(connector, draft.connection_id);
 }
 process.stdout.write(`${JSON.stringify(ids)}\n`);
