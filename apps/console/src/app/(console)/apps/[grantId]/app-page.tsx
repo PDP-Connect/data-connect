@@ -223,6 +223,11 @@ export function AppPage({
           {lastSourceRemoved ? `${LAST_SOURCE_REMOVED} ` : ""}To let it read again, connect it again from {app.name}.
         </p>
       ) : null}
+      {[...new Set(connectionRows
+        .filter(row => !row.earlier && row.clientId !== null && app.clientIds.includes(row.clientId))
+        .flatMap(row => row.deletionLines ?? []))].map(words =>
+          <p key={words} className="rr-g-second">{words}</p>
+      )}
       {fullAccess}
       {app.state === "waiting" ? null : (
         <RowGroup label={approvalOnly ? "Data covered by the approval" : reading ? "What it can read" : "What it could read"}>
@@ -356,7 +361,10 @@ export function AppPage({
                 Remove connection
               </Button>
             ) : undefined,
-            details: earlierDetails(entry, retry ? { retry, technicalHref } : undefined),
+            details: <>
+              {(row.deletionLines ?? []).map(words => <p key={words} className="rr-g-second">{words}</p>)}
+              {earlierDetails(entry, retry ? { retry, technicalHref } : undefined)}
+            </>,
           }];
         }),
         ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
