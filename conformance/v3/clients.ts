@@ -17,6 +17,10 @@ initDb(databasePath);
 try {
   await seedPreRegisteredClients([
     {
+      client_id: "conformance-identity-nameless",
+      metadata: { redirect_uris: [redirectUri], token_endpoint_auth_method: "none" },
+    },
+    {
       client_id: "conformance-identity-named",
       metadata: {
         client_name: "Registered Requester",
