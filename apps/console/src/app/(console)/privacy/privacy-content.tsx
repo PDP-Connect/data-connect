@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { HouseholdDetail, HouseholdPrivacy } from "../components/household-privacy.tsx";
+import { TryAgain } from "../components/try-again.tsx";
 
 const overview = [
   "Apps can read records covered by the access you approve. Removing an approval stops the app from using it to read more records. It does not delete copies an app already has.",
@@ -33,7 +34,7 @@ const sections = [
   },
 ] as const;
 
-export function PrivacyContent({ builtInDesktopServer = false, durabilityStatements }: { builtInDesktopServer?: boolean; durabilityStatements?: readonly string[] }) {
+export function PrivacyContent({ builtInDesktopServer = false, durabilityStatements, durabilityUnavailable = false }: { builtInDesktopServer?: boolean; durabilityStatements?: readonly string[]; durabilityUnavailable?: boolean }) {
   return (
     <>
       <div className="rr-g-prose" data-testid="privacy-overview">
@@ -95,10 +96,12 @@ export function PrivacyContent({ builtInDesktopServer = false, durabilityStateme
         <h2>Syncing records</h2>
         <p>DataConnect contacts the services you choose to sync your records. The software and websites it uses can also contact other services.</p>
       </section>
-      {durabilityStatements?.length ? (
+      {durabilityUnavailable || durabilityStatements?.length ? (
         <section className="rr-g-prose" id="restore-backup">
           <h2>If you restore a backup</h2>
-          {durabilityStatements.map((line) => <p key={line}>{line}</p>)}
+          {durabilityUnavailable
+            ? <p role="alert">Couldn’t read what a restored backup does to ended access. <TryAgain /></p>
+            : durabilityStatements?.map((line) => <p key={line}>{line}</p>)}
         </section>
       ) : null}
       {sections.map((section) => (

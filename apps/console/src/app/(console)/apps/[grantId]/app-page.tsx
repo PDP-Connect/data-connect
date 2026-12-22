@@ -307,7 +307,7 @@ export function AppPage({
           {lastSourceRemoved ? `${LAST_SOURCE_REMOVED} ` : ""}To let it read again, connect it again from {app.name}.
         </p>
       ) : null}
-      {deletionStatusUnavailable ? <p className="rr-g-second" role="alert">{"Couldn't read the deletion status. Reload to try again."}</p> : null}
+      {deletionStatusUnavailable ? <p className="rr-g-second" role="alert">Couldn’t read the deletion status. <TryAgain /></p> : null}
       {[...new Set(connectionRows
         .filter(row => !row.earlier && row.clientId !== null && app.clientIds.includes(row.clientId))
         .flatMap(row => row.deletionLines ?? []))].map(words =>

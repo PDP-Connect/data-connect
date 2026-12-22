@@ -128,6 +128,7 @@ test("retry after the package was removed revokes the standalone grant that fail
     ["package_id", "pkg-1"],
     ["grant_id", "grant-loose"],
     ["confirm_revoke", "yes"],
+    ["pdpp_disposition", "keep"],
     ["return_to", "/connect-an-app"],
   ] as const;
 
@@ -157,6 +158,7 @@ test("a list with one already-removed grant still revokes the live grant", async
     ["grant_id", "grant-gone"],
     ["grant_id", "grant-live"],
     ["confirm_revoke", "yes"],
+    ["pdpp_disposition", "keep"],
     ["return_to", "/apps/grant-live"],
   ]);
   assert.deepEqual(result, { redirect: "/apps/grant-live?access_removed=yes" });
@@ -169,9 +171,23 @@ test("when everything in the submission is already removed it says so and revoke
     ["package_id", "pkg-gone"],
     ["grant_id", "grant-gone"],
     ["confirm_revoke", "yes"],
+    ["pdpp_disposition", "keep"],
     ["return_to", "/connect-an-app"],
   ]);
   assert.deepEqual(result, { message: "That access was already removed." });
+  assert.deepEqual(revokedPackages, []);
+  assert.deepEqual(revokedGrants, []);
+});
+
+test("a confirmed removal with no disposition does not default to keep or revoke anything", async () => {
+  reset(["pkg-1"], ["grant-live"]);
+  const { ENDING_CHOICE_NEEDED } = await import("./(console)/apps/ending-disposition.ts");
+  assert.deepEqual(await run([
+    ["package_id", "pkg-1"],
+    ["grant_id", "grant-live"],
+    ["confirm_revoke", "yes"],
+    ["return_to", "/apps/grant-live"],
+  ]), { message: ENDING_CHOICE_NEEDED });
   assert.deepEqual(revokedPackages, []);
   assert.deepEqual(revokedGrants, []);
 });

@@ -114,11 +114,12 @@ const expectedEndings = (clientIds: readonly string[]) => clientIds.map(client_i
 }));
 
 test("the app details distinguish an unavailable deletion status from no request", () => {
-  const message = "Couldn't read the deletion status. Reload to try again.";
+  const message = /Couldn’t read the deletion status/u;
   const view = render(React.createElement(AppPage, { app: group }));
   assert.equal(screen.queryAllByText(message).length, 0);
   view.rerender(React.createElement(AppPage, { app: group, deletionStatusUnavailable: true }));
   assert.equal(screen.getAllByText(message).length, 1);
+  assert.ok(within(screen.getByText(message)).getByRole("button", { name: "Try again" }));
   assert.ok(screen.getByRole("heading", { name: group.name }));
   assert.ok(screen.getByRole("button", { name: "Remove all" }));
 });

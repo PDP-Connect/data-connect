@@ -34,8 +34,8 @@ export function EndingChoice({
     <fieldset className="rr-g-stack">
       <legend>{legend ?? approvalEndingWords.question(app)}</legend>
       {(["keep", "delete"] as const).map((choice) => (
-        <div key={choice}>
-          <label className="flex min-h-11 items-center gap-2">
+        <div key={choice} className="rr-g-stack">
+          <label className="rr-g-line">
             <input
               aria-describedby={`${id}-${choice}`}
               checked={value === choice}
@@ -48,11 +48,11 @@ export function EndingChoice({
             />
             {approvalEndingWords[choice]}
           </label>
-          <ul className="rr-g-second list-disc pl-10" data-ending-terms={choice} id={`${id}-${choice}`}>
+          <div className="rr-g-prose rr-g-second" data-ending-terms={choice} id={`${id}-${choice}`}>
             {terms[choice].map((term) => (
-              <li key={term}>{term}</li>
+              <p key={term}>{term}</p>
             ))}
-          </ul>
+          </div>
         </div>
       ))}
     </fieldset>
