@@ -247,6 +247,7 @@ interface PendingRequestClient {
 
 interface PendingRequest {
   approval_review_minima_digest?: string | undefined;
+  approval_review_omissions_revision?: string | undefined;
   device_authorization?: "issued" | "consumed";
   client: PendingRequestClient;
   manifest_version?: string | undefined;
@@ -287,6 +288,7 @@ interface BatchEntry {
 }
 
 interface StagedBatchRequest {
+  approval_review_omissions_revision?: string | undefined;
   device_authorization?: "issued" | "consumed";
   client: PendingRequestClient;
   entries: BatchEntry[];
@@ -1141,6 +1143,7 @@ const SUPPORTED_STREAM_SELECTION_FIELDS = new Set([
 ]);
 const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "approval_review_minima_digest",
+  "approval_review_omissions_revision",
   "device_authorization",
   "client",
   "manifest_version",
@@ -5222,7 +5225,8 @@ function buildApprovalReviewArtifact(input: {
 function buildConsentDeclarationDisplay(
   request: Partial<PendingRequest>,
   streams: { name: string }[],
-  reviewed?: Record<string, unknown>
+  reviewed?: Record<string, unknown>,
+  reviewedDisplayValues?: unknown
 ): Record<string, unknown> {
   try {
     if (!request.selection) throw new Error("Pending consent selection is missing");
@@ -5244,15 +5248,30 @@ function buildConsentDeclarationDisplay(
     }[];
     const defaultLanguage = displayDefaultLanguage(declaration);
     const languages = parseUiLocales(request.ui_locales);
-    const shownText = (value: unknown) => lookupDisplayText(value, languages, defaultLanguage)?.text ?? null;
+    // A final page presents the values its validated review bound. Older
+    // reviews without this member still use their own retained declaration.
+    const bound = Array.isArray(reviewedDisplayValues)
+      ? new Map(reviewedDisplayValues.flatMap((row) =>
+          isRecord(row) && typeof row.id === "string" && typeof row.value === "string"
+            ? [[row.id, { text: row.value, languageTag: typeof row.language === "string" ? row.language : null }] as const]
+            : []))
+      : undefined;
+    const shown = (id: string, value: unknown) => bound
+      ? bound.get(id)
+      : lookupDisplayText(value, languages, defaultLanguage);
+    const sourceName = isRecord(declaration.display) ? shown("display.name", declaration.display.name) : null;
+    const streamNames = declared.map((stream) => ({
+      name: stream.name,
+      shown: shown(`streams[${stream.name}].display.label`, stream.display?.label),
+    }));
     const selected = new Set(streams.map(stream => stream.name));
     return {
       // These are the client's staged terms, not members of the review wire artifact.
       requestedMinimums: requestedMinimums(request.selection),
-      sourceName: isRecord(declaration.display) ? shownText(declaration.display.name) : null,
-      streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
-        approvalTypeLabel(stream.name, shownText(stream.display?.label)),
-      ])),
+      sourceName: sourceName?.text.trim() || null,
+      sourceNameLanguage: sourceName?.languageTag ?? null,
+      streamLabels: Object.fromEntries(streamNames.map(({ name, shown: label }) => [name, approvalTypeLabel(name, label?.text)])),
+      streamLabelLanguages: Object.fromEntries(streamNames.map(({ name, shown: label }) => [name, label?.languageTag ?? null])),
       fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
         ? [[stream.name, Object.keys(stream.schema.properties).length]]
         : [])),
@@ -5262,7 +5281,7 @@ function buildConsentDeclarationDisplay(
       ])),
       timeTerms: Object.fromEntries(declared.flatMap(stream => stream.consent_time_field ? [[stream.name, {
         contentMayExceed: stream.consent_time_content_may_exceed === true,
-        meaning: shownText(stream.display?.fields?.[stream.consent_time_field]?.meaning),
+        meaning: shown(`streams[${stream.name}].display.fields[${stream.consent_time_field}].meaning`, stream.display?.fields?.[stream.consent_time_field]?.meaning)?.text.trim() ?? null,
       }]] : [])),
       allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
     };
@@ -5335,20 +5354,24 @@ async function persistApprovalReviewArtifact(input: {
   revision: string;
   request: PendingRequest | StagedBatchRequest;
   subjectId: string;
+  omittedUnavailableStreams: boolean;
 }): Promise<void> {
   const minimaDigest = approvalReviewMinimumsDigest(input.request, input.digest);
+  // This presentation fact belongs to the revision, but changes neither
+  // the reviewed rights nor the wire approval artifact.
+  const omissionsRevision = input.omittedUnavailableStreams ? input.revision : null;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `UPDATE pending_consents
           SET approval_review_revision = $2,
               approval_review_digest = $3,
               approval_review_json = $4::jsonb,
-              params_json = CASE WHEN $6::text IS NULL THEN params_json - 'approval_review_minima_digest'
-                ELSE jsonb_set(params_json, '{approval_review_minima_digest}', to_jsonb($6::text)) END
+              params_json = (params_json - 'approval_review_minima_digest' - 'approval_review_omissions_revision')
+                || jsonb_strip_nulls(jsonb_build_object('approval_review_minima_digest', $6::text, 'approval_review_omissions_revision', $7::text))
         WHERE device_code = $1
           AND status = 'pending'
           AND (approval_review_json IS NULL OR approval_review_json #>> '{subject,id}' = $5)`,
-      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId, minimaDigest]
+      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId, minimaDigest, omissionsRevision]
     );
     if (result.rowCount !== 1) {
       const err: AuthError = new Error("Pending consent approval conflict");
@@ -5362,12 +5385,14 @@ async function persistApprovalReviewArtifact(input: {
         SET approval_review_revision = ?,
             approval_review_digest = ?,
             approval_review_json = ?,
-            params_json = CASE WHEN ? IS NULL THEN json_remove(params_json, '$.approval_review_minima_digest')
-              ELSE json_set(params_json, '$.approval_review_minima_digest', ?) END
+            params_json = json_patch(
+              params_json,
+              json_object('approval_review_minima_digest', ?, 'approval_review_omissions_revision', ?)
+            )
       WHERE device_code = ?
         AND status = 'pending'
         AND (approval_review_json IS NULL OR json_extract(approval_review_json, '$.subject.id') = ?)`,
-    [input.revision, input.digest, input.artifactJson, minimaDigest, minimaDigest, input.deviceCode, input.subjectId]
+    [input.revision, input.digest, input.artifactJson, minimaDigest, omissionsRevision, input.deviceCode, input.subjectId]
   );
   if (result.changes !== 1) {
     const err: AuthError = new Error("Pending consent approval conflict");
@@ -8686,7 +8711,7 @@ function buildBatchConsentCardsFromReviewArtifact(
     const entry = request.entries[Number(source.index)];
     if (!entry) throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
     return {
-      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), source.resolved_streams as StreamSelection[], source.source_declaration as Record<string, unknown>),
+      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), source.resolved_streams as StreamSelection[], source.source_declaration as Record<string, unknown>, source.display_values),
       access_mode: source.access_mode || null,
       client_claims: normalizeApprovalReviewClientClaims(source.client_claims),
       index: source.index,
@@ -9145,7 +9170,7 @@ async function getPendingConsentBatch(
         ...opts,
       });
       omittedUnavailableStreams = batchState.omittedUnavailableStreams;
-      await persistApprovalReviewArtifact({ deviceCode: row.device_code, request, subjectId: opts.subjectId, ...batchState.review });
+      await persistApprovalReviewArtifact({ deviceCode: row.device_code, request, subjectId: opts.subjectId, ...batchState.review, omittedUnavailableStreams });
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
@@ -9154,6 +9179,7 @@ async function getPendingConsentBatch(
       cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else if (hasPersistedApprovalReview(row)) {
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
+      omittedUnavailableStreams = request.approval_review_omissions_revision === persisted.revision;
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
@@ -10011,10 +10037,11 @@ async function getReviewedPendingConsentProjection(
     ? (persisted.artifact.resolved_streams as StreamSelection[])
     : [];
   return {
-    consentDisplay: buildConsentDeclarationDisplay(request, artifactStreams, persisted.artifact.source_declaration as Record<string, unknown>),
+    consentDisplay: buildConsentDeclarationDisplay(request, artifactStreams, persisted.artifact.source_declaration as Record<string, unknown>, persisted.artifact.display_values),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames: null,
+    omittedUnavailableStreams: request.approval_review_omissions_revision === persisted.revision,
     request,
     resolvedStreams: artifactStreams,
     review: persisted.artifact,
@@ -10108,7 +10135,7 @@ function statesOwnerChoice(opts: PendingConsentDisplayOptions): boolean {
 function keptFromEarlierReview(
   row: PendingConsentRow,
   opts: PendingConsentDisplayOptions
-): { aiTrainingConsented?: boolean | null; expiresAt?: string; streams?: StreamSelection[] } {
+): { aiTrainingConsented?: boolean | null; expiresAt?: string; streams?: StreamSelection[]; omittedUnavailableStreams?: boolean } {
   if (!hasPersistedApprovalReview(row)) {
     return {};
   }
@@ -10120,7 +10147,10 @@ function keptFromEarlierReview(
     ...(typeof earlier.ai_training_consented === "boolean" ? { aiTrainingConsented: earlier.ai_training_consented } : {}),
     ...(typeof earlier.expires_at === "string" ? { expiresAt: earlier.expires_at } : {}),
     ...(!statesNarrowing(opts) && Array.isArray(earlier.resolved_streams)
-      ? { streams: earlier.resolved_streams as StreamSelection[] }
+      ? {
+          streams: earlier.resolved_streams as StreamSelection[],
+          omittedUnavailableStreams: parsePendingConsentRequest(row.params_json).approval_review_omissions_revision === row.approval_review_revision,
+        }
       : {}),
   };
 }
@@ -10156,6 +10186,7 @@ async function displayPendingConsent(
     request.storage_binding = normalizeStorageBinding(storageBinding);
     const snapshot = readRetainedSourceDeclarationSnapshot(request);
     const kept = opts.finalizeReview ? keptFromEarlierReview(row, opts) : {};
+    omittedUnavailableStreams = kept.omittedUnavailableStreams === true;
     resolvedStreams = kept.streams ?? (await resolveSingleConsentReviewStreams(request, sourceBinding, storageBinding, opts, () => {
       omittedUnavailableStreams = true;
     }));
@@ -10172,7 +10203,7 @@ async function displayPendingConsent(
         resolvedStreams: resolvedStreams ?? [],
         subjectId: opts.subjectId,
       });
-      await persistApprovalReviewArtifact({ deviceCode, request, subjectId: opts.subjectId, ...artifact });
+      await persistApprovalReviewArtifact({ deviceCode, request, subjectId: opts.subjectId, ...artifact, omittedUnavailableStreams });
       const persisted = await readValidatedPersistedApprovalReview(deviceCode);
       review = persisted.artifact;
       row.approval_review_digest = persisted.digest;
@@ -10191,7 +10222,7 @@ async function displayPendingConsent(
     expiresAt: row.expires_at,
     manifestStreamNames,
     omittedUnavailableStreams,
-    consentDisplay: buildConsentDeclarationDisplay(request, resolvedStreams ?? []),
+    consentDisplay: buildConsentDeclarationDisplay(request, resolvedStreams ?? [], isRecord(review?.source_declaration) ? review.source_declaration : undefined, review?.display_values),
     request,
     resolvedStreams,
     review,

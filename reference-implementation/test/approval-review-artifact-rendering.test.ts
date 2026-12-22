@@ -801,27 +801,32 @@ test("owner review omits an unavailable optional account and refuses required or
       body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
     });
 
-    const refusalMessages: string[] = [];
     for (const id of ["cin_approval_artifact_unavailable", pausedId]) {
       const uri = await stage(asUrl, [{ ...detail, streams: [retained, extra([id])] }]);
       const page = parseHTML(await defaultPage(asUrl, uri)).document;
       assert.match(page.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "", /accounts could not be used/);
       const { artifact, revision } = await finalizeJsonReview(asUrl, uri);
       assert.deepEqual(artifact.resolved_streams?.map(({ name }) => name), ["top_artists"]);
+      const reopened = parseHTML(await defaultPage(asUrl, uri)).document;
+      const note = reopened.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "";
+      assert.match(note, /accounts could not be used/);
+      assert.ok(!note.includes(id), "the reopened note does not identify an unavailable account");
+      assert.equal(Object.hasOwn(artifact, "approval_review_omissions_revision"), false);
       const { grant } = await approveJson(asUrl, uri, revision) as { grant: { streams: ReviewStream[] } };
       assert.deepEqual(grant.streams.map(({ name }) => name), ["top_artists"]);
 
       const requiredUri = await stage(asUrl, [{ ...detail, streams: [retained, extra([id], "required")] }]);
       const refused = await reviewRequest(requiredUri);
-      assert.equal(refused.status, 403);
       const refusedBody = await refused.text();
-      assert.match(refusedBody, /access_denied/);
       assert.ok(!refusedBody.includes(id));
-      const { error } = JSON.parse(refusedBody) as { error: { code: string; message: string } };
-      assert.equal(error.code, "access_denied");
-      refusalMessages.push(error.message);
+      if (id === pausedId) {
+        assert.equal(refused.status, 403, "the person's own account, which cannot be used now");
+        assert.equal((JSON.parse(refusedBody) as { error: { code: string } }).error.code, "access_denied");
+      } else {
+        // Nobody's account answers as somebody else's does: the link is not this person's to open.
+        assert.equal(refused.status, 404);
+      }
     }
-    assert.equal(refusalMessages[0], refusalMessages[1]);
 
     const partial = await stage(asUrl, [{ ...detail, streams: [retained, extra([INSTANCE_ID, pausedId])] }]);
     const partialReview = await reviewRequest(partial);
@@ -841,6 +846,8 @@ test("owner review omits an unavailable optional account and refuses required or
     assert.deepEqual(batch.artifact.sources?.map(({ resolved_streams }) => resolved_streams.map(({ name }) => name)), [
       ["top_artists"], ["top_artists"],
     ]);
+    const reopenedBatch = parseHTML(await defaultPage(asUrl, batchUri)).document;
+    assert.match(reopenedBatch.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "", /accounts could not be used/);
     const batchResult = await approveJson(asUrl, batchUri, batch.revision);
     assert.equal((batchResult.grant as { child_grants: unknown[] }).child_grants.length, 2);
 
@@ -848,6 +855,8 @@ test("owner review omits an unavailable optional account and refuses required or
     const staleUri = await stage(asUrl, [{ ...detail, streams: [retained, extra([pausedId])] }]);
     const stale = await finalizeJsonReview(asUrl, staleUri);
     assert.equal(stale.artifact.resolved_streams?.length, 2);
+    const noOmission = parseHTML(await defaultPage(asUrl, staleUri)).document;
+    assert.ok(!noOmission.querySelector("[data-approval-omitted-unavailable]"));
     await store.updateStatus(pausedId, { status: "paused", updatedAt: new Date().toISOString() });
     const grantCount = () => getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()?.count;
     const before = grantCount();
@@ -1206,7 +1215,14 @@ for (const { ui_locales, name, label, language } of [
       ];
       assert.deepEqual((artifact as ReviewArtifact & { display_values?: unknown }).display_values, shown);
       const page = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, { headers: { "Accept-Language": "de" } });
-      const text = parseHTML(await page.text()).document.body.textContent ?? "";
+      const document = parseHTML(await page.text()).document;
+      const sourceLabel = document.querySelector("[data-approval-declaration-label]");
+      const streamLabel = document.querySelector('[data-approval-type="top_artists"] [data-approval-reviewed-type-name] bdi');
+      assert.equal(sourceLabel?.textContent, name);
+      assert.equal(sourceLabel?.getAttribute("lang"), language);
+      assert.equal(streamLabel?.textContent, label);
+      assert.equal(streamLabel?.getAttribute("lang"), language);
+      const text = document.body.textContent ?? "";
       for (const sentence of [
         name,
         label,
@@ -1221,6 +1237,7 @@ for (const { ui_locales, name, label, language } of [
       const evidence = await retained.text();
       assert.equal(retained.status, 200, evidence);
       assert.deepEqual(findMember(JSON.parse(evidence), "display_values"), shown);
+      assert.equal(findMember(JSON.parse(evidence), "review_digest"), revision);
     } finally {
       await closeServer(server);
     }
