@@ -9844,13 +9844,40 @@ export async function getPendingConsent(
   }
 }
 
+const statesNarrowing = (opts: PendingConsentDisplayOptions): boolean =>
+  isRecord(opts.sourceNarrowing) && Object.keys(opts.sourceNarrowing).length > 0;
+
 /**
  * True when a review call carries the owner's own choice: what to leave out, or when the access ends. Such a call
  * replaces an earlier review of the same request. The approval still has to name the revision it read, so an
  * approval of the earlier review is refused after that.
  */
 function statesOwnerChoice(opts: PendingConsentDisplayOptions): boolean {
-  return opts.finalizeReview === true && (opts.sourceNarrowing !== undefined || opts.ownerExpiresAt !== undefined);
+  return opts.finalizeReview === true && (statesNarrowing(opts) || opts.ownerExpiresAt !== undefined);
+}
+
+/**
+ * The parts of the owner's earlier review that a new choice says nothing about. They stay as chosen: a page that states
+ * what to share must not drop the end the owner set somewhere else, and the other way round.
+ */
+function keptFromEarlierReview(
+  row: PendingConsentRow,
+  opts: PendingConsentDisplayOptions
+): { aiTrainingConsented?: boolean | null; expiresAt?: string; streams?: StreamSelection[] } {
+  if (!hasPersistedApprovalReview(row)) {
+    return {};
+  }
+  const earlier = parsePersistedApprovalReviewRow(row);
+  if (earlier.subject?.id !== opts.subjectId) {
+    return {};
+  }
+  return {
+    ...(typeof earlier.ai_training_consented === "boolean" ? { aiTrainingConsented: earlier.ai_training_consented } : {}),
+    ...(typeof earlier.expires_at === "string" ? { expiresAt: earlier.expires_at } : {}),
+    ...(!statesNarrowing(opts) && Array.isArray(earlier.resolved_streams)
+      ? { streams: earlier.resolved_streams as StreamSelection[] }
+      : {}),
+  };
 }
 
 async function displayPendingConsent(
@@ -9882,16 +9909,17 @@ async function displayPendingConsent(
     request.source_binding = describeSourceBinding(sourceBinding);
     request.storage_binding = normalizeStorageBinding(storageBinding);
     const snapshot = readRetainedSourceDeclarationSnapshot(request);
-    resolvedStreams = await resolveSingleConsentReviewStreams(request, sourceBinding, storageBinding, opts);
+    const kept = opts.finalizeReview ? keptFromEarlierReview(row, opts) : {};
+    resolvedStreams = kept.streams ?? (await resolveSingleConsentReviewStreams(request, sourceBinding, storageBinding, opts));
     manifestStreamNames = Array.isArray(snapshot.declaration.streams)
       ? snapshot.declaration.streams.map((stream) => stream.name).filter((name) => typeof name === "string")
       : null;
     if (opts.finalizeReview && opts.subjectId) {
-      const aiTrainingConsented = coerceAiTrainingConsent(opts.ai_training_consented);
+      const aiTrainingConsented = coerceAiTrainingConsent(opts.ai_training_consented) ?? kept.aiTrainingConsented ?? null;
       const artifact = buildApprovalReviewArtifact({
         aiTrainingConsented,
         client: request.client,
-        expiresAt: reviewedGrantEnd(request.selection.access_mode, opts.ownerExpiresAt),
+        expiresAt: reviewedGrantEnd(request.selection.access_mode, opts.ownerExpiresAt ?? kept.expiresAt),
         request,
         resolvedStreams: resolvedStreams ?? [],
         subjectId: opts.subjectId,
