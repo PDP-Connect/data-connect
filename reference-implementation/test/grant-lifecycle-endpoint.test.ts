@@ -206,7 +206,8 @@ async function lifecycleOfTwoGrants(storage: { databaseUrl?: string; storageBack
       token: kept.token,
     });
     assert.deepEqual(wrong.entry, { error: "invalid_instruction", grant_id: kept.grantId });
-    const ended = await ask({ grant_id: kept.grantId, pdpp_disposition: "delete", token: kept.token });
+    const reportedAt = new Date(Date.now() - 1000).toISOString();
+    const ended = await ask({ grant_id: kept.grantId, pdpp_disposition: "delete", reported_at: reportedAt, token: kept.token });
     assert.deepEqual([ended.entry.read_state, ended.entry.held_data], ["revoked", "erase"], JSON.stringify(ended.body));
     assert.ok(
       Date.parse(String(ended.entry.assessed_at)) >= Date.parse(String(ended.entry.ended_at)),
@@ -214,6 +215,16 @@ async function lifecycleOfTwoGrants(storage: { databaseUrl?: string; storageBack
     );
     const afterwards = await ask({ grant_id: kept.grantId, token: kept.token });
     assert.deepEqual([afterwards.entry.ended_at, afterwards.entry.erasure], [ended.entry.ended_at, ended.entry.erasure]);
+
+    // The owner sees how far each request to delete got, and a deletion date only once the app has reported receipt.
+    const { body: list } = await fetchJson(`${asUrl}/_ref/grants?limit=100`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+    const seen = new Map((list.data as JsonObject[]).map((row) => [row.grant_id, (row.lifecycle as JsonObject).erasure as JsonObject]));
+    const received = seen.get(kept.grantId);
+    assert.deepEqual([received?.latest_stage, received?.receipt_reported_at], ["receipt_reported", reportedAt], JSON.stringify(list));
+    assert.ok(Date.parse(String(received?.receipt_recorded_at)) >= Date.parse(reportedAt));
+    assert.equal(Date.parse(String(received?.deletion_due_by)) - Date.parse(reportedAt), 30 * 24 * 60 * 60 * 1000);
+    const sent = seen.get(erased.grantId);
+    assert.deepEqual([sent?.latest_stage, sent?.receipt_recorded_at, sent?.deletion_due_by], ["sent", null, null]);
   } finally {
     await closeTestServer(server);
   }

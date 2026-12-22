@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS pdpp_lifecycle_grants (
   first_returned_at TEXT,
   receipt_reported_at TEXT,
   completed_reported_at TEXT,
+  receipt_recorded_at TEXT,
+  completed_recorded_at TEXT,
   UNIQUE (grant_id, subject_id, client_id),
   UNIQUE (instruction_id, subject_id),
   CHECK ((ended_at IS NULL) = (ending IS NULL)),

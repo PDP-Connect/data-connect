@@ -237,7 +237,7 @@ function* recordReport(grantId: string, row: GrantRow, report: LifecycleReport, 
   const record = report.kind === "received"
     ? referenceQueries.authGrantLifecycleRecordReceived
     : referenceQueries.authGrantLifecycleRecordCompleted;
-  yield* run(record, [report.reportedAt, grantId, row.subject_id]);
+  yield* run(record, [new Date(now).toISOString(), report.reportedAt, grantId, row.subject_id]);
 }
 
 class LifecycleHistoryUnavailable extends Error {}
@@ -272,7 +272,9 @@ function* assess(
         if (row.current_status === "active") ended.push(grantId);
         yield { grantId, kind: "erase", subjectId: row.subject_id };
         if (action.reportedAt !== undefined) {
-          yield* run(referenceQueries.authGrantLifecycleRecordReceived, [action.reportedAt, grantId, row.subject_id]);
+          yield* run(referenceQueries.authGrantLifecycleRecordReceived, [
+            new Date(now).toISOString(), action.reportedAt, grantId, row.subject_id,
+          ]);
         }
       } else if (row.instruction_id !== action.instructionId) {
         entries.set(grantId, { error: "invalid_instruction", grant_id: grantId });

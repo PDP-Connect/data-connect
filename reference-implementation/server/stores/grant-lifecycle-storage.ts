@@ -138,12 +138,24 @@ export async function disableCompromisedLifecycleCredential(
 
 type RetainedReportRow = {
   report_id: string;
+  arrived_at: string;
   instruction_id: string;
   reported_at: string;
   retained_until: string;
   retention_basis: string | null;
   retention_scope: string | null;
 };
+
+/** The end of a retention in the form the app gave it: a date, an event or condition, or that the end is unknown. */
+export type RetainedUntil = { readonly kind: "date" | "event"; readonly value: string } | { readonly kind: "unknown" };
+
+function retainedUntil(reported: string): RetainedUntil {
+  if (reported === "unknown") return { kind: "unknown" };
+  const event = /^event:\s*(\S.*)$/su.exec(reported)?.[1];
+  return event === undefined ? { kind: "date", value: reported } : { kind: "event", value: event };
+}
+
+const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** What the server has recorded about one grant's ending and the owner's delete instruction, for that owner to see. */
 export interface OwnerGrantLifecycle {
@@ -159,12 +171,18 @@ export interface OwnerGrantLifecycle {
     /** Times the app itself reported. Never derived from when a request arrived. */
     readonly receipt_reported_at: string | null;
     readonly completion_reported_at: string | null;
+    /** When this server got each report. Null for a report stored before the server kept this. */
+    readonly receipt_recorded_at: string | null;
+    readonly completion_recorded_at: string | null;
+    /** The last day to delete by: 30 days from the receipt the app reported. Null until it reports one. */
+    readonly deletion_due_by: string | null;
     /** Data the app says the law makes it keep, as it reported it. */
     readonly exceptions: readonly {
       readonly reported_at: string;
-      readonly retained_until: string;
-      readonly basis: string | null;
-      readonly scope: string | null;
+      readonly received_at: string;
+      readonly retained_until: RetainedUntil;
+      readonly retention_basis: string | null;
+      readonly retention_scope: string | null;
     }[];
     readonly latest_stage: "requested" | "sent" | "receipt_reported" | "exception_reported" | "completion_reported";
   } | null;
@@ -177,21 +195,22 @@ async function manyForOwner<Row extends Record<string, unknown>>(
 ): Promise<readonly Row[]> {
   if (isPostgresStorageBackend()) {
     const sql = query.sql
-      .replace("= ?", "= $1")
-      .replace("IN (SELECT value FROM json_each(?))", "= ANY($2::text[])")
+      .replace("json_each(?) AS asked", "unnest($1::text[]) AS asked(value)")
+      .replaceAll("subject_id = ?", "subject_id = $2")
       .replace("LIMIT ?", "LIMIT $3");
-    const { rows } = await postgresQuery<Row>(sql, [personId, ids, MAX_PAGE_LIMIT + 1]);
+    const { rows } = await postgresQuery<Row>(sql, [ids, personId, MAX_PAGE_LIMIT + 1]);
     if (rows.length > MAX_PAGE_LIMIT) throw new Error("Grant lifecycle read exceeds the read bound");
     return rows;
   }
-  const page = getMany<Row>(query, [personId, JSON.stringify(ids)], { limit: MAX_PAGE_LIMIT });
+  const owners = query.sql.split("subject_id = ?").slice(1).map(() => personId);
+  const page = getMany<Row>(query, [JSON.stringify(ids), ...owners], { limit: MAX_PAGE_LIMIT });
   if (page.truncated) throw new Error("Grant lifecycle read exceeds the read bound");
   return page.rows;
 }
 
 /**
  * The recorded ending and deletion stages of the named grants, for the owner they belong to. A grant that is another
- * person's, or that has no lifecycle record, is absent from the answer.
+ * person's, or that nothing is stored about, is absent from the answer.
  */
 export async function readOwnerGrantLifecycles(
   grantIds: readonly string[],
@@ -199,7 +218,7 @@ export async function readOwnerGrantLifecycles(
 ): Promise<ReadonlyMap<string, OwnerGrantLifecycle>> {
   const { personId } = requirePersonScope(owner);
   if (grantIds.length === 0) return new Map();
-  const rows = await manyForOwner<GrantRow>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
+  const rows = await manyForOwner<GrantRow & { receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
   const instructions = rows.flatMap((row) => row.instruction_id ?? []);
   const reports = instructions.length === 0 ? [] : await manyForOwner<RetainedReportRow>(
     referenceQueries.authGrantLifecycleListRetainedReportsForOwner, personId, instructions);
@@ -208,9 +227,10 @@ export async function readOwnerGrantLifecycles(
     const { readState, endedAt, instruction } = grantObservation(row, now);
     const exceptions = reports.filter((report) => report.instruction_id === instruction?.instructionId).map((report) => ({
       reported_at: report.reported_at,
-      retained_until: report.retained_until,
-      basis: report.retention_basis,
-      scope: report.retention_scope,
+      received_at: report.arrived_at,
+      retained_until: retainedUntil(report.retained_until),
+      retention_basis: report.retention_basis,
+      retention_scope: report.retention_scope,
     }));
     return [row.grant_id, {
       read_state: readState,
@@ -222,6 +242,10 @@ export async function readOwnerGrantLifecycles(
         sent_at: instruction.firstReturnedAt,
         receipt_reported_at: instruction.receiptReportedAt,
         completion_reported_at: instruction.completedReportedAt,
+        receipt_recorded_at: row.receipt_recorded_at,
+        completion_recorded_at: row.completed_recorded_at,
+        deletion_due_by: instruction.receiptReportedAt
+          ? new Date(Date.parse(instruction.receiptReportedAt) + DELETION_BOUND_MS).toISOString() : null,
         exceptions,
         latest_stage: instruction.completedReportedAt ? "completion_reported" : exceptions.length > 0 ? "exception_reported"
           : instruction.receiptReportedAt ? "receipt_reported" : instruction.firstReturnedAt ? "sent" : "requested",
