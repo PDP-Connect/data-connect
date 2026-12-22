@@ -6,6 +6,9 @@
   "absentCapabilities": {
     "lifecycle-replica": {
       "source": "repo:reference-implementation/server/stores/grant-lifecycle-storage.ts; the server keeps one authorization history, in its own store, and has no setting that serves lifecycle answers from a replica."
+    },
+    "provider-native-source": {
+      "source": "repo:reference-implementation/server/index.ts; a provider-native source exists only when a program embeds the server and passes it a nativeManifest. The server as it is started here holds connector sources only."
     }
   },
   "ownerLifecycleView": [
@@ -16,6 +19,10 @@
         "facts": {
           "grantId": "grant_id",
           "readState": "lifecycle.read_state",
+          "reason": {
+            "path": "lifecycle.ending_reason",
+            "optional": true
+          },
           "stage": {
             "path": "lifecycle.erasure.latest_stage",
             "optional": true

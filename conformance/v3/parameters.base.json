@@ -27,6 +27,7 @@
       "OWNER_TOKEN",
       "OWNER_PASSWORD",
       "OWNER_SESSION",
+      "OWNER_SUBJECT",
       "RS_CLIENT_ID",
       "RS_CLIENT_SECRET",
       "SECOND_OWNER_TOKEN",
@@ -60,6 +61,7 @@
       "client"
     ]
   },
+  "internalSubject": "${OWNER_SUBJECT}",
   "identities": {
     "owner": {
       "credential": "${OWNER_TOKEN}",
@@ -70,7 +72,8 @@
         "name": "pdpp_owner_session",
         "credential": "${OWNER_SESSION}",
         "at": "{as}/device"
-      }
+      },
+      "subject": "${OWNER_SUBJECT}"
     },
     "secondOwner": {
       "credential": "${SECOND_OWNER_TOKEN}",

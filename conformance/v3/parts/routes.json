@@ -207,6 +207,19 @@
         "pdpp_disposition": "keep"
       }
     },
+    "grantsEnd": {
+      "method": "POST",
+      "url": "{as}/_ref/access-endings",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "action": "revoke",
+        "grant_ids": "{grantIds}",
+        "dispositions": "{dispositions}"
+      }
+    },
     "blobUpload": {
       "method": "POST",
       "url": "{rs}/v1/blobs?connector_id={sourceAlias}&connector_instance_id={instance}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",

@@ -261,6 +261,8 @@ OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32)
 # The credential a resource server presents to POST /introspect. Both halves are new on every start.
 RS_CLIENT_ID="conformance-rs-$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
 RS_CLIENT_SECRET="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+# The id the server keeps the first owner under. This launcher chooses it, so the suite never learns it from an answer.
+OWNER_SUBJECT="owner_local"
 AS="http://127.0.0.1:$AS_PORT"
 RS="http://127.0.0.1:$RS_PORT"
 JAR="$STATE/owner.cookies"
@@ -276,7 +278,7 @@ start_server() {
     PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
     AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
     AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
-    PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
+    PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" PDPP_OWNER_SUBJECT_ID="$OWNER_SUBJECT" \
     PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
     PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE="$STATE/credential.key" \
     PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
@@ -384,10 +386,10 @@ rm -f -- "$JAR"
 # The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
 ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
 OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
-  SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
+  OWNER_SUBJECT="$OWNER_SUBJECT" SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
   RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
 import json, os, sys
-names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
+names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "OWNER_SUBJECT", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
 names += [n for n in ("SECOND_OWNER_TOKEN", "SECOND_OWNER_SESSION") if os.environ[n]]
 print(json.dumps({**{n: os.environ[n] for n in names}, **json.load(open(sys.argv[1]))}))' "$STATE/connections.json" > "$ENV_TMP"
 chmod 600 -- "$ENV_TMP"
