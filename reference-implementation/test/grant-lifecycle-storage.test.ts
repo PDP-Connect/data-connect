@@ -214,6 +214,7 @@ test("an owner reads each recorded deletion stage of their own grants, and never
     assert.deepEqual(read.get("kept"), {
       read_state: "revoked",
       ended_at: at(1),
+      ended_by: null,
       erasure: {
         instruction_id: "i-kept", requested_at: at(1), effective_at: at(1), sent_at: at(2), receipt_reported_at: at(3),
         completion_reported_at: null, receipt_recorded_at: null, completion_recorded_at: null,

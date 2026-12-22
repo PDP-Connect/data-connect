@@ -173,7 +173,7 @@ export interface MountRefGrantsContext {
   readonly requireReadAuthority: MiddlewareHandler;
   readonly revokeGrantPackage: (
     id: string,
-    opts: { request_id?: string; ownerErasureSubjectId?: string }
+    opts: { endedBy: "owner"; request_id?: string; ownerErasureSubjectId?: string }
   ) => Promise<GrantPackageRevokeResult>;
 }
 
@@ -397,6 +397,7 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
         }
         const xRequestId = req.headers["x-request-id"];
         const result = await ctx.revokeGrantPackage(id, {
+          endedBy: "owner",
           ...(typeof xRequestId === "string" ? { request_id: xRequestId } : {}),
           ...(disposition === "delete" ? { ownerErasureSubjectId: scope.personId } : {}),
         });

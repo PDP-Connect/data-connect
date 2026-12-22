@@ -157,10 +157,15 @@ function retainedUntil(reported: string): RetainedUntil {
 
 const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** Who ended a grant before its end date. */
+export type GrantEndedBy = "owner" | "client" | "server";
+
 /** What the server has recorded about one grant's ending and the owner's delete instruction, for that owner to see. */
 export interface OwnerGrantLifecycle {
   readonly read_state: "active" | "expired" | "revoked" | "unknown";
   readonly ended_at: string | null;
+  /** Who ended the access before its end date, or null when it did not end that way or nobody recorded it. */
+  readonly ended_by: GrantEndedBy | null;
   /** The owner's instruction to delete, or null when the owner has given none for this grant. */
   readonly erasure: {
     readonly instruction_id: string;
@@ -218,7 +223,7 @@ export async function readOwnerGrantLifecycles(
 ): Promise<ReadonlyMap<string, OwnerGrantLifecycle>> {
   const { personId } = requirePersonScope(owner);
   if (grantIds.length === 0) return new Map();
-  const rows = await manyForOwner<GrantRow & { receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
+  const rows = await manyForOwner<GrantRow & { ended_by: GrantEndedBy | null; receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
   const instructions = rows.flatMap((row) => row.instruction_id ?? []);
   const reports = instructions.length === 0 ? [] : await manyForOwner<RetainedReportRow>(
     referenceQueries.authGrantLifecycleListRetainedReportsForOwner, personId, instructions);
@@ -235,6 +240,7 @@ export async function readOwnerGrantLifecycles(
     return [row.grant_id, {
       read_state: readState,
       ended_at: endedAt,
+      ended_by: readState === "revoked" ? row.ended_by : null,
       erasure: instruction === undefined ? null : {
         instruction_id: instruction.instructionId,
         requested_at: instruction.acceptedAt,

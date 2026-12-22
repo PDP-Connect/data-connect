@@ -111,7 +111,7 @@ function sqliteStep(step: Step): unknown {
     case "adopt":
       return recordSqliteLifecycleCredential(step.credential);
     default:
-      return endGrantInSqliteTransaction(step.grantId, step.subjectId);
+      return endGrantInSqliteTransaction(step.grantId, step.subjectId, "client");
   }
 }
 
@@ -138,7 +138,7 @@ async function postgresStep(client: PostgresTransactionClient, step: Step): Prom
     case "adopt":
       return await recordPostgresLifecycleCredential(client, step.credential);
     default:
-      return await endGrantInPostgresTransaction(client, step.grantId, step.subjectId);
+      return await endGrantInPostgresTransaction(client, step.grantId, step.subjectId, "client");
   }
 }
 

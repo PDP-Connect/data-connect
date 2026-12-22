@@ -6,7 +6,7 @@ import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
-import { grantDeletionLine, projectAppConnections } from "../app-presentation.ts";
+import { type AppEnding, grantDeletionLine, projectAppConnections } from "../app-presentation.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
 import { personDate } from "../../history/day-cut.ts";
 import { AppPage } from "./app-page.tsx";
@@ -58,6 +58,7 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
   const deletionByGrant = new Map<string, string>();
   let deletionStatusUnavailable = false;
+  const endings: AppEnding[] = [];
   if (!demo) {
     const ids = new Set(related.flatMap(item => item.grantIds));
     const clients = [...new Set(related.flatMap(item => item.clientIds))];
@@ -71,6 +72,13 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
           if (!ids.has(grantId)) continue;
           const words = grantDeletionLine({ lifecycle }, value => personDate(value, zone, language, loaded.now));
           if (words) deletionByGrant.set(grantId, words);
+          if (app.grantIds.includes(grantId) && lifecycle?.ended_at) {
+            endings.push({
+              at: lifecycle.ended_at,
+              cause: lifecycle.read_state === "expired" ? "expired" : lifecycle.ended_by ?? null,
+              deletionAsked: Boolean(lifecycle.erasure),
+            });
+          }
         }
       }
     }
@@ -78,6 +86,6 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now, deletionByGrant });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} deletionStatusUnavailable={deletionStatusUnavailable} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
+    <AppPage app={app} demo={demo} deletionStatusUnavailable={deletionStatusUnavailable} endings={endings} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
   </RecordroomShellWithPalette>;
 }

@@ -348,7 +348,7 @@ export interface GrantDeletionEvidence {
 }
 
 export interface GrantSummary {
-  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; erasure?: GrantDeletionEvidence | null } | null;
+  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; ended_by?: "owner" | "client" | "server" | null; erasure?: GrantDeletionEvidence | null } | null;
   client?: {
     client_id: string;
     client_name: string | null;

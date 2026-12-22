@@ -38,12 +38,12 @@ export async function checkEndingDisposition(write: Write, disposition: "keep" |
   assert.equal(before.size, 4);
   assert.ok([...before.values()].every(value => value.read_state === "active" && value.erasure === null));
   const scope = { grantIds: ids, packageIds: [packageId] };
-  const context = disposition === "delete" ? { ownerErasureSubjectId: subject } : {};
+  const context = { endedBy: "client" as const, ...(disposition === "delete" && { ownerErasureSubjectId: subject }) };
   const ended = await endAppAccess(owner, scope, context);
   assert.deepEqual([...ended.ended_grant_ids].sort(), [...ids].sort());
   const after = await readOwnerGrantLifecycles(ids, owner);
   assert.equal(after.size, 4);
-  assert.ok([...after.values()].every(value => value.read_state === "revoked"));
+  assert.ok([...after.values()].every(value => value.read_state === "revoked" && value.ended_by === "client"));
   const instructionIds = ids.map(id => after.get(id)?.erasure?.instruction_id ?? null);
   if (disposition === "delete") {
     assert.ok(instructionIds.every(id => typeof id === "string" && id.length > 0));
@@ -51,9 +51,10 @@ export async function checkEndingDisposition(write: Write, disposition: "keep" |
   } else {
     assert.ok(instructionIds.every(id => id === null));
   }
-  await endAppAccess(owner, scope, context);
+  await endAppAccess(owner, scope, { ...context, endedBy: "owner" });
   const repeated = await readOwnerGrantLifecycles(ids, owner);
   assert.deepEqual(ids.map(id => repeated.get(id)?.erasure?.instruction_id ?? null), instructionIds);
+  assert.ok([...repeated.values()].every(value => value.ended_by === "client"), "a later removal does not change who ended it");
   assert.equal((await readOwnerGrantLifecycles(ids, scopeFor("another-fixture-person"))).size, 0);
   if (disposition === "keep") {
     // The owner can still ask for deletion later, and for one permission only.

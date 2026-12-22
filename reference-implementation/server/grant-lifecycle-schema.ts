@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS pdpp_lifecycle_grants (
   client_id TEXT NOT NULL,
   ended_at TEXT,
   ending TEXT CHECK (ending IN ('revoked', 'expired')),
+  ended_by TEXT CHECK (ended_by IN ('owner', 'client', 'server')),
   instruction_id TEXT UNIQUE,
   accepted_at TEXT,
   effective_at TEXT,

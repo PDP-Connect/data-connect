@@ -75,7 +75,7 @@ export function appRowData(
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`
+    ? `Ended${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`
     : appSecondLine(app, detail);
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }

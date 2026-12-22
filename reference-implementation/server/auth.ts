@@ -17,6 +17,7 @@ import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
+import type { GrantEndedBy } from "./stores/grant-lifecycle-storage.ts";
 import {
   BATCH_CONSENT_STAGED_ENTRY_SOFT_CAP,
   BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD,
@@ -2757,7 +2758,6 @@ function buildUnsupportedLegacyAuthorizationStateError(): AuthError {
 
 function isUnsupportedLegacyGrantShape(grant: DbRow): boolean {
   if (
-    (grant.version !== "0.1.0" && grant.version !== "0.2.0") ||
     !isRecord(grant.source_declaration) ||
     !Array.isArray(grant.streams)
   ) {
@@ -3039,10 +3039,6 @@ export function requirePersistedGrantState(row: DbRow = {}): {
     if (!isRecord(parsedGrant)) {
       throw buildGrantInvalidError();
     }
-    if (isUnsupportedLegacyGrantShape(parsedGrant)) {
-      throw buildUnsupportedLegacyAuthorizationStateError();
-    }
-    const grant = requireClosedResolvedGrant(parsedGrant, "grant_invalid");
     let tokenBinding: { clientId: unknown; expiresAt: unknown; grantId: unknown; subjectId: unknown } | undefined;
     if (row.token_kind === "client") {
       tokenBinding = {
@@ -3059,6 +3055,24 @@ export function requirePersistedGrantState(row: DbRow = {}): {
         subjectId: row.token_subject_id,
       };
     }
+    const version = parsedGrant.version;
+    const versionMatch = typeof version === "string"
+      ? /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u.exec(version)
+      : null;
+    if (!versionMatch || versionMatch[0] !== version) {
+      throw buildGrantInvalidError();
+    }
+    if (versionMatch[1] !== "0") {
+      // Bind to the stored grant and credential before returning a distinct refusal.
+      requirePersistedGrantColumnBindings(parsedGrant, row, "grant_invalid", tokenBinding);
+      const err: AuthError = new Error("The grant version is not supported by this server");
+      err.code = "unsupported_grant_version";
+      throw err;
+    }
+    if (isUnsupportedLegacyGrantShape(parsedGrant)) {
+      throw buildUnsupportedLegacyAuthorizationStateError();
+    }
+    const grant = requireClosedResolvedGrant(parsedGrant, "grant_invalid");
     requirePersistedGrantColumnBindings(grant, row, "grant_invalid", tokenBinding);
     const bindings = requireStructuredGrantBindings(grant, readPersistedGrantStorageBinding(row));
     grant.source = describeSourceBinding(bindings.sourceBinding);
@@ -3068,7 +3082,8 @@ export function requirePersistedGrantState(row: DbRow = {}): {
       storageBinding: bindings.storageBinding,
     };
   } catch (cause: unknown) {
-    if (isAuthError(cause) && cause.code === "authorization_state.unsupported_legacy_shape") {
+    if (isAuthError(cause) &&
+      (cause.code === "authorization_state.unsupported_legacy_shape" || cause.code === "unsupported_grant_version")) {
       throw cause;
     }
     const err = buildGrantInvalidError();
@@ -4780,14 +4795,30 @@ export async function getPersonalPendingConsent(
   // A damaged request can hold a scalar where a list belongs. Only expand
   // arrays, and never pass an unreadable SQLite request into a JSON reader.
   const explicitConnections = postgres
-    ? `SELECT connection_id, entry_no
+    ? `SELECT connection_id, entry_no, COALESCE(stream->>'necessity' = 'required', FALSE) AS required
          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) WITH ORDINALITY AS entries(entry, entry_no)
          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(entry->'selection'->'streams') = 'array' THEN entry->'selection'->'streams' ELSE '[]'::jsonb END) stream
          CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(stream->'instance_ids') = 'array' THEN stream->'instance_ids' ELSE '[]'::jsonb END) connection_id`
-    : `SELECT instance.value AS connection_id, entry.key AS entry_no
+    : `SELECT instance.value AS connection_id, entry.key AS entry_no,
+              CASE WHEN stream.type = 'object' THEN COALESCE(json_extract(stream.value, '$.necessity') = 'required', 0) ELSE 0 END AS required
          FROM json_each(CASE WHEN json_type(${sqliteReadableParams}, '$.entries') = 'array' THEN json_extract(${sqliteReadableParams}, '$.entries') ELSE json_array(json(${sqliteReadableParams})) END) entry
          JOIN json_each(CASE WHEN entry.type = 'object' THEN CASE WHEN json_type(entry.value, '$.selection.streams') = 'array' THEN json_extract(entry.value, '$.selection.streams') ELSE '[]' END ELSE '[]' END) stream
          JOIN json_each(CASE WHEN stream.type = 'object' THEN CASE WHEN json_type(stream.value, '$.instance_ids') = 'array' THEN json_extract(stream.value, '$.instance_ids') ELSE '[]' END ELSE '[]' END) instance`;
+  // Never null: the last use below negates it, and there may be no configured connection.
+  const theirs = `(COALESCE(requested.connection_id = ${configured}, FALSE)
+               OR EXISTS (
+                 SELECT 1 FROM connector_instances connection
+                  WHERE connection.connector_instance_id = requested.connection_id
+                    AND connection.owner_subject_id = ${owner}
+               )
+               OR EXISTS (
+                 SELECT 1 FROM pairwise_identity_handles h
+                  JOIN connector_instances connection ON connection.connector_instance_id = h.internal_id
+                    AND connection.owner_subject_id = ${owner}
+                  WHERE ${requestedInstanceHandleSql({ client: requestClient, handle: "requested.connection_id", subject: owner })}
+               ))`;
+  // Data the app requires is asked of the one person who has every account named for it. Optional data may name an
+  // account they do not have: one account of theirs in each source is enough.
   const sql = `SELECT pending.* FROM pending_consents pending
     WHERE pending.${column} = ${key} AND EXISTS (
       WITH explicit_connections AS (${explicitConnections}),
@@ -4810,19 +4841,9 @@ export async function getPersonalPendingConsent(
           AND NOT EXISTS (SELECT 1 FROM explicit_connections requested WHERE requested.connection_id IS NULL)
           AND NOT EXISTS (SELECT 1 FROM explicit_connections asked WHERE NOT EXISTS (
             SELECT 1 FROM explicit_connections requested
-             WHERE requested.entry_no = asked.entry_no AND (requested.connection_id = ${configured}
-               OR EXISTS (
-                 SELECT 1 FROM connector_instances connection
-                  WHERE connection.connector_instance_id = requested.connection_id
-                    AND connection.owner_subject_id = ${owner}
-               )
-               OR EXISTS (
-                 SELECT 1 FROM pairwise_identity_handles h
-                  JOIN connector_instances connection ON connection.connector_instance_id = h.internal_id
-                    AND connection.owner_subject_id = ${owner}
-                  WHERE ${requestedInstanceHandleSql({ client: requestClient, handle: "requested.connection_id", subject: owner })}
-               ))
+             WHERE requested.entry_no = asked.entry_no AND ${theirs}
           ))
+          AND NOT EXISTS (SELECT 1 FROM explicit_connections requested WHERE requested.required AND NOT ${theirs})
         ))
     )`;
   const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
@@ -6418,6 +6439,7 @@ export async function deleteCimdDocument(
     revokeResults.set(
       id,
       await revokeClientAccessArtifacts(id, {
+        endedBy: "owner",
         requestId,
         subscriptionDisableReason: "client_deleted",
         traceId,
@@ -6637,10 +6659,11 @@ export async function revokeOwnerClientTokenByPublicId(
 async function revokeClientAccessArtifacts(
   clientId: string,
   {
+    endedBy,
     requestId,
     traceId,
     subscriptionDisableReason = "client_deleted",
-  }: { requestId?: string | null; traceId?: string | null; subscriptionDisableReason?: string } = {}
+  }: { endedBy: GrantEndedBy; requestId?: string | null; traceId?: string | null; subscriptionDisableReason?: string }
 ): Promise<ClientAccessRevocationResult> {
   // Package refresh tokens are package-bound, not child-grant-bound. Capture
   // active packages before child grants are revoked so client deletion cannot
@@ -6683,6 +6706,7 @@ async function revokeClientAccessArtifacts(
         return;
       }
       await revokeGrant(row.grant_id, {
+        endedBy,
         ...(requestId === undefined ? {} : { request_id: requestId }),
         ...(traceId === undefined ? {} : { trace_id: traceId }),
       });
@@ -6706,6 +6730,7 @@ async function revokeClientAccessArtifacts(
         return;
       }
       const result = await revokeGrantPackage(row.package_id, {
+        endedBy,
         ...(requestId === undefined ? {} : { request_id: requestId }),
         ...(traceId === undefined ? {} : { trace_id: traceId }),
       });
@@ -6849,6 +6874,7 @@ export async function deleteRegisteredClient(
 
   const { revokedGrantIds, revokedPackageIds, revokedOwnerTokenCount, disabledSubscriptionCount } =
     await revokeClientAccessArtifacts(clientId, {
+      endedBy: "owner",
       ...(requestId === undefined ? {} : { requestId }),
       ...(traceId === undefined ? {} : { traceId }),
     });
@@ -7850,6 +7876,7 @@ export async function revokeCimdClientAccessForSecurityMetadataChange(
   const requestId = opts.requestId || opts.request_id || null;
   const traceId = opts.traceId || opts.trace_id || null;
   const revokeResult = await revokeClientAccessArtifacts(clientId, {
+    endedBy: "server",
     requestId,
     subscriptionDisableReason: "client_metadata_changed",
     traceId,
@@ -12637,6 +12664,7 @@ export async function revokeGrantPackage(
     trace_id?: string | null;
     scenario_id?: string | null;
     request_id?: string | null;
+    endedBy?: GrantEndedBy;
     /** The owner who asks that the app delete the data of every grant this call ends. */
     ownerErasureSubjectId?: string;
   } = {}
@@ -14294,7 +14322,8 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
   } catch (error: unknown) {
     if (
       isAuthError(error) &&
-      (error.code === "grant_invalid" || error.code === "authorization_state.unsupported_legacy_shape")
+      (error.code === "grant_invalid" || error.code === "authorization_state.unsupported_legacy_shape" ||
+        error.code === "unsupported_grant_version")
     ) {
       return null;
     }
@@ -15577,12 +15606,15 @@ function getInactiveTokenBinding(row: TokenIntrospectionRow): Record<string, unk
   return {};
 }
 
-function inactiveInvalidGrantToken(row: TokenIntrospectionRow): TokenIntrospectionResult {
+function inactiveInvalidGrantToken(
+  row: TokenIntrospectionRow,
+  reason: "grant_invalid" | "unsupported_grant_version" = "grant_invalid",
+): TokenIntrospectionResult {
   return {
     active: false,
     client_id: row.client_id,
     grant_id: row.grant_id,
-    inactive_reason: "grant_invalid",
+    inactive_reason: reason,
     scenario_id: row.scenario_id,
     subject_id: row.subject_id,
     trace_id: row.trace_id,
@@ -15654,6 +15686,9 @@ function enrichClientTokenIntrospection(
   } catch (err: unknown) {
     if (isAuthError(err) && err.code === "authorization_state.unsupported_legacy_shape") {
       return inactiveUnsupportedLegacyGrantToken(row);
+    }
+    if (isAuthError(err) && err.code === "unsupported_grant_version") {
+      return inactiveInvalidGrantToken(row, err.code);
     }
     if (!isAuthError(err) || err.code !== "grant_invalid") {
       throw err;
@@ -15798,6 +15833,8 @@ export async function getGrantSubjectId(grantId: string): Promise<string | null>
  * Revoke a grant
  */
 interface GrantRevocationContext {
+  /** Whose action ends the access. The owner is told it; without it they are told that nobody recorded it. */
+  endedBy?: GrantEndedBy;
   /** Only the authenticated owner route may supply this for an explicit delete choice. */
   ownerErasureSubjectId?: string;
   /** The grants the instruction to delete is for, when the owner chose for each grant. Absent means all of them. */
@@ -15809,6 +15846,13 @@ interface GrantRevocationContext {
   trace_id?: string | null;
 }
 
+/** Only for grants the same transaction took from active to revoked: an older ending keeps no recorded cause. */
+const POSTGRES_RECORD_ENDED_BY_SQL =
+  "UPDATE pdpp_lifecycle_grants SET ended_by = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND ending = 'revoked' AND ended_by IS NULL";
+const recordSqliteEndedBy = (endedBy: GrantEndedBy, grantId: string): void => {
+  exec(referenceQueries.authGrantLifecycleRecordEndedBy, [endedBy, grantId]);
+};
+
 /**
  * End one grant inside the caller's transaction. `ownerErasureSubjectId` also records the instruction to delete what the
  * app holds, for that person's grant only.
@@ -15816,7 +15860,8 @@ interface GrantRevocationContext {
 export async function endGrantInPostgresTransaction(
   client: PostgresTransactionClient,
   grantId: string,
-  ownerErasureSubjectId?: string
+  ownerErasureSubjectId?: string,
+  endedBy?: GrantEndedBy
 ): Promise<boolean> {
   // The person's key, the grant's key, then the rows in the order above (`lockAccessRows`).
   const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [grantId]);
@@ -15838,6 +15883,9 @@ export async function endGrantInPostgresTransaction(
   crashPoint("grant-revoke:in-cascade");
   await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
   await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
+  if (endedBy !== undefined && state.rows[0]?.status === "active") {
+    await client.query(POSTGRES_RECORD_ENDED_BY_SQL, [endedBy, [grantId], subject]);
+  }
   if (ownerErasureSubjectId !== undefined) {
     const acceptedAt = nowIso();
     const written = await client.query(
@@ -15854,7 +15902,7 @@ export async function endGrantInPostgresTransaction(
 }
 
 /** The same ending for SQLite, inside the caller's transaction. */
-export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string): boolean {
+export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string, endedBy?: GrantEndedBy): boolean {
   const row = getDb().prepare("SELECT subject_id, status FROM grants WHERE grant_id = ?")
     .get(grantId) as { subject_id: string; status: string } | undefined;
   if (ownerErasureSubjectId !== undefined && row?.subject_id !== ownerErasureSubjectId) {
@@ -15864,6 +15912,7 @@ export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubject
   crashPoint("grant-revoke:in-cascade");
   exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
   exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
+  if (endedBy !== undefined && row?.status === "active") recordSqliteEndedBy(endedBy, grantId);
   if (ownerErasureSubjectId !== undefined) {
     const acceptedAt = nowIso();
     const written = exec(referenceQueries.authGrantLifecycleRecordOwnerInstruction,
@@ -15873,13 +15922,13 @@ export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubject
   return row?.status === "active";
 }
 
-async function revokeGrantStorage(grantId: string, ownerErasureSubjectId?: string): Promise<void> {
+async function revokeGrantStorage(grantId: string, { endedBy, ownerErasureSubjectId }: GrantRevocationContext): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
   if (isPostgresStorageBackend()) {
-    await withPostgresTransaction((client) => endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId));
+    await withPostgresTransaction((client) => endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId, endedBy));
     return;
   }
-  const ending = () => endGrantInSqliteTransaction(grantId, ownerErasureSubjectId);
+  const ending = () => endGrantInSqliteTransaction(grantId, ownerErasureSubjectId, endedBy);
   if (ownerErasureSubjectId !== undefined) writeTransaction(ending);
   else transaction(ending);
 }
@@ -15939,7 +15988,7 @@ export async function revokeGrant(
 ): Promise<{ request_id: string | null; trace_id: string | null }> {
   const row0 = await readGrantForRevocation(grantId);
 
-  await revokeGrantStorage(grantId, context.ownerErasureSubjectId);
+  await revokeGrantStorage(grantId, context);
   if (row0) {
     await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);
   }
@@ -15981,7 +16030,7 @@ async function endAppAccessPostgres(
   requestedGrantIds: readonly string[],
   packageIds: readonly string[],
   revokedAt: string,
-  { ownerErasureGrantIds, ownerErasureReportedAt, ownerErasureSubjectId }: GrantRevocationContext
+  { endedBy, ownerErasureGrantIds, ownerErasureReportedAt, ownerErasureSubjectId }: GrantRevocationContext
 ): Promise<EndedAppAccess> {
   const subjectId = requirePersonScope(scope).personId;
   return await withPostgresTransaction(async (client) => {
@@ -16009,7 +16058,7 @@ async function endAppAccessPostgres(
     if (ownerErasureSubjectId !== undefined) {
       for (const grantId of grantIds) {
         const erased = ownerErasureGrantIds === undefined || ownerErasureGrantIds.includes(grantId);
-        await endGrantInPostgresTransaction(client, grantId, erased ? ownerErasureSubjectId : undefined);
+        await endGrantInPostgresTransaction(client, grantId, erased ? ownerErasureSubjectId : undefined, endedBy);
         if (erased && ownerErasureReportedAt) {
           await client.query(
             `UPDATE pdpp_lifecycle_grants
@@ -16034,6 +16083,10 @@ async function endAppAccessPostgres(
         grantIds,
         subjectId,
       ]);
+      if (endedBy !== undefined) {
+        const active = granted.rows.filter((row) => row.status === "active").map((row) => row.grant_id);
+        await client.query(POSTGRES_RECORD_ENDED_BY_SQL, [endedBy, active, subjectId]);
+      }
     }
     crashPoint("app-removal:after-grants-revoked");
     await client.query(
@@ -16067,7 +16120,7 @@ function endAppAccessSqlite(
   requestedGrantIds: readonly string[],
   packageIds: readonly string[],
   revokedAt: string,
-  { ownerErasureGrantIds, ownerErasureReportedAt, ownerErasureSubjectId }: GrantRevocationContext
+  { endedBy, ownerErasureGrantIds, ownerErasureReportedAt, ownerErasureSubjectId }: GrantRevocationContext
 ): EndedAppAccess {
   const subjectId = requirePersonScope(scope).personId;
   return (ownerErasureSubjectId !== undefined ? writeTransaction : transaction)(() => {
@@ -16103,9 +16156,9 @@ function endAppAccessSqlite(
       }
       rows.push(row);
     }
-    for (const grantId of grantIds) {
+    for (const { grant_id: grantId, status } of rows) {
       if (ownerErasureSubjectId !== undefined && (ownerErasureGrantIds === undefined || ownerErasureGrantIds.includes(grantId))) {
-        endGrantInSqliteTransaction(grantId, ownerErasureSubjectId);
+        endGrantInSqliteTransaction(grantId, ownerErasureSubjectId, endedBy);
         if (ownerErasureReportedAt) {
           exec(referenceQueries.authGrantLifecycleRecordReceived, [revokedAt, ownerErasureReportedAt, grantId, subjectId]);
         }
@@ -16117,6 +16170,7 @@ function endAppAccessSqlite(
       crashPoint("grant-revoke:in-cascade");
       db.prepare("UPDATE tokens SET revoked = 1 WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
       db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
+      if (endedBy !== undefined && status === "active") recordSqliteEndedBy(endedBy, grantId);
     }
     crashPoint("app-removal:after-grants-revoked");
     for (const packageId of packageIds) {

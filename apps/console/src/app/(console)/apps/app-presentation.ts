@@ -1,9 +1,25 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { approvalEndingReason } from "@pdpp/display";
 import { personDate, type PersonZone } from "../history/day-cut.ts";
 import type { AppAccess } from "./app-access.ts";
 import type { GrantSummary } from "../lib/ref-client.ts";
+
+/** One ended permission of an app: when, on whose action, and whether the person already asked for the data to go. */
+export interface AppEnding {
+  readonly at: string;
+  readonly cause: "owner" | "client" | "server" | "expired" | null;
+  readonly deletionAsked: boolean;
+}
+
+/** When and why the app's access ended, from its latest ending. "relative" is a phrase such as "3 days ago". */
+export function appEndingLine(app: string, relative: string, endings: readonly AppEnding[]): string {
+  const [latest] = [...endings].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  if (!latest) return `It ended ${relative}.`;
+  if (latest.cause === null) return `It ended ${relative}. DataConnect did not record why.`;
+  return `${approvalEndingReason(latest.cause, app).slice(0, -1)} ${relative}.`;
+}
 
 /** Words for what the app has actually reported, not a promise of deletion. */
 export function grantDeletionLine(row: Pick<GrantSummary, "lifecycle">, formatDate: (iso: string) => string): string | null {

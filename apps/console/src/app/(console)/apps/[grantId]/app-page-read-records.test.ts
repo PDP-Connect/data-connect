@@ -63,9 +63,11 @@ test("app detail uses the shared relative time for recently removed access", asy
   const now = Date.parse("2026-12-01T12:00:00Z");
   const html = await renderApp({
     app: { ...app, state: "stopped", stoppedAt: new Date(now - 55_000).toISOString(), stoppedReason: "removed" },
+    endings: [{ at: new Date(now - 55_000).toISOString(), cause: "owner", deletionAsked: false }],
     recent: { language: "en-US", offset: 0, now, rows: [], sources: [] },
   });
-  assert.match(html, /You removed it just now\./);
+  assert.match(html, /You ended this access just now\./);
+  assert.match(html, /Choose what happens to it/, "the question about the data stays open until deletion is asked for");
 });
 
 for (const [sourceId, expectedName] of [

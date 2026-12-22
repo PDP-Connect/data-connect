@@ -734,6 +734,7 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 	record("UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
 	record("UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND revoked = FALSE", [subject]);
 	record("UPDATE grants SET status = 'revoked' WHERE subject_id = ? AND status = 'active'", [subject]);
+	record("UPDATE pdpp_lifecycle_grants SET ended_by = 'server' WHERE subject_id = ? AND ending = 'revoked' AND ended_by IS NULL AND ended_at >= ?", [subject, at]);
 	record("UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
 	record("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
 	record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);

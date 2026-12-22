@@ -205,6 +205,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantsListForEnding: ReadManyQuery;
   readonly authGrantLifecycleLookupByDigest: ReadManyQuery;
   readonly authGrantLifecycleRecoveryReview: ReadOneQuery;
+  readonly authGrantLifecycleRecordEndedBy: MutationQuery;
   readonly authGrantLifecycleRecordOwnerInstruction: MutationQuery;
   readonly authGrantPackageMembersExpiriesByPackage: SmallEnumerationQuery;
   readonly authGrantPackageMembersGetPackageIdByGrant: ReadOneQuery;
@@ -953,6 +954,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authGrantsListForEnding",
     "authGrantLifecycleListRetainedReportsForOwner",
     "authGrantLifecycleLookupByDigest",
+    "authGrantLifecycleRecordEndedBy",
     "authGrantLifecycleRecordOwnerInstruction",
     "authGrantPackageMembersListAllByPackage",
     "authGrantPackageMembersExpiriesByPackage",

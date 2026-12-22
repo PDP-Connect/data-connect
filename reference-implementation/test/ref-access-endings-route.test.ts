@@ -145,6 +145,7 @@ test("end passes erasure scope only when a grant is chosen for deletion", async 
       body: { action: "revoke", grant_ids: ["one", "two"], dispositions: { one: choice, two: "keep" } },
     });
     assert.deepEqual(f.writes, [[f.owner, { grantIds: ["one", "two"], packageIds: [] }, {
+      endedBy: "owner",
       request_id: "fixture-request",
       ...(choice === "delete" && { ownerErasureSubjectId: "fixture-owner", ownerErasureGrantIds: ["one"] }),
     }]]);

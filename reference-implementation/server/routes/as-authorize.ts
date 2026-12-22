@@ -340,7 +340,7 @@ export interface MountAsAuthorizeContext {
   /** Provider name for picker HTML rendering. */
   providerName: string;
   /** Best-effort cleanup for a package created before downstream code issuance failed. */
-  revokeGrantPackage?: (packageId: string, opts?: { request_id?: string | null }) => Promise<unknown>;
+  revokeGrantPackage?: (packageId: string, opts?: { endedBy?: "server"; request_id?: string | null }) => Promise<unknown>;
   /** CSRF enforcement middleware. */
   requireCsrf: MiddlewareHandler;
   /** Owner-session enforcement middleware. */
@@ -1343,7 +1343,7 @@ async function issueHostedMcpDecision(
     // Once a package exists or may have committed, keep the request spent to prevent a second mint.
     if (ctx.revokeGrantPackage) {
       try {
-        await ctx.revokeGrantPackage(packageId, { request_id: null });
+        await ctx.revokeGrantPackage(packageId, { endedBy: "server", request_id: null });
       } catch {
         // Cleanup is best effort. The challenge remains accepted.
       }

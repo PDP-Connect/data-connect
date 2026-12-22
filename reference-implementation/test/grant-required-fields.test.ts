@@ -194,3 +194,57 @@ async function updateSyntheticGrant(grantId: string, alter: (grant: JsonObject) 
   alter(grant);
   getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
 }
+
+test("persisted grant version, HTTP contract version and declaration revision are distinct", async () => {
+  const fx = await startReadFixture({ grantedFields: ["description"], records: RECORDS });
+  try {
+    const url = `${fx.base}?limit=5`;
+    const good = await fetchJson(url, fx.client);
+    assert.equal(good.status, 200);
+    assert.ok((good.body.data as unknown[]).length > 0);
+    assert.match(String(fx.grant.version), /^0\./u);
+
+    const headers = new Headers(fx.client.headers);
+    headers.set("PDPP-Version", "9.0");
+    const wrongHttp = await fetch(url, { ...fx.client, headers });
+    assert.equal(wrongHttp.status, 400);
+    const httpError = ((await wrongHttp.json()) as JsonObject).error as JsonObject;
+    assert.equal(httpError.code, "unsupported_version");
+    assert.match(String(httpError.message), /PDPP-Version/u);
+
+    await narrowGithubRequiredFields(fx.asUrl);
+    assert.equal((await fetchJson(url, fx.client)).status, 200);
+
+    const inspect = async () => fetchJson(`${fx.asUrl}/introspect`, {
+      body: JSON.stringify({ token: fx.token }), headers: introspectionHeaders(), method: "POST",
+    });
+    for (const [version, status, code] of [
+      ["9.1.0", 400, "unsupported_version"],
+      ["9.invalid", 403, "grant_invalid"],
+      [undefined, 403, "grant_invalid"],
+    ] as const) {
+      await updateSyntheticGrant(fx.grantId, (grant) => {
+        if (version === undefined) delete grant.version;
+        else grant.version = version;
+      });
+      const response = await fetch(url, fx.client);
+      const body = (await response.json()) as JsonObject;
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get("WWW-Authenticate"), null);
+      assert.equal(body.data, undefined);
+      const error = body.error as JsonObject;
+      assert.equal(error.code, code);
+      if (status === 400) assert.equal(error.message, "The grant version is not supported by this server");
+      const remote = await inspect();
+      assert.equal(remote.status, 200);
+      assert.equal(remote.body.active, false);
+      assert.equal(remote.body.inactive_reason, status === 400 ? "unsupported_grant_version" : "grant_invalid");
+      assert.equal(remote.body.authorization_details, undefined);
+    }
+    await updateSyntheticGrant(fx.grantId, (grant) => { grant.version = fx.grant.version; });
+    const restored = await fetchJson(url, fx.client);
+    assert.equal(restored.status, 200, "the same token remains usable when the grant version is supported again");
+  } finally {
+    await fx.close();
+  }
+});
