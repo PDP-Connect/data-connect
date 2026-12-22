@@ -195,6 +195,8 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantLifecycleEnsureGrant: MutationQuery;
   readonly authGrantLifecycleInsertCredential: MutationQuery;
   readonly authGrantLifecycleInsertCredentialGrant: MutationQuery;
+  readonly authGrantLifecycleListForOwner: ReadManyQuery;
+  readonly authGrantLifecycleListRetainedReportsForOwner: ReadManyQuery;
   readonly authGrantLifecycleLookupByDigest: ReadManyQuery;
   readonly authGrantLifecycleRecoveryReview: ReadOneQuery;
   readonly authGrantLifecycleRecordOwnerInstruction: MutationQuery;
@@ -937,6 +939,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authGrantLifecycleRecoveryReview",
     "authGrantLifecycleInsertCredential",
     "authGrantLifecycleInsertCredentialGrant",
+    "authGrantLifecycleListForOwner",
+    "authGrantLifecycleListRetainedReportsForOwner",
     "authGrantLifecycleLookupByDigest",
     "authGrantLifecycleRecordOwnerInstruction",
     "authGrantPackageMembersListAllByPackage",

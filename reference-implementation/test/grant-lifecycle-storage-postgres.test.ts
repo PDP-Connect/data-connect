@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest } from "../server/stores/grant-lifecycle-storage.ts";
+import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest, readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -34,6 +34,10 @@ test("lifecycle PostgreSQL bootstrap creates durable owner-scoped history and cr
     await initPostgresStorage({ backend: "postgres", databaseUrl: url });
     const rows = await postgresQuery("SELECT retained_until FROM pdpp_lifecycle_retained_reports WHERE instruction_id = $1", [instruction]);
     assert.deepEqual(rows.rows, [{ retained_until: "unknown" }]);
+    const seen = (await readOwnerGrantLifecycles([grant, "no-record"], scopeFor("owner-a"))).get(grant);
+    assert.equal(seen?.erasure?.latest_stage, "exception_reported");
+    assert.deepEqual(seen.erasure.exceptions, [{ reported_at: "2026-01-02T00:00:00Z", retained_until: "unknown", basis: null, scope: null }]);
+    assert.equal((await readOwnerGrantLifecycles([grant], scopeFor("owner-b"))).size, 0);
     assert.equal(await disableCompromisedLifecycleCredential(digest, scopeFor("owner-b"), "client-a"), false);
     const before = await lookupGrantLifecycleByCredentialDigest(digest);
     assert.ok(before);
