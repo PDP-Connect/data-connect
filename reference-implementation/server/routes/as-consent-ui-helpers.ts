@@ -55,6 +55,7 @@ import {
   approvalEndOfDay,
   approvalEnd,
   humanizeFieldLabel,
+  approvalAccessMode,
   approvalDuration,
   approvalDurationWords,
   approvalBarPinned,
@@ -1635,8 +1636,10 @@ export function renderSingleConsentIdentity(
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
 
-function renderApprovalDuration(text: string, ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
+function renderApprovalDuration(text: string, ui: ConsentUiRenderer, accessMode?: unknown): string {
+  const mode = approvalAccessMode(accessMode);
+  const modeLine = mode ? `<p data-approval-access-mode>${ui.escapeHtml(mode)}</p>` : "";
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${modeLine}<p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
 }
 
 function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
@@ -2886,13 +2889,14 @@ function renderBatchDuration(
   live = false,
 ): string {
   const durations = cards.map(card => approvalDuration(card.access_mode, expiresAt));
-  if (new Set(durations).size <= 1) {
-    return renderApprovalDuration(durations[0] ?? approvalDurationWords.unknown, ui);
+  const oneMode = cards.every(card => card.access_mode === cards[0]?.access_mode);
+  if (new Set(durations).size <= 1 && oneMode) {
+    return renderApprovalDuration(durations[0] ?? approvalDurationWords.unknown, ui, cards[0]?.access_mode);
   }
   const facts = durations.map((duration, index) => {
     const card = cards[index];
     const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
-    return `<p${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · ${ui.escapeHtml(duration)}</p>`;
+    return `<p${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · ${ui.escapeHtml([approvalAccessMode(card?.access_mode), duration].filter(Boolean).join(" "))}</p>`;
   }).join("");
   return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${facts}</div></section>`;
 }
@@ -3354,7 +3358,7 @@ function renderReviewedSingleConsentHtml(
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
-      duration: renderApprovalDuration(duration, ui),
+      duration: renderApprovalDuration(duration, ui, review.access_mode),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui),
     }),
@@ -3520,7 +3524,7 @@ export function renderPendingGrantConsentHtml(
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
-      duration: renderApprovalDuration(duration, ui),
+      duration: renderApprovalDuration(duration, ui, selection.access_mode),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing,
     }),

@@ -58,7 +58,7 @@ function isLanguageMap(value: unknown): value is Readonly<Record<string, string>
 
 /**
  * The version of a display value to show. Returns null when the value is neither a string nor a language map with an
- * entry, so callers keep their own fallback (for example a humanized name).
+ * entry for a wanted or the default language, so callers keep their own fallback (for example a humanized name).
  */
 export function lookupDisplayText(
   value: unknown,
@@ -83,8 +83,8 @@ export function lookupDisplayText(
       candidate = candidate.slice(0, Math.max(0, candidate.lastIndexOf("-"))).replace(/-[a-z0-9]$/, "");
     }
   }
-  // The contract requires a version in `default_language`; the first one stands in only for text that never passed it.
-  return byLowerTag.get(defaultLanguage?.toLowerCase() ?? "") ?? byLowerTag.values().next().value ?? null;
+  // The contract requires a version in `default_language`. A map that never passed it is not guessed at.
+  return byLowerTag.get(defaultLanguage?.toLowerCase() ?? "") ?? null;
 }
 
 /** A stream's `display` as declared: each value a string or a language map. */

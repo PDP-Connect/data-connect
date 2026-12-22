@@ -41,6 +41,7 @@ import {
   approvalHeldDataLabel,
   connectionAccountLabels,
   approvalPurpose,
+  approvalAccessMode,
   approvalDuration,
   approvalEndSentence,
   HOSTED_SINGLE_USE_TTL_MS,
@@ -1295,6 +1296,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     <section className={styles.duration} data-approval-duration aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
       {review || scriptsPending ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
+      {review && approvalAccessMode(review.facts.accessMode) ? <p data-approval-access-mode>{approvalAccessMode(review.facts.accessMode)}</p> : null}
       <p>{!review && durationChoice === "custom" && customEnd ? approvalCustomEndLine : durationSentence}</p>
     </section>
   );

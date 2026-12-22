@@ -212,3 +212,10 @@ test("History account names stay distinct across UTC midnight and on the same lo
   assert.deepEqual([...names.values()].map(name => name.line), ["Gmail · Account 1", "Gmail · Account 3", "Gmail · Account 2"]);
   assert.deepEqual(connectionPresentationNames([...rows].reverse()), names);
 });
+
+test("a request for one-time access says so, and an ongoing one adds nothing to its end date", async () => {
+  const { approvalAccessMode, approvalOneTimeAccess } = await import("@pdpp/display");
+  assert.equal(approvalAccessMode("single_use"), approvalOneTimeAccess);
+  assert.equal(approvalAccessMode("continuous"), "");
+  assert.equal(approvalAccessMode(undefined), "");
+});

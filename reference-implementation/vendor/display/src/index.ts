@@ -45,6 +45,8 @@ export {
   approvalCopies,
   approvalHeldDataDisclosure,
   approvalHeldDataLabel,
+  approvalAccessMode,
+  approvalOneTimeAccess,
   approvalDuration,
   approvalDurationChoiceLabels,
   approvalDurationWords,
