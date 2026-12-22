@@ -35,6 +35,7 @@ import { executeAsConsentExchange } from "../../operations/as-consent-exchange/i
 import { isDamagedPendingRequestError, isOwnerOnlyRefusal, type PendingConsentAccessOptions } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
+import { resolveExactGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { type LifecycleRecoveryReview, lifecycleRecoveryReviewJson } from "../stores/lifecycle-recovery-review.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
@@ -115,6 +116,7 @@ interface ConsentStore {
       baseUrl?: string | null;
       confirmedApproveAll?: boolean;
       finalizeReview?: boolean;
+      ownerExpiresAt?: string;
       personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
       sourceNarrowing?: Record<number, SourceNarrowing>;
       subjectId?: string | null;
@@ -935,10 +937,17 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
+        // The owner may end this access at a time of their own choice; the reviewed page and the grant then carry it.
+        const ownerEnd = req.body?.expires_at === undefined ? null : resolveExactGrantExpiry(req.body.expires_at);
+        if (ownerEnd && "error" in ownerEnd) {
+          ctx.pdppError(res, 400, "invalid_request", ownerEnd.error, "expires_at");
+          return;
+        }
         const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
           ai_training_consented: req.body?.ai_training_consented,
           baseUrl: resolveBaseUrlForRequest(req),
           finalizeReview: true,
+          ...(ownerEnd ? { ownerExpiresAt: ownerEnd.expiresAt } : {}),
           personalScope: { allowUnbound: true, scope, surface: "link" },
           subjectId,
           ...batchSelection,

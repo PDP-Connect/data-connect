@@ -8866,9 +8866,20 @@ interface PendingConsentDisplayOptions extends Record<string, unknown> {
   confirmedApproveAll?: boolean;
   finalizeReview?: boolean;
   nativeManifest?: DbRow | null;
+  /** The end the owner chose for this grant, as the stored ISO instant. */
+  ownerExpiresAt?: string;
   personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
   sourceNarrowing?: Record<string, unknown>;
   subjectId?: string | null;
+}
+
+/** When a grant under review ends: the owner's choice, and never later than a single-use grant's fixed end. */
+function reviewedGrantEnd(accessMode: unknown, ownerExpiresAt: string | undefined): string | null {
+  if (accessMode !== "single_use") {
+    return ownerExpiresAt ?? null;
+  }
+  const latest = new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString();
+  return ownerExpiresAt !== undefined && ownerExpiresAt < latest ? ownerExpiresAt : latest;
 }
 
 async function getPendingConsentBatch(
@@ -8888,6 +8899,9 @@ async function getPendingConsentBatch(
       opts.confirmedApproveAll === true;
     if (opts.ai_training_consented !== undefined && hasFinalChoice) {
       throw bindingError("invalid_request", "Batch approval review does not accept ai_training_consented");
+    }
+    if (opts.ownerExpiresAt !== undefined) {
+      throw bindingError("invalid_request", "A request for more than one source does not accept expires_at");
     }
     if (opts.finalizeReview && opts.subjectId && hasFinalChoice) {
       const batchState = await buildReviewedBatchApprovalState(request, row, opts.subjectId, {
@@ -9750,6 +9764,9 @@ async function getReviewedPendingConsentProjection(
     }
     return getPendingConsentBatch(request, row, opts);
   }
+  if (opts.ownerExpiresAt !== undefined && persisted.artifact.expires_at !== opts.ownerExpiresAt) {
+    throw bindingError("invalid_request", "This request is already reviewed with a different end. Start again to change it.");
+  }
   const artifactStreams = Array.isArray(persisted.artifact.resolved_streams)
     ? (persisted.artifact.resolved_streams as StreamSelection[])
     : [];
@@ -9868,10 +9885,7 @@ async function displayPendingConsent(
       const artifact = buildApprovalReviewArtifact({
         aiTrainingConsented,
         client: request.client,
-        expiresAt:
-          request.selection.access_mode === "single_use"
-            ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
-            : null,
+        expiresAt: reviewedGrantEnd(request.selection.access_mode, opts.ownerExpiresAt),
         request,
         resolvedStreams: resolvedStreams ?? [],
         subjectId: opts.subjectId,
