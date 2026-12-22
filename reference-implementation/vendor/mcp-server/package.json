@@ -32,13 +32,13 @@
     "pack:dry-run": "pnpm run build && npm pack --dry-run --ignore-scripts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@pdpp/cli": "*",
     "@pdpp/read-core": "*",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "keywords": [
     "pdpp",

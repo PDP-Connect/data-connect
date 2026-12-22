@@ -52,10 +52,10 @@
     "@pdpp/connector-protocol": "0.0.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@types/node": "^26.6.11",
-    "tsx": "^4.23.15",
-    "ultracite": "^8.3.1"
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "ultracite": "^8.3.2"
   },
   "engines": {
     "node": ">=22.14.0"
