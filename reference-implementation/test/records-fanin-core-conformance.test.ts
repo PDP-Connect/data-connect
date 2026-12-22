@@ -1826,6 +1826,44 @@ fanInCase("G1 a client filter pages across connections without loss or duplicate
   }
 });
 
+fanInCase("G2 a record that leaves the time window is one removal without a time, and an unseen one is nothing", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const grant = f.grant(EVENTS);
+  const [streamGrant] = grant.streams as Json[];
+  assert.ok(streamGrant);
+  streamGrant.time_constraint = { field: "occurred_at", since: iso(0), until: iso(10) };
+  const feeds = [
+    (p: Json) => fanIn(f, f.bindings, EVENTS, grant, p),
+    (p: Json) =>
+      queryRecords(
+        { connector_id: f.connectorId, connector_instance_id: f.instance("a") },
+        EVENTS,
+        grant as never,
+        p as never,
+        f.manifest as never
+      ) as unknown as Promise<ListPage>,
+  ];
+  await f.ingest(f.instance("a"), EVENTS, { id: "leaves", occurred_at: iso(1), title: "x" });
+  await f.ingest(f.instance("a"), EVENTS, { id: "outside", occurred_at: iso(20), title: "x" });
+  const starts = await Promise.all(feeds.map((feed) => traverse(feed, { changes_since: "beginning", limit: 10 })));
+  const later = { emittedAt: "2026-10-02T00:00:00.000Z" };
+  await f.ingest(f.instance("a"), EVENTS, { id: "leaves", occurred_at: iso(20), title: "x" }, later);
+  await f.ingest(f.instance("a"), EVENTS, { id: "outside", occurred_at: iso(21), title: "x" }, later);
+  await f.ingest(f.instance("a"), EVENTS, { id: "passes", occurred_at: iso(2), title: "x" }, later);
+  await f.ingest(f.instance("a"), EVENTS, { id: "passes", occurred_at: iso(22), title: "x" }, later);
+  for (const [index, feed] of feeds.entries()) {
+    const pages = await traverse(feed, {
+      changes_since: String(starts[index]?.at(-1)?.next_changes_since),
+      limit: 10,
+    });
+    const records = pages.flatMap((page) => page.data);
+    assert.deepEqual(records.map((record) => [record.id, record.deleted, record.removal]), [["leaves", true, "left_query"]]);
+    for (const member of ["data", "deleted_at", "emitted_at"]) {
+      assert.equal(member in (records[0] ?? {}), false, `the removal carries no ${member}`);
+    }
+  }
+});
+
 fanInCase("G2 a record that leaves a client filter is the single-connection tombstone in a fan-in session", async (backend) => {
   const f = await fixture(backend, ["a", "b"]);
   const oracleInstance = f.instance("tomb_oracle");

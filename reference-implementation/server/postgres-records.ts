@@ -1173,6 +1173,20 @@ function deletedResponseRecord({
   return record;
 }
 
+function leftQueryResponseRecord({
+  stream,
+  recordKey,
+  identity,
+}: {
+  stream: string;
+  recordKey: string;
+  identity: RecordIdentity | null;
+}): ResponseRecord {
+  const record: ResponseRecord = { deleted: true, id: recordKey, object: "record", removal: "left_query", stream };
+  decorateRecordWithConnectionIdentity(record, identity);
+  return record;
+}
+
 /**
  * Attach canonical `connection_id` and the deprecated `connector_instance_id`
  * alias to a response record when the runtime knows the binding without
@@ -2442,9 +2456,8 @@ async function visiblePostgresChange(
     return previousVisible ? deletedResponseRecord({ identity, row: current, stream }) : null;
   }
   if (!(isVisiblePostgresSnapshot(current, effective) && passesRequestFilters(current.data, compiledFilters))) {
-    return previousVisible && compiledFilters?.some((filter) => filter.kind === "client")
-      ? deletedResponseRecord({ identity, row: { ...current, deleted_at: current.emitted_at }, stream })
-      : null;
+    // The record still exists but left this read's window or filter. Core §4 "Visibility": one removal, without a time.
+    return previousVisible ? leftQueryResponseRecord({ identity, recordKey: candidate.key, stream }) : null;
   }
   const fields = effective.fields ?? null;
   const eligibilityFields = effective.eligibilityFields === undefined ? fields : effective.eligibilityFields;

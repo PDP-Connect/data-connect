@@ -422,7 +422,8 @@ export interface ResponseRecord {
   deleted?: boolean;
   deleted_at?: string | null;
   display_name?: string;
-  emitted_at: string;
+  // Absent only on a `left_query` removal, which has no time of its own.
+  emitted_at?: string;
   expanded?: Record<string, unknown>;
   id: string;
   instance_id?: string;
@@ -5029,20 +5030,14 @@ function resolveChangedRecord(
   }
 
   if (!(currentVisible && current?.data && passesRequestFilters(current.data, compiledFilters))) {
-    if (
-      compiledFilters.some((filter) => filter.kind === "client") &&
-      previousVisible &&
-      previous?.data &&
-      passesRequestFilters(previous.data, compiledFilters) &&
-      current
-    ) {
+    // The record still exists but left this read's window or filter. Core §4 "Visibility": one removal, without a time.
+    if (current && previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)) {
       const tombstone: ResponseRecord = {
         object: "record",
         stream,
         id: candidate.key,
         deleted: true,
-        deleted_at: current.emitted_at,
-        emitted_at: current.emitted_at,
+        removal: "left_query",
       };
       decorateRecordWithConnectionIdentity(tombstone, recordIdentity);
       return tombstone;
