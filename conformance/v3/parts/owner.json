@@ -80,20 +80,6 @@
       "returns": {
         "instanceIds": "$.data[*].connection_id"
       }
-    },
-    "ownerTokenMint": {
-      "method": "POST",
-      "url": "{as}/oauth/owner_bearer",
-      "as": "owner",
-      "headers": {
-        "content-type": "application/json"
-      },
-      "body": {
-        "client_id": "dataconnect-console"
-      },
-      "returns": {
-        "token": "$.access_token"
-      }
     }
   }
 }
