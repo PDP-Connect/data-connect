@@ -141,7 +141,7 @@ export function assertLocalSchemaReferences(schema: unknown, path: string): void
 
 /** Validate the embedded schema itself, without compiling it or fetching remote schemas. */
 export function requireRecordSchemaMeta(schema: object, streamName: string, path: string): void {
-  let valid = false;
+  let valid: boolean;
   try {
     valid = ajv.validateSchema(schema);
   } catch {
