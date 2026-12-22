@@ -345,8 +345,8 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       postcss:
         specifier: ^8.5.34
         version: 8.5.34
@@ -595,8 +595,8 @@ importers:
         specifier: 0.0.1
         version: link:../connector-protocol
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -610,8 +610,8 @@ importers:
         specifier: 1.63.0
         version: 1.63.0
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -706,8 +706,8 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       qs:
         specifier: ^6.16.1
         version: 6.17.1
@@ -5970,8 +5970,13 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -8446,7 +8451,7 @@ snapshots:
       p-retry: 8.0.1
       patchright: 1.63.0
       pdf-parse: 2.4.5
-      playwright: 1.65.1
+      playwright: 1.66.1
       saxes: 6.0.0
       ws: 8.23.1
       zod: 4.6.7
@@ -12239,9 +12244,11 @@ snapshots:
 
   playwright-core@1.65.1: {}
 
-  playwright@1.65.1:
+  playwright-core@1.66.1: {}
+
+  playwright@1.66.1:
     dependencies:
-      playwright-core: 1.65.1
+      playwright-core: 1.66.1
 
   postcss-selector-parser@7.1.6:
     dependencies:
