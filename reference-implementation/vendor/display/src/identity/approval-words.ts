@@ -703,10 +703,19 @@ export function approvalCopies(app: string): string {
   return `Removing access stops new reads. ${app} may keep what it has already read.`;
 }
 
+/** The name of several apps at once, at the start of a sentence. */
+export const approvalEachApp = "Each app";
+
+/** "This app" and "Each app" start a sentence; inside one they are "this app" and "each app". A name stays as it is. */
+function approvalMiddleName(clientName: string): string {
+  return clientName === approvalEachApp || clientName === approvalSentenceName(null)
+    ? `${clientName.slice(0, 1).toLowerCase()}${clientName.slice(1)}`
+    : clientName;
+}
+
 /** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
 export function approvalHeldDataDisclosure(clientName: string, retentionSentence = "") {
-  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
-  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
+  const middleName = approvalMiddleName(clientName);
   return {
     summary: [
       // §6:1288,1290: held data and the absence of a stated retention ceiling.
@@ -733,6 +742,28 @@ export function approvalHeldDataDisclosure(clientName: string, retentionSentence
       `If ${middleName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
     ],
   };
+}
+
+/** The choice a person makes when they end an app's access. Neither answer is chosen for them. */
+export const approvalEndingWords = {
+  question: (app: string) => `What happens to the data ${approvalMiddleName(app)} already has?`,
+  keep: "Let it keep the data",
+  delete: "Ask it to delete the data",
+} as const;
+
+/**
+ * What each answer means, in the words the person agreed from. `retentionSentences` come from {@link approvalRetention};
+ * keeping names the uses that continue and the limit, and deleting names its scope, its delay and a permanent outage.
+ */
+export function approvalEndingTerms(
+  clientName: string,
+  retentionSentences: readonly string[],
+): { keep: readonly string[]; delete: readonly string[] } {
+  const [use, learns, noAnswer, notRunning, permanentOutage, scope] = approvalHeldDataDisclosure(clientName).details;
+  return {
+    keep: [use, ...retentionSentences],
+    delete: [scope, learns, noAnswer, notRunning, permanentOutage],
+  } as { keep: readonly string[]; delete: readonly string[] };
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;

@@ -29,6 +29,7 @@
 //   operations/as-grant-revoke/index.ts  → owns envelope, trace_id surface
 //   operations/as-client-event-subscriptions/index.ts → owns side-effect
 
+import { ENDING_DISPOSITION_REQUIRED } from "../../lib/remove-app-access.ts";
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
@@ -192,7 +193,7 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       }
       const owner = req.tokenInfo as IntrospectInfo | undefined;
       if (owner?.pdpp_token_kind === "owner" && disposition === undefined) {
-        ctx.pdppError(res, 400, "invalid_request", "Say whether the app may keep the data or must delete it: pdpp_disposition is keep or delete.");
+        ctx.pdppError(res, 400, "invalid_request", ENDING_DISPOSITION_REQUIRED);
         return;
       }
       if (disposition === "delete" && (owner?.pdpp_token_kind !== "owner" || !owner.subject_id)) {

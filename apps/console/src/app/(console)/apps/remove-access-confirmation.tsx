@@ -7,6 +7,8 @@ import { Caption } from "@pdpp/brand-react";
 import { PendingButton } from "../components/pending-button.tsx";
 import { useState } from "react";
 import { Button } from "../components/button.tsx";
+import type { EndingDisposition } from "../lib/ref-client.ts";
+import { EndingChoice } from "./ending-choice.tsx";
 
 type RemoveAction = (formData: FormData) => void | { message: string } | Promise<void | { message: string }>;
 
@@ -17,6 +19,8 @@ type RemoveAction = (formData: FormData) => void | { message: string } | Promise
  */
 export function RemoveAccessConfirmation({
   action,
+  app,
+  retention,
   fields,
   id,
   onCancel,
@@ -24,6 +28,8 @@ export function RemoveAccessConfirmation({
   submitLabel,
 }: {
   action: RemoveAction;
+  app: string;
+  retention: readonly string[];
   fields: readonly (readonly [name: string, value: string])[];
   id: string;
   onCancel: () => void;
@@ -31,6 +37,7 @@ export function RemoveAccessConfirmation({
   submitLabel: string;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [choice, setChoice] = useState<EndingDisposition | null>(null);
   async function remove(formData: FormData) {
     setError(null);
     const result = await action(formData);
@@ -47,8 +54,9 @@ export function RemoveAccessConfirmation({
             <input key={`${name}:${value}`} name={name} type="hidden" value={value} />
           ))}
           <input name="confirm_revoke" type="hidden" value="yes" />
+          <EndingChoice app={app} id={id} retention={retention} onChange={setChoice} value={choice} />
           {error ? <p role="alert">{error}</p> : null}
-          <PendingButton tone="danger" type="submit" pendingLabel="Working…">
+          <PendingButton data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">
             {submitLabel}
           </PendingButton>
         </form>
@@ -63,11 +71,15 @@ export function RemoveAccessConfirmation({
 /** "Remove this access" on one access page: a button that opens the confirmation step. */
 export function RemoveThisAccess({
   action,
+  app,
+  retention,
   grantId,
   returnTo,
   sentence,
 }: {
   action: RemoveAction;
+  app: string;
+  retention: readonly string[];
   grantId: string;
   returnTo: string;
   sentence: string;
@@ -83,6 +95,8 @@ export function RemoveThisAccess({
   return (
     <RemoveAccessConfirmation
       action={action}
+      app={app}
+      retention={retention}
       fields={[
         ["grant_id", grantId],
         ["return_to", returnTo],
@@ -98,10 +112,14 @@ export function RemoveThisAccess({
 /** Package removal uses the same explicit confirmation and Cancel as app-row removal. */
 export function RemovePackageAccess({
   action,
+  app,
+  retention,
   packageId,
   sentence,
 }: {
   action: RemoveAction;
+  app: string;
+  retention: readonly string[];
   packageId: string;
   sentence: string;
 }) {
@@ -116,6 +134,8 @@ export function RemovePackageAccess({
   return (
     <RemoveAccessConfirmation
       action={action}
+      app={app}
+      retention={retention}
       fields={[["package_id", packageId]]}
       id={`remove-package-${packageId}`}
       onCancel={() => setConfirming(false)}
@@ -125,8 +145,9 @@ export function RemovePackageAccess({
   );
 }
 
-export function TechnicalRemovePackage({ action, packageId, childCount }: { action: RemoveAction; packageId: string; childCount: number }) {
+export function TechnicalRemovePackage({ action, app, retention, packageId, childCount }: { action: RemoveAction; app: string; retention: readonly string[]; packageId: string; childCount: number }) {
   const [error, setError] = useState<string | null>(null);
+  const [choice, setChoice] = useState<EndingDisposition | null>(null);
   async function remove(formData: FormData) {
     setError(null);
     const result = await action(formData);
@@ -138,7 +159,8 @@ export function TechnicalRemovePackage({ action, packageId, childCount }: { acti
       <input name="confirm_revoke" type="checkbox" value="yes" />
       <span>Confirm revoke of package <code className="font-mono">{packageId}</code> and all {childCount} child grants.</span>
     </Caption>
+    <EndingChoice app={app} id={`technical-remove-${packageId}`} retention={retention} onChange={setChoice} value={choice} />
     {error ? <p role="alert">{error}</p> : null}
-    <PendingButton tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
+    <PendingButton data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
   </form>;
 }

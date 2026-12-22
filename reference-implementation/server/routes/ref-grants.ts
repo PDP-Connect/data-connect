@@ -25,6 +25,8 @@ import {
   RefClientEventSubscriptionsNotFoundError,
 } from "../../operations/ref-client-event-subscriptions-get/index.ts";
 import { executeRefClientEventSubscriptionsList } from "../../operations/ref-client-event-subscriptions-list/index.ts";
+import { jsonObject } from "../../lib/app-access.ts";
+import { ENDING_DISPOSITION_REQUIRED } from "../../lib/remove-app-access.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type {
@@ -167,7 +169,10 @@ export interface MountRefGrantsContext {
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
   readonly requireReadAuthority: MiddlewareHandler;
-  readonly revokeGrantPackage: (id: string, opts: { request_id?: string }) => Promise<GrantPackageRevokeResult>;
+  readonly revokeGrantPackage: (
+    id: string,
+    opts: { request_id?: string; ownerErasureSubjectId?: string }
+  ) => Promise<GrantPackageRevokeResult>;
 }
 
 // Preserves the original inline validation, error codes, and defaults.
@@ -364,9 +369,15 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
       try {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const id = req.params.id ?? "";
-        const pkg = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
+        const scope = ownPersonScope(req);
+        const pkg = await ctx.getGrantPackageForOwner(id, scope);
         if (!pkg) {
           ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
+          return;
+        }
+        const disposition = jsonObject(req.body).pdpp_disposition;
+        if (disposition !== "keep" && disposition !== "delete") {
+          ctx.pdppError(res, 400, "invalid_request", ENDING_DISPOSITION_REQUIRED, "pdpp_disposition");
           return;
         }
         // Deliberately the PERSISTED status, not the reported one. `status`
@@ -380,9 +391,11 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
           return;
         }
         const xRequestId = req.headers["x-request-id"];
-        const revokeOpts: { request_id?: string } = typeof xRequestId === "string" ? { request_id: xRequestId } : {};
-        const result = await ctx.revokeGrantPackage(id, revokeOpts);
-        const after = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
+        const result = await ctx.revokeGrantPackage(id, {
+          ...(typeof xRequestId === "string" ? { request_id: xRequestId } : {}),
+          ...(disposition === "delete" ? { ownerErasureSubjectId: scope.personId } : {}),
+        });
+        const after = await ctx.getGrantPackageForOwner(id, scope);
         const body = {
           not_revoked_child_count: result.not_revoked_child_grants.length,
           not_revoked_child_grants: result.not_revoked_child_grants,

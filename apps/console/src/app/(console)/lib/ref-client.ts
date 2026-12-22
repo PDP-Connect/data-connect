@@ -1873,6 +1873,9 @@ export async function listAppAccess(
   return (await refFetch("/_ref/app-access", options, { signal })) as ListResponse<AppAccessWithEndings>;
 }
 
+/** Whether the app may keep the data it has or must delete it. The server refuses an ending without one. */
+export type EndingDisposition = RemoveAppAccessInput["pdpp_disposition"];
+
 export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
   return (await refFetch("/_ref/app-access/remove", undefined, {
     body: JSON.stringify(input),
@@ -3925,10 +3928,13 @@ export async function getCumulativeClientAccess(packageId: string): Promise<Cumu
   }
 }
 
-export async function revokeGrantPackage(packageId: string): Promise<GrantPackageRevokeResult> {
+export async function revokeGrantPackage(
+  packageId: string,
+  disposition: EndingDisposition,
+): Promise<GrantPackageRevokeResult> {
   try {
     return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, undefined, {
-      body: "{}",
+      body: JSON.stringify({ pdpp_disposition: disposition }),
       headers: { "content-type": "application/json" },
       method: "POST",
     })) as GrantPackageRevokeResult;

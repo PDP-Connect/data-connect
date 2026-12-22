@@ -12346,7 +12346,13 @@ function normalizePackageRevokeError(
 
 export async function revokeGrantPackage(
   packageId: string,
-  context: { trace_id?: string | null; scenario_id?: string | null; request_id?: string | null } = {}
+  context: {
+    trace_id?: string | null;
+    scenario_id?: string | null;
+    request_id?: string | null;
+    /** The owner who asks that the app delete the data of every grant this call ends. */
+    ownerErasureSubjectId?: string;
+  } = {}
 ): Promise<Record<string, unknown>> {
   const activeMembers = await listActiveGrantPackageMembersForRevocation(packageId);
   const revokedChildGrants: string[] = [];
