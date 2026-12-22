@@ -85,6 +85,8 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { encodeKey } from "./record-key.ts";
+export { encodeKey } from "./record-key.ts";
 import {
   assertConnectorManifestStreamSubsetSync,
   lockConnectorManifestPublication,
@@ -1488,16 +1490,6 @@ function getPrunedRecordChangeCount(connectorInstanceId: string, stream: string,
     )
     .get(connectorInstanceId, stream, versionBefore, versionBefore);
   return Number(row?.count || 0);
-}
-
-/**
- * Encode a compound key to its canonical string form (minified JSON array or plain string)
- */
-export function encodeKey(key: unknown): string {
-  if (Array.isArray(key)) {
-    return JSON.stringify(key);
-  }
-  return String(key);
 }
 
 /**

@@ -1390,6 +1390,7 @@ export interface AuthorizationServerMetadata {
   authorization_response_iss_parameter_supported?: true;
   client_id_metadata_document_supported?: true;
   code_challenge_methods_supported?: readonly string[];
+  ui_locales_supported?: readonly string[];
   device_authorization_endpoint?: string;
   grant_types_supported?: readonly string[];
   introspection_endpoint: string;
@@ -1470,6 +1471,7 @@ export function buildAuthorizationServerMetadata({
 
   if (authorizationEndpoint) {
     metadata.authorization_endpoint = authorizationEndpoint;
+    metadata.ui_locales_supported = ["en"];
     // RFC 9207: every authorization response redirect carries `iss`
     // (server/authorization-response.ts), so say so wherever the
     // authorization endpoint is advertised.

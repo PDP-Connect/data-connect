@@ -48,6 +48,7 @@ for (const [label, extra] of [
     try {
       const doc = await metadata(`http://localhost:${server.asPort}`);
       assert.deepEqual(doc.authorization_details_types_supported, [DATA_ACCESS, GRANT_LIFECYCLE]);
+      assert.deepEqual(doc.ui_locales_supported, ["en"]);
       assert.deepEqual(doc.pdpp_authorization_details_types_supported, [DATA_ACCESS, GRANT_LIFECYCLE]);
     } finally {
       await closeTestServer(server);

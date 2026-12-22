@@ -13,6 +13,7 @@ import {
   validateSelectionRequestSemantics,
 } from "@pdpp/reference-contract/public/source";
 import { compareRecordBounds, passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
+import { isCanonicalCompoundKey } from "./record-key.ts";
 import { requireSourceDeclaration, snapshotSourceDeclaration } from "./source-declaration.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -240,18 +241,7 @@ function resolveResources(
     return [...resources];
   }
   for (const resource of resources) {
-    let components: unknown;
-    try {
-      components = JSON.parse(resource);
-    } catch {
-      fail(`Stream '${stream.name}' compound resource keys must be minified JSON string arrays`, [stream.name]);
-    }
-    if (
-      !Array.isArray(components) ||
-      components.length !== stream.primary_key.length ||
-      !components.every((component) => typeof component === "string") ||
-      JSON.stringify(components) !== resource
-    ) {
+    if (!isCanonicalCompoundKey(resource, stream.primary_key.length)) {
       fail(`Stream '${stream.name}' compound resource key has the wrong shape`, [stream.name]);
     }
   }
