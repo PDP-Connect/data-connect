@@ -1269,7 +1269,7 @@ rl.on('line', (line) => {
           schema: {
             properties: {
               id: { type: "string" },
-              source_updated_at: { type: "string" },
+              source_updated_at: { type: "string", format: "date-time" },
             },
             required: ["id", "source_updated_at"],
             type: "object",

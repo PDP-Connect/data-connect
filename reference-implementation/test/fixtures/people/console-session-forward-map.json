@@ -71,9 +71,17 @@
 			"AS POST /consent/deny",
 			"AS POST /device/deny"
 		],
+		"console action (console)/apps/remove-app-action.ts#endAppAccessAction": [
+			"AS GET /owner/session",
+			"AS POST /_ref/access-endings"
+		],
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
 			"AS GET /owner/session",
 			"AS POST /_ref/app-access/remove"
+		],
+		"console action (console)/apps/remove-app-action.ts#reviewAppEndingAction": [
+			"AS GET /_ref/access-endings/review",
+			"AS GET /owner/session"
 		],
 		"console action (console)/apps/remove-full-access.ts#removeFullAccess": [
 			"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
@@ -780,6 +788,7 @@
 		],
 		"console page /apps/:grantId": [
 			"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
+			"AS GET /_ref/access-endings/review",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history",
 			"AS GET /_ref/app-history/last-read",
@@ -791,6 +800,7 @@
 			"AS GET /consent",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS POST /_ref/access-endings",
 			"AS POST /_ref/app-access/remove",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/bearers/:publicId/revoke",
@@ -1842,7 +1852,13 @@
 		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)"
 		],
+		"console action (console)/apps/remove-app-action.ts#endAppAccessAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/apps/remove-app-action.ts#reviewAppEndingAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/apps/remove-full-access.ts#removeFullAccess": [
@@ -2621,7 +2637,15 @@
 			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
+		"console action (console)/apps/remove-app-action.ts#endAppAccessAction": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
+		],
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
+		],
+		"console action (console)/apps/remove-app-action.ts#reviewAppEndingAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
