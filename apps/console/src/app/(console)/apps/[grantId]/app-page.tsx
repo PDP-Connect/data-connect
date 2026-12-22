@@ -57,9 +57,6 @@ export function AppPage({
   const keepsFullAccess = fullAccess
     ? `${app.name} keeps its full access.`
     : "Any full access stays in place.";
-  const earlierRemovalEffect = approvalOnly
-    ? keepsFullAccess
-    : "It will no longer be able to read your data.";
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -90,6 +87,11 @@ export function AppPage({
   // The stored moment with its time, in the person's zone and language: a picked day's end is a time of day there.
   const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { includeTime: true, language, offsetMinutes: offset, ...(recent?.timeZone ? { timeZone: recent.timeZone } : {}), ...(recent?.now === undefined ? {} : { now: recent.now }) }) : "";
   const endingId = useId();
+  const removalOpenerId = `${endingId}-opener`;
+  const returnToRemovalOpener = () => {
+    const row = document.getElementById(removalOpenerId)?.nextElementSibling;
+    return row?.matches("button") ? row as HTMLElement : row?.querySelector<HTMLElement>("button");
+  };
   // Only one confirmation is open at a time. The answer belongs to the question it was given for.
   const [ending, setEnding] = useState<{ key: string; choice: EndingDisposition } | null>(null);
   const confirmation = (
@@ -164,9 +166,14 @@ export function AppPage({
   const earlierDetails = (
     key: string,
     entry: EarlierRemoval | undefined,
+    clientId: string | null | undefined,
     action?: { retry: () => void; submit: (choice: EndingDisposition) => void; technicalHref: string },
-  ) =>
-    entry && entry.status !== "removed" ? (
+  ) => {
+    const otherApproval = connections.some((connection) => connection.clientId !== clientId);
+    const earlierRemovalEffect = otherApproval
+      ? `This connection ends. ${app.name} can still read your data through its other approval.`
+      : approvalOnly ? keepsFullAccess : "It will no longer be able to read your data.";
+    return entry && entry.status !== "removed" ? (
       <>
         {entry.confirmationOpen ? confirmation(
           key,
@@ -179,6 +186,7 @@ export function AppPage({
         {entry.status === "failed" ? removalFailure(entry.reason, action) : null}
       </>
     ) : null;
+  };
   const state =
     fullAccess ? <span>{CAN_READ_EVERYTHING}.</span> : app.state === "waiting" ? (
       <>
@@ -236,6 +244,7 @@ export function AppPage({
           }}
           date={(issuedAt) => Number.isFinite(Date.parse(issuedAt)) ? date(issuedAt) : "on an unknown date"}
           onCancel={() => removal.setQuestion(null)}
+          returnFocus={returnToRemovalOpener}
           onComplete={removal.completeReviewedRemoval}
         />
       ) : null}
@@ -271,9 +280,12 @@ export function AppPage({
         <>
           {!local ? <>
             {removal.question === "all" ? null : (
-              <Button tone="danger" aria-expanded={false} onClick={() => removal.setQuestion("all")}>
-                {removeAllLabel}
-              </Button>
+              <>
+                <span id={removalOpenerId} hidden />
+                <Button tone="danger" aria-expanded={false} onClick={() => removal.setQuestion("all")}>
+                  {removeAllLabel}
+                </Button>
+              </>
             )}
             {removeAllQuestion}
           </> : null}
@@ -403,9 +415,12 @@ export function AppPage({
       {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
           {removal.question === "all" ? removeAllQuestion : (
-            <Row label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
-              {removeAllQuestion}
-            </Row>
+            <>
+              <span id={removalOpenerId} hidden />
+              <Row label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
+                {removeAllQuestion}
+              </Row>
+            </>
           )}
         </RowGroup>
       ) : null}
@@ -434,14 +449,14 @@ export function AppPage({
             ) : undefined,
             details: <>
               {(row.deletionLines ?? []).map(words => <p key={words} className="rr-g-second">{words}</p>)}
-              {earlierDetails(endingKey, entry, retry && submit ? { retry, submit, technicalHref } : undefined)}
+              {earlierDetails(endingKey, entry, clientId, retry && submit ? { retry, submit, technicalHref } : undefined)}
             </>,
           }];
         }),
         ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
           entry.status !== "removed" && (entry.confirmationOpen || entry.status === "failed") &&
           !projectedClientIds.has(clientId)
-            ? [{ key: clientId, words: entry.words, details: earlierDetails(`earlier:${clientId}`, entry) }]
+            ? [{ key: clientId, words: entry.words, details: earlierDetails(`earlier:${clientId}`, entry, clientId) }]
             : []),
       ]} />
     </ThingPage>

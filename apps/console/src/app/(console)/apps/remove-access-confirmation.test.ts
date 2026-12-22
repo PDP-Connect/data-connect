@@ -11,6 +11,7 @@ import { RemoveAccessConfirmation, RemoveThisAccess, ReviewAppRemoval } from "./
 
 // The vendored button compiles with the classic JSX runtime under tests.
 (globalThis as { React?: typeof React }).React = React;
+globalThis.requestAnimationFrame ??= (callback) => { callback(0); return 0; };
 
 function noAction(): void {
   // Rendering proof only.
@@ -40,7 +41,7 @@ test("the confirmation posts the named ids with the confirmation field, and Canc
   assert.match(html, /role="alertdialog"/);
   assert.match(html, /Chat helper will no longer read Gmail\./);
   // Sweep 12-14 row 17: the question is in heading weight, asked once.
-  assert.match(html, /<p class="[^"]*font-semibold[^"]*" id="remove-1">/);
+  assert.match(html, /<p class="[^"]*font-semibold[^"]*" id="remove-1" tabindex="-1">/);
   assert.equal(html.match(/Remove this access/g)?.length, 1);
   const form = FORM_RE.exec(html)?.[1] ?? "";
   assert.ok(form, html);

@@ -5,10 +5,46 @@
 
 import { Caption } from "@pdpp/brand-react";
 import { PendingButton } from "../components/pending-button.tsx";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
 import { EndingChoice } from "./ending-choice.tsx";
+
+type ReturnFocus = () => HTMLElement | null | undefined;
+
+function useInlineRemovalFocus(onCancel: () => void, submitting: { current: boolean }, returnFocus?: ReturnFocus) {
+  const sentenceRef = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && active !== sentenceRef.current) {
+      opener.current = active;
+    }
+    sentenceRef.current?.focus();
+  }, []);
+
+  function cancel() {
+    if (submitting.current) return;
+    onCancel();
+    requestAnimationFrame(() => {
+      const button = returnFocus?.() ?? (opener.current?.isConnected ? opener.current : null);
+      button?.focus();
+      if (button && document.activeElement === button) return;
+      const heading = document.querySelector<HTMLElement>("main h1, h1");
+      if (heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading?.focus();
+    });
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Escape" || event.defaultPrevented || submitting.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  }
+
+  return { sentenceRef, cancel, onKeyDown };
+}
 
 type RemoveAction = (formData: FormData) => void | { message: string } | Promise<void | { message: string }>;
 
@@ -24,6 +60,7 @@ export function RemoveAccessConfirmation({
   fields,
   id,
   onCancel,
+  returnFocus,
   sentence,
   submitLabel,
 }: {
@@ -33,19 +70,31 @@ export function RemoveAccessConfirmation({
   fields: readonly (readonly [name: string, value: string])[];
   id: string;
   onCancel: () => void;
+  returnFocus?: ReturnFocus;
   sentence: string;
   submitLabel: string;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState<EndingDisposition | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const focus = useInlineRemovalFocus(onCancel, submitting, returnFocus);
   async function remove(formData: FormData) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     setError(null);
-    const result = await action(formData);
-    if (result) setError(result.message);
+    try {
+      const result = await action(formData);
+      if (result) setError(result.message);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
   return (
-    <div aria-labelledby={id} aria-modal="true" className="col-span-full rounded-control border border-border-strong p-3" role="alertdialog">
-      <p className="rr-g-text-body font-semibold text-foreground" id={id}>
+    <div aria-labelledby={id} className="col-span-full rounded-control border border-border-strong p-3" onKeyDown={focus.onKeyDown} role="alertdialog">
+      <p className="rr-g-text-body font-semibold text-foreground" id={id} ref={focus.sentenceRef} tabIndex={-1}>
         {sentence}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -60,7 +109,7 @@ export function RemoveAccessConfirmation({
             {submitLabel}
           </PendingButton>
         </form>
-        <Button tone="outlined" onClick={onCancel} type="button">
+        <Button tone="outlined" disabled={busy} onClick={focus.cancel} type="button">
           Cancel
         </Button>
       </div>
@@ -85,9 +134,10 @@ export function RemoveThisAccess({
   sentence: string;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   if (!confirming) {
     return (
-      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
+      <Button tone="danger" onClick={() => setConfirming(true)} ref={opener} type="button">
         Remove this access
       </Button>
     );
@@ -103,6 +153,7 @@ export function RemoveThisAccess({
       ]}
       id={`remove-access-${grantId}`}
       onCancel={() => setConfirming(false)}
+      returnFocus={() => opener.current}
       sentence={sentence}
       submitLabel="Remove this access"
     />
@@ -124,9 +175,10 @@ export function RemovePackageAccess({
   sentence: string;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   if (!confirming) {
     return (
-      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
+      <Button tone="danger" onClick={() => setConfirming(true)} ref={opener} type="button">
         Remove access
       </Button>
     );
@@ -139,6 +191,7 @@ export function RemovePackageAccess({
       fields={[["package_id", packageId]]}
       id={`remove-package-${packageId}`}
       onCancel={() => setConfirming(false)}
+      returnFocus={() => opener.current}
       sentence={sentence}
       submitLabel="Remove access"
     />
@@ -171,7 +224,7 @@ const REVIEW_CHANGED = "New access was given while you were deciding. Check the 
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, id, sentence, submitLabel, clientIds, review, end, sourceName, date, onCancel, onComplete,
+  app, id, sentence, submitLabel, clientIds, review, end, sourceName, date, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   id: string;
@@ -184,6 +237,7 @@ export function ReviewAppRemoval({
   date: (issuedAt: string) => string;
   onCancel: () => void;
   onComplete: () => void;
+  returnFocus?: ReturnFocus;
 }) {
   const [reviews, setReviews] = useState<readonly EndingReview[] | null>(null);
   const [choices, setChoices] = useState<EndingSelections>(() => new Map());
@@ -194,6 +248,7 @@ export function ReviewAppRemoval({
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const focus = useInlineRemovalFocus(onCancel, submitting, returnFocus);
   const clientKey = JSON.stringify([...new Set(clientIds)]);
   useEffect(() => {
     let current = true;
@@ -265,8 +320,8 @@ export function ReviewAppRemoval({
   const states = { active: "Can read now", expired: "Expired", revoked: "Removed", unknown: "State unknown" };
   const stages = { offered: "Delete request already recorded", recorded: "Delete request recorded", sent: "Delete request already sent", receipt_reported: "App reported receiving the delete request" };
   return (
-    <div aria-labelledby={id} aria-modal="true" className="rr-g-stack" role="alertdialog">
-      <p id={id}><strong>{sentence}</strong></p>
+    <div aria-labelledby={id} className="rr-g-stack" onKeyDown={focus.onKeyDown} role="alertdialog">
+      <p id={id} ref={focus.sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
       {notice ? <p role="alert">{notice}</p> : null}
       {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
       {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
@@ -298,7 +353,7 @@ export function ReviewAppRemoval({
       </fieldset>
       <div className="rr-g-buttons">
         <Button data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
-        <Button type="button" tone="outlined" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button type="button" tone="outlined" disabled={busy} onClick={focus.cancel}>Cancel</Button>
       </div>
     </div>
   );

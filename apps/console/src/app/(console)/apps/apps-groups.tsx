@@ -97,7 +97,7 @@ export function AppsGroups({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const [ending, setEnding] = useState<EndingDisposition | null>(null);
+  const [answer, setAnswer] = useState<{ choice: EndingDisposition; apps: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
@@ -118,10 +118,12 @@ export function AppsGroups({
   const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
   const visibleUnused = sortedUnused.filter((app) => matches(app, query));
   const chosen = visibleUnused.filter((app) => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
-  /** The keep-or-delete answer belongs to the apps it was asked about, so it never outlives the question. */
+  // The keep-or-delete answer belongs to the exact registrations it was asked about, also after a refresh.
+  const asked = JSON.stringify(chosen.map((app) => app.clientIds));
+  const ending = answer?.apps === asked ? answer.choice : null;
   function closeConfirm() {
     setConfirm(false);
-    setEnding(null);
+    setAnswer(null);
   }
   function select(next: (previous: string[]) => string[]) {
     setSelected(next);
@@ -218,7 +220,7 @@ export function AppsGroups({
                         app={approvalEachApp}
                         id="remove-unused"
                         retention={chosen.flatMap((app) => endingRetention(app.name, app.sourceAccess))}
-                        onChange={setEnding}
+                        onChange={(choice) => setAnswer({ apps: asked, choice })}
                         value={ending}
                       />
                       <Button data-ending-submit="" tone="danger" disabled={busy || ending === null} onClick={remove}>
