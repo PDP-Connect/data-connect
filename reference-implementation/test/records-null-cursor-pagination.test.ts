@@ -258,10 +258,42 @@ CASES.push([
   },
 ]);
 
+// The text order of these values is not their time order: offsets differ, one
+// has a fraction, and two name no instant at all. A value that names no instant
+// sorts after every one that does, like a missing value (Core §8).
+const INSTANT_ROWS: Json[] = [
+  { id: "i05", updated_at: "2026-01-02T00:00:00.5Z" },
+  { id: "i04", updated_at: "2026-01-02T00:00:00Z" },
+  { id: "i07" },
+  { id: "i02", updated_at: "2026-01-02T01:00:00+05:00" },
+  { id: "i08", updated_at: "sometime" },
+  { id: "i01", updated_at: "2026-01-01T18:00:00Z" },
+  { id: "i06", updated_at: "2026-01-01T23:30:00-05:00" },
+  { id: "i03", updated_at: "2026-01-02T03:00:00+03:00" },
+  { id: "i09", updated_at: "2026-02-30T00:00:00Z" },
+];
+const INSTANT_PRESENT_ASC = ["i01", "i02", "i03", "i04", "i05", "i06"];
+const INSTANT_MISSING_ASC = ["i07", "i08", "i09"];
+
+const SQLITE_CASES: Array<[string, Case]> = [
+  [
+    "dated: records sort by the instant their value names, and pages agree with the unpaged order",
+    async (store) => {
+      const read = await seedConnection(store, DATED, INSTANT_ROWS);
+      for (const order of ["asc", "desc"] as const) {
+        const [expected] = acceptedOrders(INSTANT_PRESENT_ASC, INSTANT_MISSING_ASC, order);
+        for (const limit of [100, ...LIMITS]) {
+          assert.deepEqual(await pageIds(read, order, limit), expected, `${order} limit=${limit}`);
+        }
+      }
+    },
+  ],
+];
+
 test("single-connection list pages through the null-cursor group on SQLite (memory-default)", async (t) => {
   initDb(":memory:");
   try {
-    for (const [name, run] of CASES) {
+    for (const [name, run] of [...CASES, ...SQLITE_CASES]) {
       await t.test(name, () => run(createSqliteConnectorInstanceStore()));
     }
   } finally {

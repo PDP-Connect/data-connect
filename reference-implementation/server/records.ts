@@ -180,6 +180,7 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import { sortInstant } from "./sort-instant.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -3466,7 +3467,25 @@ function compareLogicalPositions(
 // A cursor value counts as "missing" when null/undefined or the empty string,
 // matching the SQL missing-value bucket.
 function isMissingCursorValue(value: unknown): boolean {
-  return value === null || value === "";
+  return value === null || value === undefined || value === "";
+}
+
+/** Whether the stream's cursor_field holds dates or date-times, which sort as the day or instant they name. */
+function cursorFieldIsInstant(manifestStream: ManifestStream | null | undefined): boolean {
+  const schema = manifestStream?.cursor_field ? getFieldSchema(manifestStream, manifestStream.cursor_field) : null;
+  if (!schema || (schema.format !== "date" && schema.format !== "date-time")) {
+    return false;
+  }
+  const types = nonNullSchemaTypes(schema);
+  return types.size === 1 && types.has("string");
+}
+
+/** The value a record sorts by; null puts it after every record that has one, in both directions. */
+function cursorSortKey(manifestStream: ManifestStream | null | undefined, value: unknown): unknown {
+  if (isMissingCursorValue(value)) {
+    return null;
+  }
+  return cursorFieldIsInstant(manifestStream) ? (sortInstant(value) ?? null) : value;
 }
 
 function compareCursorField(
@@ -3480,14 +3499,15 @@ function compareCursorField(
     return 0;
   }
 
-  const leftMissing = isMissingCursorValue(left?.cursor_value);
-  const rightMissing = isMissingCursorValue(right?.cursor_value);
-  if (leftMissing !== rightMissing) {
-    return leftMissing ? 1 : -1;
+  const leftKey = cursorSortKey(manifestStream, left?.cursor_value);
+  const rightKey = cursorSortKey(manifestStream, right?.cursor_value);
+  if ((leftKey === null) !== (rightKey === null)) {
+    return leftKey === null ? 1 : -1;
   }
-  if (!(leftMissing || rightMissing)) {
-    const fieldSchema = getFieldSchema(manifestStream, cursorField);
-    const cmp = compareComparableValues(left?.cursor_value, right?.cursor_value, fieldSchema);
+  if (leftKey !== null) {
+    const cmp = cursorFieldIsInstant(manifestStream)
+      ? compareSqliteSqlValues(leftKey, rightKey)
+      : compareComparableValues(leftKey, rightKey, getFieldSchema(manifestStream, cursorField));
     if (cmp !== 0) {
       return cmp * direction;
     }
@@ -4087,18 +4107,19 @@ function sqliteRecordOrder(manifestStream: ManifestStream | null | undefined, or
     value: (position: LogicalPosition | null | undefined) => unknown;
   }> = [];
   if (manifestStream?.cursor_field) {
-    const cursor = jsonExtractExpr(manifestStream.cursor_field);
+    const stored = jsonExtractExpr(manifestStream.cursor_field);
+    const cursor = cursorFieldIsInstant(manifestStream) ? `pdpp_sort_instant(${stored})` : stored;
     const missing = `(${cursor} IS NULL OR ${cursor} = '')`;
     terms.push(
       {
         sql: `CASE WHEN ${missing} THEN 1 ELSE 0 END`,
         order: "ASC",
-        value: (position) => (isMissingCursorValue(position?.cursor_value ?? null) ? 1 : 0),
+        value: (position) => (cursorSortKey(manifestStream, position?.cursor_value) === null ? 1 : 0),
       },
       {
         sql: `CASE WHEN ${missing} THEN NULL ELSE ${cursor} END`,
         order,
-        value: (position) => (isMissingCursorValue(position?.cursor_value ?? null) ? null : position?.cursor_value),
+        value: (position) => cursorSortKey(manifestStream, position?.cursor_value),
       }
     );
   }

@@ -43,6 +43,7 @@ import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest 
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { sortInstant } from "./sort-instant.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
   openSqliteDatabase,
@@ -7905,6 +7906,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       const int64Min = BigInt("-9223372036854775808");
       return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
     });
+    // The order of a stream sorted by a date or date-time: the instant the value names, not its text.
+    raw.function("pdpp_sort_instant", { deterministic: true }, (at) => sortInstant(at) ?? null);
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
