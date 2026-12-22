@@ -249,7 +249,7 @@ interface ConsentStoreOutput {
 
 interface ConsentStore {
   initiateGrant: (
-    params: { client_id: string; authorization_details: unknown },
+    params: { client_id: string; authorization_details: unknown; client_display?: unknown },
     opts: { baseUrl: string; nativeManifest: unknown }
   ) => Promise<ConsentStoreOutput>;
   parseRequestUri: (requestUri: string) => string | null;
@@ -789,7 +789,7 @@ async function initiateGrantAndRedirect(
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, client_display: req.query?.client_display, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);

@@ -1820,11 +1820,53 @@ function buildClientDisplayFromRegistration(metadata: Partial<ClientMetadata> = 
   });
 }
 
-function retainCimdClientDisplay(grant: GrantEnvelope, registeredClient: RegisteredClient): void {
-  if (registeredClient.registration_mode !== "client_id_metadata_document") {
-    return;
+/**
+ * What an app says about itself in its request, as JSON text or an object. It never carries a logo: this server shows
+ * no logo that only the request names.
+ */
+export function readInlineClientDisplay(value: unknown): ClientDisplay | null {
+  let raw = value;
+  if (typeof value === "string") {
+    try {
+      raw = JSON.parse(value);
+    } catch {
+      return null;
+    }
   }
-  const display = buildClientDisplayFromRegistration(registeredClient.metadata);
+  const display = normalizeClientDisplay(raw);
+  return display && normalizeClientDisplay({
+    name: display.name?.trim() || null,
+    policy_uri: clientPolicyUri(display.policy_uri),
+    tos_uri: clientPolicyUri(display.tos_uri),
+    uri: clientPolicyUri(display.uri),
+  });
+}
+
+/**
+ * Core "Metadata resolution": the registration first, the app's own request last. A request can be made by anyone who
+ * knows a client id, so it adds nothing to an app that registered a name.
+ */
+function resolveClientDisplay(registered: ClientDisplay | null, inline: ClientDisplay | null | undefined): ClientDisplay | null {
+  if (registered?.name || !inline) {
+    return registered;
+  }
+  return {
+    logo_uri: registered?.logo_uri ?? null,
+    name: inline.name,
+    policy_uri: registered?.policy_uri ?? inline.policy_uri,
+    tos_uri: registered?.tos_uri ?? inline.tos_uri,
+    uri: registered?.uri ?? inline.uri,
+  };
+}
+
+/** Core "Metadata resolution" 3: the grant names the policy and terms links that the person was shown. */
+function retainClientDisplay(grant: GrantEnvelope, registeredClient: RegisteredClient, shown: unknown): void {
+  const web = registeredClient.registration_mode === "client_id_metadata_document";
+  const reviewed = normalizeClientDisplay(shown);
+  const links = { policy_uri: clientPolicyUri(reviewed?.policy_uri), tos_uri: clientPolicyUri(reviewed?.tos_uri) };
+  const display = web
+    ? buildClientDisplayFromRegistration(registeredClient.metadata)
+    : (links.policy_uri || links.tos_uri) && { name: reviewed?.name ?? null, ...links };
   if (display) {
     grant.client = {
       ...grant.client,
@@ -1838,7 +1880,10 @@ function applyRegisteredClientToPendingRequestClient(
   registeredClient: RegisteredClient
 ): void {
   Object.assign(request.client, {
-    client_display: buildClientDisplayFromRegistration(registeredClient.metadata),
+    client_display: resolveClientDisplay(
+      buildClientDisplayFromRegistration(registeredClient.metadata),
+      request.client.client_display
+    ),
     client_id: registeredClient.client_id,
     registration_mode: registeredClient.registration_mode || "pre_registered_public",
   });
@@ -2124,7 +2169,7 @@ async function normalizePendingGrantRequest(
   }
   return {
     client: {
-      client_display: normalizeClientDisplay(input.client_display),
+      client_display: readInlineClientDisplay(input.client_display),
       client_id: clientId,
     },
     request_kind: "pdpp_selection_request",
@@ -2170,7 +2215,7 @@ async function normalizeStagedGrantRequestBatch(
     : [];
   return {
     client: {
-      client_display: normalizeClientDisplay(input.client_display),
+      client_display: readInlineClientDisplay(input.client_display),
       client_id: clientId,
     },
     entries,
@@ -8373,7 +8418,7 @@ async function stageUnmetRequest(
       }
     : getRequestTraceContext({}, opts.scenarioId || (isNonEmptyString(input.scenario_id) ? input.scenario_id : null));
   const request: UnmetRequest = {
-    client: { client_display: normalizeClientDisplay(input.client_display), client_id: envelope.client_id },
+    client: { client_display: readInlineClientDisplay(input.client_display), client_id: envelope.client_id },
     request_kind: "pdpp_unmet_request",
     request_version: "reference.v1",
     trace_context: traceContext,
@@ -8442,7 +8487,7 @@ async function stageLifecycleRecovery(
   }
   const traceContext = getRequestTraceContext({}, opts.scenarioId || null);
   const request: LifecycleRecoveryRequest = {
-    client: { client_display: normalizeClientDisplay(input.client_display), client_id: clientId },
+    client: { client_display: readInlineClientDisplay(input.client_display), client_id: clientId },
     grant_ids: grantIds,
     request_kind: "pdpp_lifecycle_recovery",
     request_version: "reference.v1",
@@ -9702,7 +9747,7 @@ async function persistApprovedBatchGrantAtomically({
       throw bindingError("invalid_request", "Pending consent review is stale");
     }
     requireIssuedReviewFloor(approvedSource.resolved_streams, grant);
-    retainCimdClientDisplay(grant, registeredClient);
+    retainClientDisplay(grant, registeredClient, isRecord(approvedReview.client) ? approvedReview.client.client_display : null);
     const source = describePackageMemberSource(grant);
     if (!isNonEmptyString(grant.grant_id)) {
       throw bindingError("grant_invalid", "Issued child grant is missing grant_id");
@@ -10462,7 +10507,7 @@ export async function approveGrant(
   }) as GrantEnvelope;
 
   requireIssuedReviewFloor(reviewed.artifact.resolved_streams, grant);
-  retainCimdClientDisplay(grant, registeredClient);
+  retainClientDisplay(grant, registeredClient, request.client?.client_display);
   const token = await persistApprovedSingleGrantAtomically({
     accessMode: selection.access_mode,
     aiTrainingConsented,
@@ -11778,7 +11823,7 @@ function prepareChildGrantForPackage({
     subjectId,
   }) as GrantEnvelope;
 
-  retainCimdClientDisplay(grant, registeredClient);
+  retainClientDisplay(grant, registeredClient, request.client?.client_display);
 
   const grantIssuedEvent: AuthSpineEventInput = {
     actor_id: "pdpp_as",
