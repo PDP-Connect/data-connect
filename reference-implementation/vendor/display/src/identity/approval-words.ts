@@ -764,26 +764,44 @@ export const approvalEndingWords = {
 
 /**
  * What each answer means, in the words the person agreed from. `retentionSentences` come from {@link approvalRetention};
- * keeping names the uses that continue and the limit, and deleting names its scope, its delay and a permanent outage.
+ * keeping names the uses that continue and the limit. Deleting names its scope and exceptions, how the app learns of it,
+ * and what a permanent outage leaves the app free to do (Core §7 Erasure, "AS records and owner statements"). `limit` is the
+ * one grant's own limit; without it the choice covers several grants and the outage is stated for both cases.
  */
 export function approvalEndingTerms(
   clientName: string,
   retentionSentences: readonly string[],
+  limit?: { max_duration?: string | null } | null,
 ): { keep: readonly string[]; delete: readonly string[] } {
-  const { details, summary } = approvalHeldDataDisclosure(clientName);
-  const [, learns, noAnswer, notRunning, permanentOutage, scope] = details;
+  const { summary } = approvalHeldDataDisclosure(clientName);
+  const middleName = approvalMiddleName(clientName);
+  const outageEnd =
+    limit === undefined
+      ? "until the retention limit it stated, or with no time limit if it stated none"
+      : limit?.max_duration
+        ? `until its retention limit: ${retentionLength(limit.max_duration)} after it first received each record`
+        : "with no time limit, because it stated none";
   return {
     keep: [
       `${clientName} may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.`,
       summary[1],
       ...retentionSentences,
     ],
-    delete: [scope, learns, noAnswer, notRunning, permanentOutage],
+    delete: [
+      `Your request covers all data ${middleName} received, what it derives from that data, and the copies its processors and backups hold.`,
+      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} acquired independently.`,
+      `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
+      `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
+      `Once it receives this request, ${middleName} must stop using the data as soon as it can and delete it within 30 days.`,
+      `If this server never answers again, ${middleName} may keep and use the data for the approved purpose ${outageEnd}.`,
+      `These are duties ${middleName} agreed to. They are not proof of deletion.`,
+    ],
   } as { keep: readonly string[]; delete: readonly string[] };
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;
 const RETENTION_HOURS = /^PT(\d+)H$/;
+const retentionLength = (duration: string): string => duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
 
 export function approvalRetention(
   app: string,
@@ -793,7 +811,7 @@ export function approvalRetention(
     // §6:1290: a request that states no limit says so, and says what that allows.
     return `${app} states no limit for keeping your data. It may keep the data until it receives a deletion request.`;
   }
-  const duration = retention.max_duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
+  const duration = retentionLength(retention.max_duration);
   const { on_expiry: onExpiry } = retention;
   const action = onExpiry === "anonymize" || onExpiry === "delete" ? onExpiry : null;
   const promise = action ? `promises to ${action} its copy after ${duration}` : `says it keeps its copy for at most ${duration}`;

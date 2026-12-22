@@ -1016,6 +1016,20 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         );
       } catch (err) {
         if (err instanceof Error && "code" in err && err.code === "access_denied") {
+          if (isOwnerOnlyRefusal(err) && !isClientCall(req)) {
+            const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
+            if (requestUri) {
+              res.send(renderUnmetRequestHtml(
+                err.message,
+                requestUri,
+                ctx.ownerAuth.ensureCsrfToken(req, res),
+                ctx.ownerAuth.csrfFieldName,
+                ctx.providerName,
+                ctx.consentUi
+              ));
+              return;
+            }
+          }
           ctx.pdppError(res, 403, "access_denied", err.message);
           return;
         }

@@ -313,7 +313,7 @@
     }
   },
   "localResourceResolution": {
-    "source": "repo:reference-implementation/server/index.ts#L2543-L2555; the resource server resolves each token in process, through the co-located authorization server. POST /introspect serves separate resource servers."
+    "source": "repo:reference-implementation/server/index.ts; one process runs the authorization server and the resource server on two ports. The resource server resolves each token through the introspection endpoint of that same process. POST /introspect also serves separate resource servers."
   },
   "recipientTerms": {
     "id": "urn:pdpp:recipient-terms:selection-request",

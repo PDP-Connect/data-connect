@@ -94,6 +94,11 @@
       "name": "client2",
       "type": "public",
       "registration": "metadata-document"
+    },
+    {
+      "name": "confidential",
+      "type": "confidential",
+      "registration": "metadata-document"
     }
   ],
   "ownerReadScope": {

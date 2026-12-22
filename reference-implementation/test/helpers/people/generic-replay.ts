@@ -1425,6 +1425,8 @@ function build(
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
 	if (template === "/oauth/owner_bearer") body = { client_id: "dataconnect-console" };
+	if (template === "/_ref/access-endings")
+		body = { action: "revoke", dispositions: { [A.app.grantId]: "keep" }, grant_ids: [A.app.grantId] };
 	if (template === "/_ref/app-access/remove")
 		body = { client_ids: [t.ids.registeredClientId ?? "cli_unknown"], pdpp_disposition: "keep" };
 	if (template === "/_ref/grant-packages/:id/revoke" || template === "/grants/:grantId/revoke")
@@ -1476,6 +1478,7 @@ function build(
 			client_id: "longview",
 		};
 	if (bodiless && method !== "DELETE") body = undefined;
+	if (template === "/_ref/access-endings/review") query = `action=revoke&grant_id=${A.app.grantId}`;
 	if (/^\/_ref\/app-history\/records$/.test(template)) query = `grant_ids=${A.app.grantId}`;
 	else if (/^\/_ref\/app-history/.test(template) || template === "/_ref/sync-history")
 		query = "first=2026-01-01&last=2026-12-31";

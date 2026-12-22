@@ -1739,6 +1739,12 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
   }).join("");
 }
 
+function renderUnavailableStreamNotice(pending: PendingGrant): string {
+  return pending.omittedUnavailableStreams
+    ? '<p class="pdpp-caption" data-approval-omitted-unavailable>Some requested data types were left out because their accounts could not be used.</p>'
+    : "";
+}
+
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
   const groups = sources.map(({ name, service, streams, display, index, evidence, icon, line, continuous = false }) => {
     const mark = renderConsentSourceMark(icon, service || name);
@@ -2015,6 +2021,7 @@ interface ConsentDeclarationDisplay {
 }
 
 export interface PendingGrant {
+  omittedUnavailableStreams?: boolean;
   consentDisplay?: ConsentDeclarationDisplay | undefined;
   approveAllGate?: { approve_all_suppressed: boolean; suppression_reasons: string[] } | null;
   batch?: boolean;
@@ -3065,7 +3072,7 @@ function renderReviewedBatchConsentHtml(
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderBatchDuration(cards, review.expires_at, sources, ui),
       after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
-      read: renderConsentKinds(sources, ui),
+      read: renderConsentKinds(sources, ui) + renderUnavailableStreamNotice(pending),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
     renderApprovalFoot({
@@ -3412,7 +3419,7 @@ function renderReviewedSingleConsentHtml(
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui, review.access_mode),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
-      read: renderConsentKinds(groups, ui),
+      read: renderConsentKinds(groups, ui) + renderUnavailableStreamNotice(pending),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
     buildSingleConsentFoot({
@@ -3578,7 +3585,7 @@ export function renderPendingGrantConsentHtml(
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui, selection.access_mode),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
-      read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing,
+      read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing + renderUnavailableStreamNotice(pending),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
     buildSingleConsentFoot({

@@ -73,6 +73,7 @@ export interface GrantPackageMember {
 
 export interface GrantPackageAccess {
   readonly members: readonly GrantPackageMember[];
+  readonly damaged_live_member_count?: number;
 }
 
 interface McpServerIcon {
@@ -320,6 +321,10 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   ): Promise<McpServerOptions | null> {
     const access = await ctx.getGrantPackageAccess(req.tokenInfo?.grant_package_id as string);
     if (!access || access.members.length === 0) {
+      if ((access?.damaged_live_member_count ?? 0) > 0) {
+        ctx.pdppError(res, 403, "grant_invalid", "Grant is malformed or no longer valid");
+        return null;
+      }
       const metadataUrl = res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL];
       res.setHeader(
         "WWW-Authenticate",

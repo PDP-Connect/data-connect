@@ -773,6 +773,98 @@ test("review omits optional streams but refuses dropping required streams after 
   }
 });
 
+test("owner review omits an unavailable optional account and refuses required or mixed accounts", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const manifest = sourceManifest();
+    manifest.source_declaration.streams.push({ ...manifest.source_declaration.streams[0]!, name: "more_artists" });
+    await registerConnector(manifest);
+    const store = createSqliteConnectorInstanceStore();
+    const original = await store.get(INSTANCE_ID);
+    assert.ok(original);
+    const pausedId = "cin_approval_artifact_paused";
+    await store.upsert({
+      ...original, connectorInstanceId: pausedId, sourceBindingKey: pausedId, status: "paused",
+    });
+
+    const detail = selection("Recommendations");
+    const first = (detail.streams as Array<Record<string, unknown>>)[0];
+    assert.ok(first);
+    const retained = { ...first, necessity: "required" };
+    const extra = (ids: string[], necessity?: "required") => ({
+      ...first, name: "more_artists", resources: undefined, instance_ids: ids,
+      ...(necessity ? { necessity } : {}),
+    });
+    const reviewRequest = (requestUri: string) => fetch(`${asUrl}/consent/review`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+    });
+
+    const refusalMessages: string[] = [];
+    for (const id of ["cin_approval_artifact_unavailable", pausedId]) {
+      const uri = await stage(asUrl, [{ ...detail, streams: [retained, extra([id])] }]);
+      const page = parseHTML(await defaultPage(asUrl, uri)).document;
+      assert.match(page.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "", /accounts could not be used/);
+      const { artifact, revision } = await finalizeJsonReview(asUrl, uri);
+      assert.deepEqual(artifact.resolved_streams?.map(({ name }) => name), ["top_artists"]);
+      const { grant } = await approveJson(asUrl, uri, revision) as { grant: { streams: ReviewStream[] } };
+      assert.deepEqual(grant.streams.map(({ name }) => name), ["top_artists"]);
+
+      const requiredUri = await stage(asUrl, [{ ...detail, streams: [retained, extra([id], "required")] }]);
+      const refused = await reviewRequest(requiredUri);
+      assert.equal(refused.status, 403);
+      const refusedBody = await refused.text();
+      assert.match(refusedBody, /access_denied/);
+      assert.ok(!refusedBody.includes(id));
+      const { error } = JSON.parse(refusedBody) as { error: { code: string; message: string } };
+      assert.equal(error.code, "access_denied");
+      refusalMessages.push(error.message);
+    }
+    assert.equal(refusalMessages[0], refusalMessages[1]);
+
+    const partial = await stage(asUrl, [{ ...detail, streams: [retained, extra([INSTANCE_ID, pausedId])] }]);
+    const partialReview = await reviewRequest(partial);
+    assert.equal(partialReview.ok, false);
+    assert.match(await partialReview.text(), /ineligible instance handle/);
+
+    const none = await stage(asUrl, [{ ...detail, streams: [extra([pausedId])] }]);
+    const noneReview = await reviewRequest(none);
+    assert.equal(noneReview.status, 403);
+    assert.match(await noneReview.text(), /access_denied/);
+
+    const batchUri = await stage(asUrl, [
+      { ...detail, streams: [retained, extra([pausedId])] },
+      { ...detail, purpose_description: "Other recommendations", streams: [retained] },
+    ]);
+    const batch = await finalizeJsonReview(asUrl, batchUri, { approved_source_indexes: [0, 1] });
+    assert.deepEqual(batch.artifact.sources?.map(({ resolved_streams }) => resolved_streams.map(({ name }) => name)), [
+      ["top_artists"], ["top_artists"],
+    ]);
+    const batchResult = await approveJson(asUrl, batchUri, batch.revision);
+    assert.equal((batchResult.grant as { child_grants: unknown[] }).child_grants.length, 2);
+
+    await store.updateStatus(pausedId, { status: "active", updatedAt: new Date().toISOString() });
+    const staleUri = await stage(asUrl, [{ ...detail, streams: [retained, extra([pausedId])] }]);
+    const stale = await finalizeJsonReview(asUrl, staleUri);
+    assert.equal(stale.artifact.resolved_streams?.length, 2);
+    await store.updateStatus(pausedId, { status: "paused", updatedAt: new Date().toISOString() });
+    const grantCount = () => getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()?.count;
+    const before = grantCount();
+    const staleApproval = await fetch(`${asUrl}/consent/approve`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        request_uri: staleUri, approval_review_revision: stale.revision, confirm_reviewed_decision: "1",
+      }),
+    });
+    assert.equal(staleApproval.ok, false);
+    assert.equal(grantCount(), before, "a newly ineligible reviewed account must not silently change or issue the grant");
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("all-fields requests resolve before review even without field projection support", async () => {
   const { asUrl, server } = await setup();
   try {

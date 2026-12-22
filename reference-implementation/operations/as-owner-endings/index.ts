@@ -123,7 +123,7 @@ function affected(input: OwnerEndingInput, all: readonly OwnerGrantRecord[]): re
 
 function present(grant: OwnerGrantRecord): AffectedGrant {
   const app = approvalSentenceName(grant.client_name);
-  const terms = approvalEndingTerms(app, [approvalRetention(app, grant.retention)]);
+  const terms = approvalEndingTerms(app, [approvalRetention(app, grant.retention)], grant.retention ?? null);
   const stage = dispositionStage(grant.erasure);
   return {
     grant_id: grant.grant_id,

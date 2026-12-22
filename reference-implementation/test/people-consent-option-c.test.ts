@@ -295,3 +295,31 @@ test("a batch naming two people's connections opens for neither of them", async 
     }
   });
 });
+
+test("a request for one person's account and one they do not have opens for that person only", async () => {
+  await freshWorld(async (world) => {
+    const stream = (name: string, connectionId: string) => ({ fields: ["id"], instance_ids: [connectionId], name });
+    for (const other of [world.people.B.connectionId, "cin_that_nobody_has"]) {
+      const init = await initiateGrant({
+        authorization_details: [{
+          access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+          purpose_description: "one account of two",
+          source: { id: gmailManifest().source.id, kind: "connector" },
+          streams: [stream("messages", world.people.A.connectionId), stream("attachments", other)],
+          type: "https://pdpp.dev/data-access",
+        }],
+        client_id: "longview-a",
+      } as Parameters<typeof initiateGrant>[0]);
+      const page = await actAs(world, personActor(world, "A")).as("/consent?request_uri=" + encodeURIComponent(String(init.request_uri)), { headers: { Accept: "text/html" } });
+      const html = page.text;
+      assert.equal(page.status, 200);
+      assert.match(html, /data-approval-omitted-unavailable/u, "A is told that some data was left out");
+      assert.equal(html.includes(other), false, "the page does not name the account");
+      if (other !== world.people.B.connectionId) {
+        const code = parsePendingConsentRequestUri(init.request_uri);
+        assert.ok(code);
+        assert.equal(await canReadPendingConsent(code, scopeFor(world.people.B.subject), { allowUnbound: true, surface: "link" }), false, "B has none of the named accounts");
+      }
+    }
+  });
+});

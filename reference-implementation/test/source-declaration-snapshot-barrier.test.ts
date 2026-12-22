@@ -61,7 +61,7 @@ const INVALID_DECLARATION_RE = /Invalid SourceDeclaration/;
 const DECLARATION_METADATA_MISMATCH_RE = /snapshot metadata does not match its bytes/;
 const SNAPSHOT_SHAPE_RE = /snapshot shape is unsupported/;
 const SNAPSHOT_DERIVATION_RE = /not derivable from the retained declaration/;
-const INELIGIBLE_INSTANCE_RE = /does not exist|not found|not active|does not belong/;
+const INELIGIBLE_INSTANCE_RE = /No eligible instance for any requested stream|no eligible account/;
 const LEGACY_CONNECTION_ID_RE = /additional properties|Unsupported stream selection fields.*connection_id/;
 // Zero eligible instances degrades that stream out of the resolved set
 // rather than failing with the "found 0" message (fix/coverage-flush-ordering

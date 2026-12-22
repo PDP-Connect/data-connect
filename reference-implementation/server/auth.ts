@@ -132,6 +132,7 @@ import { type PersonScope, requirePersonScope, requireStorageScope, requireSyste
 import { type AccessKeyQuery, lockGrantKeys, lockPackageKeys, lockPersonAccessShared } from "./access-keys.ts";
 import { getAcceptedProviderNativeDeclarationRevision } from "./source-declaration-trust/service.ts";
 import {
+  ConnectorInstanceResolutionError,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
   makeDefaultAccountConnectorInstanceId,
@@ -2558,12 +2559,19 @@ function requireGrantManifestForBindings(
   });
 }
 
+const INELIGIBLE_INSTANCE_CODES = new Set([
+  "connector_instance_not_found",
+  "connector_instance_owner_mismatch",
+  "connector_instance_connector_mismatch",
+  "connector_instance_inactive",
+]);
+
 async function resolveEligibleInstanceIdsForApproval(
   streams: StreamSelection[],
   sourceBinding: SourceBinding,
   storageBinding: StorageBinding,
   subjectId: string,
-  opts: { acceptedRevisionFulfillment?: boolean } = {}
+  opts: { acceptedRevisionFulfillment?: boolean; requireAllStreams?: boolean } = {}
 ): Promise<StreamSelection[]> {
   const connectorInstanceStore = isPostgresStorageBackend()
     ? createPostgresConnectorInstanceStore()
@@ -2593,7 +2601,11 @@ async function resolveEligibleInstanceIdsForApproval(
         });
         return [connectorInstanceId, binding.connectorInstanceId] as const;
       } catch (error) {
-        if (configuredDefaultInstanceId === connectorInstanceId) {
+        if (!(error instanceof ConnectorInstanceResolutionError) || !INELIGIBLE_INSTANCE_CODES.has(error.code)) {
+          throw error;
+        }
+        // The synthetic configured instance can stand in only when there is no stored row.
+        if (configuredDefaultInstanceId === connectorInstanceId && error.code === "connector_instance_not_found") {
           return [connectorInstanceId, connectorInstanceId] as const;
         }
         if (configuredFulfillment) {
@@ -2602,25 +2614,36 @@ async function resolveEligibleInstanceIdsForApproval(
             `Configured source instance_ids must equal its configured local instance '${configuredDefaultInstanceId}'`
           );
         }
-        throw error;
+        return null;
       }
     })
   );
-  const eligibleInstanceIds = new Set(explicitBindings.map(([, instanceId]) => instanceId));
+  const eligibleByRequestedId = new Map(explicitBindings.filter((entry) => entry !== null));
+  const eligibleImplicitIds = new Set<string>();
   if (streams.some((stream) => (stream.instance_ids ?? []).length === 0)) {
     const activeBindings = await connectorInstanceStore.listActiveByConnector(subjectId, storageBinding.connector_id, {
       limit: 2,
     });
     if (activeBindings.length === 0 && configuredDefaultInstanceId) {
-      eligibleInstanceIds.add(configuredDefaultInstanceId);
+      eligibleImplicitIds.add(configuredDefaultInstanceId);
     } else {
       for (const binding of activeBindings) {
-        eligibleInstanceIds.add(binding.connectorInstanceId);
+        eligibleImplicitIds.add(binding.connectorInstanceId);
       }
     }
   }
   return resolveCoreEligibleInstanceIds({
-    eligibleInstanceIdsByStream: Object.fromEntries(streams.map((stream) => [stream.name, [...eligibleInstanceIds]])),
+    eligibleInstanceIdsByStream: Object.fromEntries(streams.map((stream) => {
+      const ids = stream.instance_ids ?? [];
+      const eligible = ids.length > 0
+        ? ids.flatMap((id) => {
+            const resolved = eligibleByRequestedId.get(id);
+            return resolved === undefined ? [] : [resolved];
+          })
+        : [...eligibleImplicitIds];
+      return [stream.name, eligible];
+    })),
+    ...(opts.requireAllStreams && { requireAllStreams: true }),
     streams,
   }) as StreamSelection[];
 }
@@ -2924,7 +2947,7 @@ async function resolveSnapshotStreamsForApproval(
   storageBinding: StorageBinding,
   subjectId: string,
   clientId: string | null | undefined,
-  opts: { acceptedRevisionFulfillment?: boolean } = {}
+  opts: { acceptedRevisionFulfillment?: boolean; requireAllStreams?: boolean } = {}
 ): Promise<ResolvedGrantStream[]> {
   const eligibleStreams = await resolveEligibleInstanceIdsForApproval(
     clientId
@@ -2938,7 +2961,15 @@ async function resolveSnapshotStreamsForApproval(
   return projectResolvedGrantStreams(eligibleStreams);
 }
 
-function applyRetainedSelectionMinima<T extends StreamSelection>(selection: GrantSelection, streams: T[]): T[] {
+function applyRetainedSelectionMinima<T extends StreamSelection>(
+  selection: GrantSelection,
+  streams: T[],
+  beforeEligibility: readonly StreamSelection[]
+): T[] {
+  const keptNames = new Set(streams.map(({ name }) => name));
+  if (requiredReviewedStreamNames(selection, beforeEligibility).some((name) => !keptNames.has(name))) {
+    throw bindingError("access_denied", "A required data type has no eligible account.");
+  }
   const requests = selection.streams ?? [];
   const retained = streams.filter((stream) => {
     const request = requests.find((entry) => entry.name === stream.name || entry.name === "*");
@@ -2968,8 +2999,12 @@ function resolvePendingRequestForApproval(
     storageBinding,
     subjectId,
     request.client?.client_id,
-    { acceptedRevisionFulfillment: Boolean(snapshot.accepted_revision_reference) }
-  ).then((streams) => request.selection ? applyRetainedSelectionMinima(request.selection, streams) : streams);
+    // The hosted picker has already shown and bound these choices. Late
+    // ineligibility must refuse the decision, not silently omit a stream.
+    { acceptedRevisionFulfillment: Boolean(snapshot.accepted_revision_reference), requireAllStreams: true }
+  ).then((streams) => request.selection
+    ? applyRetainedSelectionMinima(request.selection, streams, snapshot.resolved_streams)
+    : streams);
 }
 
 async function requirePendingRequestClientRegistration(
@@ -4711,9 +4746,10 @@ export interface PendingConsentAccessOptions {
 /**
  * An unclaimed request with a named connection or parent package is
  * link-only, regardless of how it was staged. Owner review claims it into
- * the waiting surfaces. The link admits only a person who currently owns
- * every named connection and package; unbound links keep their existing
- * behavior. Any activity view that joins pending consents must use the
+ * the waiting surfaces. The link admits only a person who currently owns the
+ * named package and, for each source that names connections, at least one of
+ * them; the review leaves out data from any other named connection, whether it
+ * exists or not. Unbound links keep their existing behavior. Any activity view that joins pending consents must use the
  * waiting predicate, not link admission.
  */
 export async function getPersonalPendingConsent(
@@ -4744,11 +4780,11 @@ export async function getPersonalPendingConsent(
   // A damaged request can hold a scalar where a list belongs. Only expand
   // arrays, and never pass an unreadable SQLite request into a JSON reader.
   const explicitConnections = postgres
-    ? `SELECT connection_id
-         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) entry
+    ? `SELECT connection_id, entry_no
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) WITH ORDINALITY AS entries(entry, entry_no)
          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(entry->'selection'->'streams') = 'array' THEN entry->'selection'->'streams' ELSE '[]'::jsonb END) stream
          CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(stream->'instance_ids') = 'array' THEN stream->'instance_ids' ELSE '[]'::jsonb END) connection_id`
-    : `SELECT instance.value AS connection_id
+    : `SELECT instance.value AS connection_id, entry.key AS entry_no
          FROM json_each(CASE WHEN json_type(${sqliteReadableParams}, '$.entries') = 'array' THEN json_extract(${sqliteReadableParams}, '$.entries') ELSE json_array(json(${sqliteReadableParams})) END) entry
          JOIN json_each(CASE WHEN entry.type = 'object' THEN CASE WHEN json_type(entry.value, '$.selection.streams') = 'array' THEN json_extract(entry.value, '$.selection.streams') ELSE '[]' END ELSE '[]' END) stream
          JOIN json_each(CASE WHEN stream.type = 'object' THEN CASE WHEN json_type(stream.value, '$.instance_ids') = 'array' THEN json_extract(stream.value, '$.instance_ids') ELSE '[]' END ELSE '[]' END) instance`;
@@ -4771,23 +4807,22 @@ export async function getPersonalPendingConsent(
             SELECT 1 FROM grant_packages parent
              WHERE parent.package_id = requested_parent.package_id AND parent.subject_id = ${owner}
           ))
-          AND NOT EXISTS (
+          AND NOT EXISTS (SELECT 1 FROM explicit_connections requested WHERE requested.connection_id IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM explicit_connections asked WHERE NOT EXISTS (
             SELECT 1 FROM explicit_connections requested
-             WHERE requested.connection_id IS NULL OR (
-               requested.connection_id IS DISTINCT FROM ${configured}
-               AND NOT EXISTS (
+             WHERE requested.entry_no = asked.entry_no AND (requested.connection_id = ${configured}
+               OR EXISTS (
                  SELECT 1 FROM connector_instances connection
                   WHERE connection.connector_instance_id = requested.connection_id
                     AND connection.owner_subject_id = ${owner}
                )
-               AND NOT EXISTS (
+               OR EXISTS (
                  SELECT 1 FROM pairwise_identity_handles h
                   JOIN connector_instances connection ON connection.connector_instance_id = h.internal_id
                     AND connection.owner_subject_id = ${owner}
                   WHERE ${requestedInstanceHandleSql({ client: requestClient, handle: "requested.connection_id", subject: owner })}
-               )
-             )
-          )
+               ))
+          ))
         ))
     )`;
   const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
@@ -9063,6 +9098,7 @@ async function getPendingConsentBatch(
 ): Promise<Record<string, unknown>> {
   try {
     let cards: Record<string, unknown>[];
+    let omittedUnavailableStreams = false;
     let review: (Record<string, unknown> & { subject?: { id?: unknown } }) | null = null;
     let reviewArtifact: string | null = null;
     let reviewDigest: string | null = null;
@@ -9081,6 +9117,7 @@ async function getPendingConsentBatch(
       const batchState = await buildReviewedBatchApprovalState(request, row, opts.subjectId, {
         ...opts,
       });
+      omittedUnavailableStreams = batchState.omittedUnavailableStreams;
       await persistApprovalReviewArtifact({ deviceCode: row.device_code, request, subjectId: opts.subjectId, ...batchState.review });
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
@@ -9106,6 +9143,7 @@ async function getPendingConsentBatch(
       createdAt: row.created_at,
       cumulativeRisk: summarizeBatchCumulativeRisk(cards),
       expiresAt: row.expires_at,
+      omittedUnavailableStreams,
       overCapSources: Array.isArray(request.over_cap_sources) ? request.over_cap_sources : [],
       overSoftCap: Boolean(request.over_soft_cap),
       request,
@@ -9179,6 +9217,7 @@ interface ApproveStagedGrantBatchOptions {
 
 interface ReviewedBatchApprovalState {
   approvedIndexes: number[];
+  omittedUnavailableStreams: boolean;
   parentPackage: GrantPackageNormalized | null;
   registeredClient: RegisteredClient;
   resolvedEntries: {
@@ -9343,6 +9382,7 @@ async function buildReviewedBatchApprovalState(
   requireApprovedSourceNarrowings(sourceNarrowing, approvedIndexes);
   let registeredClient: RegisteredClient;
   let parentPackage: GrantPackageNormalized | null = null;
+  let omittedUnavailableStreams = false;
   const resolvedEntries: {
     entry: BatchEntry;
     index: number;
@@ -9393,7 +9433,8 @@ async function buildReviewedBatchApprovalState(
         subjectId,
         registeredClient.client_id
       );
-      resolvedEntries.push({ entry, index: stagedIndex, resolvedStreams: applyRetainedSelectionMinima(slice.selection, resolvedStreams), slice, sourceBinding, storageBinding });
+      omittedUnavailableStreams ||= resolvedStreams.length < narrowedStreams.length;
+      resolvedEntries.push({ entry, index: stagedIndex, resolvedStreams: applyRetainedSelectionMinima(slice.selection, resolvedStreams, narrowedStreams), slice, sourceBinding, storageBinding });
     }
   } catch (err: unknown) {
     if (!isAuthError(err)) {
@@ -9440,6 +9481,7 @@ async function buildReviewedBatchApprovalState(
   });
   return {
     approvedIndexes,
+    omittedUnavailableStreams,
     parentPackage,
     registeredClient,
     resolvedEntries,
@@ -9960,7 +10002,8 @@ async function resolveSingleConsentReviewStreams(
   request: PendingRequest,
   sourceBinding: SourceBinding,
   storageBinding: StorageBinding,
-  opts: PendingConsentDisplayOptions
+  opts: PendingConsentDisplayOptions,
+  onOmittedUnavailableStreams: () => void
 ): Promise<ResolvedGrantStream[] | StreamSelection[]> {
   const baselineStreams = resolvePendingRequestAgainstSnapshot(request);
   const sourceNarrowing = opts.sourceNarrowing && typeof opts.sourceNarrowing === "object" ? opts.sourceNarrowing : {};
@@ -9982,9 +10025,10 @@ async function resolveSingleConsentReviewStreams(
       opts.subjectId,
       request.client?.client_id
     );
-    return applyRetainedSelectionMinima(request.selection, resolved);
+    if (resolved.length < narrowedStreams.length) onOmittedUnavailableStreams();
+    return applyRetainedSelectionMinima(request.selection, resolved, narrowedStreams);
   }
-  return applyRetainedSelectionMinima(request.selection, narrowedStreams);
+  return applyRetainedSelectionMinima(request.selection, narrowedStreams, baselineStreams);
 }
 
 /**
@@ -10075,6 +10119,7 @@ async function displayPendingConsent(
   }
   let resolvedStreams: StreamSelection[] | null = null;
   let manifestStreamNames: string[] | null = null;
+  let omittedUnavailableStreams = false;
   let review: (Record<string, unknown> & { subject?: { id?: unknown } }) | null = null;
   try {
     requireStructuredPendingRequestShape(request);
@@ -10084,7 +10129,9 @@ async function displayPendingConsent(
     request.storage_binding = normalizeStorageBinding(storageBinding);
     const snapshot = readRetainedSourceDeclarationSnapshot(request);
     const kept = opts.finalizeReview ? keptFromEarlierReview(row, opts) : {};
-    resolvedStreams = kept.streams ?? (await resolveSingleConsentReviewStreams(request, sourceBinding, storageBinding, opts));
+    resolvedStreams = kept.streams ?? (await resolveSingleConsentReviewStreams(request, sourceBinding, storageBinding, opts, () => {
+      omittedUnavailableStreams = true;
+    }));
     manifestStreamNames = Array.isArray(snapshot.declaration.streams)
       ? snapshot.declaration.streams.map((stream) => stream.name).filter((name) => typeof name === "string")
       : null;
@@ -10116,6 +10163,7 @@ async function displayPendingConsent(
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames,
+    omittedUnavailableStreams,
     consentDisplay: buildConsentDeclarationDisplay(request, resolvedStreams ?? []),
     request,
     resolvedStreams,
@@ -10199,7 +10247,11 @@ export async function approveGrant(
     ({ sourceBinding, storageBinding } = requireStructuredPendingRequestBindings(request));
     request.source_binding = describeSourceBinding(sourceBinding);
     request.storage_binding = normalizeStorageBinding(storageBinding);
-    resolvedStreams = applyRetainedSelectionMinima(request.selection, reviewed.resolvedStreams);
+    resolvedStreams = applyRetainedSelectionMinima(
+      request.selection,
+      reviewed.resolvedStreams,
+      readRetainedSourceDeclarationSnapshot(request).resolved_streams
+    );
     if (resolvedStreams.length !== reviewed.resolvedStreams.length) {
       throw bindingError("access_denied", "The reviewed selection no longer meets its authorization minimums.");
     }
@@ -11997,6 +12049,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
   const memberRows = await store.listActiveMembers(packageId);
 
   const activeMembers: Record<string, unknown>[] = [];
+  let damagedLiveMemberCount = 0;
   await forEachSequential(memberRows, async (row) => {
     if (!isGrantLive(row.grant_status, row.grant_expires_at, Date.now()) || row.token_revoked) {
       return;
@@ -12004,21 +12057,27 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
     if (row.token_expires_at && new Date(row.token_expires_at).getTime() <= Date.now()) {
       return;
     }
+    // Classify damage only after the stored row is bound to this package's owner and client.
+    if (
+      row.grant_subject_id !== grantPackage.subject_id ||
+      row.grant_client_id !== grantPackage.client_id ||
+      row.token_subject_id !== grantPackage.subject_id ||
+      row.token_client_id !== grantPackage.client_id
+    ) {
+      return;
+    }
     let grantState: ReturnType<typeof requirePersistedGrantState>;
     try {
       grantState = requirePersistedGrantState(row);
-    } catch {
+    } catch (error) {
+      if (isAuthError(error) && error.code === "grant_invalid") damagedLiveMemberCount++;
       return;
     }
     const grantSubjectId = isRecord(grantState.grant.subject) ? grantState.grant.subject.id : null;
     const grantClientId = isRecord(grantState.grant.client) ? grantState.grant.client.client_id : null;
     if (
       grantSubjectId !== grantPackage.subject_id ||
-      grantClientId !== grantPackage.client_id ||
-      row.grant_subject_id !== grantPackage.subject_id ||
-      row.grant_client_id !== grantPackage.client_id ||
-      row.token_subject_id !== grantPackage.subject_id ||
-      row.token_client_id !== grantPackage.client_id
+      grantClientId !== grantPackage.client_id
     ) {
       return;
     }
@@ -12038,6 +12097,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
   });
 
   return {
+    damaged_live_member_count: damagedLiveMemberCount,
     members: activeMembers,
     package: grantPackage,
   };
