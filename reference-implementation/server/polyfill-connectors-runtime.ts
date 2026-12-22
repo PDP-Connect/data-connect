@@ -242,10 +242,13 @@ export function normalizeStaticSecretCredentialCapture(
       // The optional package owns a different constructor from this fallback.
       // Normalize its typed validation error at the package boundary, not unrelated failures.
       const errorClass = optionalModules.capture?.StaticSecretCredentialCaptureError;
-      const namedCaptureError = error instanceof Error &&
+      if (
+        error instanceof Error &&
         error.name === "StaticSecretCredentialCaptureError" &&
-        "code" in error && typeof error.code === "string";
-      if (namedCaptureError && (typeof errorClass !== "function" || error instanceof errorClass)) {
+        "code" in error &&
+        typeof error.code === "string" &&
+        (typeof errorClass !== "function" || error instanceof errorClass)
+      ) {
         throw new StaticSecretCredentialCaptureError(error.code, error.message);
       }
       throw error;

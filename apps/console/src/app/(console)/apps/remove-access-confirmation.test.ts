@@ -7,7 +7,7 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RemoveAccessConfirmation, RemoveThisAccess } from "./remove-access-confirmation.tsx";
+import { RemoveAccessConfirmation, RemoveThisAccess, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
 
 // The vendored button compiles with the classic JSX runtime under tests.
 (globalThis as { React?: typeof React }).React = React;
@@ -119,5 +119,51 @@ test("a missing access message stays in the open confirmation", async () => {
     await act(async () => dom.window.document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
     assert.equal(dom.window.document.querySelector('[role="alert"]')?.textContent, "That access was already removed.");
     assert.ok(dom.window.document.querySelector('[role="alertdialog"]'));
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});
+
+test("full-app review submits only explicit per-row choices and clears them when the review shifts", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  type Props = React.ComponentProps<typeof ReviewAppRemoval>;
+  type Grant = Awaited<ReturnType<Props["review"]>>["grants"][number];
+  const grant = (id: string, effect: Grant["effect"], required: boolean): Grant => ({
+    grant_id: id, source_id: id, issued_at: "2026-01-02", access_mode: "read",
+    read_state: effect === "end" ? "active" : "expired", ended_at: null,
+    effect, disposition_required: required, stage: required ? "offered" : "recorded",
+    options: { keep: { statements: ["Retention term"] }, delete: { statements: ["Deletion term"] } },
+  });
+  let reviewCalls = 0;
+  const posts: Parameters<Props["end"]>[0][] = [];
+  try {
+    await act(async () => root.render(React.createElement(ReviewAppRemoval, {
+      app: "Chat helper", id: "full", sentence: "Remove access?", submitLabel: "Remove access", clientIds: ["client"],
+      review: async () => { reviewCalls++; return { grants: [grant("first", "end", true), grant("second", "record", true), grant("locked", "record", false)] }; },
+      end: async (input) => { posts.push(input); return { complete: false, grants: [] }; },
+      sourceName: (row) => row.source_id ?? "Other", date: (value) => value, onCancel: noAction,
+      onComplete: () => assert.fail("an incomplete change must not close"),
+    })));
+    const doc = dom.window.document;
+    const submit = doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
+    assert.equal(submit.disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
+    assert.match(doc.body.textContent!, /Access that ends now/);
+    assert.match(doc.body.textContent!, /Access that already ended/);
+    await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="delete"]')!.click());
+    assert.equal(submit.disabled, true);
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-all"][value="keep"]')!.click());
+    assert.equal(submit.disabled, false);
+    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.checked, true);
+    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="keep"]')!.checked, true);
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="delete"]')!.click());
+    await act(async () => submit.click());
+    assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: { first: "keep", second: "delete" } }]);
+    assert.equal(reviewCalls, 2);
+    assert.equal(doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!.disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
+    assert.match(doc.querySelector('[role="alert"]')!.textContent!, /New access was given while you were deciding\. Check the list again\./);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });
