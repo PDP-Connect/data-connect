@@ -19,7 +19,8 @@ import {
   loadOwnerConnectorInstanceGroupsSqlite,
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
-import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { getDb } from "./db.ts";
+import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import { installHasSeveralPeople } from "./stores/people-store.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -60,6 +61,27 @@ export function projectPinnedConnectionDisplayName(
     connectorId: connectorId || instance.connectorId,
     connectorInstanceId,
   });
+}
+
+/**
+ * Whether records of a connection are stored, also when its own row is lost (its records are then archived). A lost row
+ * leaves no owner to filter by; this answers yes or no for an id the caller's grant already names.
+ */
+async function hasStoredRecords(connectorInstanceId: string): Promise<boolean> {
+  if (isPostgresStorageBackend()) {
+    const { rows } = await postgresQuery("SELECT 1 FROM records WHERE connector_instance_id = $1 LIMIT 1", [connectorInstanceId]);
+    return rows.length > 0;
+  }
+  return getDb().prepare("SELECT 1 FROM records WHERE connector_instance_id = ? LIMIT 1").get(connectorInstanceId) !== undefined;
+}
+
+/** A grant names a connection that the owner deleted: 403 `grant_invalid`. */
+class GrantedConnectionGoneError extends Error {
+  readonly code = "grant_invalid";
+  constructor() {
+    super("Grant is malformed or no longer valid");
+    this.name = "GrantedConnectionGoneError";
+  }
 }
 
 class ConnectionNotFoundError extends Error {
@@ -292,11 +314,18 @@ export async function listActiveBindingsForGrant({
  * Returns `{ bindings: [...], warnings: [...] }`. The closed grant ids are
  * the most a read can reach: current instance rows cannot widen that set. On
  * a server that has had people (the fact server/person-scope.ts reads) they
- * narrow it to the connections the person still owns: an id whose connection
- * row is gone, or that another owner id now holds (one that names no person,
- * or another person), belongs to no one the grant speaks for, and is read for
- * no one. On a server that has only ever had one person, every id the grant
+ * narrow it to the connections the person still owns: an id that another owner
+ * id now holds (one that names no person, or another person) is read for no
+ * one. On a server that has only ever had one person, every id the grant
  * names is that person's, as before.
+ *
+ * An id the read needs of which nothing is stored, neither the connection nor
+ * a record (the owner deleted the connection), fails the read with
+ * `grant_invalid` (Core, "Introspection": a binding that names no stored
+ * instance), so an app is told that its access no longer holds instead of
+ * being shown an empty or shortened answer. A read needs every id it names, or
+ * only the one it selects. A revoked connection keeps its row and its records,
+ * and a lost row can leave archived records; neither is a deleted connection.
  */
 export async function resolveFanInBindings({
   ownerSubjectId,
@@ -335,10 +364,18 @@ export async function resolveFanInBindings({
   const owned = await Promise.all(
     [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => {
       const instance = await store.get(connectorInstanceId);
-      if (!hasHadPeople && !instance) {
-        return { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
+      if (!instance) {
+        if (requestConnectionId && requestConnectionId !== connectorInstanceId) {
+          return null;
+        }
+        if (!(await hasStoredRecords(connectorInstanceId))) {
+          throw new GrantedConnectionGoneError();
+        }
+        return hasHadPeople
+          ? null
+          : { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
       }
-      if (!instance || (hasHadPeople && instance.ownerSubjectId !== ownerSubjectId)) {
+      if (hasHadPeople && instance.ownerSubjectId !== ownerSubjectId) {
         return null;
       }
       return {

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { approveGrant, getPendingConsent, parsePendingConsentRequestUri, seedPreRegisteredClients } from "../server/auth.ts";
+import { approveGrant, getPendingConsent, parsePendingConsentRequestUri, retainClientDisplay, seedPreRegisteredClients } from "../server/auth.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
 import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
@@ -76,4 +76,16 @@ test("an app that registered no name is shown as its request describes it, and t
   } finally {
     await world.close();
   }
+});
+
+test("the permission of an app described by its own web document keeps only the links the page can show", () => {
+  const kept = (links: Record<string, string>) => {
+    const grant = { client: { client_id: "https://app.example/client.json" } } as unknown as Parameters<typeof retainClientDisplay>[0];
+    retainClientDisplay(grant, {
+      metadata: { client_name: "Web app", ...links }, registration_mode: "client_id_metadata_document",
+    } as unknown as Parameters<typeof retainClientDisplay>[1], null);
+    return (grant as unknown as { client: { client_display?: unknown } }).client.client_display;
+  };
+  assert.deepEqual(kept({ policy_uri: POLICY, tos_uri: TERMS }), { name: "Web app", policy_uri: POLICY, tos_uri: TERMS });
+  assert.deepEqual(kept({ policy_uri: "http://app.example/privacy", tos_uri: "https://user:word@app.example/terms" }), { name: "Web app" });
 });

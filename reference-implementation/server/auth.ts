@@ -1860,12 +1860,18 @@ function resolveClientDisplay(registered: ClientDisplay | null, inline: ClientDi
 }
 
 /** Core "Metadata resolution" 3: the grant names the policy and terms links that the person was shown. */
-function retainClientDisplay(grant: GrantEnvelope, registeredClient: RegisteredClient, shown: unknown): void {
+export function retainClientDisplay(grant: GrantEnvelope, registeredClient: RegisteredClient, shown: unknown): void {
   const web = registeredClient.registration_mode === "client_id_metadata_document";
   const reviewed = normalizeClientDisplay(shown);
   const links = { policy_uri: clientPolicyUri(reviewed?.policy_uri), tos_uri: clientPolicyUri(reviewed?.tos_uri) };
+  const registered = web ? buildClientDisplayFromRegistration(registeredClient.metadata) : null;
+  // The page shows only https links, so the grant keeps only those.
   const display = web
-    ? buildClientDisplayFromRegistration(registeredClient.metadata)
+    ? registered && {
+        ...registered,
+        policy_uri: clientPolicyUri(registered.policy_uri),
+        tos_uri: clientPolicyUri(registered.tos_uri),
+      }
     : (links.policy_uri || links.tos_uri) && { name: reviewed?.name ?? null, ...links };
   if (display) {
     grant.client = {
