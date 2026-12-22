@@ -1,0 +1,204 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * How an owner ends access: first a review of every grant the action covers, then one commit that carries a choice for
+ * each of them. Nothing is chosen on the owner's behalf, and nothing is written until every choice is present.
+ */
+import {
+  approvalEndingTerms,
+  approvalRetention,
+  approvalSentenceName,
+} from "../../vendor/display/src/identity/approval-words.ts";
+import type { OwnerGrantLifecycle } from "../../server/stores/grant-lifecycle-storage.ts";
+
+export type OwnerEndingAction = "revoke" | "disconnect_client" | "decommission";
+export type Disposition = "keep" | "delete";
+
+export interface OwnerEndingInput {
+  readonly action: OwnerEndingAction;
+  readonly grant_ids?: readonly string[];
+  readonly client_id?: string;
+}
+
+/** One grant of the owner, whatever its state. The host reads them all: a missing one would be a hidden ending. */
+export interface OwnerGrantRecord {
+  readonly grant_id: string;
+  readonly client_id: string;
+  readonly client_name: string | null;
+  /** The active package that holds this grant's credential, if any. */
+  readonly package_id: string | null;
+  readonly source_id: string | null;
+  readonly purpose_code: string | null;
+  readonly issued_at: string;
+  readonly access_mode: string;
+  readonly read_state: OwnerGrantLifecycle["read_state"];
+  readonly ended_at: string | null;
+  readonly retention: { readonly max_duration: string; readonly on_expiry: string | null } | null;
+  readonly erasure: OwnerGrantLifecycle["erasure"];
+}
+
+/** Where a decision about one grant's data stands, as the owner sees it before the server is shut down for good. */
+export type DispositionStage = "offered" | "recorded" | "sent" | "receipt_reported";
+
+export interface AffectedGrant {
+  readonly grant_id: string;
+  readonly client_id: string;
+  readonly source_id: string | null;
+  readonly purpose_code: string | null;
+  readonly issued_at: string;
+  readonly access_mode: string;
+  readonly read_state: OwnerGrantRecord["read_state"];
+  readonly ended_at: string | null;
+  /** "end": this action ends the grant. "record": it ended before, and the action records the choice about its data. */
+  readonly effect: "end" | "record";
+  /** An instruction to delete cannot be withdrawn, so a grant that has one needs no further choice. */
+  readonly disposition_required: boolean;
+  readonly preselected: null;
+  readonly stage: DispositionStage;
+  readonly warning?: string;
+  readonly options: {
+    readonly keep: {
+      readonly statements: readonly string[];
+      readonly retention_limit: OwnerGrantRecord["retention"];
+      readonly allows_new_use: false;
+      readonly independent_recipient_disclosure: false;
+    };
+    readonly delete: { readonly statements: readonly string[] };
+  };
+}
+
+export class OwnerEndingError extends Error {
+  readonly code: "invalid_request" | "not_found";
+  constructor(code: "invalid_request" | "not_found", message: string) {
+    super(message);
+    this.name = "OwnerEndingError";
+    this.code = code;
+  }
+}
+
+export interface ReviewOwnerEndingDependencies {
+  readonly listOwnerGrants: () => Promise<readonly OwnerGrantRecord[]> | readonly OwnerGrantRecord[];
+}
+
+export interface EndOwnerAccessDependencies extends ReviewOwnerEndingDependencies {
+  /** One atomic commit for this owner. `eraseGrantIds` is the part of `grantIds` the owner asked to delete. */
+  readonly endAccess: (ids: {
+    readonly grantIds: readonly string[];
+    readonly packageIds: readonly string[];
+    readonly eraseGrantIds: readonly string[];
+  }) => Promise<unknown>;
+}
+
+const UNDELIVERED_DELETE =
+  "The app has not received this delete request yet. If this server stops answering for good, the app cannot learn of it.";
+
+function dispositionStage(erasure: OwnerGrantRecord["erasure"]): DispositionStage {
+  if (erasure === null) return "offered";
+  if (erasure.receipt_reported_at !== null || erasure.completion_reported_at !== null) return "receipt_reported";
+  return erasure.sent_at === null ? "recorded" : "sent";
+}
+
+/** The owner's grants the action covers. Ended grants stay in the set for as long as the app may still hold their data. */
+function affected(input: OwnerEndingInput, all: readonly OwnerGrantRecord[]): readonly OwnerGrantRecord[] {
+  const mayHoldData = (grant: OwnerGrantRecord) => !grant.erasure?.completion_reported_at;
+  if (input.action === "decommission") return all.filter(mayHoldData);
+  if (input.action === "disconnect_client") {
+    if (!input.client_id) throw new OwnerEndingError("invalid_request", "client_id names the app to disconnect");
+    const ofClient = all.filter((grant) => grant.client_id === input.client_id);
+    if (ofClient.length === 0) throw new OwnerEndingError("not_found", "App not found");
+    return ofClient.filter(mayHoldData);
+  }
+  const ids = new Set(input.grant_ids);
+  if (ids.size === 0) throw new OwnerEndingError("invalid_request", "grant_id names at least one grant to end");
+  const named = all.filter((grant) => ids.has(grant.grant_id));
+  if (named.length !== ids.size) throw new OwnerEndingError("not_found", "Grant not found");
+  return named;
+}
+
+function present(grant: OwnerGrantRecord): AffectedGrant {
+  const app = approvalSentenceName(grant.client_name);
+  const terms = approvalEndingTerms(app, [approvalRetention(app, grant.retention)]);
+  const stage = dispositionStage(grant.erasure);
+  return {
+    grant_id: grant.grant_id,
+    client_id: grant.client_id,
+    source_id: grant.source_id,
+    purpose_code: grant.purpose_code,
+    issued_at: grant.issued_at,
+    access_mode: grant.access_mode,
+    read_state: grant.read_state,
+    ended_at: grant.ended_at,
+    // A grant whose state cannot be read is ended like an active one: the owner's request is never refused for it.
+    effect: grant.read_state === "active" || grant.read_state === "unknown" ? "end" : "record",
+    disposition_required: grant.erasure === null,
+    preselected: null,
+    stage,
+    ...(stage === "recorded" || stage === "sent" ? { warning: UNDELIVERED_DELETE } : {}),
+    options: {
+      keep: {
+        statements: terms.keep,
+        retention_limit: grant.retention,
+        allows_new_use: false,
+        independent_recipient_disclosure: false,
+      },
+      delete: { statements: terms.delete },
+    },
+  };
+}
+
+export async function reviewOwnerEnding(
+  input: OwnerEndingInput,
+  deps: ReviewOwnerEndingDependencies
+): Promise<readonly AffectedGrant[]> {
+  return affected(input, await deps.listOwnerGrants()).map(present);
+}
+
+export async function endOwnerAccess(
+  input: OwnerEndingInput & { readonly dispositions: Readonly<Record<string, unknown>> },
+  deps: EndOwnerAccessDependencies
+) {
+  const all = await deps.listOwnerGrants();
+  const records = affected(input, all);
+  const grants = records.map(present);
+  const known = new Map(grants.map((grant) => [grant.grant_id, grant]));
+  for (const [id, choice] of Object.entries(input.dispositions)) {
+    const grant = known.get(id);
+    if (!grant) throw new OwnerEndingError("invalid_request", `Grant ${id} is not part of this action`);
+    if (choice !== "keep" && choice !== "delete") {
+      throw new OwnerEndingError("invalid_request", `The choice for grant ${id} must be keep or delete`);
+    }
+    if (choice === "keep" && !grant.disposition_required) {
+      throw new OwnerEndingError("invalid_request", `Grant ${id} already has a delete request, which cannot be withdrawn`);
+    }
+  }
+  const missing = grants.filter((grant) => grant.disposition_required && !Object.hasOwn(input.dispositions, grant.grant_id));
+  if (missing.length > 0) {
+    throw new OwnerEndingError(
+      "invalid_request",
+      `Choose keep or delete for each grant. Missing: ${missing.map((grant) => grant.grant_id).join(", ")}`
+    );
+  }
+  const eraseGrantIds = grants
+    .filter((grant) => grant.disposition_required && input.dispositions[grant.grant_id] === "delete")
+    .map((grant) => grant.grant_id);
+  const ending = new Set(grants.filter((grant) => grant.effect === "end").map((grant) => grant.grant_id));
+  const grantIds = [...new Set([...ending, ...eraseGrantIds])];
+  // A package's own credential ends with it once no grant in it stays active.
+  const packageIds = [...new Set(records.flatMap((grant) => grant.package_id ?? []))].filter((id) =>
+    all.every((grant) => grant.package_id !== id || ending.has(grant.grant_id) || grant.read_state !== "active")
+  );
+  if (grantIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds });
+  // An approval that landed after the review is not covered by the owner's choices, so the action says it is not done.
+  const left = input.action === "revoke" ? [] : affected(input, await deps.listOwnerGrants());
+  return {
+    object: "access_ending_result" as const,
+    complete: !left.some((grant) => grant.read_state === "active"),
+    grants: grants.map((grant) => ({
+      grant_id: grant.grant_id,
+      state: "recorded" as const,
+      ended: grant.effect === "end",
+      disposition: grant.disposition_required ? (input.dispositions[grant.grant_id] as Disposition) : ("delete" as const),
+    })),
+  };
+}

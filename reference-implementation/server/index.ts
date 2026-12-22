@@ -329,6 +329,7 @@ import {
   personScopeForConnectionOwner,
   detachFromRequest,
   systemScope,
+  ownPersonScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
@@ -640,7 +641,9 @@ import { mountRefAppHistory } from "./routes/ref-app-history.ts";
 import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
 import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant, readOwnerGrantLifecycles } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
+import { mountRefAccessEndings } from "./routes/ref-access-endings.ts";
 import { mountRefAppAccess } from "./routes/ref-app-access.ts";
+import { listOwnerGrantsForEnding } from "./stores/owner-ending-storage.ts";
 import { mountRefGrantTimeline, mountRefRunTimeline, mountRefTraceTimeline } from "./routes/ref-spine-timelines.ts";
 import { mountRefStaticSecretCredentialCapture } from "./routes/ref-static-secret-credentials.ts";
 import {
@@ -6006,6 +6009,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     handleError,
   } as unknown as Parameters<typeof mountRefAppAccess>[1]);
+  mountRefAccessEndings(app, {
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    ownerScope: ownPersonScope,
+    listOwnerGrants: listOwnerGrantsForEnding,
+    warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
+    endAccess: endAppAccess,
+    applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
+      getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
+      getStore: getDefaultClientEventSubscriptionStore,
+    }),
+    pdppError,
+    handleError,
+  } as unknown as Parameters<typeof mountRefAccessEndings>[1]);
 
   // ────────────────────────────────────────────────────────────────────────
   // /_ref/grant-packages — operator visibility for hosted-MCP grant packages

@@ -770,9 +770,14 @@ export function approvalEndingTerms(
   clientName: string,
   retentionSentences: readonly string[],
 ): { keep: readonly string[]; delete: readonly string[] } {
-  const [use, learns, noAnswer, notRunning, permanentOutage, scope] = approvalHeldDataDisclosure(clientName).details;
+  const { details, summary } = approvalHeldDataDisclosure(clientName);
+  const [, learns, noAnswer, notRunning, permanentOutage, scope] = details;
   return {
-    keep: [use, ...retentionSentences],
+    keep: [
+      `${clientName} may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.`,
+      summary[1],
+      ...retentionSentences,
+    ],
     delete: [scope, learns, noAnswer, notRunning, permanentOutage],
   } as { keep: readonly string[]; delete: readonly string[] };
 }
