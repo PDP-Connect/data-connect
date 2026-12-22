@@ -8809,8 +8809,8 @@ function requiredReviewedStreamNames(selection: GrantSelection, resolved: readon
   if (streams.some((stream) => stream.name === "*" && stream.necessity === "required")) {
     return resolved.map((stream) => stream.name);
   }
-  // A named type is required unless explicitly optional, matching the review page.
-  const required = streams.filter((stream) => stream.name !== "*" && stream.necessity !== "optional");
+  // PDPP Core "Selection members": a type of data is optional unless the app says it is required.
+  const required = streams.filter((stream) => stream.name !== "*" && stream.necessity === "required");
   return required.filter((stream) => isNonEmptyString(stream.name)).map((stream) => stream.name as string);
 }
 

@@ -764,7 +764,7 @@ test("review omits optional streams but refuses dropping required streams after 
             body: JSON.stringify({ request_uri: uri, subject_id: "owner_local", ...(batch ? { approved_source_indexes: [0] } : {}), source_narrowing: { 0: { streams: ["more_artists"] } } }),
           });
           const text = await response.text();
-          const optional = kind !== "required" && kind !== "wildcard-required" && kind !== "default";
+          const optional = kind !== "required" && kind !== "wildcard-required";
           assert.equal(response.status, optional ? 200 : 400, text);
           if (!optional) assert.match(text, /required streams|requires the kinds of records you left out/);
         } finally { await closeServer(server); }
@@ -866,7 +866,7 @@ for (const batch of [false, true]) {
     } finally { await closeServer(server); }
   });
 
-  test(`${batch ? "batch" : "single"} accept refuses dropping a named type with unspecified necessity`, async () => {
+  test(`${batch ? "batch" : "single"} accept refuses dropping a type the app requires`, async () => {
     const { asUrl, server } = await setup();
     try {
       const manifest = sourceManifest();
@@ -874,7 +874,7 @@ for (const batch of [false, true]) {
       await registerConnector(manifest);
       const detail = selection("Recommendations");
       const first = (detail.streams as Array<Record<string, unknown>>)[0]!;
-      detail.streams = [first, { ...first, name: "more_artists", necessity: "optional" }];
+      detail.streams = [{ ...first, necessity: "required" }, { ...first, name: "more_artists", necessity: "optional" }];
       const uri = await stage(asUrl, batch ? [detail, { ...detail, purpose_description: "Other recommendations" }] : [detail]);
       const before = getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count;
       const response = await fetch(`${asUrl}/consent/review`, {

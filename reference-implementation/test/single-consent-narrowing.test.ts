@@ -78,7 +78,7 @@ test("the page for a request from one source lets the owner share less", async (
   const reviewed = (body: Json) => (body.approval_review as { resolved_streams: { fields?: string[]; name: string }[] }).resolved_streams;
 
   await t.test("an optional type can be unticked and a needed one cannot", async () => {
-    const requestUri = await staged([{ name: "top_artists", view: "full" }, { name: "saved_tracks", necessity: "optional", view: "full" }]);
+    const requestUri = await staged([{ name: "top_artists", necessity: "required", view: "full" }, { name: "saved_tracks", view: "full" }]);
     const html = await page(requestUri);
     assert.ok(html.includes(approvalNarrowNote));
     assert.ok(!html.includes(approvalReviewNote), "the page no longer says the request cannot be changed");
