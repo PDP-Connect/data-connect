@@ -66,6 +66,16 @@ import { hasPostgresSemanticCKeyIndex, POSTGRES_SEMANTIC_FRESH_TABLE_SQL } from 
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
+import {
+  GRANT_REQUIRED_FIELDS_EVIDENCE_SQL,
+  GRANT_REQUIRED_FIELDS_ISSUANCE_SQL,
+  GRANT_REQUIRED_FIELDS_MIGRATION_ID,
+  type GrantRequiredFieldsEvidence,
+  retainedFieldsFor,
+  upgradeGrantReplayCopy,
+  upgradeGrantReplayResponse,
+} from "./required-fields-upgrade-evidence.ts";
+import { upgradeGrantRequiredFields } from "./required-fields-upgrade.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
@@ -4983,6 +4993,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     // own completion, which is the defect the ledger exists to remove.
     await ensurePostgresMigrationLedger(client);
     await migratePostgresRetiredCollectionSourceField(client);
+    await migratePostgresGrantRequiredFields(client);
     await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
     const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
     if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {
@@ -9906,6 +9917,64 @@ async function migratePostgresRenamedConnectorIds(
   const summary = describeConnectorIdRename(result);
   if (summary) {
     log(`[PDPP] ${summary}`);
+  }
+}
+
+async function migratePostgresGrantRequiredFields(client: PoolClient): Promise<void> {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [GRANT_REQUIRED_FIELDS_MIGRATION_ID]);
+    const done = await client.query(
+      "SELECT 1 FROM storage_migration_ledger WHERE migration_id=$1 AND status='complete'", [GRANT_REQUIRED_FIELDS_MIGRATION_ID]);
+    if (done.rows.length > 0) {
+      await client.query("COMMIT");
+      return;
+    }
+    // Seal the restored copies and the one-time receipt against concurrent old-version writers.
+    await client.query("LOCK TABLE grants, agent_connect_attempts IN SHARE ROW EXCLUSIVE MODE");
+    const grants = await client.query<{ grant_id: string; grant_json: string }>("SELECT grant_id, grant_json::text FROM grants");
+    const attempts = await client.query<{ id: string; grant_id: string; grant_json: string | null; response_json: string | null }>(
+      "SELECT id, grant_id, grant_json::text, response_json FROM agent_connect_attempts WHERE grant_id IS NOT NULL");
+    const copies = new Map<string, typeof attempts.rows>();
+    for (const row of attempts.rows) {
+      const list = copies.get(row.grant_id) ?? [];
+      list.push(row);
+      copies.set(row.grant_id, list);
+    }
+    let changedRows = 0;
+    for (const row of grants.rows) {
+      const empty = upgradeGrantRequiredFields(row.grant_json, () => undefined);
+      if (empty === undefined) continue;
+      const { rows } = await client.query<GrantRequiredFieldsEvidence>(
+        GRANT_REQUIRED_FIELDS_EVIDENCE_SQL.replace("?", "$1"), [row.grant_id]);
+      const issue = await client.query<{ data_json: unknown }>(
+        GRANT_REQUIRED_FIELDS_ISSUANCE_SQL.replace("?", "$1"), [row.grant_id]);
+      const issueData = issue.rows[0]?.data_json;
+      const requiredFor = retainedFieldsFor(row.grant_json, rows, issueData);
+      const upgraded = rows.length === 0 && issueData === undefined ? empty : upgradeGrantRequiredFields(row.grant_json, requiredFor);
+      if (upgraded === undefined) continue;
+      await client.query("UPDATE grants SET grant_json=$1::jsonb WHERE grant_id=$2", [upgraded, row.grant_id]);
+      for (const copy of copies.get(row.grant_id) ?? []) {
+        const grant = upgradeGrantReplayCopy(copy.grant_json, row.grant_id, requiredFor);
+        const response = upgradeGrantReplayResponse(copy.response_json, row.grant_id, requiredFor);
+        if (grant !== undefined || response !== undefined) {
+          await client.query(
+            "UPDATE agent_connect_attempts SET grant_json=COALESCE($1::jsonb,grant_json), response_json=COALESCE($2,response_json) WHERE id=$3",
+            [grant ?? null, response ?? null, copy.id]);
+        }
+      }
+      changedRows += 1;
+    }
+    const now = new Date().toISOString();
+    await client.query(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+      VALUES($1,'complete',1,$2,$3,$3,$3)
+      ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=storage_migration_ledger.attempt_count+1,
+        changed_rows=EXCLUDED.changed_rows,updated_at=EXCLUDED.updated_at,completed_at=EXCLUDED.completed_at`,
+      [GRANT_REQUIRED_FIELDS_MIGRATION_ID, changedRows, now]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
   }
 }
 
