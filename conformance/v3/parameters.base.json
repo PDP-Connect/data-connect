@@ -54,6 +54,7 @@
     "authorizationServer": "{listener.AS}",
     "resourceServer": "{listener.RS}",
     "health": "{as}/.well-known/oauth-authorization-server",
+    "healthBuildHeader": "PDPP-Reference-Revision",
     "consentEntry": "{as}/oauth/authorize?client_id={clientId}&request_uri={requestUri}",
     "reviewEntry": "{as}/consent?request_uri={sessionId}"
   },

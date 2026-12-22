@@ -131,6 +131,10 @@
       },
       "body": {
         "pdpp_disposition": "delete"
+      },
+      "returns": {
+        "instructionId": "$.instruction.instruction_id",
+        "instructionAcceptedAt": "$.instruction.accepted_at"
       }
     },
     "ownerClientEnd": {

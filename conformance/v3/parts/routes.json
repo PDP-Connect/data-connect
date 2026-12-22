@@ -329,6 +329,11 @@
       "url": "{rs}/v1/owner/connections/{instance}/revoke",
       "as": "owner"
     },
+    "instanceDelete": {
+      "method": "DELETE",
+      "url": "{rs}/v1/owner/connections/{instance}",
+      "as": "owner"
+    },
     "instanceRegister": {
       "method": "POST",
       "url": "{rs}/v1/owner/connections/{instance}/reactivate",
