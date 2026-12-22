@@ -636,7 +636,7 @@ import { mountRefRunStatus } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
 import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
-import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant } from "./stores/grant-lifecycle-storage.ts";
+import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant, readOwnerGrantLifecycles } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
 import { mountRefAppAccess } from "./routes/ref-app-access.ts";
 import { mountRefGrantTimeline, mountRefRunTimeline, mountRefTraceTimeline } from "./routes/ref-spine-timelines.ts";
@@ -5949,6 +5949,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     canonicalConnectorKey,
     handleError,
     listSpineCorrelations: (kind: string, filters: Record<string, unknown>, subjectId: string) => listSpineCorrelations(kind, { ...filters, subjectId }),
+    readOwnerGrantLifecycles,
     requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   };

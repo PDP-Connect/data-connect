@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest } from "../server/stores/grant-lifecycle-storage.ts";
+import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest, readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
 test("lifecycle schema retains independent records across SQLite reopen and rejects mismatched bindings", () => {
@@ -133,6 +133,43 @@ test("digest lookup keeps complete coverage and the retained erasure fact withou
       [["a-retained", "revoked", first], ["b-no-proven-ending", "unknown", null]]);
     assert.deepEqual(bound.grants[0]?.instruction, { instructionId: "instruction-r", acceptedAt: first,
       effectiveAt: first, firstReturnedAt: null, receiptReportedAt: null, completedReportedAt: null });
+  } finally {
+    closeDb();
+  }
+});
+
+test("an owner reads each recorded deletion stage of their own grants, and never another person's", async () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const at = (day: number) => `2026-01-0${day}T00:00:00Z`;
+    const add = db.prepare(`INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, ending, ended_at, instruction_id,
+      accepted_at, effective_at, first_returned_at, receipt_reported_at, completed_reported_at)
+      VALUES (?, ?, 'client-a', 'revoked', ?, ?, ?, ?, ?, ?, ?)`);
+    add.run("requested", "owner-a", at(1), "i-requested", at(1), at(1), null, null, null);
+    add.run("sent", "owner-a", at(1), "i-sent", at(1), at(1), at(2), null, null);
+    add.run("received", "owner-a", at(1), "i-received", at(1), at(1), at(2), at(3), null);
+    add.run("kept", "owner-a", at(1), "i-kept", at(1), at(1), at(2), at(3), null);
+    add.run("completed", "owner-a", at(1), "i-completed", at(1), at(1), at(2), at(3), at(4));
+    add.run("ended", "owner-a", at(1), null, null, null, null, null, null);
+    add.run("other-person", "owner-b", at(1), "i-other", at(1), at(1), null, null, null);
+    db.prepare(`INSERT INTO pdpp_lifecycle_retained_reports (report_id, instruction_id, subject_id, arrived_at, reported_at,
+      retained_until, retention_basis, retention_scope) VALUES ('r', 'i-kept', 'owner-a', ?, ?, 'unknown', 'tax law', 'invoices')`).run(at(5), at(4));
+    const ids = ["requested", "sent", "received", "kept", "completed", "ended", "other-person", "no-record"];
+    const read = await readOwnerGrantLifecycles(ids, scopeFor("owner-a"));
+    assert.deepEqual(Object.fromEntries([...read].map(([id, { erasure }]) => [id, erasure && erasure.latest_stage])), {
+      completed: "completion_reported", ended: null, kept: "exception_reported", received: "receipt_reported", requested: "requested", sent: "sent",
+    });
+    assert.deepEqual(read.get("kept"), {
+      read_state: "revoked",
+      ended_at: at(1),
+      erasure: {
+        instruction_id: "i-kept", requested_at: at(1), effective_at: at(1), sent_at: at(2), receipt_reported_at: at(3),
+        completion_reported_at: null, latest_stage: "exception_reported",
+        exceptions: [{ reported_at: at(4), retained_until: "unknown", basis: "tax law", scope: "invoices" }],
+      },
+    });
+    assert.equal((await readOwnerGrantLifecycles([], scopeFor("owner-a"))).size, 0);
   } finally {
     closeDb();
   }
