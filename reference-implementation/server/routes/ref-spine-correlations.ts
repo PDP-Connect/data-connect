@@ -20,7 +20,7 @@ import {
   type RefSpineCorrelationKind,
   type RefSpineCorrelationPage,
 } from "../../operations/ref-spine-correlations-list/index.ts";
-import { approvalEndingReason } from "../../vendor/display/src/identity/approval-words.ts";
+import { approvalDeletionReceiptWords, approvalEndingReason, approvalSentenceName } from "../../vendor/display/src/identity/approval-words.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
 import { ownPersonScope, type PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
@@ -134,6 +134,7 @@ function mountKind(
           return { ...entry, lifecycle: lifecycle && {
             ...lifecycle,
             ending_reason: lifecycle.ended_at === null ? null : approvalEndingReason(cause),
+            ...(lifecycle.erasure && { statements: approvalDeletionReceiptWords(approvalSentenceName(null), lifecycle.erasure) }),
           } || null };
         }),
       });

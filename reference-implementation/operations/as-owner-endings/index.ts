@@ -6,6 +6,7 @@
  * each of them. Nothing is chosen on the owner's behalf, and nothing is written until every choice is present.
  */
 import {
+  approvalDeletionReceiptWords,
   approvalEndingTerms,
   approvalRetention,
   approvalSentenceName,
@@ -59,6 +60,7 @@ export interface AffectedGrant {
   readonly preselected: null;
   readonly stage: DispositionStage;
   readonly warning?: string;
+  readonly statements?: readonly string[];
   readonly options: {
     readonly keep: {
       readonly statements: readonly string[];
@@ -91,6 +93,10 @@ export interface EndOwnerAccessDependencies extends ReviewOwnerEndingDependencie
     readonly eraseGrantIds: readonly string[];
     readonly keepGrantIds?: readonly string[];
   }) => Promise<unknown>;
+  /** Read the rows of the owner's answers after the ending transaction has returned: another answer may have come first. */
+  readonly readCommittedAnswers?: (grantIds: readonly string[]) => Promise<ReadonlyMap<string, OwnerGrantLifecycle>>;
+  /** A post-commit receipt read failed; that cannot undo the owner's choice. */
+  readonly onReceiptReadFailed?: (error: unknown) => void;
   /** The ending is saved, but the read that looks for later approvals failed. */
   readonly onRecheckFailed: (error: unknown) => void;
 }
@@ -144,6 +150,7 @@ function present(grant: OwnerGrantRecord): AffectedGrant {
     disposition_required: disposition === null,
     preselected: null,
     stage,
+    ...(grant.erasure && { statements: approvalDeletionReceiptWords(approvalSentenceName(null), grant.erasure) }),
     ...(stage === "recorded" || stage === "sent" ? { warning: UNDELIVERED_DELETE } : {}),
     options: {
       keep: {
@@ -211,14 +218,38 @@ export async function endOwnerAccess(
       deps.onRecheckFailed(error);
     }
   }
+  const answered = grants.filter((grant) => Object.hasOwn(input.dispositions, grant.grant_id)).map((grant) => grant.grant_id);
+  let stored: ReadonlyMap<string, OwnerGrantLifecycle> | undefined;
+  if (answered.length > 0 && deps.readCommittedAnswers) {
+    try {
+      stored = await deps.readCommittedAnswers(answered);
+    } catch (error) {
+      deps.onReceiptReadFailed?.(error);
+    }
+  }
+  const receipt = (id: string) => {
+    const erasure = stored?.get(id)?.erasure;
+    return erasure
+      ? {
+          instruction: {
+            instruction_id: erasure.instruction_id,
+            accepted_at: erasure.requested_at,
+            effective_at: erasure.effective_at,
+          },
+        }
+      : {};
+  };
+  const chosen = (grant: AffectedGrant) =>
+    grant.disposition === "delete" || input.dispositions[grant.grant_id] === "delete" ? "delete" as const : "keep" as const;
   return {
     object: "access_ending_result" as const,
     complete,
     grants: grants.map((grant) => ({
       grant_id: grant.grant_id,
       state: "recorded" as const,
+      ...receipt(grant.grant_id),
       ended: grant.effect === "end",
-      disposition: grant.disposition === "delete" || input.dispositions[grant.grant_id] === "delete" ? "delete" as const : "keep" as const,
+      disposition: stored?.get(grant.grant_id)?.disposition ?? chosen(grant),
     })),
   };
 }

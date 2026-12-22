@@ -51,6 +51,7 @@ function mount() {
       return owner;
     },
     listOwnerGrants: async () => [grant("one"), grant("two")],
+    readSavedAnswers: async () => new Map(),
     endAccess: async (...args) => {
       writes.push(args);
       return { ended_grant_ids: [...args[1].grantIds] };
@@ -135,6 +136,65 @@ test("unavailable lifecycle history answers 503 with Retry-After on both routes"
     { status: 503, code: "temporarily_unavailable" },
   ]);
   assert.deepEqual(f.writes, []);
+});
+
+test("receipt uses the committed owner row only, and an identical retry returns the same instruction", async () => {
+  const f = mount();
+  let committed = false;
+  const requested_at = "2026-02-01T08:01:02Z";
+  const effective_at = "2026-02-01T08:02:00Z";
+  const erasure = {
+    instruction_id: "stored-instruction", requested_at, effective_at, sent_at: null,
+    receipt_reported_at: null, completion_reported_at: null, receipt_recorded_at: null,
+    completion_recorded_at: null, deletion_due_by: null, exceptions: [], latest_stage: "requested" as const,
+  };
+  f.ctx.endAccess = async () => {
+    assert.equal(committed, false, "retry must not write the same answer twice");
+    committed = true;
+    return { ended_grant_ids: ["one", "two"] };
+  };
+  f.ctx.listOwnerGrants = async scope => {
+    if (scope !== f.owner) return [];
+    return committed ? [
+      { ...grant("one"), read_state: "revoked", ended_at: requested_at, erasure },
+      { ...grant("two"), read_state: "revoked", ended_at: requested_at, disposition: "keep" },
+    ] : [grant("one"), grant("two")];
+  };
+  f.ctx.readSavedAnswers = async (ids, scope) => {
+    assert.equal(scope, f.owner);
+    assert.deepEqual(ids, ["one", "two"]);
+    assert.equal(committed, true);
+    return new Map([["one", { read_state: "revoked", ended_at: requested_at, ended_by: "owner", erasure }]]);
+  };
+  const request = { body: { action: "revoke", grant_ids: ["one", "two"], dispositions: { one: "delete", two: "keep" } } };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const reply = await f.request(endPath, request);
+    const body = reply.body as { grants: { instruction?: unknown }[] };
+    assert.deepEqual(body.grants.map(row => row.instruction), [
+      { instruction_id: "stored-instruction", accepted_at: requested_at, effective_at }, undefined,
+    ]);
+  }
+  const review = await f.request(reviewPath, { query: { action: "revoke", grant_id: ["one", "two"] } });
+  const rows = (review.body as { grants: { statements?: readonly string[] }[] }).grants;
+  assert.ok(rows[0]?.statements?.some(line => line.includes("not proof of deletion")));
+  assert.ok(rows[0]?.statements?.some(line => line.includes("no maximum delay")));
+  assert.equal(rows[1]?.statements, undefined);
+  f.ctx.ownerScope = () => scopeFor("other-fixture-owner");
+  assert.equal((await f.request(reviewPath, { query: { action: "revoke", grant_id: "one" } })).body, undefined);
+  assert.equal((await f.request(endPath, request)).body, undefined);
+  assert.deepEqual(f.errors.map(error => error.status), [404, 404]);
+});
+
+test("a receipt read failure leaves the recorded ending response intact", async () => {
+  const f = mount();
+  f.ctx.readSavedAnswers = async () => { throw new Error("fixture receipt read failed"); };
+  const { body } = await f.request(endPath, { body: { action: "revoke", grant_ids: ["one"], dispositions: { one: "delete" } } });
+  assert.deepEqual(body, {
+    object: "access_ending_result", complete: true,
+    grants: [{ grant_id: "one", state: "recorded", ended: true, disposition: "delete" }],
+  });
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual(f.errors, []);
 });
 
 test("end passes erasure scope only when a grant is chosen for deletion", async () => {

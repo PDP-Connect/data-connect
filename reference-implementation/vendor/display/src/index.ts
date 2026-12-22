@@ -93,6 +93,7 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
   approvalEachApp,
+  approvalDeletionReceiptWords,
   approvalEndingReason,
   approvalEndingTerms,
   approvalEndingWords,

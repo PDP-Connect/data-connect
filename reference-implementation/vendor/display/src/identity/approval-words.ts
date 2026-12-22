@@ -783,6 +783,38 @@ export function approvalEndingReason(
   }
 }
 
+function approvalDeletionNotice(clientName: string) {
+  const middleName = approvalMiddleName(clientName);
+  return {
+    scopeAndDelivery: [
+      `Your request covers all data ${middleName} received under this access, what it derives from that data, and the copies its processors and backups hold.`,
+      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} acquired independently, under another permission that still allows them.`,
+      `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
+      `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
+    ],
+    notProof: `These are duties ${middleName} agreed to. They are not proof of deletion.`,
+  };
+}
+
+/** Owner receipt, from stored instruction timestamps only. These sentences do not assert delivery or deletion. */
+export function approvalDeletionReceiptWords(
+  clientName: string,
+  receipt: { readonly requested_at?: string | null; readonly effective_at?: string | null },
+  formatTime: (value: string) => string = value => `${new Date(value).toISOString()}`,
+): readonly string[] {
+  const when = (value: string | null | undefined) =>
+    value && Number.isFinite(Date.parse(value)) ? formatTime(value) : null;
+  const accepted = when(receipt.requested_at);
+  const effective = when(receipt.effective_at);
+  const notice = approvalDeletionNotice(clientName);
+  return [
+    accepted ? `Deletion requested on ${accepted}.` : "The request time was not recorded.",
+    effective ? `The request takes effect on ${effective}.` : "The effective time was not recorded.",
+    ...notice.scopeAndDelivery,
+    notice.notProof,
+  ];
+}
+
 /**
  * What each answer means, in the words the person agreed from. `retentionSentences` come from {@link approvalRetention};
  * keeping names the uses that continue and the limit. Deleting names its scope and exceptions, how the app learns of it,
@@ -809,13 +841,10 @@ export function approvalEndingTerms(
       ...retentionSentences,
     ],
     delete: [
-      `Your request covers all data ${middleName} received under this access, what it derives from that data, and the copies its processors and backups hold.`,
-      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} acquired independently, under another permission that still allows them.`,
-      `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
-      `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
+      ...approvalDeletionNotice(clientName).scopeAndDelivery,
       `Once it receives this request, ${middleName} must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.`,
       `If this server never answers again, ${middleName} may keep and use the data for the approved purpose ${outageEnd}.`,
-      `These are duties ${middleName} agreed to. They are not proof of deletion.`,
+      approvalDeletionNotice(clientName).notProof,
     ],
   } as { keep: readonly string[]; delete: readonly string[] };
 }

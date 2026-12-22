@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { endAppAccess } from "../server/auth.ts";
 import { grantLifecycleDependencies } from "../server/stores/grant-lifecycle-operation.ts";
 import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest, readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
@@ -132,6 +133,38 @@ test("PostgreSQL records the first ending atomically with grant revocation", { s
     assert.deepEqual((await history(rollback)).rows, []);
     const row = await postgresQuery("SELECT status FROM grants WHERE grant_id = $1", [rollback]);
     assert.deepEqual(row.rows, [{ status: "active" }]);
+  } finally {
+    await postgresQuery("DELETE FROM grants WHERE grant_id = ANY($1::text[])", [ids]);
+    await postgresQuery("DELETE FROM pdpp_lifecycle_grants WHERE grant_id = ANY($1::text[])", [ids]);
+    await closePostgresStorage();
+  }
+});
+
+test("PostgreSQL saves a delete request for a permission that ended before this history was kept", { skip: url ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(url);
+  const prefix = `lifecycle-old-${randomUUID()}`;
+  const [kept, unseen, live] = [`${prefix}-kept`, `${prefix}-unseen`, `${prefix}-live`];
+  const ids = [kept, unseen, live];
+  await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+  try {
+    for (const id of ids) {
+      await postgresQuery(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, status)
+        VALUES ($1, 'owner-a', 'client-a', '{}'::jsonb, 'continuous', '2020-01-01T00:00:00Z', $2)`, [id, id === live ? "active" : "revoked"]);
+    }
+    const owner = scopeFor("owner-a");
+    await endAppAccess(owner, { grantIds: [kept], packageIds: [] }, { endedBy: "owner", ownerKeepGrantIds: [kept] });
+    assert.equal((await readOwnerGrantLifecycles(ids, owner)).get(kept)?.disposition, "keep");
+    const choice = { endedBy: "owner" as const, ownerErasureSubjectId: "owner-a", ownerErasureGrantIds: [kept, unseen] };
+    await endAppAccess(owner, { grantIds: ids, packageIds: [] }, choice);
+    const saved = await readOwnerGrantLifecycles(ids, owner);
+    assert.equal(saved.get(live)?.read_state, "revoked");
+    for (const id of [kept, unseen]) {
+      const row = saved.get(id);
+      assert.deepEqual([row?.read_state, row?.ended_at, row?.disposition], ["unknown", null, "delete"]);
+      assert.ok(row?.erasure?.effective_at);
+    }
+    await endAppAccess(owner, { grantIds: ids, packageIds: [] }, choice);
+    assert.equal((await readOwnerGrantLifecycles(ids, owner)).get(kept)?.erasure?.instruction_id, saved.get(kept)?.erasure?.instruction_id);
   } finally {
     await postgresQuery("DELETE FROM grants WHERE grant_id = ANY($1::text[])", [ids]);
     await postgresQuery("DELETE FROM pdpp_lifecycle_grants WHERE grant_id = ANY($1::text[])", [ids]);

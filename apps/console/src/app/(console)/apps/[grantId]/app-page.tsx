@@ -28,7 +28,7 @@ import { EndingChoice } from "../ending-choice.tsx";
 import { ReviewAppRemoval } from "../remove-access-confirmation.tsx";
 import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
 import { endingRetention } from "../ending-disposition.ts";
-import { type AppConnectionRow, type AppEnding, appEndingLine } from "../app-presentation.ts";
+import { type AppConnectionRow, type AppEnding, appEndingLine, unknownAppEndingLines } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -311,6 +311,7 @@ export function AppPage({
         </p>
       ) : null}
       {deletionStatusUnavailable ? <p className="rr-g-second" role="alert">Couldn’t read the deletion status. <TryAgain /></p> : null}
+      {unknownAppEndingLines(app.name, endings).map(words => <p key={words} className="rr-g-second">{words}</p>)}
       {[...new Set(connectionRows
         .filter(row => !row.earlier && row.clientId !== null && app.clientIds.includes(row.clientId))
         .flatMap(row => row.deletionLines ?? []))].map(words =>
@@ -424,7 +425,7 @@ export function AppPage({
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {dataUndecided || dataKept ? (
         <RowGroup label="Data it already has">
-          {dataKept ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
+          {dataKept && !endings.some(entry => entry.at === null && entry.disposition === "keep" && !entry.deletionAsked) ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
           <span id={removalOpenerId} hidden />
           {removal.question === "all" ? removeAllQuestion : (
             <Row label="action" name={dataKept ? approvalEndingWords.askToDelete(app.name) : "Choose what happens to it"} onClick={() => removal.setQuestion("all")} />
