@@ -988,6 +988,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
+                timeTerms: pending.consentDisplay.timeTerms,
                 accounts: consentDisplayAccounts(await resolveSourceNames(pending, ownDataOwner(req))),
               }
             : undefined;

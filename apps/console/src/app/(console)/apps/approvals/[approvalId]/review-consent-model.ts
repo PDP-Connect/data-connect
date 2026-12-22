@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, approvalTimeLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -98,7 +98,13 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       : artifact.resolved_streams
     ).map((stream) => {
       const model = streamModel(key, stream, display);
-      limits[model.id] = approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]);
+      limits[model.id] = [
+        approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]),
+        ...approvalTimeLimits(stream.time_constraint, {
+          ...display?.timeTerms?.[stream.name],
+          continuous: artifact.access_mode === "continuous",
+        }),
+      ].filter(Boolean).join(" ");
       return model;
     });
     const connectionId = account ?? accountIds[0] ?? null;

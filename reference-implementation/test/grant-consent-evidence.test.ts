@@ -42,3 +42,11 @@ test("batch evidence contains only the verified approved member", () => {
     client_claims: { commitments: ["Second source"], attributed_to: "An app" },
   });
 });
+
+test("the declaration text the owner saw is returned as the review bound it, and is absent when the review has none", () => {
+  const display_values = [{ id: "display.name", language: "es", value: "Notas" }];
+  const earlier_display_values = [{ id: "streams[tasks].display.label", language: null, value: "Tasks" }];
+  const shown = projectGrantConsentEvidence({ ...input, raw: { ...review, display_values, earlier_display_values } });
+  assert.deepEqual([shown?.display_values, shown?.earlier_display_values], [display_values, earlier_display_values]);
+  assert.equal(Object.hasOwn(projectGrantConsentEvidence(input) ?? {}, "display_values"), false);
+});

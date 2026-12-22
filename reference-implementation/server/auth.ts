@@ -12,6 +12,7 @@
  */
 import { parseAccessTokenLifetimeSeconds } from "./access-token-lifetime.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
+import { displayDefaultLanguage, displayInLanguage, lookupDisplayText, parseUiLocales } from "./language-lookup.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
@@ -254,6 +255,7 @@ interface PendingRequest {
   source_declaration_snapshot?: SourceDeclarationSnapshot | undefined;
   storage_binding?: StorageBinding | null | undefined;
   trace_context?: TraceContext | undefined;
+  ui_locales?: string | undefined;
 }
 
 /** A well-formed request that this server cannot meet. The owner can only decline it. */
@@ -295,6 +297,7 @@ interface StagedBatchRequest {
   soft_cap: number;
   soft_cap_warning: boolean;
   trace_context?: TraceContext | undefined;
+  ui_locales?: string | undefined;
   warning_threshold: number;
 }
 
@@ -1122,6 +1125,7 @@ const SUPPORTED_PENDING_REQUEST_FIELDS = new Set([
   "client_id",
   "parent_package_id",
   "scenario_id",
+  "ui_locales",
 ]);
 const SUPPORTED_STREAM_SELECTION_FIELDS = new Set([
   "fields",
@@ -1145,6 +1149,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "source_binding",
   "storage_binding",
   "trace_context",
+  "ui_locales",
 ]);
 const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode", "set_up_on_server"]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
@@ -2114,6 +2119,7 @@ async function normalizePendingGrantRequest(
     selection: entry.selection,
     source_binding: entry.source_binding,
     storage_binding: entry.storage_binding,
+    ...(typeof input.ui_locales === "string" && input.ui_locales ? { ui_locales: input.ui_locales } : {}),
   };
 }
 
@@ -2171,6 +2177,7 @@ async function normalizeStagedGrantRequestBatch(
     soft_cap: BATCH_CONSENT_STAGED_ENTRY_SOFT_CAP,
     soft_cap_warning: entryCount >= BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD,
     warning_threshold: BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD,
+    ...(typeof input.ui_locales === "string" && input.ui_locales ? { ui_locales: input.ui_locales } : {}),
   };
 }
 
@@ -5012,6 +5019,76 @@ function reviewedStreams(streams: ResolvedGrantStream[] | StreamSelection[]): Re
   });
 }
 
+/** Which declaration display value a review page showed, the exact string, and its language when the declaration states it. */
+interface ShownDisplayValue {
+  id: string;
+  language: string | null;
+  value: string;
+}
+
+type ReviewedDisplayStream = { name: string; time_constraint?: { field?: string } | null };
+
+/**
+ * The declaration display values a review page draws for these streams (Core Section 7): the source name, each declared
+ * stream label, and the declared meaning of each field that carries a time bound. `renderConsentTypeRows` draws them.
+ */
+function shownDisplayValues(
+  declaration: import("@pdpp/reference-contract/public/source").SourceDeclaration,
+  streams: readonly ReviewedDisplayStream[],
+  uiLocales: string | undefined,
+  { sourceName }: { sourceName: boolean }
+): ShownDisplayValue[] {
+  const languages = parseUiLocales(uiLocales);
+  const defaultLanguage = displayDefaultLanguage(declaration);
+  const values: ShownDisplayValue[] = [];
+  const add = (id: string, value: unknown) => {
+    const shown = lookupDisplayText(value, languages, defaultLanguage);
+    if (shown?.text.trim()) {
+      values.push({ id, language: shown.languageTag, value: shown.text.trim() });
+    }
+  };
+  if (sourceName) {
+    add("display.name", declaration.display.name);
+  }
+  for (const { name, time_constraint: time } of streams) {
+    const display = declaration.streams.find((stream) => stream.name === name)?.display;
+    add(`streams[${name}].display.label`, display?.label);
+    if (time?.field) {
+      add(`streams[${name}].display.fields[${time.field}].meaning`, display?.fields?.[time.field]?.meaning);
+    }
+  }
+  return values;
+}
+
+/** The types of data the request asked for, by name; a wildcard or a preset is written out from the declaration. */
+function askedStreamNames(
+  selection: PendingRequest["selection"],
+  declaration: import("@pdpp/reference-contract/public/source").SourceDeclaration
+): string[] {
+  const preset = declaration.selection_presets?.find((entry) => entry.id === selection.selection_preset);
+  const asked = (preset?.streams ?? selection.streams ?? []).map((stream) => stream.name).filter(isNonEmptyString);
+  return asked.includes("*") ? declaration.streams.map((stream) => stream.name) : asked;
+}
+
+/**
+ * The display text a review binds: what its own page shows, and the label of each type the owner left out, which only
+ * the earlier choose-what-to-share step showed.
+ */
+function reviewedDisplayText(
+  request: PendingRequest,
+  snapshot: SourceDeclarationSnapshot,
+  resolvedStreams: ResolvedGrantStream[] | StreamSelection[]
+): Record<string, unknown> {
+  const declaration = snapshot.declaration as unknown as import("@pdpp/reference-contract/public/source").SourceDeclaration;
+  const kept = new Set(resolvedStreams.map((stream) => stream.name));
+  const leftOut = askedStreamNames(request.selection, declaration).filter((name) => !kept.has(name));
+  const earlier = shownDisplayValues(declaration, leftOut.map((name) => ({ name })), request.ui_locales, { sourceName: false });
+  return {
+    display_values: shownDisplayValues(declaration, resolvedStreams as ReviewedDisplayStream[], request.ui_locales, { sourceName: true }),
+    ...(earlier.length > 0 ? { earlier_display_values: earlier } : {}),
+  };
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
   client: PendingRequestClient;
@@ -5036,6 +5113,7 @@ function buildApprovalReviewArtifact(input: {
     selection_preset: selection.selection_preset ?? null,
     source: describeSourceBinding(request.source_binding),
     source_declaration: buildApprovalReviewSourceDeclaration(snapshot),
+    ...reviewedDisplayText(request, snapshot, input.resolvedStreams),
     subject: { id: input.subjectId },
     version: "reference.approval-review.v1",
   };
@@ -5061,18 +5139,22 @@ function buildConsentDeclarationDisplay(
     }
     const declaration = snapshot.declaration;
     const declared = declaration.streams as {
+      consent_time_content_may_exceed?: unknown;
+      consent_time_field?: string;
       name: string;
-      description?: string;
-      display?: { label?: string };
+      display?: { fields?: Record<string, { meaning?: unknown }>; label?: unknown };
       schema?: { properties?: Record<string, unknown> };
     }[];
+    const defaultLanguage = displayDefaultLanguage(declaration);
+    const languages = parseUiLocales(request.ui_locales);
+    const shownText = (value: unknown) => lookupDisplayText(value, languages, defaultLanguage)?.text ?? null;
     const selected = new Set(streams.map(stream => stream.name));
     return {
       // These are the client's staged terms, not members of the review wire artifact.
       requestedMinimums: requestedMinimums(request.selection),
-      sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
+      sourceName: isRecord(declaration.display) ? shownText(declaration.display.name) : null,
       streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
-        approvalTypeLabel(stream.name, stream.display?.label),
+        approvalTypeLabel(stream.name, shownText(stream.display?.label)),
       ])),
       fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
         ? [[stream.name, Object.keys(stream.schema.properties).length]]
@@ -5081,6 +5163,10 @@ function buildConsentDeclarationDisplay(
         stream.name,
         coreSchemaRequiredFields(stream as import("@pdpp/reference-contract/public/source").SourceDeclarationStream),
       ])),
+      timeTerms: Object.fromEntries(declared.flatMap(stream => stream.consent_time_field ? [[stream.name, {
+        contentMayExceed: stream.consent_time_content_may_exceed === true,
+        meaning: shownText(stream.display?.fields?.[stream.consent_time_field]?.meaning),
+      }]] : [])),
       allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
     };
   } catch {
@@ -5134,6 +5220,7 @@ function buildBatchApprovalReviewArtifact(input: {
         selection_preset: request.selection.selection_preset ?? null,
         source: describeSourceBinding(request.source_binding),
         source_declaration: buildApprovalReviewSourceDeclaration(snapshot),
+        ...reviewedDisplayText(request, snapshot, resolvedStreams),
       };
     }),
     subject: { id: input.subjectId },
@@ -7453,6 +7540,26 @@ function implementationIdOf(storedManifest: Record<string, unknown>, sourceId: s
   return isNonEmptyString(provenance) && URL.canParse(provenance) ? provenance : sourceId;
 }
 
+function streamsInDefaultLanguage(streams: unknown, defaultLanguage: string | undefined): unknown {
+  if (!Array.isArray(streams)) {
+    return streams;
+  }
+  const text = (value: unknown) => (isRecord(value) ? (lookupDisplayText(value, [], defaultLanguage)?.text ?? value) : value);
+  return streams.map((stream) => {
+    if (!isRecord(stream)) {
+      return stream;
+    }
+    return {
+      ...stream,
+      ...(isRecord(stream.description) ? { description: text(stream.description) } : {}),
+      ...(isRecord(stream.display) ? { display: displayInLanguage(stream.display, [], defaultLanguage) } : {}),
+      ...(Array.isArray(stream.views)
+        ? { views: stream.views.map((view) => (isRecord(view) ? { ...view, label: text(view.label) } : view)) }
+        : {}),
+    };
+  });
+}
+
 export function normalizeConnectorManifestForStorage(
   manifest: Record<string, unknown>,
   context: ConnectorManifestStorageContext = {}
@@ -7489,6 +7596,9 @@ export function normalizeConnectorManifestForStorage(
   // declaration must validate; it cannot fall back to a retained declaration or compatibility mapping.
   if (storedManifest.source_declaration !== undefined && storedManifest.source_declaration !== null) {
     storedManifest.source_declaration = acceptedSourceDeclaration(storedManifest.source_declaration);
+    // The declaration keeps every language version for the pages that ask for consent. The manifest's own copy is the
+    // server's working text, so it holds the default version only.
+    storedManifest.streams = streamsInDefaultLanguage(storedManifest.streams, displayDefaultLanguage(storedManifest.source_declaration));
   } else if (isRecord(storedManifest.source) && storedManifest.source.id !== undefined) {
     const sourceId = storedManifest.source.id;
     if (typeof sourceId !== "string" || /\s/.test(sourceId) || !URL.canParse(sourceId)) {
@@ -8287,6 +8397,7 @@ function asSingleEntryRequestSlice(batchRequest: StagedBatchRequest, entry: Batc
     storage_binding: entry.storage_binding,
     ...(entry.manifest_version ? { manifest_version: entry.manifest_version } : {}),
     ...(batchRequest.trace_context ? { trace_context: batchRequest.trace_context } : {}),
+    ...(batchRequest.ui_locales ? { ui_locales: batchRequest.ui_locales } : {}),
   };
 }
 
@@ -8430,6 +8541,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
         : null,
       purpose_code: entry.selection?.purpose_code || null,
       purpose_description: entry.selection?.purpose_description || null,
+      requiredStreams: requiredReviewedStreamNames(slice.selection, resolvedStreams),
       resolvedStreams,
       retention: entry.selection?.retention ?? null,
       sensitivity: snapshot.source_sensitivity,
@@ -9853,7 +9965,7 @@ const statesNarrowing = (opts: PendingConsentDisplayOptions): boolean =>
  * approval of the earlier review is refused after that.
  */
 function statesOwnerChoice(opts: PendingConsentDisplayOptions): boolean {
-  return opts.finalizeReview === true && (statesNarrowing(opts) || opts.ownerExpiresAt !== undefined);
+  return opts.finalizeReview === true && (statesNarrowing(opts) || opts.ownerExpiresAt !== undefined || coerceAiTrainingConsent(opts.ai_training_consented) !== null);
 }
 
 /**

@@ -62,7 +62,16 @@ export function projectGrantConsentEvidence(input: {
       claims.commitments.every(value => typeof value === "string") && typeof attribution === "string") {
     evidence.client_claims = { commitments: [...claims.commitments], attributed_to: attribution };
   }
-  // The reviewed artifact deliberately excludes server-owned display evidence.
-  // Do not backfill it from a current declaration or registration.
+  // The declaration text the owner saw, exactly as the review bound it. A review saved before the server recorded it
+  // has none; do not backfill it from a current declaration or registration.
+  for (const member of ["display_values", "earlier_display_values"]) {
+    const rows = selected[member];
+    if (Array.isArray(rows)) {
+      evidence[member] = rows.flatMap(value => {
+        const row = record(value);
+        return row ? [pick(row, ["id", "language", "value"])] : [];
+      });
+    }
+  }
   return evidence;
 }

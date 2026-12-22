@@ -78,6 +78,8 @@ export {
   approvalReviewHeadline,
   approvalReviewNote,
   approvalSelectionLimits,
+  approvalTimeLimits,
+  type ApprovalTimeTerms,
   approvalDurationChoiceLength,
   approvalBarPinned,
   approvalEnd,

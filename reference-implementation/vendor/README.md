@@ -32,6 +32,17 @@ refused those connectors. `dist/public/source.js` and `src/public/source.ts` now
 `has_one` key found on either stream; `has_many` keeps the related-stream rule. Unpacked,
 those two files edited, repacked with the same file order, owner and dates.
 
+**Update (2026-12-22): Core v0.1.0 display languages and review display text.** The source
+declaration schema takes a string or a language map for every display value, plus
+`display.default_language`, `streams[].display.fields` and
+`streams[].consent_time_content_may_exceed`, with Core's semantic checks on language keys,
+time fields, and required and displayed field names (PDP-Connect/pdpp commit
+`2de5ce9256`, branch `conf/suite-after-1222`). The approval review artifact in
+`src/public/index.ts` takes optional `display_values` and `earlier_display_values`, which
+are local to this repository. `src` was edited, `dist/public/index.js` and
+`dist/public/source.{js,d.ts}` were rebuilt with `tsc`, and the same tree was repacked. The inferred schema
+literal types in `dist/public/index.d.ts` are not regenerated.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 

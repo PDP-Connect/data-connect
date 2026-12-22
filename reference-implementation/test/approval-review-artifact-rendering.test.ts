@@ -531,7 +531,7 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From Jan\u00a01,\u00a02026 through Jul\u00a01,\u00a02026/);
+      assert.match(html, /From Jan\u00a01,\u00a02026 at 00:00 UTC \(included\) up to Jul\u00a01,\u00a02026 at 00:00 UTC \(not included\)/);
       assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
       assert.doesNotMatch(html, /artist-frozen-42/);
       const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
@@ -1073,3 +1073,74 @@ test("PAR, owner review and issuance preserve an exact one-nanosecond range", as
     await closeServer(server);
   }
 });
+
+for (const { ui_locales, name, label, language } of [
+  { label: "Artistas", language: "es", name: "Música", ui_locales: "es-MX" },
+  { label: "Artists", language: "en", name: "Music", ui_locales: "fr" },
+]) {
+  test(`the review shows and retains the declared text for ui_locales=${ui_locales}`, async () => {
+    const { asUrl, server } = await setup();
+    try {
+      const manifest = sourceManifest();
+      const [stream] = manifest.source_declaration.streams;
+      await registerConnector({
+        ...manifest,
+        source_declaration: {
+          ...manifest.source_declaration,
+          declaration_version: "approval-artifact-declaration-v2",
+          display: { default_language: "en", name: { en: "Music", es: "Música" } },
+          streams: [{
+            ...stream,
+            consent_time_content_may_exceed: true,
+            display: {
+              fields: { source_updated_at: { meaning: { en: "When it changed", es: "Cuando cambió" } } },
+              label: { en: "Artists", es: "Artistas" },
+            },
+          }],
+        },
+      });
+      const pushed = await fetch(`${asUrl}/oauth/par`, {
+        body: JSON.stringify({ authorization_details: [selection("Two languages")], client_id: CLIENT_ID, ui_locales }),
+        headers: { "Accept": "application/json", "Accept-Language": "de", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      const { request_uri: requestUri } = (await pushed.json()) as { request_uri: string };
+      const { artifact, revision } = await finalizeJsonReview(asUrl, requestUri);
+      const meaning = language === "es" ? "Cuando cambió" : "When it changed";
+      const shown = [
+        { id: "display.name", language, value: name },
+        { id: "streams[top_artists].display.label", language, value: label },
+        { id: "streams[top_artists].display.fields[source_updated_at].meaning", language, value: meaning },
+      ];
+      assert.deepEqual((artifact as ReviewArtifact & { display_values?: unknown }).display_values, shown);
+      const page = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, { headers: { "Accept-Language": "de" } });
+      const text = parseHTML(await page.text()).document.body.textContent ?? "";
+      for (const sentence of [
+        name,
+        label,
+        meaning,
+        "Some of these records can contain data from outside these dates.",
+        "The app can see when a record leaves these dates because its own date changed.",
+      ]) {
+        assert.ok(text.includes(sentence), `Missing on the page: ${sentence}`);
+      }
+      const grant = (await approveJson(asUrl, requestUri, revision)).grant as { grant_id: string };
+      const retained = await fetch(`${asUrl}/_ref/grants/${grant.grant_id}/consent`);
+      const evidence = await retained.text();
+      assert.equal(retained.status, 200, evidence);
+      assert.deepEqual(findMember(JSON.parse(evidence), "display_values"), shown);
+    } finally {
+      await closeServer(server);
+    }
+  });
+}
+
+function findMember(value: unknown, member: string): unknown {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  if (Object.hasOwn(value, member)) {
+    return (value as Record<string, unknown>)[member];
+  }
+  return Object.values(value).map((entry) => findMember(entry, member)).find((entry) => entry !== undefined);
+}
