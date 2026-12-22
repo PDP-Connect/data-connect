@@ -157,8 +157,14 @@ test(
       );
     assert.deepEqual(await offered("person_fan_in_a"), ["cin_owned_by_a"], "control: discovery offers its owner the connection");
     assert.deepEqual(await offered("person_fan_in_b"), [], "discovery offers another person nothing the read would refuse");
+    // Its records stay stored without the row that says whose they are, so they are refused, not left out.
+    getDb()
+      .prepare(
+        "INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES (?, ?, 'items', 'r1', '{}', ?)"
+      )
+      .run(CONNECTOR_ID, "cin_owned_by_a", now);
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_owned_by_a");
-    await assert.rejects(read("person_fan_in_a"), { code: "grant_invalid" }, "once it is deleted, its owner's grant is refused");
+    await assert.rejects(read("person_fan_in_a"), { code: "grant_invalid" }, "once its row is gone, its owner's grant is refused");
     await assert.rejects(offered("person_fan_in_a"), { code: "grant_invalid" }, "and so is discovery");
   })
 );
