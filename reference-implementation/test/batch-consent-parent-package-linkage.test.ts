@@ -318,6 +318,20 @@ test("parent linkage: a later same-client ceremony links a new package and issue
     assert.ok(rootGrant?.child_grants);
     const rootChildGrantIds = rootGrant.child_grants.map((c) => c.grant_id).sort();
     assert.equal(rootChildGrantIds.length, 2);
+    for (const grantId of rootChildGrantIds) {
+      const stored = getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(grantId) as
+        | { grant_json: string }
+        | undefined;
+      assert.ok(stored, "batch child grant was persisted");
+      const persisted = JSON.parse(stored.grant_json) as { streams: Array<{ fields: string[]; required_fields: unknown }> };
+      assert.ok(persisted.streams.length);
+      for (const stream of persisted.streams) {
+        const required = stream.required_fields;
+        assert.ok(Array.isArray(required), "batch child retains required fields");
+        assert.equal(new Set(required).size, required.length);
+        assert.ok(required.every((field) => typeof field === "string" && stream.fields.includes(field)));
+      }
+    }
 
     // Add-source ceremony: one new source, linked to the root.
     const second = await par(

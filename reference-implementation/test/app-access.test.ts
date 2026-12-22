@@ -292,7 +292,7 @@ export async function seedAppAccess(write: Write): Promise<void> {
           purpose_description: "Use this data for personal ai assistant.",
           source: { kind: "connector", id: "https://sources.example/mail" },
           source_declaration: { version: "1" },
-          streams: [{ name: kind, instance_ids: [connection], fields: ["id"] }],
+          streams: [{ name: kind, instance_ids: [connection], fields: ["id"], required_fields: ["id"] }],
         }),
         JSON.stringify({ connector_id: "mail" }),
         JSON.stringify({ status: "domain_control_verified", subject: client }),

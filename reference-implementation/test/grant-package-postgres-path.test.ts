@@ -557,6 +557,10 @@ if (POSTGRES_URL) {
       for (const streamValue of requireArray(grant.streams, "member grant streams must be an array")) {
         const stream = requireObject(streamValue, "member grant stream must be an object");
         assert.deepEqual(stream.instance_ids, [packageInstanceId(storageConnectorId)]);
+        const required = requireArray(stream.required_fields, "member grant must retain required fields");
+        const fields = requireArray(stream.fields, "member grant must retain approved fields");
+        assert.equal(new Set(required).size, required.length);
+        assert.ok(required.every((field) => typeof field === "string" && fields.includes(field)));
       }
     }
 

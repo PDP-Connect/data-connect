@@ -365,9 +365,12 @@ export function safePairwiseDetailError(value: unknown): Error & {
 			: "The record expansion request is invalid";
 		return Object.assign(new Error(message), { code });
 	}
+	if (code === "authorization_state.unsupported_legacy_shape") {
+		return Object.assign(new Error("Fresh consent is required"), { code });
+	}
 	if (code === "grant_invalid") {
 		return Object.assign(
-			new Error("Authenticated instance bindings are invalid"),
+			new Error("Grant is malformed or no longer valid"),
 			{
 				code,
 			},

@@ -197,7 +197,7 @@ async function issueStandaloneAppBearer(isPostgres: boolean): Promise<string> {
     purpose_description: "Use this data for personal ai assistant.",
     source: { id: "https://sources.example/records/test", kind: "connector" },
     source_declaration: { version: "session-binding-test-v1" },
-    streams: [{ fields: ["id"], instance_ids: ["test-instance"], name: "records" }],
+    streams: [{ fields: ["id"], required_fields: ["id"], instance_ids: ["test-instance"], name: "records" }],
     subject: { id: SUBJECT },
     version: "0.1.0",
   };

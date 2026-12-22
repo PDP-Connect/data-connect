@@ -39,7 +39,7 @@ const TOP_LEVEL_REGEX_92 = /Unknown connector: missing_spotify_connector/;
 const TOP_LEVEL_REGEX_93 = /view and fields are mutually exclusive/;
 const TOP_LEVEL_REGEX_94 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_95 = /Reference trace ID: trc_/;
-const TOP_LEVEL_REGEX_96 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_96 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_97 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_98 = /Reference trace ID: trc_/;
 const TOP_LEVEL_REGEX_99 = /Grant has been revoked/;
@@ -48,15 +48,15 @@ const TOP_LEVEL_REGEX_101 = /Reference trace ID: trc_/;
 const TOP_LEVEL_REGEX_102 = /Grant has expired/;
 const TOP_LEVEL_REGEX_103 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_104 = /Reference trace ID: trc_/;
-const TOP_LEVEL_REGEX_105 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_105 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_106 = /Grant has been revoked/;
 const TOP_LEVEL_REGEX_107 = /Grant has expired/;
-const TOP_LEVEL_REGEX_108 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_108 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_109 = /Grant has been revoked/;
 const TOP_LEVEL_REGEX_110 = /Grant has expired/;
 const TOP_LEVEL_REGEX_111 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_112 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_113 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_113 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_114 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_115 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_116 = /view and fields are mutually exclusive/;
@@ -692,7 +692,7 @@ describe("PDPP CLI smoke", () => {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
-        assert.equal(result.code, 3);
+        assert.equal(result.code, 4);
         assert.match(result.stderr, TOP_LEVEL_REGEX_96);
         assert.match(result.stderr, TOP_LEVEL_REGEX_97);
         assert.match(result.stderr, TOP_LEVEL_REGEX_98);
@@ -856,7 +856,7 @@ describe("PDPP CLI smoke", () => {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
-        assert.equal(queryFailure.code, 3);
+        assert.equal(queryFailure.code, scenario.name === "grant_invalid" ? 4 : 3);
         assert.match(queryFailure.stderr, scenario.expectedMessage);
 
         const timeline = await runCli([
@@ -986,7 +986,7 @@ describe("PDPP CLI smoke", () => {
             { PDPP_CLIENT_TOKEN: approved.token }
           );
 
-          assert.equal(queryFailure.code, 3);
+          assert.equal(queryFailure.code, scenario.name === "grant_invalid" ? 4 : 3);
           assert.match(queryFailure.stderr, scenario.expectedMessage);
           const requestId = queryFailure.stderr.match(TOP_LEVEL_REGEX_111)?.[1];
           const traceId = queryFailure.stderr.match(TOP_LEVEL_REGEX_112)?.[1];
@@ -1111,7 +1111,7 @@ describe("PDPP CLI smoke", () => {
           { PDPP_CLIENT_TOKEN: approved.token }
         );
 
-        assert.equal(queryFailure.code, 3);
+        assert.equal(queryFailure.code, 4);
         assert.match(queryFailure.stderr, TOP_LEVEL_REGEX_113);
         const requestId = queryFailure.stderr.match(TOP_LEVEL_REGEX_114)?.[1];
         const traceId = queryFailure.stderr.match(TOP_LEVEL_REGEX_115)?.[1];

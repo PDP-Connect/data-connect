@@ -39,18 +39,18 @@ const TOP_LEVEL_REGEX_3 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_55 = /is not scoped to stream saved_tracks/;
 const TOP_LEVEL_REGEX_59 = /view and fields are mutually exclusive/;
 const TOP_LEVEL_REGEX_60 = /view and fields are mutually exclusive/;
-const TOP_LEVEL_REGEX_61 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_61 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_62 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_63 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_64 = /Invalid or expired token/;
-const TOP_LEVEL_REGEX_65 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_64 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_65 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_66 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_67 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_68 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_68 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_69 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_70 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_71 = /Invalid or expired token/;
-const TOP_LEVEL_REGEX_72 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_71 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_72 = /Grant is malformed or no longer valid/;
 const TOP_LEVEL_REGEX_73 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_74 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_CLIENT_FILTER_UNSUPPORTED =
@@ -619,7 +619,7 @@ describe("PDPP CLI smoke", () => {
       const rejectedResp = await fetch(`${rsUrl}/v1/streams/top_artists`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(rejectedResp.status, 401);
+      assert.equal(rejectedResp.status, 403);
       const requestId = rejectedResp.headers.get("Request-Id");
       const traceId = rejectedResp.headers.get("PDPP-Reference-Trace-Id");
       assert.ok(requestId, "malformed polyfill client stream-metadata read should surface a request id");
@@ -627,7 +627,7 @@ describe("PDPP CLI smoke", () => {
       assert.ok(requestId.startsWith("req_"));
       assert.ok(traceId.startsWith("trc_"));
       const rejectedBody = asRecord(await rejectedResp.json());
-      assert.equal(asRecord(rejectedBody.error).code, "authentication_error");
+      assert.equal(asRecord(rejectedBody.error).code, "grant_invalid");
       assert.match(String(asRecord(rejectedBody.error).message ?? ""), TOP_LEVEL_REGEX_64);
 
       const timeline = await runCli([
@@ -760,10 +760,10 @@ describe("PDPP CLI smoke", () => {
           const rejectedResp = await fetch(`${rsUrl}/v1/streams/top_artists`, {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
-          assert.equal(rejectedResp.status, 401);
+          assert.equal(rejectedResp.status, 403);
           const rejectedBody = asRecord(await rejectedResp.json());
           const rejectedError = asRecord(rejectedBody.error);
-          assert.equal(rejectedError.code, "authentication_error");
+          assert.equal(rejectedError.code, "grant_invalid");
           assert.match(String(rejectedError.message ?? ""), TOP_LEVEL_REGEX_71);
           return {
             requestId: rejectedResp.headers.get("Request-Id"),
@@ -796,7 +796,7 @@ describe("PDPP CLI smoke", () => {
     for await (const scenario of scenarios) {
       await withMalformedPolyfillClientGrant(async ({ asUrl, rsUrl, approved, visibleRecord, missingConnectorId }) => {
         const failure = await scenario.trigger({ approved, rsUrl, visibleRecord });
-        assert.match(failure.stderr || "Invalid or expired token", TOP_LEVEL_REGEX_72);
+        assert.match(failure.stderr || "Grant is malformed or no longer valid", TOP_LEVEL_REGEX_72);
         const requestId = failure.requestId || failure.stderr?.match(TOP_LEVEL_REGEX_73)?.[1];
         const traceId = failure.traceId || failure.stderr?.match(TOP_LEVEL_REGEX_74)?.[1];
         assert.ok(requestId, `malformed polyfill client ${scenario.label} should surface a request id`);

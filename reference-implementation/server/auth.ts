@@ -2747,17 +2747,35 @@ function isUnsupportedLegacyGrantShape(grant: DbRow): boolean {
 
 function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "invalid_request"): DbRow {
   const candidate = cloneJson(grant);
-  // Pinned contract schema is closed and predates sort_field: validate
-  // locally (non-empty, granted), strip before schema, reattach after.
+  // The pinned contract predates sort_field. Validate stream extensions locally
+  // before processing the closed schema.
   const sortFields = new Map<number, string>();
+  const requiredFields = new Map<number, string[]>();
   if (isRecord(candidate) && Array.isArray(candidate.streams)) {
+    if (
+      candidate.version === "0.1.0" &&
+      candidate.streams.length > 0 &&
+      !candidate.streams.some((stream) => isRecord(stream) && Object.hasOwn(stream, "required_fields"))
+    ) {
+      throw buildUnsupportedLegacyAuthorizationStateError();
+    }
     for (const [index, stream] of candidate.streams.entries()) {
-      if (!isRecord(stream) || !Object.hasOwn(stream, "sort_field")) continue;
+      if (!isRecord(stream)) {
+        throw bindingError(code, "Resolved grant stream required_fields is invalid");
+      }
+      const required = stream.required_fields;
+      const fields = stream.fields;
       if (
-        !isNonEmptyString(stream.sort_field) ||
-        !Array.isArray(stream.fields) ||
-        !stream.fields.includes(stream.sort_field)
+        !Array.isArray(required) ||
+        !Array.isArray(fields) ||
+        !required.every((field): field is string => typeof field === "string" && fields.includes(field)) ||
+        new Set(required).size !== required.length
       ) {
+        throw bindingError(code, "Resolved grant stream required_fields is invalid");
+      }
+      requiredFields.set(index, required);
+      if (!Object.hasOwn(stream, "sort_field")) continue;
+      if (!isNonEmptyString(stream.sort_field) || !fields.includes(stream.sort_field)) {
         throw bindingError(code, "Resolved grant stream sort_field must be a granted field");
       }
       sortFields.set(index, stream.sort_field);
@@ -2765,7 +2783,26 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
     }
   }
   if (!validateResolvedGrantContract(candidate)) {
-    throw bindingError(code, `Resolved grant is invalid: ${contractValidationMessage(validateResolvedGrantContract)}`);
+    // Some pinned contracts do not know this extension. Retry only when the
+    // validator says the validated member itself is unknown. The same closed
+    // contract still checks the remainder of the grant.
+    const unknownFloor = (validateResolvedGrantContract.errors ?? []).some((problem) => {
+      const error = problem as ContractSchemaError & {
+        keyword?: string;
+        params?: { additionalProperty?: string };
+      };
+      return error.keyword === "additionalProperties" &&
+        error.params?.additionalProperty === "required_fields" &&
+        /^\/streams\/\d+$/.test(error.instancePath ?? "");
+    });
+    if (unknownFloor && isRecord(candidate) && Array.isArray(candidate.streams)) {
+      for (const stream of candidate.streams) {
+        if (isRecord(stream)) delete stream.required_fields;
+      }
+    }
+    if (!unknownFloor || !validateResolvedGrantContract(candidate)) {
+      throw bindingError(code, `Resolved grant is invalid: ${contractValidationMessage(validateResolvedGrantContract)}`);
+    }
   }
   const resolved = candidate as DbRow;
   if (resolved.version !== "0.1.0" && resolved.version !== "0.2.0") {
@@ -2797,6 +2834,10 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
   for (const [index, sortField] of sortFields) {
     const stream = streams[index];
     if (stream) stream.sort_field = sortField;
+  }
+  for (const [index, required] of requiredFields) {
+    const stream = streams[index];
+    if (stream) stream.required_fields = required;
   }
   return resolved;
 }
