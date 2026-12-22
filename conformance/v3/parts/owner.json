@@ -101,7 +101,8 @@
       "body": {
         "client_ids": [
           "{client.id}"
-        ]
+        ],
+        "pdpp_disposition": "keep"
       }
     },
     "instanceList": {

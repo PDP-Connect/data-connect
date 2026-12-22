@@ -130,6 +130,30 @@
         ],
         [
           "capture",
+          "heldData",
+          ".hosted-ui-held-data-list",
+          "content"
+        ],
+        [
+          "capture",
+          "retentionOutcomes",
+          "[data-approval-outcomes]",
+          "content"
+        ],
+        [
+          "capture",
+          "onwardDisclosure",
+          "[data-approval-held] > p",
+          "content"
+        ],
+        [
+          "capture",
+          "disclosureExplanation",
+          "[data-approval-explanation]",
+          "text"
+        ],
+        [
+          "capture",
           "category.requester",
           "[data-approval-claim]",
           "lines"
@@ -210,6 +234,101 @@
       ]
     },
     {
+      "task": "narrow",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "details.hosted-ui-narrow > summary"
+        ],
+        [
+          "each",
+          "decision.dropStreams",
+          "s",
+          [
+            [
+              "uncheck",
+              "css",
+              "[data-narrow-stream='{s.stream}'] input[name^='narrow_streams_'][type='checkbox']"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.keepFields",
+          "k",
+          [
+            [
+              "check",
+              "css",
+              "[data-narrow-stream='{k.stream}'] .hosted-ui-narrow-field input[type='checkbox'][value='{k.field}']:not([disabled])",
+              "if-offered"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.dropFields",
+          "d",
+          [
+            [
+              "uncheck",
+              "css",
+              "[data-narrow-stream='{d.stream}'] .hosted-ui-narrow-field input[type='checkbox'][value='{d.field}']:not([disabled])",
+              "if-offered"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.timeBounds",
+          "t",
+          [
+            [
+              "text",
+              "css",
+              "[data-narrow-stream='{t.stream}'] input[name^='narrow_{t.bound}_']",
+              "{t.value}"
+            ]
+          ]
+        ],
+        [
+          "click",
+          "css",
+          "body:has(input[name^='narrow_choice_']):not(:has(input[name^='narrow_streams_']:is(:checked, [type='hidden']))) form[action='/consent/deny'] button[type='submit']",
+          "if-offered"
+        ],
+        [
+          "check",
+          "css",
+          "input[name='confirm_reviewed_decision']:is([form='hosted-ui-request-allow'], [form='hosted-ui-batch-per-source-form'])",
+          "if-offered"
+        ],
+        [
+          "click",
+          "css",
+          ":is(#hosted-ui-request-allow button[type='submit'], button[type='submit'][form='hosted-ui-batch-per-source-form'][data-approval-action='allow'])",
+          "if-offered"
+        ],
+        [
+          "wait",
+          "css",
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
+        ],
+        [
+          "check",
+          "css",
+          "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
+        ],
+        [
+          "click",
+          "css",
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
+        ]
+      ]
+    },
+    {
       "task": "approve",
       "match": "{as}/consent?*",
       "commands": [
@@ -253,5 +372,59 @@
         ]
       ]
     }
-  ]
+  ],
+  "disclosure": {
+    "regions": [
+      "retentionOutcomes",
+      "onwardDisclosure",
+      "heldData"
+    ],
+    "language": "en",
+    "facets": {
+      "keep-use-for-purpose": [
+        "\\bmay keep using data it received for the approved purpose\\b"
+      ],
+      "retention-limit-bounds": [
+        "\\bpromises to (?:delete|anonymize) its copy after\\b",
+        "\\bmust still follow any stated time limit\\b"
+      ],
+      "no-retention-limit": [
+        "\\bstates no limit for keeping your data\\b",
+        "^It may keep the data until it receives a deletion request\\b"
+      ],
+      "owner-can-decline-unlimited": [
+        "^You can decline access if no limit is stated\\b"
+      ],
+      "deletion-any-time": [
+        "^You can ask it to delete that data at any time\\b"
+      ],
+      "learns-on-answer": [
+        "\\blearns of a deletion request made here only when it next gets an answer\\b",
+        "^While running, it checks at least once a day\\b"
+      ],
+      "attempt-not-answer": [
+        "\\bmay fail to get an answer when it checks\\b",
+        "^There is no maximum delay\\b"
+      ],
+      "not-running-does-not-check": [
+        "\\bdoes not check while it is not running\\b",
+        "^It learns of your request only when it next runs\\b"
+      ],
+      "outage-keeps-indefinitely": [
+        "\\bserver stops answering for good\\b.*\\bindefinitely\\b"
+      ],
+      "erasure-scope": [
+        "^Deleting data from\\b.*\\bcovers everything it received\\b",
+        "^Exceptions cover legally required copies\\b"
+      ],
+      "offered-deletion-instruction": [
+        "\\boffers deletion, choosing it there binds it at once\\b",
+        "^This is not instant physical deletion\\b"
+      ],
+      "independent-recipient-restriction": [
+        "\\bis not allowed to pass your data to anyone else\\b"
+      ]
+    },
+    "explanation": "disclosureExplanation"
+  }
 }

@@ -106,10 +106,6 @@
   },
   "notOffered": [
     {
-      "action": "identities.secondOwner",
-      "reason": "One DataConnect instance has one owner."
-    },
-    {
       "action": "owner-review.approve-as-grantor",
       "reason": "The consent review and approval use the signed-in data owner's scope, with no representative approval (reference-implementation/server/routes/as-consent.ts:815–829,919–923)."
     },

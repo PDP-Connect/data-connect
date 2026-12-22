@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "81c47dd2b9e2234497b63f817a5cf8b430e2ac9c",
+      "suite": "30c53cb0d75a958bc7178a4d40567bd90d1763f5",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -27,13 +27,16 @@
       "OWNER_PASSWORD",
       "OWNER_SESSION",
       "RS_CLIENT_ID",
-      "RS_CLIENT_SECRET"
+      "RS_CLIENT_SECRET",
+      "SECOND_OWNER_TOKEN",
+      "SECOND_OWNER_SESSION"
     ]
   },
   "configurations": {
     "builds": [
       "durable",
-      "lifetimes"
+      "lifetimes",
+      "secondOwner"
     ]
   },
   "listeners": [
@@ -61,6 +64,17 @@
       "pageSession": {
         "name": "pdpp_owner_session",
         "credential": "${OWNER_SESSION}",
+        "at": "{as}/device"
+      }
+    },
+    "secondOwner": {
+      "credential": "${SECOND_OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      },
+      "pageSession": {
+        "name": "pdpp_owner_session",
+        "credential": "${SECOND_OWNER_SESSION}",
         "at": "{as}/device"
       }
     }
@@ -97,5 +111,6 @@
   "requesterWords": [
     "the app",
     "this app"
-  ]
+  ],
+  "detectedRestorePaths": []
 }
