@@ -28,7 +28,7 @@ import { EndingChoice } from "../ending-choice.tsx";
 import { ReviewAppRemoval } from "../remove-access-confirmation.tsx";
 import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
 import { endingRetention } from "../ending-disposition.ts";
-import type { AppConnectionRow } from "../app-presentation.ts";
+import { type AppConnectionRow, type AppEnding, appEndingLine } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -43,6 +43,7 @@ export function AppPage({
   demo,
   connectionRows = [],
   deletionStatusUnavailable = false,
+  endings = [],
   recent,
   fullAccess,
   fullAccessUnknown = false,
@@ -51,6 +52,7 @@ export function AppPage({
   demo?: string;
   connectionRows?: readonly AppConnectionRow[];
   deletionStatusUnavailable?: boolean;
+  endings?: readonly AppEnding[];
   fullAccess?: React.ReactNode;
   fullAccessUnknown?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
@@ -210,7 +212,7 @@ export function AppPage({
         {justRemoved
           ? ` You removed it ${relativeTime(now, relativeOptions)}.`
           : app.stoppedAt
-            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${relativeTime(app.stoppedAt, relativeOptions)}.`
+            ? ` ${appEndingLine(app.name, relativeTime(app.stoppedAt, relativeOptions), endings)}`
             : ""}
       </span>
     );
@@ -218,6 +220,8 @@ export function AppPage({
   // A row that joins several registrations lists them, and removes them one by one or all at once.
   const joined = connections.length > 1;
   const local = app.localSignIns === true;
+  // Access that ended without the person's answer about the data keeps the question open until they ask for deletion.
+  const dataUndecided = !demo && !reading && app.state !== "waiting" && endings.some((entry) => !entry.deletionAsked);
   const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
@@ -235,8 +239,8 @@ export function AppPage({
           app={app.name}
           clientIds={app.clientIds}
           id={`${endingId}-all`}
-          sentence={approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : `Remove ${app.name}’s access?`}
-          submitLabel={removeAllLabel}
+          sentence={dataUndecided ? `What should happen to the data ${app.name} already has?` : approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : `Remove ${app.name}’s access?`}
+          submitLabel={dataUndecided ? "Save answer" : removeAllLabel}
           review={reviewAppEndingAction}
           end={endAppAccessAction}
           sourceName={(grant) => {
@@ -415,6 +419,14 @@ export function AppPage({
         </RowGroup>
       ) : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
+      {dataUndecided ? (
+        <RowGroup label="Data it already has">
+          <span id={removalOpenerId} hidden />
+          {removal.question === "all" ? removeAllQuestion : (
+            <Row label="action" name="Choose what happens to it" onClick={() => removal.setQuestion("all")} />
+          )}
+        </RowGroup>
+      ) : null}
       {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
           {removal.question === "all" ? removeAllQuestion : (

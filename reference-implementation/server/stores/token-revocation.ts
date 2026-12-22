@@ -125,9 +125,13 @@ export async function revokePresentedToken(
   const ended = await endAppAccess(
     personScopeFromBearer({ subject_id: subjectId }),
     { grantIds, packageIds },
-    currentlyAuthenticated && disposition?.kind === "delete"
-      ? { ownerErasureReportedAt: disposition.reportedAt ?? null, ownerErasureSubjectId: subjectId }
-      : {}
+    {
+      endedBy: "client",
+      ...(currentlyAuthenticated && disposition?.kind === "delete" && {
+        ownerErasureReportedAt: disposition.reportedAt ?? null,
+        ownerErasureSubjectId: subjectId,
+      }),
+    }
   );
   for (const failure of ended.event_failures) {
     ctx.warn({ error_class: failure instanceof Error ? failure.name : typeof failure }, "a token revocation ended access but an audit event was not written");

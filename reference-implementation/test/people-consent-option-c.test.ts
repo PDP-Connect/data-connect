@@ -296,6 +296,26 @@ test("a batch naming two people's connections opens for neither of them", async 
   });
 });
 
+test("a request that requires one person's data and names another's as optional opens for the first only", async () => {
+  await freshWorld(async (world) => {
+    const stream = (name: string, connectionId: string, necessity: string) => ({ fields: ["id"], instance_ids: [connectionId], name, necessity });
+    const init = await initiateGrant({
+      authorization_details: [{
+        access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+        purpose_description: "required of one person",
+        source: { id: gmailManifest().source.id, kind: "connector" },
+        streams: [stream("messages", world.people.A.connectionId, "required"), stream("attachments", world.people.B.connectionId, "optional")],
+        type: "https://pdpp.dev/data-access",
+      }],
+      client_id: "longview-a",
+    } as Parameters<typeof initiateGrant>[0]);
+    const code = parsePendingConsentRequestUri(init.request_uri);
+    assert.ok(code);
+    assert.equal(await canReadPendingConsent(code, scopeFor(world.people.A.subject), { allowUnbound: true, surface: "link" }), true);
+    assert.equal(await canReadPendingConsent(code, scopeFor(world.people.B.subject), { allowUnbound: true, surface: "link" }), false, "B can neither answer nor decline it");
+  });
+});
+
 test("a request for one person's account and one they do not have opens for that person only", async () => {
   await freshWorld(async (world) => {
     const stream = (name: string, connectionId: string) => ({ fields: ["id"], instance_ids: [connectionId], name });

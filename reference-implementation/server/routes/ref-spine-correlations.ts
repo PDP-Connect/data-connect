@@ -20,6 +20,7 @@ import {
   type RefSpineCorrelationKind,
   type RefSpineCorrelationPage,
 } from "../../operations/ref-spine-correlations-list/index.ts";
+import { approvalEndingReason } from "../../vendor/display/src/identity/approval-words.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
 import { ownPersonScope, type PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
@@ -126,7 +127,15 @@ function mountKind(
       );
       res.json({
         ...envelope,
-        data: envelope.data.map((entry) => ({ ...entry, lifecycle: lifecycles.get(entry.grant_id ?? "") ?? null })),
+        data: envelope.data.map((entry) => {
+          const lifecycle = lifecycles.get(entry.grant_id ?? "");
+          const cause = lifecycle?.read_state === "expired" ? "expired" : lifecycle?.ended_by ?? null;
+          // The name an app gives itself is not stated as a fact here, so the sentence says "This app".
+          return { ...entry, lifecycle: lifecycle && {
+            ...lifecycle,
+            ending_reason: lifecycle.ended_at === null ? null : approvalEndingReason(cause),
+          } || null };
+        }),
       });
     } catch (err) {
       ctx.handleError(res, err);

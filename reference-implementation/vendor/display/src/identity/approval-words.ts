@@ -762,6 +762,25 @@ export const approvalEndingWords = {
   delete: "Ask it to delete the data",
 } as const;
 
+/** Why access ended, from what the server recorded. An ending from before it recorded who did it says so. */
+export function approvalEndingReason(
+  cause: "owner" | "client" | "server" | "expired" | null,
+  clientName?: string | null,
+): string {
+  switch (cause) {
+    case "owner":
+      return "You ended this access.";
+    case "client":
+      return `${approvalSentenceName(clientName ?? null)} ended this access.`;
+    case "server":
+      return "This server ended this access.";
+    case "expired":
+      return "This access reached its end date.";
+    default:
+      return "This access was ended. This server did not record why.";
+  }
+}
+
 /**
  * What each answer means, in the words the person agreed from. `retentionSentences` come from {@link approvalRetention};
  * keeping names the uses that continue and the limit. Deleting names its scope and exceptions, how the app learns of it,
@@ -788,11 +807,11 @@ export function approvalEndingTerms(
       ...retentionSentences,
     ],
     delete: [
-      `Your request covers all data ${middleName} received, what it derives from that data, and the copies its processors and backups hold.`,
-      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} acquired independently.`,
+      `Your request covers all data ${middleName} received under this access, what it derives from that data, and the copies its processors and backups hold.`,
+      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} got under another permission that still allows them.`,
       `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
       `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
-      `Once it receives this request, ${middleName} must stop using the data as soon as it can and delete it within 30 days.`,
+      `Once it receives this request, ${middleName} must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.`,
       `If this server never answers again, ${middleName} may keep and use the data for the approved purpose ${outageEnd}.`,
       `These are duties ${middleName} agreed to. They are not proof of deletion.`,
     ],

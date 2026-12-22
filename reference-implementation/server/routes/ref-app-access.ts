@@ -38,7 +38,7 @@ export interface AppAccessRouteContext {
   endAccess: (
     scope: PersonScope,
     ids: { grantIds: string[]; packageIds: string[] },
-    context: { request_id?: string; ownerErasureSubjectId?: string },
+    context: { endedBy: "owner"; request_id?: string; ownerErasureSubjectId?: string },
   ) => Promise<{ ended_grant_ids: string[]; event_failures?: unknown[] }>;
   getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
@@ -167,6 +167,7 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
           endAccess: async (ids) => {
             const ended = await ctx.endAccess(personScope, ids, {
               ...context,
+              endedBy: "owner",
               ...(input.pdpp_disposition === "delete" ? { ownerErasureSubjectId: subjectId } : {}),
             });
             // The access has ended; a failed audit write or hook is logged, never reported as a failed removal.

@@ -2605,11 +2605,17 @@ async function requireTokenWithIntrospection(
   }
   if (!info.active) {
     const invalidGrant = info.inactive_reason === "grant_invalid";
-    if (!invalidGrant) {
+    const unsupportedGrantVersion = info.inactive_reason === "unsupported_grant_version";
+    if (!invalidGrant && !unsupportedGrantVersion) {
       setProtectedResourceMetadataChallenge(res, { tokenRejected: true });
     }
     if (info.trace_id) {
       setReferenceTraceId(res, info.trace_id);
+    }
+    if (unsupportedGrantVersion) {
+      const message = "The grant version is not supported by this server";
+      await emitAuthGateQueryRejection(req, res, info, { code: "unsupported_version", message, status: 400 });
+      return pdppError(res, 400, "unsupported_version", message);
     }
     const gateErrMsg =
       info.inactive_reason === "grant_revoked"

@@ -3176,6 +3176,8 @@ function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
 function migrateGrantLifecycleReportTimes(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "pdpp_lifecycle_grants", "receipt_recorded_at", "TEXT");
   addColumnIfMissing(raw, "pdpp_lifecycle_grants", "completed_recorded_at", "TEXT");
+  // Who ended the grant. A grant that ended before this column has no recorded cause.
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "ended_by", "TEXT CHECK (ended_by IN ('owner', 'client', 'server'))");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {

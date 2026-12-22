@@ -1,6 +1,6 @@
 -- @terminator: many
 -- @cursor_field: grant_id
-SELECT asked.value AS grant_id, l.ending, l.ended_at, l.instruction_id, l.accepted_at,
+SELECT asked.value AS grant_id, l.ending, l.ended_at, l.ended_by, l.instruction_id, l.accepted_at,
        l.effective_at, l.first_returned_at, l.receipt_reported_at, l.receipt_recorded_at,
        l.completed_reported_at, l.completed_recorded_at,
        g.status AS current_status, g.expires_at, g.access_mode, g.consumed,

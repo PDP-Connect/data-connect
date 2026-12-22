@@ -1017,7 +1017,7 @@ test("as.consent.exchange returns canonical envelope on success", async () => {
 test("as.grant.revoke forwards request_id as audit context and emits {revoked: true}", async () => {
   let captured: unknown;
   const out = await executeAsGrantRevoke(
-    { grantId: "g1", requestId: "r1" },
+    { endedBy: "client", grantId: "g1", requestId: "r1" },
     {
       revokeGrant: (id, ctx) => {
         captured = { ctx, id };
@@ -1025,13 +1025,13 @@ test("as.grant.revoke forwards request_id as audit context and emits {revoked: t
       },
     }
   );
-  assert.deepEqual(captured, { ctx: { request_id: "r1" }, id: "g1" });
+  assert.deepEqual(captured, { ctx: { endedBy: "client", request_id: "r1" }, id: "g1" });
   assert.equal(out.traceId, "t1");
   assert.deepEqual(out.envelope, { revoked: true });
 });
 
 test("as.grant.revoke tolerates revokeGrant returning no trace_id", async () => {
-  const out = await executeAsGrantRevoke({ grantId: "g1", requestId: "r1" }, { revokeGrant: () => ({}) });
+  const out = await executeAsGrantRevoke({ endedBy: "owner", grantId: "g1", requestId: "r1" }, { revokeGrant: () => ({}) });
   assert.equal(out.traceId, null);
   assert.deepEqual(out.envelope, { revoked: true });
 });

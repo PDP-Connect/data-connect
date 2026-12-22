@@ -93,6 +93,7 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
   approvalEachApp,
+  approvalEndingReason,
   approvalEndingTerms,
   approvalEndingWords,
 } from "./identity/approval-words.ts";
