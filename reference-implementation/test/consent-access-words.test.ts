@@ -118,6 +118,10 @@ test("approval purpose displays known codes, prefers free text and omits unknown
   assert.equal(approvalPurpose(app, "  Plan meals  ", null), "Practice Reader says: “Plan meals”");
   // A description that is itself a known code reads as the code does.
   assert.equal(approvalPurpose(app, code, null), "Practice Reader says it wants your data to personalize what it shows you.");
+  // The withdrawn training code is ordinary access: the claim shows, and so does what it does not allow.
+  const training = "https://pdpp.dev/purpose/ai_training";
+  assert.equal(approvalPurpose(app, "Suggest recipes.", training), "Practice Reader says: “Suggest recipes.” Allowing this does not give it permission to train AI models on your data.");
+  assert.equal(approvalPurpose(app, null, training), "Practice Reader says it wants your data to train an AI model. Allowing this does not give it permission to train AI models on your data.");
   assert.equal(approvalPurpose(app, null, "unknown"), "");
   assert.equal(approvalPurpose(app, null, "https://pdpp.dev/purpose/unknown"), "");
   assert.equal(approvalPurpose(app, "https://example.test/purpose"), "");

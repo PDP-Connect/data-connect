@@ -495,9 +495,6 @@ export function validateCoreSelectionRequest(value: unknown): CoreSelectionReque
     }
     delete candidate.processing_permissions;
   }
-  if (isObject(candidate) && candidate.purpose_code === "https://pdpp.dev/purpose/ai_training") {
-    fail("AI training is not supported by this server. Request ordinary access for a supported purpose.");
-  }
   if (isObject(candidate)) {
     // Core Appendix A purposes; any other code needs a description the owner can read (Core section 6).
     const appendixAPurposes = new Set([

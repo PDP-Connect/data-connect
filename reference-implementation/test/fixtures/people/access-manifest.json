@@ -4751,7 +4751,7 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the route names an app token, or a grant and its app, and answers 204 for one that is not the caller's exactly as for one that does not exist, so the replay sees no difference. Proof: test/people-protocol-credentials.test.ts \"AS POST /_ref/grants/lifecycle-token/disable\".",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the signed-in person, with the token's hash or the grant and app named; it answers 204 for one that is not the caller's exactly as for one that does not exist. Proof: test/people-protocol-credentials.test.ts \"AS POST /_ref/grants/lifecycle-token/disable\".",
 			"readAuthority": "function",
 			"keyedBy": "the signed-in person, with the token's hash or the grant and app named",
 			"proof": [
