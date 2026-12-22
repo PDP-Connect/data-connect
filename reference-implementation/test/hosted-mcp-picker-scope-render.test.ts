@@ -116,6 +116,25 @@ function renderPicker(): Promise<string> {
   return renderHostedMcpSourceSelection("owner_local", AUTHORIZE_QUERY, "csrf-token", "PDPP", makeCaps(), ui, {});
 }
 
+test("picker marks source-authored copy once per source", async () => {
+  const plain = await renderPicker();
+  const manifest = {
+    ...MANIFEST,
+    streams: MANIFEST.streams.map((stream) => stream.name === "messages" ? {
+      ...stream,
+      display: { label: "Messages & notes", detail: "Message <details>", fields: { create_time: { meaning: "When the message was written" } } },
+    } : stream.name === "memories" ? { ...stream, display: { detail: "Notes you kept" } } : stream),
+  };
+  const caps = { ...makeCaps(), getConnectorManifest: async () => manifest };
+  const marked = await renderHostedMcpSourceSelection("owner_local", AUTHORIZE_QUERY, "csrf-token", "PDPP", caps, ui, {});
+  assert.doesNotMatch(plain, /data-approval-source-authorship/);
+  assert.equal((marked.match(/data-approval-source-authorship/g) ?? []).length, 1);
+  assert.match(marked, /data-approval-source-authorship><bdi>Your server describes<\/bdi>/);
+  assert.match(marked, /data-authorship="manifest" data-approval-stream-description[^>]*>Message &lt;details&gt;<\/bdi>/);
+  assert.match(marked, /data-authorship="manifest" data-approval-stream-description[^>]*>Notes you kept<\/bdi>/);
+  assert.match(marked, /Dates use: <bdi data-authorship="manifest">When the message was written<\/bdi>/);
+});
+
 test("consent preserves shipped stream display labels, scope details, and field descriptions", async () => {
   let displayedStreams = 0;
   let describedFields = 0;

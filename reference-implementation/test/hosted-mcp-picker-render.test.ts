@@ -1708,7 +1708,7 @@ test("N6 declaration field text wins and language maps fall back without guessin
  assert.equal(stream.fields.find(f=>f.name==="when")?.description,"the day assigned in your local time");
  assert.equal(stream.fields.find(f=>f.name==="name")?.label,"Schema name");
  assert.equal(stream.timeMeaning,"the day assigned in your local time");
- const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi>the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.match(html,/A stable identifier for this record/);assert.ok(!html.includes("Do not guess"));
+ const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi data-authorship="manifest">the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.match(html,/A stable identifier for this record/);assert.ok(!html.includes("Do not guess"));
 });
 test("N7 HTML isolates connector and account names",async()=>{
  const html=await renderPicker();assert.match(html,/<bdi>Spotify<\/bdi>/);assert.match(html,/<bdi>Personal listening<\/bdi>/);
