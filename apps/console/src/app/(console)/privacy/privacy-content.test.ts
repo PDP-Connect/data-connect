@@ -11,8 +11,8 @@ import { PrivacyContent } from "./privacy-content.tsx";
 
 Object.assign(globalThis, { React });
 
-function render(builtInDesktopServer = false) {
-  return new JSDOM(renderToStaticMarkup(createElement(PrivacyContent, { builtInDesktopServer }))).window.document;
+function render(builtInDesktopServer = false, durabilityStatements?: readonly string[]) {
+  return new JSDOM(renderToStaticMarkup(createElement(PrivacyContent, { builtInDesktopServer, durabilityStatements }))).window.document;
 }
 
 test("Privacy opens with the approved overview and one closed keyboard disclosure", () => {
@@ -125,4 +125,13 @@ test("Settings About links to Privacy once", async () => {
 test("no Privacy paragraph is repeated", () => {
   const paragraphs = [...render().querySelectorAll("p")].map((paragraph) => paragraph.textContent);
   assert.equal(new Set(paragraphs).size, paragraphs.length);
+});
+
+test("Privacy displays the backup warning only when statements are available", () => {
+  assert.equal(render().querySelector("#restore-backup"), null);
+  const statements = ["An app you removed can get access again.", "Check your list of apps after a restore."];
+  const section = render(false, statements).querySelector("#restore-backup");
+  assert.ok(section);
+  assert.equal(section.querySelector("h2")?.textContent, "If you restore a backup");
+  assert.deepEqual([...section.querySelectorAll("p")].map(p => p.textContent), statements);
 });

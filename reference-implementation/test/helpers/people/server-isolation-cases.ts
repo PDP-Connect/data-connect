@@ -85,6 +85,7 @@ export interface IsolationRow {
 
 /** A family owns fixture selection, not a copy of the manifest's route list. */
 const FAMILIES = [
+  "/_ref/access-history-durability",
   "/_ref/app-access",
   "/_ref/app-history",
   "/_ref/cimd-client-documents",

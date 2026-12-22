@@ -1863,6 +1863,10 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
   )) as ListResponse<GrantSummary>;
 }
 
+export async function getAccessHistoryDurability(): Promise<{ backend: "sqlite" | "postgres"; detected_restore_paths: string[]; statement: string[] }> {
+  return await refFetch("/_ref/access-history-durability") as { backend: "sqlite" | "postgres"; detected_restore_paths: string[]; statement: string[] };
+}
+
 export type AppAccessWithEndings = AppAccess & {
   lifecycle_by_grant?: Record<string, GrantSummary["lifecycle"]>;
 };

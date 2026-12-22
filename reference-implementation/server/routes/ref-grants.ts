@@ -27,6 +27,8 @@ import {
 import { executeRefClientEventSubscriptionsList } from "../../operations/ref-client-event-subscriptions-list/index.ts";
 import { jsonObject } from "../../lib/app-access.ts";
 import { ENDING_DISPOSITION_REQUIRED } from "../../lib/remove-app-access.ts";
+import { accessHistoryDurability } from "../access-history-durability.ts";
+import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type {
@@ -210,6 +212,9 @@ function parseGrantPackageListQuery(query: Readonly<Record<string, unknown>>): {
 
 // GET /_ref/grant-packages
 export function mountRefGrantPackagesList(app: AppLike, ctx: MountRefGrantsContext): void {
+  app.get("/_ref/access-history-durability", ctx.requireOwnerSession, (_req: RouteRequest, res: RouteResponse) =>
+    res.json(accessHistoryDurability(isPostgresStorageBackend() ? "postgres" : "sqlite")));
+
   app.get("/_ref/grant-packages", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const page = await ctx.listGrantPackagesForOwner({ ...parseGrantPackageListQuery(req.query), scope: ownPersonScope(req) });
