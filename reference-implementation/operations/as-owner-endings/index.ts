@@ -36,6 +36,7 @@ export interface OwnerGrantRecord {
   readonly ended_at: string | null;
   readonly retention: { readonly max_duration: string; readonly on_expiry: string | null } | null;
   readonly erasure: OwnerGrantLifecycle["erasure"];
+  readonly disposition?: OwnerGrantLifecycle["disposition"];
 }
 
 /** Where a decision about one grant's data stands, as the owner sees it before the server is shut down for good. */
@@ -52,7 +53,8 @@ export interface AffectedGrant {
   readonly ended_at: string | null;
   /** "end": this action ends the grant. "record": it ended before, and the action records the choice about its data. */
   readonly effect: "end" | "record";
-  /** An instruction to delete cannot be withdrawn, so a grant that has one needs no further choice. */
+  readonly disposition: "keep" | "delete" | null;
+  /** Only unanswered grants need a choice. A recorded Keep can still be followed by Delete. */
   readonly disposition_required: boolean;
   readonly preselected: null;
   readonly stage: DispositionStage;
@@ -87,6 +89,7 @@ export interface EndOwnerAccessDependencies extends ReviewOwnerEndingDependencie
     readonly grantIds: readonly string[];
     readonly packageIds: readonly string[];
     readonly eraseGrantIds: readonly string[];
+    readonly keepGrantIds?: readonly string[];
   }) => Promise<unknown>;
   /** The ending is saved, but the read that looks for later approvals failed. */
   readonly onRecheckFailed: (error: unknown) => void;
@@ -125,6 +128,7 @@ function present(grant: OwnerGrantRecord): AffectedGrant {
   const app = approvalSentenceName(grant.client_name);
   const terms = approvalEndingTerms(app, [approvalRetention(app, grant.retention)], grant.retention ?? null);
   const stage = dispositionStage(grant.erasure);
+  const disposition = grant.erasure !== null ? "delete" : grant.disposition ?? null;
   return {
     grant_id: grant.grant_id,
     client_id: grant.client_id,
@@ -136,7 +140,8 @@ function present(grant: OwnerGrantRecord): AffectedGrant {
     ended_at: grant.ended_at,
     // A grant whose state cannot be read is ended like an active one: the owner's request is never refused for it.
     effect: mayStillRead(grant) ? "end" : "record",
-    disposition_required: grant.erasure === null,
+    disposition,
+    disposition_required: disposition === null,
     preselected: null,
     stage,
     ...(stage === "recorded" || stage === "sent" ? { warning: UNDELIVERED_DELETE } : {}),
@@ -173,9 +178,7 @@ export async function endOwnerAccess(
     if (choice !== "keep" && choice !== "delete") {
       throw new OwnerEndingError("invalid_request", `The choice for grant ${id} must be keep or delete`);
     }
-    if (choice === "keep" && !grant.disposition_required) {
-      throw new OwnerEndingError("invalid_request", `Grant ${id} already has a delete request, which cannot be withdrawn`);
-    }
+    // A stale Keep for an already-deleted grant is a no-op, not a withdrawal.
   }
   const missing = grants.filter((grant) => grant.disposition_required && !Object.hasOwn(input.dispositions, grant.grant_id));
   if (missing.length > 0) {
@@ -185,15 +188,18 @@ export async function endOwnerAccess(
     );
   }
   const eraseGrantIds = grants
-    .filter((grant) => grant.disposition_required && input.dispositions[grant.grant_id] === "delete")
+    .filter((grant) => grant.disposition !== "delete" && input.dispositions[grant.grant_id] === "delete")
+    .map((grant) => grant.grant_id);
+  const keepGrantIds = grants
+    .filter((grant) => grant.disposition === null && input.dispositions[grant.grant_id] === "keep")
     .map((grant) => grant.grant_id);
   const ending = new Set(grants.filter((grant) => grant.effect === "end").map((grant) => grant.grant_id));
-  const grantIds = [...new Set([...ending, ...eraseGrantIds])];
+  const grantIds = [...new Set([...ending, ...eraseGrantIds, ...keepGrantIds])];
   // A package's own credential ends with it once no grant in it can still be read.
   const packageIds = [...new Set(records.flatMap((grant) => grant.package_id ?? []))].filter((id) =>
     all.every((grant) => grant.package_id !== id || ending.has(grant.grant_id) || !mayStillRead(grant))
   );
-  if (grantIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds });
+  if (grantIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds, ...(keepGrantIds.length > 0 && { keepGrantIds }) });
   // An approval that landed after the review is not covered by the owner's choices, so the action says it is not done.
   // The endings are saved by now: a failed second read must not hide them, so it answers "not complete" as well.
   let complete = true;
@@ -212,7 +218,7 @@ export async function endOwnerAccess(
       grant_id: grant.grant_id,
       state: "recorded" as const,
       ended: grant.effect === "end",
-      disposition: grant.disposition_required ? (input.dispositions[grant.grant_id] as Disposition) : ("delete" as const),
+      disposition: grant.disposition === "delete" || input.dispositions[grant.grant_id] === "delete" ? "delete" as const : "keep" as const,
     })),
   };
 }

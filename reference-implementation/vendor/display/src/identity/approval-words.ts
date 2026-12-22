@@ -758,6 +758,8 @@ export function approvalHeldDataDisclosure(clientName: string, retentionSentence
 /** The choice a person makes when they end an app's access. Neither answer is chosen for them. */
 export const approvalEndingWords = {
   question: (app: string) => `What happens to the data ${approvalMiddleName(app)} already has?`,
+  kept: (app: string) => `You let ${approvalMiddleName(app)} keep the data it already has.`,
+  askToDelete: (app: string) => `Ask ${approvalMiddleName(app)} to delete it`,
   keep: "Let it keep the data",
   delete: "Ask it to delete the data",
 } as const;
@@ -808,7 +810,7 @@ export function approvalEndingTerms(
     ],
     delete: [
       `Your request covers all data ${middleName} received under this access, what it derives from that data, and the copies its processors and backups hold.`,
-      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} got under another permission that still allows them.`,
+      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} acquired independently, under another permission that still allows them.`,
       `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
       `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
       `Once it receives this request, ${middleName} must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.`,

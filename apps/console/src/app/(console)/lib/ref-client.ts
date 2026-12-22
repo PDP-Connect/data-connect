@@ -348,7 +348,7 @@ export interface GrantDeletionEvidence {
 }
 
 export interface GrantSummary {
-  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; ended_by?: "owner" | "client" | "server" | null; erasure?: GrantDeletionEvidence | null } | null;
+  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; ended_by?: "owner" | "client" | "server" | null; disposition?: EndingDisposition | null; erasure?: GrantDeletionEvidence | null } | null;
   client?: {
     client_id: string;
     client_name: string | null;
@@ -1897,16 +1897,16 @@ export interface AccessEndingGrant {
   ended_at: string | null;
   effect: "end" | "record";
   disposition_required: boolean;
+  disposition?: EndingDisposition | null;
   stage: "offered" | "recorded" | "sent" | "receipt_reported";
   warning?: string;
   options: Record<EndingDisposition, { statements: readonly string[] }>;
 }
 
-export type EndAccessInput = {
-  action: "disconnect_client";
-  client_id: string;
-  dispositions: Record<string, EndingDisposition>;
-};
+export type EndAccessInput = { dispositions: Record<string, EndingDisposition> } & (
+  | { action: "disconnect_client"; client_id: string }
+  | { action: "revoke"; grant_ids: readonly string[] }
+);
 export type EndAccessResult = { complete: boolean; grants: readonly {
   grant_id: string; state: "recorded"; ended: boolean; disposition: EndingDisposition;
 }[] };

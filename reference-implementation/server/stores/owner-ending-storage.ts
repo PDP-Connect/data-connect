@@ -58,6 +58,7 @@ export async function listOwnerGrantsForEnding(scope: PersonScope): Promise<read
       ended_at: lifecycle?.ended_at ?? null,
       retention: maxDuration === null ? null : { max_duration: maxDuration, on_expiry: text(retention.on_expiry) },
       erasure: lifecycle?.erasure ?? null,
+      disposition: lifecycle?.disposition ?? null,
     };
   });
 }

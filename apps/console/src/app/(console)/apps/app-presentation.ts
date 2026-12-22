@@ -11,6 +11,7 @@ export interface AppEnding {
   readonly at: string;
   readonly cause: "owner" | "client" | "server" | "expired" | null;
   readonly deletionAsked: boolean;
+  readonly disposition?: "keep" | "delete" | null;
 }
 
 /** When and why the app's access ended, from its latest ending. "relative" is a phrase such as "3 days ago". */
