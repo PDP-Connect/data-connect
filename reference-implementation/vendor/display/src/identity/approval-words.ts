@@ -64,6 +64,10 @@ export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
 export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+/** The same place when the owner may leave some of the request out. */
+export const approvalNarrowNote = "Allow this as asked, or narrow it below to share less.";
+/** Why Allow is greyed while every type of data is unticked. */
+export const approvalNeedsType = "Keep at least one type of data.";
 export const approvalHeldDataLabel = "What happens to data it has read";
 
 /** Beside the tick the person sets before allowing a reviewed decision. */
