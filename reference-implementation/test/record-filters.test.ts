@@ -80,7 +80,11 @@ test("coerceComparableValue parses date/date-time strings to epoch millis", () =
   const schema = { format: "date", type: "string" };
   assert.equal(coerceComparableValue("2026-01-01", schema), Date.parse("2026-01-01"));
   assert.equal(coerceComparableValue("not-a-date", schema), null);
+  assert.equal(coerceComparableValue("2026-03-01T00:00:00Z", schema), null);
+  assert.equal(coerceComparableValue("2026-02-30", schema), null);
   assert.throws(() => coerceComparableValue("not-a-date", schema, { strict: true }));
+  assert.throws(() => coerceComparableValue("2026-02-30", schema, { strict: true }));
+  assert.throws(() => coerceComparableValue("2026-03-01T00:00:00Z", schema, { strict: true }));
 });
 
 test("coerceComparableValue falls back to String for plain string fields", () => {

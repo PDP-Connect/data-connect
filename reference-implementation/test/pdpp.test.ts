@@ -500,10 +500,10 @@ interface ResourceStreamMetadataResponse extends JsonRecord {
   consent_time_field: string | null | undefined;
   name: string;
   object: string;
-  primary_key: string[];
+  primary_key: string[] | undefined;
   schema: { properties: JsonRecord; required: string[] };
   semantics: string | null | undefined;
-  views: Array<{ id: string }>;
+  views: Array<{ id: string }> | undefined;
 }
 
 interface Harness {
@@ -946,13 +946,16 @@ function parseResourceStreamListResponse(value: unknown): ResourceStreamListResp
 
 function parseResourceStreamMetadataResponse(value: unknown): ResourceStreamMetadataResponse {
   const body = requireJsonRecord(value, "resource stream-metadata response");
-  const views = requireJsonRecordArray(body.views, "resource stream-metadata response.views");
+  // An app's answer is closed over its grant and carries neither views nor the source's key.
+  const views =
+    body.views === undefined ? undefined : requireJsonRecordArray(body.views, "resource stream-metadata response.views");
   return {
     ...body,
     consent_time_field: optionalString(body.consent_time_field, "resource stream-metadata response.consent_time_field"),
     name: requireString(body.name, "resource stream-metadata response.name"),
     object: requireString(body.object, "resource stream-metadata response.object"),
     primary_key: (() => {
+      if (body.primary_key === undefined) return undefined;
       if (!Array.isArray(body.primary_key)) {
         throw new TypeError("resource stream-metadata response.primary_key must be an array");
       }
@@ -980,7 +983,7 @@ function parseResourceStreamMetadataResponse(value: unknown): ResourceStreamMeta
       })(),
     },
     semantics: optionalString(body.semantics, "resource stream-metadata response.semantics"),
-    views: views.map((view, index) => ({
+    views: views?.map((view, index) => ({
       id: requireString(view.id, `resource stream-metadata response.views[${index}].id`),
     })),
   };
@@ -8038,7 +8041,7 @@ test("PDPP reference implementation integration", async (t) => {
     });
   });
 
-  await t.test("client stream metadata preserves source fields and marks grant usability", async () => {
+  await t.test("client stream metadata holds the granted fields only", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
@@ -8067,16 +8070,9 @@ test("PDPP reference implementation integration", async (t) => {
       const metadataFields = Object.keys(metadataBody.schema.properties || {}).sort();
       assert.deepEqual(metadataFields, ["genres", "id", "name"]);
       assert.deepEqual(metadataBody.schema.required, []);
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
-      assert.deepEqual((metadataBody.views || []).map((view) => view.id).sort(), []);
-      const fieldCapabilities = metadataBody.field_capabilities as Record<
-        "genres" | "id" | "name" | "popularity",
-        { exact_filter?: unknown; granted?: boolean }
-      >;
-      assert.equal(fieldCapabilities.id.granted, true);
-      assert.equal(fieldCapabilities.name.granted, true);
-      assert.equal(fieldCapabilities.genres.granted, true);
-      assert.equal(fieldCapabilities.popularity, undefined);
+      assert.equal(metadataBody.views, undefined);
+      assert.equal(metadataBody.field_capabilities, undefined);
+      assert.equal(metadataBody.query, undefined);
     });
   });
 

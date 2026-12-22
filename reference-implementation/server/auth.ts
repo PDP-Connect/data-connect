@@ -5074,7 +5074,7 @@ function requireMatchingApprovalReview(
     throw bindingError("invalid_request", "Pending consent must be reviewed again before approval");
   }
   if (revision !== row.approval_review_revision) {
-    throw bindingError("invalid_request", "Pending consent review is stale");
+    throw bindingError("stale_review", "Pending consent review is stale");
   }
   const parsed = parsePersistedApprovalReviewRow(row);
   const request = JSON.parse(row.params_json as string);

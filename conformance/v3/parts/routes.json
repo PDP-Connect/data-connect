@@ -53,6 +53,20 @@
         "reviewDigest": "$.approval_review_revision"
       }
     },
+    "reviewDecision": {
+      "method": "POST",
+      "url": "{as}/consent/{decision}",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "request_uri": "{sessionId}",
+        "approval_review_revision": "{reviewDigest?}",
+        "confirm_reviewed_decision": "true"
+      }
+    },
     "declarationRead": {
       "method": "GET",
       "url": "{as}/_ref/source-declaration?source={source}&connector_id={sourceAlias}",

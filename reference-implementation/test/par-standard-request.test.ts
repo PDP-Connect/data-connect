@@ -44,9 +44,9 @@ function startTestServer(): Promise<TestServer> {
   }) as Promise<TestServer>;
 }
 
-async function json(url: string, init: RequestInit = {}): Promise<{ body: Record<string, unknown>; status: number }> {
+async function json(url: string, init: RequestInit = {}): Promise<{ body: Record<string, unknown>; status: number; headers: Headers }> {
   const resp = await fetch(url, init);
-  return { body: (await resp.json()) as Record<string, unknown>, status: resp.status };
+  return { body: (await resp.json()) as Record<string, unknown>, status: resp.status, headers: resp.headers };
 }
 
 async function registerSpotify(asUrl: string): Promise<{ connector_id: string; source_declaration?: { source?: { id?: string } } }> {
@@ -195,8 +195,9 @@ test("a standard pushed request is accepted and its request_uri completes an aut
     const clientId = await registerClient(asUrl, "Pushed client");
     const pushed = await push(asUrl, pushedForm(clientId, manifest));
     assert.equal(pushed.status, 201, JSON.stringify(pushed.body));
+    assert.equal(pushed.headers.get("cache-control"), "no-store");
     assert.equal(typeof pushed.body.request_uri, "string");
-    assert.ok(Number(pushed.body.expires_in) > 0);
+    assert.ok(Number.isInteger(pushed.body.expires_in) && Number(pushed.body.expires_in) > 0);
     const requestUri = pushed.body.request_uri as string;
 
     const authorize = await authorizeWithRequestUri(asUrl, clientId, requestUri);
@@ -330,6 +331,7 @@ test("the first-party shape still works", async () => {
       method: "POST",
     });
     assert.equal(pushed.status, 201, JSON.stringify(pushed.body));
+    assert.equal(pushed.headers.get("cache-control"), "no-store");
     assert.match(pushed.body.request_uri as string, /^urn:pdpp:pending-consent:/);
     assert.equal(typeof pushed.body.authorization_url, "string");
     // The shape still refuses a field it does not carry.

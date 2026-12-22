@@ -75,6 +75,8 @@ test("Postgres records SQL reads declared date ranges through the session-indepe
   // A bare ::date cast would raise on one malformed stored value and read an offset bound as its calendar day.
   assert.doesNotMatch(clause, RE_BARE_DATE_CAST);
   assert.deepEqual(params, ["2026-05-01", "2026-05-05"]);
+  assert.ok(clause.includes("~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"), "stored date values must be full-date only");
+  assert.throws(() => __buildPostgresFilterClauseForTest({ date: { gte: "2026-02-30" } }, ownerGrant, transactionsStream));
 });
 
 test("Postgres records SQL builder rejects unsupported range operators before SQL generation", () => {

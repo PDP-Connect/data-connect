@@ -866,7 +866,7 @@ export function buildProtectedResourceMetadata({
   const metadata: ProtectedResourceMetadata = {
     authorization_servers: authorizationServers,
     bearer_methods_supported: ["header"],
-    pdpp_core_query_base: queryBase,
+    pdpp_core_query_base: new URL(queryBase, resource).pathname,
     pdpp_provider_connect_version: providerConnectVersion,
     pdpp_self_export_supported: selfExportSupported,
     pdpp_token_kinds_supported: tokenKindsSupported,

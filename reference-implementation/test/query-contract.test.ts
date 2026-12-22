@@ -919,13 +919,15 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
 
     assert.equal(status, 200);
     assert.equal(body.object, "stream_metadata");
-    assert.ok(body.schema?.properties?.source_updated_at, "granted field names remain visible");
-    assert.deepEqual(body.query, {});
-    assert.equal(body.field_capabilities.name.granted, true);
-    assert.equal(body.field_capabilities.name.exact_filter, undefined);
-    assert.equal(body.field_capabilities.source_updated_at.granted, true);
-    assert.equal(body.field_capabilities.source_updated_at.range_filter, undefined);
-    assert.equal(body.field_capabilities.popularity, undefined);
+    assert.deepEqual(Object.keys(body.schema.properties).sort(), ["id", "name", "source_updated_at"]);
+    assert.equal(body.sort_field, "source_updated_at", "the grant's frozen sort field");
+    // The answer is closed: nothing about what the source can do today.
+    const allowed = new Set([
+      "object", "name", "schema", "sort_field", "freshness", "availability",
+      "instance_ids", "resources", "time_constraint", "links", "meta", "warnings",
+    ]);
+    assert.deepEqual(Object.keys(body).filter((member) => !allowed.has(member)), []);
+    assert.equal(JSON.stringify(body).includes("popularity"), false, "a withheld field is named nowhere");
 
     const gmailManifest = readGmailManifest();
     const registerResp = await registerConnectorManifest(asUrl, gmailManifest);
@@ -958,10 +960,8 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
     });
 
     assert.equal(gmailMetadata.status, 200);
-    assert.equal(gmailMetadata.body.field_capabilities.date, undefined);
-    assert.equal(gmailMetadata.body.field_capabilities.from_email, undefined);
-    assert.equal(gmailMetadata.body.field_capabilities.snippet, undefined);
-    assert.deepEqual(gmailMetadata.body.expand_capabilities, []);
+    assert.deepEqual(Object.keys(gmailMetadata.body.schema.properties).sort(), ["id", "received_at", "subject", "thread_id"]);
+    assert.equal(gmailMetadata.body.expand_capabilities, undefined);
   }, { ownerSubjectId: "capability_limited_stream_owner" });
 });
 
@@ -1656,7 +1656,7 @@ test("a wrong field name gets an error that lists only the fields this caller ma
       const { body } = await fetchJson(`${rsUrl}/v1/streams/top_artists?${scope}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      return Object.keys(body.field_capabilities);
+      return Object.keys(body.schema.properties);
     };
 
     // A parameter name used as a field is refused like any name outside the grant: Core's

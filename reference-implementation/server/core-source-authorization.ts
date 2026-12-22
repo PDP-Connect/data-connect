@@ -754,7 +754,13 @@ function withFrozenRequiredFields(
   if (missing.length > 0) {
     fail(`Resolved stream '${stream.name}' fields omit its required fields: ${missing.join(", ")}`, [stream.name]);
   }
-  return { ...stream, required_fields: required };
+  // The approval-review contract omits derived sort_field; freeze it here from
+  // the retained declaration and the already approved fields, never widen fields.
+  const sortField = resolveSortField(stream.fields ?? [], declaration);
+  if (stream.sort_field !== undefined && stream.sort_field !== sortField) {
+    fail(`Resolved stream '${stream.name}' sort_field disagrees with the retained declaration`, [stream.name]);
+  }
+  return { ...stream, required_fields: required, ...(sortField ? { sort_field: sortField } : {}) };
 }
 
 export function materializeCoreResolvedGrant({

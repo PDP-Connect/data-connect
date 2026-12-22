@@ -1229,6 +1229,10 @@ function buildRangeFilterClauses(
   const instantCast = cast === "timestamptz" || cast === "date";
   const lhs = instantCast ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
   const clauses = [`record_json ? ${postgresJsonKeyLiteral(filter.field)}`, `${fieldExpr} IS NOT NULL`];
+  // A date-only field must not admit a date-time as the same calendar day.
+  if (cast === "date") {
+    clauses.push(`${fieldExpr} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`);
+  }
   for (const op of ["gte", "gt", "lte", "lt"]) {
     if (!Object.hasOwn(operators, op)) {
       continue;

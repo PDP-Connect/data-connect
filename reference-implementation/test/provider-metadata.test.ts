@@ -338,7 +338,7 @@ test("composed mode env drives browser-facing metadata when explicit public urls
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, "http://localhost:3200");
     assert.deepEqual(protectedResource.body.authorization_servers, ["http://localhost:3200"]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, "http://localhost:3200/v1");
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
     assert.deepEqual(protectedResource.body.pdpp_agent_discovery, {
       advisory: true,
       cli: {
@@ -744,7 +744,7 @@ test("proxied composed metadata rebases the issuer, not the configured resource,
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, localOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [publicOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${localOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
     assert.equal(
       protectedResource.body.pdpp_agent_discovery.skill,
       `${publicOrigin}/.well-known/skills/pdpp-data-access/SKILL.md`
@@ -800,7 +800,7 @@ test("provider metadata pins explicit public origins despite hostile forwarded h
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, rsOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [asOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${rsOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
   } finally {
     await closeServer(server);
   }
@@ -1114,7 +1114,7 @@ test("provider metadata routes expose current honest capability set", async () =
     assert.equal(protectedResource.body.pdpp_provider_connect_version, "0.1");
     assert.equal(protectedResource.body.pdpp_self_export_supported, true);
     assert.deepEqual(protectedResource.body.pdpp_token_kinds_supported, ["owner", "client"]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${rsUrl}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
 
     const authorizationServer = await fetchJson(`${asUrl}/.well-known/oauth-authorization-server`);
     assert.equal(authorizationServer.status, 200);
@@ -1268,7 +1268,7 @@ test("explicit browser-facing public urls drive metadata, device verification, a
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, publicOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [publicOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${publicOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
 
     const authorizationServer = await fetchJson(`${asUrl}/.well-known/oauth-authorization-server`);
     assert.equal(authorizationServer.status, 200);

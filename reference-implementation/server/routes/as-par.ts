@@ -186,6 +186,8 @@ export function mountAsPar(app: AppLike, ctx: MountAsParContext): void {
   };
 
   const handler: RouteHandler = async (req, res): Promise<void> => {
+    // Pushed-request receipts are request-specific and must never be cached.
+    res.setHeader("Cache-Control", "no-store");
     if (isStandardPushedRequest(req.body)) {
       return standardRequest(req, res);
     }

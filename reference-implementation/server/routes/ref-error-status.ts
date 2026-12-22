@@ -226,6 +226,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   run_terminal: 503,
   source_webhook_event_conflict: 409,
   "source.authorization_details_invalid": 400,
+  // The owner approved a review that is no longer the current one.
+  stale_review: 409,
   static_secret_binding_invalid: 409,
   static_secret_draft_required: 409,
   static_secret_identity_ambiguous: 409,

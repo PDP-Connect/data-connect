@@ -441,7 +441,10 @@ export function coerceComparableValue(
   }
 
   if (only === "string" && (fieldSchema?.format === "date" || fieldSchema?.format === "date-time")) {
-    const parsed = strict && !hasRealCalendarDay(value) ? null : parseDateValue(value);
+    const wrongDateShape = fieldSchema.format === "date" &&
+      (typeof value !== "string" || !FULL_DATE_ONLY.test(value));
+    const parsed =
+      wrongDateShape || (strict && !hasRealCalendarDay(value)) ? null : parseDateValue(value);
     if (parsed === null && strict) {
       throw invalidQueryError(`Invalid date value for '${String(value)}'`);
     }

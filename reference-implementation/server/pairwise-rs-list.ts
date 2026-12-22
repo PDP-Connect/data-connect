@@ -628,11 +628,30 @@ export function safeClientListError(
 	});
 }
 
-/** Stream metadata: `instance_ids` (stored) become the app's handles; links and meta as for any envelope. */
+// Core 8, "Get stream metadata": an app's answer is a closed projection of its grant. What the source can do today
+// (query, views, relationships, capabilities, cursor, key) is owner metadata, so a member not named here never leaves.
+const CLIENT_STREAM_METADATA_MEMBERS = [
+	"object",
+	"name",
+	"schema",
+	"availability",
+	"instance_ids",
+	"resources",
+	"time_constraint",
+	"links",
+	"meta",
+	"warnings",
+] as const;
+
+/** Stream metadata: the granted facts only; `instance_ids` (stored) become the app's handles. */
 export function projectClientStreamMetadata(body: Record<string, unknown>, scope: ClientReadScope): Record<string, unknown> {
 	const streamMap = typeof body.name === "string" ? scope.mapFor(body.name) : undefined;
-	const out: Record<string, unknown> = { ...body };
-	delete out.freshness;
+	const out: Record<string, unknown> = {};
+	for (const member of CLIENT_STREAM_METADATA_MEMBERS) {
+		if (body[member] !== undefined) out[member] = body[member];
+	}
+	// For an app, the metadata builder puts the grant's frozen sort field in `cursor_field`.
+	if (typeof body.cursor_field === "string") out.sort_field = body.cursor_field;
 	const freshness = projectClientFreshness(body.freshness, streamMap ?? scope.all, isUnboundMap(scope.all));
 	if (freshness) out.freshness = freshness;
 	if (Array.isArray(body.instance_ids) && isUnboundMap(scope.all)) {
