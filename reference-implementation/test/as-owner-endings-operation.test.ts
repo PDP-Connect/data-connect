@@ -143,6 +143,17 @@ test("a package credential ends only if no active member stays outside the actio
   assert.deepEqual(all.writes, [{ grantIds: ["one", "two"], packageIds: ["p"], eraseGrantIds: [] }]);
 });
 
+test("a grant whose state cannot be read is never taken for ended", async () => {
+  const rows = [grant("one", { package_id: "p" }), grant("two", { package_id: "p", read_state: "unknown" })];
+  const partial = fixture(rows);
+  await endOwnerAccess({ action: "revoke", grant_ids: ["one"], dispositions: { one: "keep" } }, partial.deps);
+  assert.deepEqual(partial.writes, [{ grantIds: ["one"], packageIds: [], eraseGrantIds: [] }]);
+  const deletedButActive = grant("late", { erasure: erasure({ completion_reported_at: at }) });
+  const all = fixture([deletedButActive], []);
+  await endOwnerAccess({ action: "decommission", dispositions: {} }, all.deps);
+  assert.deepEqual(all.writes, [{ grantIds: ["late"], packageIds: [], eraseGrantIds: [] }]);
+});
+
 test("disconnect reports incomplete only if its app has active access on the second read", async () => {
   const ended = [grant("one", { read_state: "revoked", ended_at: at })];
   for (const [after, complete] of [

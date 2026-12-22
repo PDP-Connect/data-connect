@@ -33,6 +33,7 @@
 
 import { executeAsPolyfillConnectorDetail } from "../../operations/as-polyfill-connector-detail/index.ts";
 import { executeAsPolyfillConnectorRegister } from "../../operations/as-polyfill-connector-register/index.ts";
+import { StaticSecretCredentialCaptureError } from "../polyfill-connectors-runtime.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
@@ -111,6 +112,10 @@ export function mountAsPolyfillConnectorRegister(app: AppLike, ctx: MountAsPolyf
       }
       ctx.pdppError(res, outcome.status, outcome.errorCode, outcome.errorMessage);
     } catch (err) {
+      if (err instanceof StaticSecretCredentialCaptureError) {
+        ctx.pdppError(res, 400, "invalid_request", err.message);
+        return;
+      }
       ctx.handleError(res, err);
     }
   };
