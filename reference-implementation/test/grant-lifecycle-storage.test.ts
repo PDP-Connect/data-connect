@@ -154,7 +154,7 @@ test("an owner reads each recorded deletion stage of their own grants, and never
     add.run("ended", "owner-a", at(1), null, null, null, null, null, null);
     add.run("other-person", "owner-b", at(1), "i-other", at(1), at(1), null, null, null);
     db.prepare(`INSERT INTO pdpp_lifecycle_retained_reports (report_id, instruction_id, subject_id, arrived_at, reported_at,
-      retained_until, retention_basis, retention_scope) VALUES ('r', 'i-kept', 'owner-a', ?, ?, 'unknown', 'tax law', 'invoices')`).run(at(5), at(4));
+      retained_until, retention_basis, retention_scope) VALUES ('r', 'i-kept', 'owner-a', ?, ?, 'event: audit closes', 'tax law', 'invoices')`).run(at(5), at(4));
     const ids = ["requested", "sent", "received", "kept", "completed", "ended", "other-person", "no-record"];
     const read = await readOwnerGrantLifecycles(ids, scopeFor("owner-a"));
     assert.deepEqual(Object.fromEntries([...read].map(([id, { erasure }]) => [id, erasure && erasure.latest_stage])), {
@@ -165,8 +165,12 @@ test("an owner reads each recorded deletion stage of their own grants, and never
       ended_at: at(1),
       erasure: {
         instruction_id: "i-kept", requested_at: at(1), effective_at: at(1), sent_at: at(2), receipt_reported_at: at(3),
-        completion_reported_at: null, latest_stage: "exception_reported",
-        exceptions: [{ reported_at: at(4), retained_until: "unknown", basis: "tax law", scope: "invoices" }],
+        completion_reported_at: null, receipt_recorded_at: null, completion_recorded_at: null,
+        deletion_due_by: "2026-02-02T00:00:00.000Z", latest_stage: "exception_reported",
+        exceptions: [{
+          reported_at: at(4), received_at: at(5), retained_until: { kind: "event", value: "audit closes" },
+          retention_basis: "tax law", retention_scope: "invoices",
+        }],
       },
     });
     assert.equal((await readOwnerGrantLifecycles([], scopeFor("owner-a"))).size, 0);

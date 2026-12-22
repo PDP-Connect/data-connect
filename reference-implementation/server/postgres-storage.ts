@@ -2804,6 +2804,9 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         scenario_id TEXT
       );
       ${GRANT_LIFECYCLE_SCHEMA}
+      -- When this server got each report; a report stored before these columns has no such time.
+      ALTER TABLE pdpp_lifecycle_grants ADD COLUMN IF NOT EXISTS receipt_recorded_at TEXT;
+      ALTER TABLE pdpp_lifecycle_grants ADD COLUMN IF NOT EXISTS completed_recorded_at TEXT;
       ${POSTGRES_GRANT_FIRST_ENDING_SCHEMA}
 
       CREATE TABLE IF NOT EXISTS pairwise_identity_handles (

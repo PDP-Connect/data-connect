@@ -3161,6 +3161,12 @@ function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "oauth_authorization_codes", "pushed_request_claimed_at", "TEXT");
 }
 
+/** When this server got each deletion report; a report stored before these columns has no such time. */
+function migrateGrantLifecycleReportTimes(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "receipt_recorded_at", "TEXT");
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "completed_recorded_at", "TEXT");
+}
+
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
   requireSystemScope(scope);
   raw.transaction(() => {
@@ -7567,6 +7573,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   migrateRecordRejectionBytePayload(scope, raw);
   migratePeopleOidcIdentityClient(raw);
   migrateOAuthAuthorizationCodeIssuer(raw);
+  migrateGrantLifecycleReportTimes(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);
