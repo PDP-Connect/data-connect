@@ -68,7 +68,7 @@ function persistedGrant(grantId: string): string {
     purpose_code: "https://pdpp.dev/purpose/analytics",
     source: { id: SOURCE_ID, kind: "connector" },
     source_declaration: { version: DECLARATION_VERSION },
-    streams: [{ fields: ["id"], instance_ids: [INSTANCE_ID], name: "items" }],
+    streams: [{ fields: ["id"], required_fields: ["id"], instance_ids: [INSTANCE_ID], name: "items" }],
     subject: { id: SUBJECT_ID },
     version: "0.1.0",
   });

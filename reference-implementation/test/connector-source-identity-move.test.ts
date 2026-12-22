@@ -159,7 +159,7 @@ function grantJson(grantId: string, sourceId: string): string {
     purpose_code: "https://pdpp.dev/purpose/analytics",
     source: { id: sourceId, kind: "connector" },
     source_declaration: { version: declaration.declaration_version },
-    streams: [{ fields: ["id"], instance_ids: ["cin_move"], name: READ_STREAM }],
+    streams: [{ fields: ["id"], required_fields: ["id"], instance_ids: ["cin_move"], name: READ_STREAM }],
     subject: { id: "owner" },
     version: "0.1.0",
   });

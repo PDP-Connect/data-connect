@@ -28,12 +28,12 @@ function bindings() {
 	);
 }
 
-async function invokeDetailRoute(storedRecord: Record<string, unknown>, options: { owner?: boolean; storageError?: Error } = {}) {
+async function invokeDetailRoute(storedRecord: Record<string, unknown>, options: { owner?: boolean; storageError?: Error; grantError?: Error } = {}) {
 	const grant = {
 		source: { id: SOURCE },
 		streams: [
-			{ instance_ids: [INTERNAL_A, INTERNAL_B], name: "parents" },
-			{ instance_ids: [INTERNAL_A, INTERNAL_B], name: "children" },
+			{ fields: ["id"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "parents" },
+			{ fields: ["id"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "children" },
 		],
 	};
 	const tokenInfo = {
@@ -107,11 +107,14 @@ async function invokeDetailRoute(storedRecord: Record<string, unknown>, options:
 				error: { code: err.code ?? "api_error", message: err.message },
 			});
 		},
-		resolveGrantManifest: async () => ({
-			manifest,
-			source: sourceDescriptor,
-			storageBinding: { connector_id: "projection-connector" },
-		}),
+		resolveGrantManifest: async () => {
+			if (options.grantError) throw options.grantError;
+			return {
+				manifest,
+				source: sourceDescriptor,
+				storageBinding: { connector_id: "projection-connector" },
+			};
+		},
 		resolveReadRequestBindings: async () => ({
 			bindings: [
 				{
@@ -145,6 +148,20 @@ async function invokeDetailRoute(storedRecord: Record<string, unknown>, options:
 	};
 	await handler(req, res);
 	return { emitted, responseBody, responseStatus, storageCalls };
+}
+
+for (const [code, status, message] of [
+	["grant_invalid", 403, "Grant is malformed or no longer valid"],
+	["authorization_state.unsupported_legacy_shape", 401, "Fresh consent is required"],
+] as const) {
+	test(`record detail refuses ${code} before any record lookup`, async () => {
+		const error = Object.assign(new Error("fixture private detail"), { code });
+		const result = await invokeDetailRoute({}, { grantError: error });
+		assert.equal(result.storageCalls, 0);
+		assert.equal(result.responseStatus, status);
+		assert.deepEqual(result.responseBody, { error: { code, message } });
+		assert.equal(result.emitted.some((event) => event.event_type === "disclosure.served"), false);
+	});
 }
 
 const malformedEnvelopes = [

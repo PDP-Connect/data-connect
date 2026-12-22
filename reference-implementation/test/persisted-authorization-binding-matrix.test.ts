@@ -18,7 +18,7 @@ const grant = {
   purpose_description: "Use this data for personal ai assistant.",
   source: { id: "https://source.example/binding-matrix", kind: "connector" },
   source_declaration: { version: "1.0.0" },
-  streams: [{ fields: ["id"], instance_ids: ["cin_binding_matrix"], name: "items" }],
+  streams: [{ fields: ["id"], required_fields: ["id"], instance_ids: ["cin_binding_matrix"], name: "items" }],
   subject: { id: SUBJECT_ID },
   version: "0.1.0",
 };

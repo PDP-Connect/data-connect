@@ -2604,7 +2604,10 @@ async function requireTokenWithIntrospection(
     }
   }
   if (!info.active) {
-    setProtectedResourceMetadataChallenge(res, { tokenRejected: true });
+    const invalidGrant = info.inactive_reason === "grant_invalid";
+    if (!invalidGrant) {
+      setProtectedResourceMetadataChallenge(res, { tokenRejected: true });
+    }
     if (info.trace_id) {
       setReferenceTraceId(res, info.trace_id);
     }
@@ -2621,9 +2624,8 @@ async function requireTokenWithIntrospection(
     await emitAuthGateQueryRejection(req, res, info, {
       code: info.inactive_reason || "authentication_error",
       message: gateErrMsg,
-      // The token is rejected, so the recorded status is the 401 sent below
-      // even where the internal code (grant_invalid) maps to 403.
-      status: 401,
+      // A malformed grant is a 403 permission refusal; other inactive tokens are 401.
+      status: invalidGrant ? 403 : 401,
     });
     if (info.inactive_reason === "grant_revoked") {
       return pdppError(res, 401, "grant_revoked", "Grant has been revoked");
@@ -2631,8 +2633,8 @@ async function requireTokenWithIntrospection(
     if (info.inactive_reason === "grant_expired") {
       return pdppError(res, 401, "grant_expired", "Grant has expired");
     }
-    if (info.inactive_reason === "grant_invalid") {
-      return pdppError(res, 401, "authentication_error", "Invalid or expired token");
+    if (invalidGrant) {
+      return pdppError(res, 403, "grant_invalid", gateErrMsg);
     }
     if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
       return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");
@@ -4115,10 +4117,15 @@ async function resolveGrantManifest(tokenInfo: TokenInfo | null | undefined, opt
     const errMsg = `Unknown source: ${source?.id || storageBinding?.connector_id || "unknown"}`;
     throw Object.assign(new Error(errMsg), { code: "not_found" });
   }
-  requireGrantContractAgainstManifest(
-    tokenInfo?.grant ? (tokenInfo.grant as Record<string, unknown>) : undefined,
-    manifest
-  );
+  try {
+    requireGrantContractAgainstManifest(
+      tokenInfo?.grant ? (tokenInfo.grant as Record<string, unknown>) : undefined,
+      manifest
+    );
+  } catch (error: unknown) {
+    if ((error as { code?: unknown } | null)?.code === "grant_invalid") throw buildGrantInvalidError();
+    throw error;
+  }
   return { manifest, source, storageBinding };
 }
 

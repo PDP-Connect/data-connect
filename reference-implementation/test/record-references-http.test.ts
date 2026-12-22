@@ -40,7 +40,7 @@ function targets(reply: Reply): Record<string, unknown> {
 	return Object.fromEntries(rows.map((row) => [row.id, row.data.target]));
 }
 
-type StreamGrant = { fields: string[]; instance_ids: string[]; name: string; resources?: string[]; time_range?: object };
+type StreamGrant = { fields: string[]; required_fields?: string[]; instance_ids: string[]; name: string; resources?: string[]; time_range?: object };
 
 /** Change the app's grant for one stream, or take the stream out of it. */
 function regrant(fx: Fixture, name: string, change: Partial<StreamGrant> | null): void {
@@ -84,7 +84,7 @@ test("an app gets a redacted pointer whenever its grant does not reach the targe
 	for (const [label, change] of [
 		["the stream", null],
 		["the record", { resources: ["some-other-parent"] }],
-		["the target's key", { fields: ["name"] }],
+		["the target's key", { fields: ["name"], required_fields: ["name"] }],
 		["the target's instance", { instance_ids: [INTERNAL_B] }],
 	] as const) {
 		await t.test(label, async (t) => {

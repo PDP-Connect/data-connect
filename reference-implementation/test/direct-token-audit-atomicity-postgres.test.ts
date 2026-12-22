@@ -40,7 +40,7 @@ async function seedSingleUseGrant(): Promise<void> {
     source_declaration: { version: "1.0.0" },
     streams: [
       {
-        fields: ["id", "name"],
+        fields: ["id", "name"], required_fields: ["id"],
         instance_ids: ["cin_audit_fixture"],
         name: "items",
       },

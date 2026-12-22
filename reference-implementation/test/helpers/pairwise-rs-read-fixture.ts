@@ -439,10 +439,10 @@ export async function makeFixture(
 		},
 	);
 	const blobStreamGrants = options.withBlobStream
-		? [{ fields: ["id", "blob_ref"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "attachments" }]
+		? [{ fields: ["id", "blob_ref"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "attachments" }]
 		: [];
 	const referenceStreamGrants = options.withReferenceStream
-		? [{ fields: ["id", "target"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "mentions" }]
+		? [{ fields: ["id", "target"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "mentions" }]
 		: [];
 	const issuedAt = new Date().toISOString();
 	const grant = {
@@ -456,16 +456,19 @@ export async function makeFixture(
 		streams: [
 			{
 				fields: ["id", "name", "rank", "connection_id", "connector_instance_id", "object"],
+				required_fields: ["id"],
 				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "top_artists",
 			},
 			{
 				fields: ["id", "name"],
+				required_fields: ["id"],
 				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "parents",
 			},
 			{
 				fields: ["id", "name", "parent_id"],
+				required_fields: ["id", "parent_id"],
 				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "children",
 			},

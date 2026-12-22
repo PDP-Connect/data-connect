@@ -38,6 +38,7 @@ const EXPECTED_CODE_TO_STATUS = {
   approval_conflict: 409,
   archive_reconnect_resume_failed: 502,
   authentication_error: 401,
+  "authorization_state.unsupported_legacy_shape": 401,
   blob_not_found: 404,
   // A blob was reclaimed by `deleteUnreferencedBlobsPostgres` inside the
   // publication window, so there is no row left to bind. 409 (not 500) because

@@ -107,7 +107,7 @@ const REGEXP_15 = /denied the request/;
  * other untyped-boundary read in this migration.
  */
 interface TestSpineEventData {
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; http_status?: number };
   source?: { kind: string; id: string };
   [key: string]: unknown;
 }
@@ -1675,7 +1675,7 @@ test("event spine", async (t) => {
         const rejectedResp = await fetch(`${rsUrl}/v1/streams`, {
           headers: { Authorization: `Bearer ${approval.token}` },
         });
-        assert.equal(rejectedResp.status, 401);
+        assert.equal(rejectedResp.status, 403);
         const requestId = rejectedResp.headers.get("Request-Id");
         const traceId = rejectedResp.headers.get("PDPP-Reference-Trace-Id");
         assert.ok(requestId?.startsWith("req_"));
@@ -1707,6 +1707,7 @@ test("event spine", async (t) => {
           assert.equal(rejected.data.query_shape, "stream_list");
           assert.equal(rejected.data.auth_gate, true);
           assert.equal(rejected.data.error?.code, "grant_invalid");
+          assert.equal(rejected.data.error?.http_status, 403);
         }
       });
     }

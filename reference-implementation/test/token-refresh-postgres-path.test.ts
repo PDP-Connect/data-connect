@@ -609,7 +609,7 @@ if (POSTGRES_URL) {
           purpose_description: "Use this data for personal ai assistant.",
           source: { id: sourceId, kind: "connector" },
           source_declaration: { version: "1.0.0" },
-          streams: [{ fields: ["id", "name"], instance_ids: [SPOTIFY_INSTANCE_ID], name: "top_artists" }],
+          streams: [{ fields: ["id", "name"], required_fields: ["id"], instance_ids: [SPOTIFY_INSTANCE_ID], name: "top_artists" }],
           subject: { id: "owner_local" },
           version: "0.1.0",
         }),

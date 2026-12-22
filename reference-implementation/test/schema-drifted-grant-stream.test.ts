@@ -18,7 +18,7 @@ test("schema lists a connection whose grant names a stream the manifest no longe
 		pdpp_instance_bindings?: Record<string, unknown>[];
 	};
 	for (const detail of info.authorization_details ?? []) {
-		detail.streams?.push({ fields: ["id"], instance_ids: [INTERNAL_A], name: "coverage_diagnostics" });
+		detail.streams?.push({ fields: ["id"], required_fields: ["id"], instance_ids: [INTERNAL_A], name: "coverage_diagnostics" });
 	}
 	info.pdpp_instance_bindings?.push({
 		instance_id: CLIENT_A,
@@ -73,7 +73,7 @@ test("a grant with no declared stream left is refused, not shown empty", async (
 		pdpp_instance_bindings?: Record<string, unknown>[];
 	};
 	for (const detail of info.authorization_details ?? []) {
-		detail.streams = [{ fields: ["id"], instance_ids: [INTERNAL_A], name: "coverage_diagnostics" }];
+		detail.streams = [{ fields: ["id"], required_fields: ["id"], instance_ids: [INTERNAL_A], name: "coverage_diagnostics" }];
 	}
 	info.pdpp_instance_bindings = (info.pdpp_instance_bindings ?? [])
 		.filter((binding) => binding.stream === "top_artists" && binding.rs_instance === INTERNAL_A)

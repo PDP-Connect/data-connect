@@ -178,6 +178,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   field_not_found: 404,
   field_not_granted: 403,
   field_not_text: 422,
+  "authorization_state.unsupported_legacy_shape": 401,
   grant_consumed: 403,
   grant_expired: 401,
   grant_instance_not_allowed: 403,
