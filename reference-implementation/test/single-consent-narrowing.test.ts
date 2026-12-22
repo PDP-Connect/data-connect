@@ -100,6 +100,26 @@ test("the page for a request from one source lets the owner share less", async (
     assert.equal(inputs(after, "narrow_streams_0").length, 0, "a reviewed request offers no choices");
   });
 
+  await t.test("a later choice keeps what the owner chose earlier and does not mention", async () => {
+    const requestUri = await staged([{ name: "top_artists", view: "full" }, { name: "saved_tracks", view: "full" }]);
+    const end = new Date(Date.now() + 86_400_000).toISOString();
+    const review = async (body: Json) => (await post(`${as}/consent/review`, { request_uri: requestUri, ...body })).body.approval_review as {
+      expires_at: string | null;
+      resolved_streams: { name: string }[];
+    };
+    assert.equal((await review({ expires_at: end, source_narrowing: {} })).expires_at, end);
+    const less = { source_narrowing: { 0: { declined_streams: ["saved_tracks"] } } };
+    for (const body of [less, {}, { source_narrowing: {} }]) {
+      const read = await review(body);
+      assert.equal(read.expires_at, end);
+      assert.deepEqual(read.resolved_streams.map((stream) => stream.name), ["top_artists"]);
+    }
+    const sooner = new Date(Date.now() + 3_600_000).toISOString();
+    const ended = await review({ expires_at: sooner });
+    assert.equal(ended.expires_at, sooner);
+    assert.deepEqual(ended.resolved_streams.map((stream) => stream.name), ["top_artists"]);
+  });
+
   await t.test("a later review with a smaller choice replaces the earlier review", async () => {
     const requestUri = await staged([{ name: "top_artists", view: "full" }, { name: "saved_tracks", necessity: "optional", view: "full" }]);
     const whole = await post(`${as}/consent/review`, { request_uri: requestUri });
