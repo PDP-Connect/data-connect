@@ -53,6 +53,8 @@ export {
   approvalSentenceName,
   approvalLabels,
   approvalPageChanged,
+  approvalNarrowNote,
+  approvalNeedsType,
   approvalPickerNeedsSource,
   approvalHostedSingleUseLabel,
   HOSTED_SINGLE_USE_TTL_MS,

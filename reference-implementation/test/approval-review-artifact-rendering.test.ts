@@ -560,7 +560,9 @@ test("default initial and final approval show duration and the app’s promise a
       if (final) await finalizeJsonReview(asUrl, requestUri);
       const html = await defaultPage(asUrl, requestUri);
       const { document } = parseHTML(html);
-      assert.doesNotMatch(html, /Each record also shows its ID/);
+      const narrow = document.querySelector("details.hosted-ui-narrow");
+      assert.equal(Boolean(narrow), !final, "only the page drawn before the review offers choices");
+      assert.doesNotMatch(html.replace(/<details class="hosted-ui-narrow">[\s\S]*?<\/details>/u, ""), /Each record also shows its ID/);
       const facts = [
         ">Who is asking</h2>",
         ">For how long</h2>",

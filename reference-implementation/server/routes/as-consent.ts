@@ -24,6 +24,7 @@
 //   operations/as-consent-decision/index.ts
 //   operations/as-consent-exchange/index.ts
 
+import { approvalNeedsType } from "@pdpp/display";
 import type {
   AsConsentDecisionDependencies,
   AsConsentDecisionPendingRow,
@@ -593,6 +594,11 @@ function withoutSourcesLeftEmpty(
   });
 }
 
+/** The same mark on a page for one source, which has no source tick to leave out. */
+function leftEverythingOut(body: Readonly<Record<string, unknown>> | undefined): boolean {
+  return body?.narrow_choice_0 !== undefined && asStringArray(body.narrow_streams_0).length === 0;
+}
+
 function isApproveAllConfirmed(body: Readonly<Record<string, unknown>> | undefined): boolean {
   const confirm = body?.confirm_approve_all;
   return confirm === true || confirm === "true" || confirm === "1" || confirm === "on";
@@ -923,6 +929,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         const scope = ownPersonScope(req);
         const subjectId = scope.personId;
         const batchSelection = parseBatchApproveSelection(req.body);
+        // The page showed type choices and every one is unticked: never read that as "everything asked for".
+        if (batchSelection.approvedSourceIndexes === undefined && leftEverythingOut(req.body)) {
+          ctx.pdppError(res, 400, "invalid_request", approvalNeedsType);
+          return;
+        }
         const requestUri = await resolveConsentReviewRequestUri(req);
         if (!requestUri) {
           ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");

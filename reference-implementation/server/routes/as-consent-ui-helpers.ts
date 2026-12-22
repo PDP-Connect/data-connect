@@ -61,6 +61,8 @@ import {
   approvalHeadlineName,
   approvalSentenceName,
   approvalLabels,
+  approvalNarrowNote,
+  approvalNeedsType,
   approvalPickerNeedsSource,
   approvalPickerNote,
   approvalPurpose,
@@ -1769,14 +1771,17 @@ function renderApprovalTick(formId: string): string {
     const reason = document.querySelector("[data-approval-confirm-reason]");
     if (!box || !allow) return;
     const batchForm = formId === "hosted-ui-batch-per-source-form" ? document.getElementById(formId) : null;
+    // A request for one source shows the same type choices, without a source to tick.
+    const choiceForm = batchForm || (document.querySelector('[name="narrow_choice_0"][form="' + formId + '"]') ? document.getElementById(formId) : null);
     const confirmFirst = ${JSON.stringify(approvalConfirmFirst)};
     const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
+    const needsType = ${JSON.stringify(approvalNeedsType)};
     const sync = () => {
-      const posted = batchForm && new FormData(batchForm);
-      const empty = posted && !posted.getAll("approved_source_indexes").some(index =>
+      const posted = choiceForm && new FormData(choiceForm);
+      const empty = posted && !(batchForm ? posted.getAll("approved_source_indexes") : ["0"]).some(index =>
         !posted.has("narrow_choice_" + index) || posted.getAll("narrow_streams_" + index).length > 0
       );
-      const message = empty ? needsSource : box.checked ? "" : confirmFirst;
+      const message = empty ? (batchForm ? needsSource : needsType) : box.checked ? "" : confirmFirst;
       allow.disabled = Boolean(message);
       if (reason) {
         reason.textContent = message;
@@ -1784,8 +1789,8 @@ function renderApprovalTick(formId: string): string {
       }
     };
     box.addEventListener("change", sync);
-    if (batchForm) document.addEventListener("change", event => {
-      if (event.target !== box && event.target.form === batchForm) sync();
+    if (choiceForm) document.addEventListener("change", event => {
+      if (event.target !== box && event.target.form === choiceForm) sync();
     });
     sync();
   };
@@ -2655,7 +2660,12 @@ function encodeStreamKey(name: string): string {
 // reproduces the staged request unchanged. Widening is not representable: the
 // controls only offer what the client staged, and the server re-validates the
 // posted narrowing against the staged baseline.
-function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRenderer, formId: string): string {
+function buildSourceNarrowingControls(
+  card: PendingConsentCard,
+  ui: ConsentUiRenderer,
+  formId: string,
+  requiredStreams: ReadonlySet<string> = new Set()
+): string {
   const streams = Array.isArray(card.resolvedStreams) ? card.resolvedStreams : [];
   if (streams.length === 0) {
     return "";
@@ -2666,9 +2676,10 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
   const streamRows = streams
     .map((stream) => {
       const encoded = encodeStreamKey(stream.name);
+      const locked = requiredStreams.has(stream.name);
       const streamToggle = `<label class="hosted-ui-narrow-stream"><input type="checkbox" data-narrow-key="${encoded}" name="narrow_streams_${index}" value="${ui.escapeHtml(
         stream.name
-      )}" checked${formAttribute} /> <span class="hosted-ui-stream-name"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, card.consentDisplay))}</bdi></span></label>`;
+      )}" checked${locked ? " disabled" : ""}${formAttribute} /> <span class="hosted-ui-stream-name"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, card.consentDisplay))}</bdi></span>${locked ? ' <span class="pdpp-caption">Required by the app</span>' : ""}</label>${locked ? `<input type="hidden" name="narrow_streams_${index}" value="${ui.escapeHtml(stream.name)}"${formAttribute} />` : ""}`;
 
       const fields = Array.isArray(stream.fields) ? stream.fields : null;
       const required = new Set(card.consentDisplay?.requiredFields?.[stream.name]);
@@ -2691,7 +2702,7 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
           )}" placeholder="${ui.escapeHtml(since)}"${formAttribute} /></label>`
         : "";
 
-      return `<div class="hosted-ui-narrow-stream-row">${streamToggle}${sinceControl}${fieldControls}</div>`;
+      return `<div class="hosted-ui-narrow-stream-row" data-narrow-stream="${ui.escapeHtml(stream.name)}">${streamToggle}${sinceControl}${fieldControls}</div>`;
     })
     .join("\n");
 
@@ -2701,6 +2712,27 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
   return `<details class="hosted-ui-narrow"><summary class="pdpp-title">Narrow this source (optional)</summary>
 <p class="pdpp-body">Untick anything you don't want to share. You can only share less than the app asked for.</p>
 ${choiceMarker}${streamRows}</details>`;
+}
+
+/**
+ * The same choices for a request that names one source, or "" when the owner could not leave anything out.
+ * A type the app marked as needed stays ticked, because the server refuses a review without it.
+ */
+function buildSingleSourceNarrowing(pending: PendingGrant, streams: StreamItem[], ui: ConsentUiRenderer): string {
+  const asked = pending.request.selection?.streams ?? [];
+  const everythingRequired = asked.some(stream => stream.name === "*" && stream.necessity === "required");
+  const required = new Set(
+    everythingRequired
+      ? streams.map(stream => stream.name)
+      : asked.filter(stream => stream.name !== "*" && stream.necessity !== "optional").map(stream => stream.name)
+  );
+  const canNarrow = streams.some(stream => {
+    const fixed = new Set(pending.consentDisplay?.requiredFields?.[stream.name]);
+    return (streams.length > 1 && !required.has(stream.name)) || Boolean(stream.time_constraint?.since) || Boolean(stream.fields?.some(field => !fixed.has(field)));
+  });
+  return canNarrow
+    ? buildSourceNarrowingControls({ consentDisplay: pending.consentDisplay, index: 0, resolvedStreams: streams }, ui, REQUEST_ALLOW_FORM_ID, required)
+    : "";
 }
 
 function buildPerSourceConfirmForm(
@@ -3395,6 +3427,7 @@ export function renderPendingGrantConsentHtml(
   const service = pending.consentDisplay?.sourceName || (URL.canParse(sourceLabel) ? sourceLabel : humanizeStreamLabel(sourceLabel));
   const title = approvalHeadline(headlineName(clientDisplay), [service]);
   const streams = requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ ...stream, name })) : [stream]);
+  const narrowing = buildSingleSourceNarrowing(pending, streams, ui);
   const groups = singleSourceGroups(streams, service, pending.consentDisplay, sourceNames, sourceLabel, ui);
 
   const streamsBlock = buildStreamsBlock(
@@ -3455,7 +3488,7 @@ export function renderPendingGrantConsentHtml(
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
-      read: renderConsentKinds(groups, ui),
+      read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing,
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
     buildSingleConsentFoot({
