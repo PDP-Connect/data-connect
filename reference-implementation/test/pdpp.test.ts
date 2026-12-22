@@ -2600,7 +2600,7 @@ test("PDPP reference implementation integration", async (t) => {
       const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
       assert.equal(approved.grant.client.client_id, registration.body.client_id);
-      assert.equal(approved.grant.client.client_display, null);
+      assert.equal(approved.grant.client.client_display?.name, "Dynamic Longview", "the grant keeps the links the person was shown");
       assert.equal(approved.grant.client.registration_mode, undefined);
     });
   });
