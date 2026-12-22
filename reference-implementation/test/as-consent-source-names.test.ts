@@ -533,7 +533,7 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
-		assert.match(first, /From Jan\u00a01,\u00a02026 onward/);
+		assert.match(first, /From Jan\u00a01,\u00a02026 \(included\) onward/);
 		assert.match(second, /Playlists/);
 		assert.match(second, /Fields: Title/);
 		assert.doesNotMatch(second, /Saved tracks|Fields: Artist|2026-01-01/);

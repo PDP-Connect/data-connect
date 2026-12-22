@@ -33,7 +33,7 @@ const sections = [
   },
 ] as const;
 
-export function PrivacyContent({ builtInDesktopServer = false }: { builtInDesktopServer?: boolean }) {
+export function PrivacyContent({ builtInDesktopServer = false, durabilityStatements }: { builtInDesktopServer?: boolean; durabilityStatements?: readonly string[] }) {
   return (
     <>
       <div className="rr-g-prose" data-testid="privacy-overview">
@@ -95,6 +95,12 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         <h2>Syncing records</h2>
         <p>DataConnect contacts the services you choose to sync your records. The software and websites it uses can also contact other services.</p>
       </section>
+      {durabilityStatements?.length ? (
+        <section className="rr-g-prose" id="restore-backup">
+          <h2>If you restore a backup</h2>
+          {durabilityStatements.map((line) => <p key={line}>{line}</p>)}
+        </section>
+      ) : null}
       {sections.map((section) => (
         <section className="rr-g-prose" id={section.id} key={section.id}>
           <h2>{section.title}</h2>

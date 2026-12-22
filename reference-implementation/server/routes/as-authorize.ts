@@ -152,6 +152,7 @@ const CARRIED_AUTHORIZE_PARAMS = [
   "response_type",
   "scope",
   "state",
+  "ui_locales",
 ] as const;
 
 function serializeAuthorizeParams(query: Record<string, unknown>): Record<string, string | null> {
@@ -783,7 +784,7 @@ async function initiateGrantAndRedirect(
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
@@ -1597,7 +1598,8 @@ async function buildChallengeApprovalBody(
     ctx.consentUi,
     toPendingGrantRequestClient(challenge.client as OAuthClient),
     challenge.authorizeParams.redirect_uri,
-    ctx.clientLogoFetchOptions
+    ctx.clientLogoFetchOptions,
+    challenge.authorizeParams.ui_locales
   );
   const chosenSourceIds = new Set(submittedStrings(submitted.source_id));
   const chosenStreamIds = new Set(submittedStrings(submitted.stream));
@@ -2114,7 +2116,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ctx.consentUi,
         toPendingGrantRequestClient(challenge.client as OAuthClient),
         challenge.authorizeParams.redirect_uri,
-        ctx.clientLogoFetchOptions
+        ctx.clientLogoFetchOptions,
+        challenge.authorizeParams.ui_locales
       );
       // Where several people share this install, the page says whose approval this is, so the wrong
       // person can say "not you". Alone, there is no one else it could be.

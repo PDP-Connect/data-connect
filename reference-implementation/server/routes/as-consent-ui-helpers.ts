@@ -16,6 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { escapeHtml } from "../hosted-ui.ts";
+import { displayDefaultLanguage, displayInLanguage, lookupDisplayText, parseUiLocales, type DeclaredStreamDisplay, type ShownStreamDisplay } from "../language-lookup.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { type LifecycleRecoveryReview, renderLifecycleRecoveryDisclosure } from "../stores/lifecycle-recovery-review.ts";
@@ -71,6 +72,8 @@ import {
   approvalReviewHeadline,
   approvalReviewNote,
   approvalSelectionLimits,
+  approvalTimeLimits,
+  type ApprovalTimeTerms,
   approvalSummaryLine,
   approvalSummaryWords,
   approvalSubmissionInterrupted,
@@ -219,7 +222,9 @@ export interface ConsentPickerManifest {
   readonly name?: string | null;
   readonly source?: { readonly display?: { readonly name?: string | null } | null } | null;
   readonly source_declaration?: {
+    readonly display?: { readonly default_language?: string; readonly name?: unknown } | null;
     readonly source?: { readonly id?: string | null; readonly kind?: string | null } | null;
+    readonly streams?: ReadonlyArray<{ readonly display?: DeclaredStreamDisplay | null; readonly name: string }>;
   } | null;
   // Widened from `{ name, description }` to carry the per-stream capability
   // signals the scope controls need: `selection.fields` gates field narrowing
@@ -230,7 +235,7 @@ export interface ConsentPickerManifest {
     name: string;
     consent_time_field?: string | null;
     description?: string | null;
-    display?: { label?: string | null; detail?: string | null; fields?: Record<string, {label?: unknown; meaning?: unknown}> } | null;
+    display?: DeclaredStreamDisplay | null;
     schema?: {
       properties?: Record<string, { description?: string | null } | unknown> | null;
       required?: readonly string[] | null;
@@ -275,7 +280,8 @@ export interface HostedMcpPickerRow {
   streams: Array<{
     name: string;
     detail: string;
-    display?: { label?: string | null; detail?: string | null; fields?: Record<string, {label?: unknown; meaning?: unknown}> } | null;
+    /** In the one language chosen for this request. */
+    display?: ShownStreamDisplay | null;
     // A JSON Schema property is an arbitrary value, so it stays `unknown` here
     // (matching the manifest type it is copied from); the picker guards the one
     // field it reads off it at runtime. Spelling this `{ description?: ... } |
@@ -932,9 +938,10 @@ export async function buildHostedMcpConsentChallengeModel(
    * recorded, so this cannot be steered by a request parameter.
    */
   redirectUri: string | null = null,
-  clientLogoFetchOptions?: FetchClientLogoOptions
+  clientLogoFetchOptions?: FetchClientLogoOptions,
+  uiLocales?: unknown
 ): Promise<HostedMcpConsentChallengeModel> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId);
+  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId, uiLocales);
   const clientDisplay = client ? buildConsentClientDisplay(client, ui) : null;
   // `displayName`, not `titleName`: spec-core.md:673 requires the resolved
   // display name when the metadata carries one, with `client_id` only as the
@@ -1050,13 +1057,17 @@ export async function buildHostedMcpConsentChallengeModel(
 async function buildConnectorPickerRows(
   connectorId: string,
   ownerSubjectId: string,
-  caps: ConsentPickerCapabilities
+  caps: ConsentPickerCapabilities,
+  languages: readonly string[]
 ): Promise<HostedMcpPickerRow[]> {
   const manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
   if (!manifest) {
     return [];
   }
-  const connectorLabel = consentPickerServiceName(manifest, connectorId, caps);
+  const connectorLabel = consentPickerServiceName(manifest, connectorId, caps, languages);
+  // The retained declaration keeps every language version; the manifest's own streams hold only the default one.
+  const defaultLanguage = displayDefaultLanguage(manifest.source_declaration);
+  const declared = new Map((manifest.source_declaration?.streams ?? []).map((stream) => [stream.name, stream.display]));
   const archivedLabel = archivedSourceName(manifest);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
   const { icon } = await resolveManifestDisplayMark(
@@ -1069,10 +1080,12 @@ async function buildConnectorPickerRows(
   // here would silently shrink what a continuous grant can ever cover. The count on a row is ticked of
   // this offered list, on both approval pages.
   const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
-  const streamSummaries = manifestStreams.map((stream) => ({
+  const streamSummaries = manifestStreams.map((stream) => {
+    const display = displayInLanguage(declared.get(stream.name) ?? stream.display, languages, defaultLanguage);
+    return ({
     // Both pickers draw the authored display line. The stream's engineering description stays in the manifest.
-    detail: stream.display?.detail?.trim() || "",
-    ...(stream.display ? { display: stream.display } : {}),
+    detail: display?.detail?.trim() || "",
+    ...(display ? { display } : {}),
     name: stream.name,
     // Omit the key entirely when the declaration has no schema, rather than
     // setting it to `undefined`: `exactOptionalPropertyTypes` treats a
@@ -1082,7 +1095,8 @@ async function buildConnectorPickerRows(
     // once per row, and so no surface can offer a control the declaration does
     // not support (which would 400 at issuance, after the owner chose).
     scope: resolveStreamScopeCapability(stream),
-  }));
+    });
+  });
   let connections: ConsentPickerBinding[];
   let inventory: readonly ConsentPickerBinding[] | undefined;
   try {
@@ -1252,8 +1266,17 @@ function ownerFacingConnectorLabel(label: string | null | undefined, fallbackKey
   }
 }
 
-export function consentPickerServiceName(manifest: ConsentPickerManifest, connectorId: string, caps: ConsentPickerCapabilities): string {
-  return ownerFacingConnectorLabel(manifest.source?.display?.name || manifest.display_name || manifest.name, ownerFacingConnectorKey(connectorId, caps));
+export function consentPickerServiceName(
+  manifest: ConsentPickerManifest,
+  connectorId: string,
+  caps: ConsentPickerCapabilities,
+  languages: readonly string[] = []
+): string {
+  const declared = manifest.source_declaration?.display?.name;
+  const translated = typeof declared === "object"
+    ? lookupDisplayText(declared, languages, displayDefaultLanguage(manifest.source_declaration))?.text
+    : undefined;
+  return ownerFacingConnectorLabel(translated || manifest.source?.display?.name || manifest.display_name || manifest.name, ownerFacingConnectorKey(connectorId, caps));
 }
 
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */
@@ -1400,8 +1423,10 @@ function buildStreamPreview(streams: Array<{ name: string; display?: { label?: s
 
 export async function listHostedMcpPickerRows(
   caps: ConsentPickerCapabilities,
-  ownerSubjectId = "owner_local"
+  ownerSubjectId = "owner_local",
+  uiLocales?: unknown
 ): Promise<HostedMcpPickerRow[]> {
+  const languages = parseUiLocales(uiLocales);
   const connectorIds = await caps.listRegisteredConnectorIds();
   const rows: HostedMcpPickerRow[] = [];
   for (const connectorId of connectorIds) {
@@ -1409,7 +1434,7 @@ export async function listHostedMcpPickerRows(
       continue;
     }
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    rows.push(...(await buildConnectorPickerRows(connectorId, ownerSubjectId, caps)));
+    rows.push(...(await buildConnectorPickerRows(connectorId, ownerSubjectId, caps, languages)));
   }
   rows.sort((a, b) => compareApprovalSources(
     { accountName: a.connectionName, serviceName: a.connectorTypeLabel },
@@ -1631,6 +1656,8 @@ interface ConsentSummarySource {
   streams: StreamItem[];
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
+  /** The app keeps reading, so it can also see a record leave the dates it was given. */
+  continuous?: boolean;
   evidence?: string;
   icon?: ConnectorIconLike | null;
 }
@@ -1652,25 +1679,26 @@ function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, nam
   return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-letter pdpp-connector-icon--letter" aria-hidden="true" data-approval-source-letter${style}>${escapeHtml(approvalSourceMarkLetter(name))}</span>`;
 }
 
-function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean): string {
+function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean, continuous: boolean): string {
   return streams.map(stream => {
     const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
     const showFieldLimit = fieldLimit || (live && stream.fields?.length);
     const recordLimit = approvalSelectionLimits({ resources: stream.resources ?? null });
-    const dateLimit = approvalSelectionLimits({ time_constraint: stream.time_constraint ?? stream.time_range ?? null });
+    const time = stream.time_constraint ?? stream.time_range ?? null;
+    const dateLimits = approvalTimeLimits(time, { ...display?.timeTerms?.[stream.name], continuous });
     const limits = [
       showFieldLimit ? `<p class="pdpp-caption" data-approval-field-limit>${ui.escapeHtml(fieldLimit)}</p>` : "",
       recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
-      dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
+      dateLimits.length ? `<div data-approval-date-limit>${dateLimits.map((line) => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("")}</div>` : "",
     ].join("");
     return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
   }).join("");
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
-  const groups = sources.map(({ name, service, streams, display, index, evidence, icon, line }) => {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, icon, line, continuous = false }) => {
     const mark = renderConsentSourceMark(icon, service || name);
-    const types = renderConsentTypeRows(streams, display, ui, live);
+    const types = renderConsentTypeRows(streams, display, ui, live, continuous);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source" data-approval-reviewed-source${evidence ?? ""}><span data-approval-reviewed-mark>${mark}</span><div><bdi data-approval-reviewed-source-name>${ui.escapeHtml(name)}</bdi>${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
@@ -1938,6 +1966,7 @@ interface ConsentDeclarationDisplay {
   allStreamsCount: number | null;
   fieldCounts?: Readonly<Record<string, number>>;
   requiredFields?: Readonly<Record<string, readonly string[]>>;
+  timeTerms?: Readonly<Record<string, ApprovalTimeTerms>>;
   requestedMinimums?: readonly { stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }[];
 }
 
@@ -2066,6 +2095,8 @@ interface PendingConsentCard {
   manifestStreamNames?: string[] | null;
   purpose_code?: string | null;
   purpose_description?: string | null;
+  /** The types the app marked as needed; the server refuses a review without them. */
+  requiredStreams?: readonly string[];
   resolvedStreams?: StreamItem[] | null;
   retention?: { max_duration?: string | null; on_expiry?: string | null } | null;
   sensitivity?: "standard" | "sensitive" | string | null;
@@ -2593,12 +2624,12 @@ function buildBatchSourceCards(
             rowLabel
           )}" data-record-count="${streams.length}" /><span data-approval-reviewed-source-name><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
         : "";
-      const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId) : "";
+      const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId, new Set(card.requiredStreams)) : "";
       // The one list a person can change: the types are named visibly under the
       // source card (not only inside "Choose types of data"), carrying the
       // data-approval-source/type hooks the live-count script reads.
       const visibleTypes = selectionFormId
-        ? `<div class="hosted-ui-consent-account-group" data-approval-source="${card.index}">${card.consentDisplay?.allStreamsCount === streams.length ? renderConsentBreadth(card.consentDisplay, ui) : ""}${renderConsentTypeRows(streams, card.consentDisplay, ui, true)}</div>`
+        ? `<div class="hosted-ui-consent-account-group" data-approval-source="${card.index}">${card.consentDisplay?.allStreamsCount === streams.length ? renderConsentBreadth(card.consentDisplay, ui) : ""}${renderConsentTypeRows(streams, card.consentDisplay, ui, true, card.access_mode === "continuous")}</div>`
         : "";
       // MANIFEST: the requested streams, named/described by the manifest.
       const manifestBlock = renderAuthorshipBlock(
@@ -2842,6 +2873,7 @@ function batchSummarySources(cards: PendingConsentCard[], sourceNames?: ConsentS
     service: card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : null),
     streams: card.resolvedStreams ?? [],
     display: card.consentDisplay,
+    continuous: card.access_mode === "continuous",
     index: card.index,
   }));
 }
@@ -3269,6 +3301,7 @@ function singleSourceGroups(
   sourceNames: ConsentSourceName[] | undefined,
   sourceId: string,
   ui: ConsentUiRenderer,
+  accessMode: string | null | undefined,
   reviewed = false,
 ): ConsentSummarySource[] {
   const accountIds = [...new Set(streams.flatMap(stream => stream.instance_ids ?? []))];
@@ -3278,6 +3311,7 @@ function singleSourceGroups(
     const ids = account ? [account] : accountIds;
     const resolved = sourceNames?.[index];
     return {
+      continuous: accessMode === "continuous",
       display,
       icon: (typeof resolved === "object" ? resolved?.icon : undefined) ?? resolveSourceIcon(sourceId),
       evidence: ` data-source-id="${ui.escapeHtml(sourceId)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`,
@@ -3314,7 +3348,7 @@ function renderReviewedSingleConsentHtml(
   const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
   const title = approvalHeadline(headlineName(clientDisplay), [service]);
-  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui, true);
+  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui, review.access_mode, true);
   const duration = approvalDuration(review.access_mode, review.expires_at);
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
@@ -3428,7 +3462,7 @@ export function renderPendingGrantConsentHtml(
   const title = approvalHeadline(headlineName(clientDisplay), [service]);
   const streams = requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ ...stream, name })) : [stream]);
   const narrowing = buildSingleSourceNarrowing(pending, streams, ui);
-  const groups = singleSourceGroups(streams, service, pending.consentDisplay, sourceNames, sourceLabel, ui);
+  const groups = singleSourceGroups(streams, service, pending.consentDisplay, sourceNames, sourceLabel, ui, pending.request.selection?.access_mode);
 
   const streamsBlock = buildStreamsBlock(
     requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ name })) : [stream]),
@@ -3531,6 +3565,7 @@ interface AuthorizeQueryParams {
   response_type?: unknown;
   scope?: unknown;
   state?: unknown;
+  ui_locales?: unknown;
   [key: string]: unknown;
 }
 
@@ -3559,7 +3594,7 @@ function consentFieldText(stream: Pick<HostedMcpPickerRow["streams"][number], "s
   const property = stream.schema?.properties?.[name];
   const plain = (value: unknown) => typeof value === "string" ? value.trim() : "";
   const field = stream.display?.fields?.[name];
-  // Core §5:817,836,860. Language maps need explicit language resolution; never guess a translation.
+  // `buildConnectorPickerRows` already chose the language version of each authored value.
   return {
     label: plain(field?.label) || plain(property && typeof property === "object" && "title" in property ? property.title : undefined),
     description: plain(field?.meaning) || plain(property && typeof property === "object" && "description" in property ? property.description : undefined),
@@ -3794,7 +3829,7 @@ export async function renderHostedMcpSourceSelection(
     connectionsUrl?: string | null;
   } = {}
 ): Promise<string> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId);
+  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId, query?.ui_locales);
 
   // Client identity (client-display:672-677): resolve the same way the
   // reviewed/single-consent pages do, and render it here too — this picker is
@@ -3827,6 +3862,7 @@ export async function renderHostedMcpSourceSelection(
     "code_challenge",
     "code_challenge_method",
     "consent_challenge",
+    "ui_locales",
   ]
     .map((name) => {
       const value = name === "redirect_uri" ? redirectUri : query?.[name];

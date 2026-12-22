@@ -1337,7 +1337,9 @@
 			"AS POST /owner/logout"
 		],
 		"console page /privacy": [
+			"AS GET /_ref/access-history-durability",
 			"AS GET /owner/login",
+			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
@@ -2414,6 +2416,7 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /privacy": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
 		"console page /schedules": [
@@ -3353,6 +3356,8 @@
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console page /privacy": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /schedules": [

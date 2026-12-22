@@ -797,7 +797,6 @@ export function approvalBreadth(count: number): string {
 export function approvalSelectionLimits(selection: {
   fields?: readonly string[] | null;
   resources?: readonly string[] | null;
-  time_constraint?: { field?: string | null; since?: string | null; until?: string | null } | null;
 }, allFieldCount?: number): string {
   const limits: string[] = [];
   if (selection.fields?.length && selection.fields.length !== allFieldCount) {
@@ -806,13 +805,48 @@ export function approvalSelectionLimits(selection: {
   if (selection.resources?.length) {
     limits.push(`Only ${countWords(selection.resources.length, { one: "specific record", other: "specific records" }, APPROVAL_LANGUAGE)}.`);
   }
-  const time = selection.time_constraint;
-  if (time?.since && time.until) {
-    limits.push(`From ${approvalDate(time.since)} through ${approvalDate(time.until)}.`);
-  } else if (time?.since) {
-    limits.push(`From ${approvalDate(time.since)} onward.`);
-  } else if (time?.until) {
-    limits.push(`Through ${approvalDate(time.until)}.`);
-  }
   return limits.join(" ");
+}
+
+/** What the source's declaration says about a type's time field, and whether the app keeps reading. */
+export interface ApprovalTimeTerms {
+  contentMayExceed?: boolean;
+  continuous?: boolean;
+  meaning?: string | null;
+}
+
+/** A bound as the server compares it: a whole day, or an instant to the minute (to the second or finer when it has them). */
+function approvalBound(value: string): string {
+  const clock = /T(\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/iu.exec(value);
+  if (!clock) {
+    return approvalDate(value);
+  }
+  const [, minutes, seconds = "", zone = "Z"] = clock;
+  // The written day must be the day of the written offset, so take it from the value and not from UTC.
+  const day = approvalDate(value.slice(0, 10));
+  return `${day} at ${minutes}${/[1-9]/u.test(seconds) ? seconds : ""} UTC${/^(?:Z|[+-]00:00)$/iu.test(zone) ? "" : zone}`;
+}
+
+/**
+ * The dates a type is limited to, one sentence per line (Core Section 5, Rendering): the exact bounds, where the start
+ * counts and the end does not; what the date means; and what the app can still see from outside those dates.
+ */
+export function approvalTimeLimits(
+  time: { field?: string | null; since?: string | null; until?: string | null } | null | undefined,
+  { contentMayExceed, continuous, meaning }: ApprovalTimeTerms = {}
+): string[] {
+  if (!(time?.since || time?.until)) {
+    return [];
+  }
+  const from = time.since ? `From ${approvalBound(time.since)} (included)` : "";
+  const to = time.until ? `${from ? " up to" : "Up to"} ${approvalBound(time.until)} (not included)` : "";
+  const onward = to ? "" : continuous ? " onward, with new records as they arrive" : " onward";
+  const byDay = !(time.since ?? time.until ?? "").includes("T");
+  const field = time.field ? humanizeFieldLabel(time.field) : byDay ? "Date" : "Time";
+  return [
+    `${from}${to}${onward}.`,
+    `Counted by ${field}: ${meaning?.trim() || `the ${byDay ? "date" : "time"} the source records`}`.replace(/(?<![.!?])$/u, "."),
+    ...(contentMayExceed ? ["Some of these records can contain data from outside these dates."] : []),
+    ...(continuous ? ["The app can see when a record leaves these dates because its own date changed."] : []),
+  ];
 }

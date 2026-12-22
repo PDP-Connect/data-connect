@@ -115,6 +115,12 @@
 			"result": "not_applicable",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session."
 		},
+		"AS GET /_ref/access-history-durability": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "The response is a backend-wide durability statement with no person records; access still requires the owner session."
+		},
 		"AS GET /_ref/app-access": {
 			"class": "person",
 			"evidence": "replayed",
