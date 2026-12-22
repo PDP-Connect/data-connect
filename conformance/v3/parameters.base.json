@@ -42,7 +42,8 @@
     "builds": [
       "durable",
       "lifetimes",
-      "secondOwner"
+      "secondOwner",
+      "traceConnects"
     ]
   },
   "listeners": [

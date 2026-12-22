@@ -155,6 +155,25 @@ fault)
       printf 'pid %s started %s\n' "$pid" "$stamp"
       exit 0
     fi
+    if [ "$fault" = outbound-mark ] || [ "$fault" = outbound-since ]; then
+      [ -f "$PDPP_STATE_DIR/outbound-connects.trace" ] || not_offered "fault $fault (the instance was not started with traceConnects)"
+      python3 -I - "$fault" "$PDPP_STATE_DIR/outbound-connects.trace" "${fault_args[0]:-0}" <<'PY'
+import json, re, sys
+name, path, arg = sys.argv[1:4]
+lines = open(path, errors="replace").read().split("\n")
+if name == "outbound-mark":
+    print(len(lines) - 1)
+    sys.exit()
+pattern = re.compile(r"connect\(\d+, \{sa_family=AF_(INET6?), sin6?_port=htons\((\d+)\)[^}]*?(?:inet_addr\(\"([^\"]+)\"\)|inet_pton\(AF_INET6, \"([^\"]+)\")")
+found = []
+for line in lines[int(arg):]:
+    hit = pattern.search(line)
+    if hit:
+        found.append({"family": "inet6" if hit.group(1) == "INET6" else "inet", "address": hit.group(3) or hit.group(4) or "", "port": int(hit.group(2))})
+print(json.dumps(found))
+PY
+      exit 0
+    fi
     if [ "$fault" != history-devices ]; then
       exec 9>"$PDPP_STATE_DIR/launcher.lock"
       flock -w 10 9 || die "the server still runs on this state"
@@ -191,26 +210,30 @@ esac
 # Builds: durable needs nothing, because every boot keeps its store under $PDPP_STATE_DIR. lifetimes sets how long an
 # access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS, 5 to 600); the server has no setting for another lifetime.
 # secondOwner invites a second person to the same server and signs them in, as the People page does.
+# traceConnects runs the server under strace, which records every connect call it makes from outside its process; the
+# faults outbound-mark and outbound-since read that record.
 applied="$(CONFIG="$config" python3 -I -c '
 import json, os, sys
 c = json.loads(os.environ["CONFIG"] or "{}")
 if not isinstance(c, dict):
     raise SystemExit("configuration must be an object")
-unsupported = [k for k, v in c.items() if k not in ("durable", "lifetimes", "secondOwner") and v]
-unsupported += [k for k in ("durable", "secondOwner") if k in c and not isinstance(c[k], bool)]
+unsupported = [k for k, v in c.items() if k not in ("durable", "lifetimes", "secondOwner", "traceConnects") and v]
+unsupported += [k for k in ("durable", "secondOwner", "traceConnects") if k in c and not isinstance(c[k], bool)]
 lifetimes = c.get("lifetimes") or {}
 unsupported += ["lifetimes." + k for k in lifetimes if k != "accessToken"]
 token = lifetimes.get("accessToken")
 if token is not None and not (isinstance(token, int) and 5 <= token <= 600):
     unsupported.append("lifetimes.accessToken")
 print("unknown:" + ",".join(sorted(unsupported)) if unsupported
-      else "token:%s:%s" % ("" if token is None else token, "second" if c.get("secondOwner") else ""))')"
+      else "token:%s:%s" % ("" if token is None else token, ("second" if c.get("secondOwner") else "") + ("+trace" if c.get("traceConnects") else "")))')"
 case "$applied" in
 unknown:*) not_offered "configuration ${applied#unknown:} (the server has no setting for it)" ;;
 token:*)
   applied="${applied#token:}"
   ACCESS_TOKEN_SECONDS="${applied%:*}"
   SECOND_OWNER="${applied#*:}"
+  TRACE_CONNECTS=""
+  case "$SECOND_OWNER" in *+trace) TRACE_CONNECTS=1; SECOND_OWNER="${SECOND_OWNER%+trace}" ;; esac
   ;;
 *) die "the configuration could not be read" ;;
 esac
@@ -273,6 +296,13 @@ cd -- "$RI"
 PDPP_DATA_DIR="$STATE/data" node --import tsx "$HERE/clients.ts" "$STATE/data/pdpp.sqlite" \
   "http://127.0.0.1:$(port CALLBACK)/callback" >> "$STATE/server.log" 2>&1 < /dev/null ||
   die "the pre-registered client could not be stored; private log withheld"
+TRACE=()
+rm -f -- "$PDPP_STATE_DIR/outbound-connects.trace"
+if [ -n "$TRACE_CONNECTS" ]; then
+  command -v strace > /dev/null || not_offered "configuration traceConnects (no strace on this host)"
+  # strace is the parent, so the kernel lets it trace the server; --kill-on-exit ends the server whenever strace ends.
+  TRACE=(strace -f -qq --kill-on-exit -e trace=connect -o "$PDPP_STATE_DIR/outbound-connects.trace")
+fi
 start_server() {
   env -i PATH="$PATH" HOME="$STATE" \
     PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
@@ -283,7 +313,7 @@ start_server() {
     PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE="$STATE/credential.key" \
     PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
-    node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
+    ${TRACE[@]+"${TRACE[@]}"} node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
   pid=$!
   child_stamp="$(process_start "$pid")"
   printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
