@@ -758,6 +758,8 @@ export function approvalHeldDataDisclosure(clientName: string, retentionSentence
 /** The choice a person makes when they end an app's access. Neither answer is chosen for them. */
 export const approvalEndingWords = {
   question: (app: string) => `What happens to the data ${approvalMiddleName(app)} already has?`,
+  kept: (app: string) => `You let ${approvalMiddleName(app)} keep the data it already has.`,
+  askToDelete: (app: string) => `Ask ${approvalMiddleName(app)} to delete it`,
   keep: "Let it keep the data",
   delete: "Ask it to delete the data",
 } as const;

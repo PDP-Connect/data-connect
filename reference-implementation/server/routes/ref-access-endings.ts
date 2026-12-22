@@ -34,7 +34,7 @@ export interface AccessEndingsRouteContext {
   endAccess: (
     scope: PersonScope,
     ids: { grantIds: readonly string[]; packageIds: readonly string[] },
-    context: { endedBy: "owner"; request_id?: string; ownerErasureSubjectId?: string; ownerErasureGrantIds?: readonly string[] }
+    context: { endedBy: "owner"; request_id?: string; ownerErasureSubjectId?: string; ownerErasureGrantIds?: readonly string[]; ownerKeepGrantIds?: readonly string[] }
   ) => Promise<{ ended_grant_ids: string[]; event_failures?: unknown[] }>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
   warn: (error: unknown, message: string) => void;
@@ -111,12 +111,13 @@ export function mountRefAccessEndings(app: App, ctx: AccessEndingsRouteContext):
               { error_class: error instanceof Error ? error.name : typeof error },
               "access ended but the check for later approvals failed"
             ),
-          endAccess: async ({ grantIds, packageIds, eraseGrantIds }) => {
+          endAccess: async ({ grantIds, packageIds, eraseGrantIds, keepGrantIds }) => {
             const ended = await ctx.endAccess(
               scope,
               { grantIds, packageIds },
               {
                 endedBy: "owner",
+                ...(keepGrantIds?.length && { ownerKeepGrantIds: keepGrantIds }),
                 ...(typeof requestId === "string" && { request_id: requestId }),
                 ...(eraseGrantIds.length > 0 && {
                   ownerErasureSubjectId: scope.personId,

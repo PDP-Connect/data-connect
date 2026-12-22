@@ -166,6 +166,8 @@ export interface OwnerGrantLifecycle {
   readonly ended_at: string | null;
   /** Who ended the access before its end date, or null when it did not end that way or nobody recorded it. */
   readonly ended_by: GrantEndedBy | null;
+  /** The recorded answer, if any; a retained deletion instruction always supersedes Keep. */
+  readonly disposition?: "keep" | "delete" | null;
   /** The owner's instruction to delete, or null when the owner has given none for this grant. */
   readonly erasure: {
     readonly instruction_id: string;
@@ -223,7 +225,7 @@ export async function readOwnerGrantLifecycles(
 ): Promise<ReadonlyMap<string, OwnerGrantLifecycle>> {
   const { personId } = requirePersonScope(owner);
   if (grantIds.length === 0) return new Map();
-  const rows = await manyForOwner<GrantRow & { ended_by: GrantEndedBy | null; receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
+  const rows = await manyForOwner<GrantRow & { ended_by: GrantEndedBy | null; owner_kept_at: string | null; receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
   const instructions = rows.flatMap((row) => row.instruction_id ?? []);
   const reports = instructions.length === 0 ? [] : await manyForOwner<RetainedReportRow>(
     referenceQueries.authGrantLifecycleListRetainedReportsForOwner, personId, instructions);
@@ -241,6 +243,7 @@ export async function readOwnerGrantLifecycles(
       read_state: readState,
       ended_at: endedAt,
       ended_by: readState === "revoked" ? row.ended_by : null,
+      disposition: instruction !== undefined ? "delete" : row.owner_kept_at ? "keep" : null,
       erasure: instruction === undefined ? null : {
         instruction_id: instruction.instructionId,
         requested_at: instruction.acceptedAt,

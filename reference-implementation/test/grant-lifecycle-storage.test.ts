@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { endAppAccess } from "../server/auth.ts";
 import { grantLifecycleDependencies } from "../server/stores/grant-lifecycle-operation.ts";
 import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest, readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
@@ -102,6 +103,38 @@ test("lifecycle schema retains independent records across SQLite reopen and reje
     rmSync(dir, { force: true, recursive: true });
   }
 });
+test("SQLite keeps an explicit answer across reopen and does not let Keep undo Delete", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-ending-answer-"));
+  const path = join(dir, "answer.sqlite");
+  initDb(path);
+  try {
+    getDb().prepare(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, status)
+      VALUES ('fixture-grant', 'owner-a', 'fixture-client', '{}', 'continuous', '2020-01-01T00:00:00Z', 'active')`).run();
+    const owner = scopeFor("owner-a");
+    const ids = { grantIds: ["fixture-grant"], packageIds: [] };
+    await endAppAccess(owner, ids, { endedBy: "owner", ownerKeepGrantIds: ids.grantIds });
+    closeDb();
+    initDb(path);
+    assert.equal((await readOwnerGrantLifecycles(ids.grantIds, owner)).get("fixture-grant")?.disposition, "keep");
+    assert.equal((await readOwnerGrantLifecycles(ids.grantIds, scopeFor("owner-b"))).size, 0);
+    await endAppAccess(owner, ids, { endedBy: "owner", ownerErasureSubjectId: "owner-a", ownerErasureGrantIds: ids.grantIds });
+    await endAppAccess(owner, ids, { endedBy: "owner", ownerKeepGrantIds: ids.grantIds });
+    const result = (await readOwnerGrantLifecycles(ids.grantIds, owner)).get("fixture-grant");
+    assert.equal(result?.disposition, "delete");
+    assert.ok(result?.erasure?.instruction_id);
+
+    // Ended before the server kept this history: no row, and the owner's answer must still be saved.
+    getDb().prepare(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, status)
+      VALUES ('old-grant', 'owner-a', 'fixture-client', '{}', 'continuous', '2019-01-01T00:00:00Z', 'revoked')`).run();
+    await endAppAccess(owner, { grantIds: ["old-grant"], packageIds: [] }, { endedBy: "owner", ownerKeepGrantIds: ["old-grant"] });
+    const old = (await readOwnerGrantLifecycles(["old-grant"], owner)).get("old-grant");
+    assert.deepEqual([old?.read_state, old?.ended_at, old?.disposition], ["unknown", null, "keep"]);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("grant revocation durably records the first ending in the same SQLite transaction", () => {
   initDb(":memory:");
   try {
@@ -215,6 +248,7 @@ test("an owner reads each recorded deletion stage of their own grants, and never
       read_state: "revoked",
       ended_at: at(1),
       ended_by: null,
+      disposition: "delete",
       erasure: {
         instruction_id: "i-kept", requested_at: at(1), effective_at: at(1), sent_at: at(2), receipt_reported_at: at(3),
         completion_reported_at: null, receipt_recorded_at: null, completion_recorded_at: null,

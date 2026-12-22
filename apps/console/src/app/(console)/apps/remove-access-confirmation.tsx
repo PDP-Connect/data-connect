@@ -224,7 +224,7 @@ const REVIEW_CHANGED = "New access was given while you were deciding. Check the 
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, id, sentence, submitLabel, clientIds, review, end, sourceName, date, onCancel, onComplete, returnFocus,
+  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, sourceName, date, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   id: string;
@@ -233,6 +233,8 @@ export function ReviewAppRemoval({
   clientIds: readonly string[];
   review: (clientId: string) => Promise<{ grants: readonly AccessEndingGrant[] }>;
   end: (input: EndAccessInput) => Promise<EndAccessResult>;
+  /** Ask only about data the owner let the app keep, and only for the permissions shown here. */
+  deleteKept?: boolean;
   sourceName: (grant: AccessEndingGrant) => string;
   date: (issuedAt: string) => string;
   onCancel: () => void;
@@ -267,7 +269,8 @@ export function ReviewAppRemoval({
     return () => { current = false; };
   }, [clientKey, reload, review]);
 
-  const grants = reviews?.flatMap(({ grants }) => grants) ?? [];
+  const allGrants = reviews?.flatMap(({ grants }) => grants) ?? [];
+  const grants = deleteKept ? allGrants.filter(grant => grant.effect === "record" && grant.disposition === "keep") : allGrants;
   const required = grants.filter((grant) => grant.disposition_required);
   const ready = grants.length > 0 && required.every(({ grant_id }) => choices.has(grant_id));
   function chooseAll(disposition: EndingDisposition) {
@@ -292,6 +295,16 @@ export function ReviewAppRemoval({
     setBusy(true);
     setNotice(null);
     try {
+      if (deleteKept) {
+        const ids = grants.map(grant => grant.grant_id);
+        const result = await end({ action: "revoke", grant_ids: ids, dispositions: Object.fromEntries(ids.map(id => [id, "delete" as const])) });
+        if (!result.complete) {
+          readAgain(REVIEW_CHANGED);
+          return;
+        }
+        onComplete();
+        return;
+      }
       for (const entry of reviews) {
         if (!entry.grants.length) continue;
         const dispositions = Object.fromEntries(entry.grants.flatMap(({ grant_id, disposition_required }) => {
@@ -341,9 +354,9 @@ export function ReviewAppRemoval({
                 return <div className="rr-g-stack" key={grant.grant_id}>
                   <p><strong>{sourceName(grant)}</strong></p>
                   <p className="rr-g-second">Allowed {date(grant.issued_at)} · {states[grant.read_state]}</p>
-                  {grant.disposition_required ? each ? (
+                  {deleteKept ? grant.options.delete.statements.map(statement => <p key={statement}>{statement}</p>) : grant.disposition_required ? each ? (
                     <EndingChoice app={app} id={rowId} name={rowId} legend={`What should happen to data from ${sourceName(grant)}?`} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
-                  ) : null : <p className="rr-g-second">{stages[grant.stage]}</p>}
+                  ) : null : <p className="rr-g-second">{grant.disposition === "keep" ? "Keep recorded" : stages[grant.stage]}</p>}
                   {grant.warning ? <p className="rr-g-second">{grant.warning}</p> : null}
                 </div>;
               })}

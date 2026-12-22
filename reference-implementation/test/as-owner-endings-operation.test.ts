@@ -116,7 +116,6 @@ test("missing or invalid dispositions refuse before any write", async () => {
     { active: "keep" },
     { active: "keep", expired: "delete", outside: "keep" },
     { active: "maybe", expired: "keep" },
-    { active: "delete", expired: "keep", locked: "keep" },
   ]) {
     const { deps, writes } = fixture([grant("active"), expired, locked]);
     await assert.rejects(endOwnerAccess({ ...disconnect, dispositions }, deps), hasCode("invalid_request"));
@@ -130,7 +129,7 @@ test("one write ends active or unknown grants and adds only newly requested eras
     ...disconnect,
     dispositions: { active: "keep", expired: "delete", revoked: "keep", unknown: "delete", locked: "delete" },
   }, deps);
-  assert.deepEqual(writes, [{ grantIds: ["active", "unknown", "expired"], packageIds: [], eraseGrantIds: ["expired", "unknown"] }]);
+  assert.deepEqual(writes, [{ grantIds: ["active", "unknown", "expired", "revoked"], packageIds: [], eraseGrantIds: ["expired", "unknown"], keepGrantIds: ["active", "revoked"] }]);
   assert.deepEqual(result.grants.map((row) => [row.grant_id, row.ended, row.disposition]), [
     ["active", true, "keep"],
     ["expired", false, "delete"],
@@ -140,24 +139,24 @@ test("one write ends active or unknown grants and adds only newly requested eras
   ]);
   const noWrite = fixture([expired, locked]);
   await endOwnerAccess({ action: "revoke", grant_ids: ["expired", "locked"], dispositions: { expired: "keep" } }, noWrite.deps);
-  assert.deepEqual(noWrite.writes, []);
+  assert.deepEqual(noWrite.writes, [{ grantIds: ["expired"], packageIds: [], eraseGrantIds: [], keepGrantIds: ["expired"] }]);
 });
 
 test("a package credential ends only if no active member stays outside the action", async () => {
   const rows = [grant("one", { package_id: "p" }), grant("two", { package_id: "p" }), grant("three", { package_id: "q" })];
   const partial = fixture(rows);
   await endOwnerAccess({ action: "revoke", grant_ids: ["one", "three"], dispositions: { one: "keep", three: "keep" } }, partial.deps);
-  assert.deepEqual(partial.writes, [{ grantIds: ["one", "three"], packageIds: ["q"], eraseGrantIds: [] }]);
+  assert.deepEqual(partial.writes, [{ grantIds: ["one", "three"], packageIds: ["q"], eraseGrantIds: [], keepGrantIds: ["one", "three"] }]);
   const all = fixture(rows);
   await endOwnerAccess({ action: "revoke", grant_ids: ["one", "two"], dispositions: { one: "keep", two: "keep" } }, all.deps);
-  assert.deepEqual(all.writes, [{ grantIds: ["one", "two"], packageIds: ["p"], eraseGrantIds: [] }]);
+  assert.deepEqual(all.writes, [{ grantIds: ["one", "two"], packageIds: ["p"], eraseGrantIds: [], keepGrantIds: ["one", "two"] }]);
 });
 
 test("a grant whose state cannot be read is never taken for ended", async () => {
   const rows = [grant("one", { package_id: "p" }), grant("two", { package_id: "p", read_state: "unknown" })];
   const partial = fixture(rows);
   await endOwnerAccess({ action: "revoke", grant_ids: ["one"], dispositions: { one: "keep" } }, partial.deps);
-  assert.deepEqual(partial.writes, [{ grantIds: ["one"], packageIds: [], eraseGrantIds: [] }]);
+  assert.deepEqual(partial.writes, [{ grantIds: ["one"], packageIds: [], eraseGrantIds: [], keepGrantIds: ["one"] }]);
   const deletedButActive = grant("late", { erasure: erasure({ completion_reported_at: at }) });
   const all = fixture([deletedButActive], []);
   await endOwnerAccess({ action: "decommission", dispositions: {} }, all.deps);
@@ -175,8 +174,23 @@ test("disconnect reports incomplete only if its app has active access on the sec
     const result = await endOwnerAccess({ ...disconnect, dispositions: { one: "keep" } }, f.deps);
     assert.equal(f.reads(), 2);
     assert.equal(result.complete, complete);
-    assert.deepEqual(f.writes, [{ grantIds: ["one"], packageIds: [], eraseGrantIds: [] }]);
+    assert.deepEqual(f.writes, [{ grantIds: ["one"], packageIds: [], eraseGrantIds: [], keepGrantIds: ["one"] }]);
   }
+});
+
+test("saved Keep suppresses only that offer and can become Delete; stale Keep cannot undo Delete", async () => {
+  const kept = { ...revoked, disposition: "keep" as const };
+  const stated = fixture([kept, expired, locked]);
+  const review = await reviewOwnerEnding(disconnect, stated.deps);
+  assert.deepEqual(review.map(row => [row.grant_id, row.disposition, row.disposition_required]), [
+    ["revoked", "keep", false], ["expired", null, true], ["locked", "delete", false],
+  ]);
+  const answer = fixture([kept, locked]);
+  const result = await endOwnerAccess({
+    action: "revoke", grant_ids: ["revoked", "locked"], dispositions: { revoked: "delete", locked: "keep" },
+  }, answer.deps);
+  assert.deepEqual(answer.writes, [{ grantIds: ["revoked"], packageIds: [], eraseGrantIds: ["revoked"] }]);
+  assert.deepEqual(result.grants.map(row => row.disposition), ["delete", "delete"]);
 });
 
 test("a failed second read still reports the saved endings, as not complete", async () => {

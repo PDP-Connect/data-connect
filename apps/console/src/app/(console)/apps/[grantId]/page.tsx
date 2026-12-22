@@ -76,7 +76,8 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
             endings.push({
               at: lifecycle.ended_at,
               cause: lifecycle.read_state === "expired" ? "expired" : lifecycle.ended_by ?? null,
-              deletionAsked: Boolean(lifecycle.erasure),
+              deletionAsked: Boolean(lifecycle.erasure) || lifecycle.disposition === "delete",
+              disposition: lifecycle.disposition ?? null,
             });
           }
         }

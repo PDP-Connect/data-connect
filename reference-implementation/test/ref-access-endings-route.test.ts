@@ -148,6 +148,7 @@ test("end passes erasure scope only when a grant is chosen for deletion", async 
       endedBy: "owner",
       request_id: "fixture-request",
       ...(choice === "delete" && { ownerErasureSubjectId: "fixture-owner", ownerErasureGrantIds: ["one"] }),
+      ownerKeepGrantIds: choice === "delete" ? ["two"] : ["one", "two"],
     }]]);
     assert.deepEqual(f.errors, []);
     assert.deepEqual(body, {

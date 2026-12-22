@@ -290,7 +290,7 @@ test("two submit clicks while the first request is pending send one request per 
   await withRemoval({
     clientIds: ["first", "second"],
     review: async (id) => ({ grants: [reviewGrant(id, "Calendar")] }),
-    end: async (input) => { posts.push(input); if (input.client_id === "first") await pending; return completeRemoval; },
+    end: async (input) => { posts.push(input); if ("client_id" in input && input.client_id === "first") await pending; return completeRemoval; },
     onComplete: () => { completed++; },
   }, async (doc) => {
     await act(async () => allKeep(doc).click());
@@ -302,7 +302,7 @@ test("two submit clicks while the first request is pending send one request per 
     assert.equal(posts.length, 1);
     assert.equal(submitRemoval(doc).disabled, true);
     await act(async () => settle());
-    assert.deepEqual(posts.map(({ client_id }) => client_id), ["first", "second"]);
+    assert.deepEqual(posts.map((input) => "client_id" in input && input.client_id), ["first", "second"]);
     assert.equal(completed, 1);
   });
 });

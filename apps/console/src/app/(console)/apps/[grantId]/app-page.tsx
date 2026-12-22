@@ -15,7 +15,7 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { TryAgain } from "../../components/try-again.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
-import { appIdentityDescription, appNameSharedLine, approvalEnd } from "@pdpp/display";
+import { appIdentityDescription, appNameSharedLine, approvalEnd, approvalEndingWords } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
@@ -221,7 +221,9 @@ export function AppPage({
   const joined = connections.length > 1;
   const local = app.localSignIns === true;
   // Access that ended without the person's answer about the data keeps the question open until they ask for deletion.
-  const dataUndecided = !demo && !reading && app.state !== "waiting" && endings.some((entry) => !entry.deletionAsked);
+  const showEndedData = !demo && !reading && app.state !== "waiting";
+  const dataUndecided = showEndedData && endings.some(entry => !entry.deletionAsked && !entry.disposition);
+  const dataKept = showEndedData && !dataUndecided && endings.some(entry => entry.disposition === "keep");
   const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
@@ -239,8 +241,9 @@ export function AppPage({
           app={app.name}
           clientIds={app.clientIds}
           id={`${endingId}-all`}
-          sentence={dataUndecided ? `What should happen to the data ${app.name} already has?` : approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : `Remove ${app.name}’s access?`}
-          submitLabel={dataUndecided ? "Save answer" : removeAllLabel}
+          sentence={dataUndecided ? approvalEndingWords.question(app.name) : dataKept ? `${approvalEndingWords.askToDelete(app.name)}?` : approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : `Remove ${app.name}’s access?`}
+          submitLabel={dataUndecided ? "Save answer" : dataKept ? approvalEndingWords.askToDelete(app.name) : removeAllLabel}
+          deleteKept={dataKept}
           review={reviewAppEndingAction}
           end={endAppAccessAction}
           sourceName={(grant) => {
@@ -419,11 +422,12 @@ export function AppPage({
         </RowGroup>
       ) : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
-      {dataUndecided ? (
+      {dataUndecided || dataKept ? (
         <RowGroup label="Data it already has">
+          {dataKept ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
           <span id={removalOpenerId} hidden />
           {removal.question === "all" ? removeAllQuestion : (
-            <Row label="action" name="Choose what happens to it" onClick={() => removal.setQuestion("all")} />
+            <Row label="action" name={dataKept ? approvalEndingWords.askToDelete(app.name) : "Choose what happens to it"} onClick={() => removal.setQuestion("all")} />
           )}
         </RowGroup>
       ) : null}

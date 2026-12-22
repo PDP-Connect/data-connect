@@ -83,6 +83,7 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 	"manual_upload_artifacts.acquisition_batch_id": "set when a validated upload becomes an acquisition batch; the world's artifact is only staged",
 	"owner_device_auth.token_id": "set when a device authorization is approved and issues a token; the world's request is pending",
 	"pdpp_lifecycle_grants.ending": "set when a grant ends (grant-lifecycle-storage.ts); the world's grants stay in force",
+	"pdpp_lifecycle_grants.ended_by": "set when a grant ends (grant-lifecycle-storage.ts); the world's grants stay in force",
 	"record_rejections.accepted_record_key": "set when a rejected record is later accepted; the world's rejection stays rejected",
 	"record_rejections.accepted_run_id": "set when a rejected record is later accepted; the world's rejection stays rejected",
 	"spine_events.interaction_id": "set on a run's interaction events; A's spine events are grant and consent events",
