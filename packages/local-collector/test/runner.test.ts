@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome 2.5.5's built-in Node module registry does not yet recognize node:sqlite; Node's own resolver and tsc both resolve it (same pre-existing gap as packages/collector-runtime/src/local-device-outbox.ts and its sibling test files).
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "@pdpp/collector-runtime/collector-runner";
 import { hashCanonicalJson } from "@pdpp/collector-runtime";
 import { LocalDeviceClient, type TerminalRunCommitRequest } from "@pdpp/collector-runtime/local-device-client";
@@ -909,7 +910,7 @@ test("local collector retry-dead-letters is dry-run by default and backs up befo
   assert.equal(applied.matched, 1);
   assert.equal(applied.requeued, 1);
   assert.ok(applied.backup_path?.endsWith(".bak.gz"));
-  assert.equal(existsSync(applied.backup_path), true);
+  assert.equal(statusFor(restoreBackup(applied.backup_path)).outbox.counts.dead_letter, 1);
   assert.equal(applied.status_before.dead_letter, 1);
   assert.equal(applied.status_after.dead_letter, 0);
   assert.equal(applied.status_after.pending, 1);
@@ -3186,6 +3187,13 @@ test("inspectLocalOutboxStatus reads connection-scoped counts from the scoped de
 
 // Status and doctor derive lifecycle state from durable outbox counts.
 
+/** Unpack the backup a command reported, next to the queue, and return the unpacked file's path. */
+function restoreBackup(backupPath) {
+  const restoredPath = backupPath.replace(/\.bak\.gz$/, ".restored.sqlite");
+  writeFileSync(restoredPath, gunzipSync(readFileSync(backupPath)));
+  return restoredPath;
+}
+
 function statusFor(path, sourceInstanceId = "src-1", selectedRelease = SELECTED_RELEASE) {
   return inspectLocalOutboxStatus(
     {
@@ -4262,7 +4270,7 @@ test("prune-sent CLI is dry-run by default and backs up before apply", async () 
   assert.equal(applied.matched, 3);
   assert.equal(applied.pruned, 3);
   assert.ok(applied.backup_path?.endsWith(".bak.gz"), "apply must produce a compressed backup");
-  assert.equal(existsSync(applied.backup_path), true);
+  assert.equal(statusFor(restoreBackup(applied.backup_path)).outbox.counts.sent, 3, "the backup has the sent rows");
   assert.equal(applied.status_after.sent, 0);
   assert.equal(applied.status_after.pending, 1, "pending row must survive");
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
@@ -4475,7 +4483,7 @@ test("compact CLI --apply --force compacts even with unsent rows, preserving the
   const result = compactOutbox(opts);
   assert.equal(result.refused, false, "--force overrides the unsent-rows guard");
   assert.ok(result.reclaimed_bytes > 0);
-  assert.ok(result.backup_path && existsSync(result.backup_path));
+  assert.equal(statusFor(restoreBackup(result.backup_path)).outbox.counts.pending, 1);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(result.note, /--force/);
 
