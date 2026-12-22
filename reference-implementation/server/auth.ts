@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { parseAccessTokenLifetimeSeconds } from "./access-token-lifetime.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
@@ -1058,7 +1059,7 @@ async function insertWithFreshUserCode(insert: (userCode: string) => unknown): P
   throw lastCollision;
 }
 
-const OAUTH_REFRESH_ACCESS_TOKEN_LIFETIME_SECONDS = 10 * 60;
+const OAUTH_REFRESH_ACCESS_TOKEN_LIFETIME_SECONDS = parseAccessTokenLifetimeSeconds(process.env.PDPP_ACCESS_TOKEN_LIFETIME_SECONDS);
 
 function refreshAccessTokenExpiresAt(issuedAt: string, refreshFamilyExpiresAt: string | null): string {
   const issuedAtMs = Date.parse(issuedAt);
