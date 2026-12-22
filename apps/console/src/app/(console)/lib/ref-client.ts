@@ -325,7 +325,30 @@ export interface TraceSummary {
   trace_id: string;
 }
 
+export interface GrantDeletionException {
+  readonly reported_at?: string;
+  readonly received_at?: string;
+  readonly retained_until?: { readonly kind: "date" | "event"; readonly value: string } | { readonly kind: "unknown" } | null;
+  readonly retention_basis?: string | null;
+  readonly retention_scope?: string | null;
+}
+
+export interface GrantDeletionEvidence {
+  readonly instruction_id?: string;
+  readonly requested_at?: string;
+  readonly effective_at?: string | null;
+  readonly sent_at?: string | null;
+  readonly receipt_reported_at?: string | null;
+  readonly completion_reported_at?: string | null;
+  readonly receipt_recorded_at?: string | null;
+  readonly completion_recorded_at?: string | null;
+  readonly deletion_due_by?: string | null;
+  readonly exceptions?: readonly GrantDeletionException[];
+  readonly latest_stage?: "requested" | "sent" | "receipt_reported" | "exception_reported" | "completion_reported";
+}
+
 export interface GrantSummary {
+  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; erasure?: GrantDeletionEvidence | null } | null;
   client?: {
     client_id: string;
     client_name: string | null;

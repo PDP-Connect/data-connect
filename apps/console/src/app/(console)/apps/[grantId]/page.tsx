@@ -6,7 +6,9 @@ import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
-import { projectAppConnections } from "../app-presentation.ts";
+import { grantDeletionLine, projectAppConnections } from "../app-presentation.ts";
+import { listGrants } from "../../lib/ref-client.ts";
+import { personDate } from "../../history/day-cut.ts";
 import { AppPage } from "./app-page.tsx";
 import { FullAccessControls } from "../full-access-controls.tsx";
 import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "../full-access.ts";
@@ -54,7 +56,20 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const fullAccess = rows.find((row) => row.approvalId && approvalIds.has(row.approvalId)) ??
     rows.find((row) => related.some((item) => item.clientIds.includes(row.id)));
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
-  const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now });
+  const deletionByGrant = new Map<string, string>();
+  if (!demo) {
+    const ids = [...new Set(related.flatMap(item => item.grantIds))];
+    for (let i = 0; i < ids.length; i += 8) {
+      await Promise.all(ids.slice(i, i + 8).map(async (grantId) => {
+        const page = await listGrants({ limit: 5, q: grantId }).catch(() => null);
+        const row = page?.data.find(item => item.grant_id === grantId);
+        if (!row) return;
+        const words = grantDeletionLine(row, value => personDate(value, zone, language, loaded.now));
+        if (words) deletionByGrant.set(grantId, words);
+      }));
+    }
+  }
+  const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now, deletionByGrant });
   return <RecordroomShellWithPalette>
     <DayCut />
     <AppPage app={app} demo={demo} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
