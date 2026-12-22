@@ -441,8 +441,9 @@ export function coerceComparableValue(
   }
 
   if (only === "string" && (fieldSchema?.format === "date" || fieldSchema?.format === "date-time")) {
-    const wrongDateShape = fieldSchema.format === "date" &&
-      (typeof value !== "string" || !FULL_DATE_ONLY.test(value));
+    // A stored value of a date field must be a full date. A bound may also be a date-time: a grant's time range is one.
+    const wrongDateShape =
+      !strict && fieldSchema.format === "date" && (typeof value !== "string" || !FULL_DATE_ONLY.test(value));
     const parsed =
       wrongDateShape || (strict && !hasRealCalendarDay(value)) ? null : parseDateValue(value);
     if (parsed === null && strict) {

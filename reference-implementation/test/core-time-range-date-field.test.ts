@@ -234,7 +234,13 @@ function sortGrant(sortField: string | undefined) {
 
 test("an issued grant carries sort_field and an old grant without it still parses", () => {
   assert.equal(parseCoreResolvedGrant(sortGrant("updated_at")).streams[0]?.sort_field, "updated_at");
-  const old = parseCoreResolvedGrant(sortGrant(undefined));
+  // Issuance restores sort_field, so an old grant is one stored before that.
+  assert.equal(parseCoreResolvedGrant(sortGrant(undefined)).streams[0]?.sort_field, "updated_at");
+  const stored = structuredClone(sortGrant("updated_at")) as { streams: { sort_field?: string }[] };
+  for (const stream of stored.streams) {
+    delete stream.sort_field;
+  }
+  const old = parseCoreResolvedGrant(stored);
   assert.equal(old.streams[0]?.sort_field, undefined);
   assert.equal(old.grant_id, "grant-sort-1");
 });
