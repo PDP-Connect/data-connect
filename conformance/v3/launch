@@ -380,7 +380,7 @@ page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GE
 csrf="$(printf '%s' "$page" | csrf_of)"
 [ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
 code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
-  --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+  --data-urlencode "signInName=first" --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
 case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
 OWNER_SESSION="$(session_of "$JAR")"
 [ -n "$OWNER_SESSION" ] || die "the sign-in set no owner session cookie"
@@ -398,6 +398,18 @@ SECOND_OWNER_SESSION=""
 SECOND_OWNER_TOKEN=""
 if [ -n "$SECOND_OWNER" ]; then
   SECOND_JAR="$STATE/second-owner.cookies"
+  # Keep the generated fixture password inside the private throwaway state, not the env receipt.
+  local_password_file="$STATE/second-owner.fixture-password"
+  [ ! -L "$local_password_file" ] || die "unsafe second owner fixture state"
+  if [ -s "$local_password_file" ]; then
+    page="$(curl_ -c "$SECOND_JAR" -b "$SECOND_JAR" "$AS/owner/login?method=password")" || die "GET /owner/login for second fixture owner failed"
+    csrf="$(printf '%s' "$page" | csrf_of)"
+    [ -n "$csrf" ] || die "the second fixture owner sign-in carried no _csrf field"
+    code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$SECOND_JAR" -b "$SECOND_JAR" -X POST "$AS/owner/login" \
+      --data-urlencode "signInName=second" --data-urlencode "password@$local_password_file" \
+      --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+    case "$code" in 2* | 30*) ;; *) die "POST /owner/login for second fixture owner answered $code" ;; esac
+  else
   json_post() { curl_ -c "$1" -b "$1" -X POST "$AS$2" -H 'Content-Type: application/json' --data "$3"; }
   json_post "$JAR" /owner/people/first-invite '{"signInName":"first","name":"First Owner"}' > /dev/null ||
     die "the first owner could not start inviting"
@@ -405,10 +417,20 @@ if [ -n "$SECOND_OWNER" ]; then
   accepted="$(INVITE="${invite#*#token=}" python3 -I -c '
 import json, os, secrets
 print(json.dumps({"token": os.environ["INVITE"], "signInName": "second", "password": secrets.token_urlsafe(32)}))')"
-  json_post "$SECOND_JAR" /owner/invite/accept "$accepted" > /dev/null || die "the invitation was not accepted"
+    # Write the same synthetic password used by invitation acceptance; never print it.
+    printf '%s' "$accepted" | python3 -I -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["password"])' > "$local_password_file.tmp"
+    json_post "$SECOND_JAR" /owner/invite/accept "$accepted" > /dev/null || die "the invitation was not accepted"
+    mv -- "$local_password_file.tmp" "$local_password_file"
+  fi
   SECOND_OWNER_SESSION="$(session_of "$SECOND_JAR")"
   [ -n "$SECOND_OWNER_SESSION" ] || die "accepting the invitation set no owner session cookie"
   SECOND_OWNER_TOKEN="$(owner_bearer "$SECOND_JAR")" || die "no bearer for the second owner"
+  # Keep this separate from the first owner cache and environment contract.
+  if [ ! -s "$STATE/second-owner-connection.json" ]; then
+    AS="$AS" OWNER_SESSION="$SECOND_OWNER_SESSION" node "$HERE/hooks/connections.mjs" --second-owner > "$STATE/second-owner-connection.tmp" ||
+      die "the second owner fixture connection could not be added"
+    mv -- "$STATE/second-owner-connection.tmp" "$STATE/second-owner-connection.json"
+  fi
   rm -f -- "$SECOND_JAR"
 fi
 rm -f -- "$JAR"

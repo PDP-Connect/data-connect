@@ -60,14 +60,22 @@ const manifest = (connector, source) => ({
   version: "0.0.1",
 });
 
+const secondOwner = process.argv[2] === "--second-owner";
+// Preserve the first owner's two fixtures. Only the account draft is person-scoped.
+const targets = secondOwner ? {
+  SECOND_OWNER_FIXTURE_CONNECTION: [...CONNECTIONS.FIXTURE_CONNECTION.slice(0, 2), "second-owner-fixture"],
+} : CONNECTIONS;
 const ids = {};
 const registered = new Set();
-for (const [name, [connector, source, account]] of Object.entries(CONNECTIONS)) {
-  if (!registered.has(connector)) {
+for (const [name, [connector, source, account]] of Object.entries(targets)) {
+  if (!secondOwner && !registered.has(connector)) {
     await post("/connectors", manifest(connector, source));
     registered.add(connector);
   }
   const draft = await post(`/_ref/connectors/${connector}/draft-connection`, { setup_fields: { account } });
+  if (secondOwner && (typeof draft.connection_id !== "string" || !draft.connection_id)) {
+    throw new Error("The second owner fixture returned no connection id");
+  }
   ids[name] = draft.connection_id;
 }
 process.stdout.write(`${JSON.stringify(ids)}\n`);

@@ -27,6 +27,18 @@
           "form[action='/consent/review'], form[action='/consent/approve'], form[action='/consent/deny']"
         ],
         [
+          "open",
+          "css",
+          "details[data-approval-final-facts]:not([open]) > summary",
+          "details[data-approval-final-facts][open], body:not(:has(details[data-approval-final-facts]))"
+        ],
+        [
+          "open",
+          "css",
+          "details.hosted-ui-narrow:not([open]) > summary",
+          "details.hosted-ui-narrow[open], body:not(:has(details.hosted-ui-narrow))"
+        ],
+        [
           "capture",
           "eligibility",
           ".hosted-ui-surface:has([data-consent-refusal='unmet'])",
@@ -58,8 +70,44 @@
         ],
         [
           "capture",
+          "stream.{stream}.fields",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-fields]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.instances",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-instances]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.requiredFields",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-floor]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.necessity",
+          "[data-narrow-stream='{stream}'] [data-approval-necessity]",
+          "text"
+        ],
+        [
+          "capture",
+          "purposeCode",
+          "[data-approval-final-facts] [data-approval-purpose-code]",
+          "text"
+        ],
+        [
+          "capture",
+          "clientId",
+          "[data-approval-final-facts] [data-approval-client-id]",
+          "text"
+        ],
+        [
+          "capture",
           "retention",
-          "body:has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
+          "[data-approval-retention-promise], body:not(:has([data-approval-retention-promise])):has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
           "text"
         ],
         [
@@ -217,15 +265,11 @@
               },
               {
                 "name": "stream-label",
-                "selector": "[data-approval-reviewed-type-name] bdi"
-              },
-              {
-                "name": "stream-label:fixture_items",
-                "selector": "[data-approval-type='fixture_items'] [data-approval-reviewed-type-name] bdi"
-              },
-              {
-                "name": "stream-label:notes",
-                "selector": "[data-approval-type='notes'] [data-approval-reviewed-type-name] bdi"
+                "selector": "[data-approval-reviewed-type-name]",
+                "each": true,
+                "suffixFrom": {
+                  "attribute": "data-approval-reviewed-type-name"
+                }
               },
               {
                 "name": "purpose",
@@ -248,7 +292,8 @@
         [
           "click",
           "css",
-          "details.hosted-ui-narrow > summary"
+          "details.hosted-ui-narrow:not([open]) > summary",
+          "if-offered"
         ],
         [
           "each",
