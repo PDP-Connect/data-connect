@@ -323,16 +323,6 @@
         "content-type": "application/json"
       },
       "body": {}
-    },
-    "instanceDisconnect": {
-      "method": "POST",
-      "url": "{rs}/v1/owner/connections/{instance}/revoke",
-      "as": "owner"
-    },
-    "instanceRegister": {
-      "method": "POST",
-      "url": "{rs}/v1/owner/connections/{instance}/reactivate",
-      "as": "owner"
     }
   },
   "localResourceResolution": {
