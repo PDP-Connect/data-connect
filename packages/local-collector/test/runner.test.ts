@@ -908,7 +908,7 @@ test("local collector retry-dead-letters is dry-run by default and backs up befo
   assert.equal(applied.dry_run, false);
   assert.equal(applied.matched, 1);
   assert.equal(applied.requeued, 1);
-  assert.ok(applied.backup_path);
+  assert.ok(applied.backup_path?.endsWith(".bak.gz"));
   assert.equal(existsSync(applied.backup_path), true);
   assert.equal(applied.status_before.dead_letter, 1);
   assert.equal(applied.status_after.dead_letter, 0);
@@ -4261,7 +4261,7 @@ test("prune-sent CLI is dry-run by default and backs up before apply", async () 
   assert.equal(applied.dry_run, false);
   assert.equal(applied.matched, 3);
   assert.equal(applied.pruned, 3);
-  assert.ok(applied.backup_path, "apply must produce a backup path");
+  assert.ok(applied.backup_path?.endsWith(".bak.gz"), "apply must produce a compressed backup");
   assert.equal(existsSync(applied.backup_path), true);
   assert.equal(applied.status_after.sent, 0);
   assert.equal(applied.status_after.pending, 1, "pending row must survive");
@@ -4421,7 +4421,7 @@ test("compact CLI --apply on a drained outbox backs up then shrinks the file", a
   assert.equal(result.dry_run, false);
   assert.equal(result.refused, false);
   assert.ok(result.reclaimed_bytes > 0, "apply returns bytes to the filesystem");
-  assert.ok(result.backup_path, "apply must produce a backup path");
+  assert.ok(result.backup_path?.endsWith(".bak.gz"), "apply must produce a compressed backup");
   assert.equal(existsSync(result.backup_path), true);
   assert.equal(result.compacted.freelistPages, 0, "freelist emptied after rebuild");
 
