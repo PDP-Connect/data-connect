@@ -37,6 +37,7 @@
 
 import { approvalChooseEndDate, approvalDurationChoiceLabels, approvalEndDayBounds } from "@pdpp/display";
 import { isRealCalendarDay, isValidTimeZone, startOfNextZoneDayMs } from "@pdpp/display/zone";
+import { sortInstant } from "./sort-instant.ts";
 
 /** An expiry option the picker offers. `days: null` means no scheduled end. */
 export interface GrantExpiryOption {
@@ -238,6 +239,25 @@ function resolveDatedExpiry(raw: string, nowMs: number, timeZone: string): { err
     return { error: "Choose an end date within five years, or choose no end date." };
   }
   return { expiresAt: new Date(startOfNextZoneDayMs(raw, timeZone) - 1).toISOString() };
+}
+
+/**
+ * Resolve the exact instant an owner's API client sends as the end of a grant: an RFC 3339 date-time with its offset,
+ * bounded like a picked day. The grant keeps milliseconds, so a finer fraction is dropped and never adds time.
+ */
+export function resolveExactGrantExpiry(submitted: unknown, nowMs = Date.now()): { error: string } | { expiresAt: string } {
+  const raw = typeof submitted === "string" ? submitted.trim() : "";
+  const end = ISO_DATE_RE.test(raw) || sortInstant(raw) === undefined ? Number.NaN : Date.parse(raw.toUpperCase());
+  if (Number.isNaN(end)) {
+    return { error: "Send the end as a date and time with a time zone, such as 2027-03-31T17:00:00Z." };
+  }
+  if (end <= nowMs) {
+    return { error: "Choose an end after now." };
+  }
+  if (end > nowMs + MAX_DATED_EXPIRY_DAYS * DAY_MS) {
+    return { error: "Choose an end within five years, or choose no end." };
+  }
+  return { expiresAt: new Date(end).toISOString() };
 }
 
 /** Look up an offered option by its form value. */
