@@ -13,6 +13,21 @@ const review = {
 };
 const input = { raw: JSON.stringify(review), revision: "review-a", subjectId: "person-a" };
 
+test("owner evidence omits missing client display values without mutating retained review", () => {
+  const raw = {
+    ...review,
+    client: { ...review.client, client_display: { name: "An app", uri: null, policy_uri: undefined, tos_uri: "https://app.example/terms" } },
+  };
+  const before = JSON.stringify(raw);
+  const shown = projectGrantConsentEvidence({ ...input, raw });
+  assert.deepEqual(shown?.displayed, {
+    client: { client_id: "app-a", display: { name: "An app", tos_uri: "https://app.example/terms" }, display_name: "An app" },
+  });
+  assert.equal(shown?.review_digest, input.revision);
+  assert.equal(JSON.stringify(raw), before);
+  assert.equal(Object.hasOwn(raw.client.client_display, "policy_uri"), true);
+});
+
 test("consent projection uses retained claims, revision and stream terms only", () => {
   assert.deepEqual(projectGrantConsentEvidence(input), {
     review_digest: "review-a",

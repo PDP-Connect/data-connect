@@ -60,6 +60,7 @@ export function projectGrantConsentEvidence(input: {
   const claims = record(selected.client_claims);
   const client = record(review.client);
   const display = record(client?.client_display);
+  const displayAnswer = display && Object.fromEntries(Object.entries(display).filter(([, value]) => value !== null && value !== undefined));
   const attribution = typeof display?.name === "string" && display.name.trim() ? display.name : client?.client_id;
   if (Array.isArray(claims?.commitments) && claims.commitments.length > 0 &&
       claims.commitments.every(value => typeof value === "string") && typeof attribution === "string") {
@@ -70,7 +71,7 @@ export function projectGrantConsentEvidence(input: {
     evidence.displayed = {
       client: {
         ...pick(client, ["client_id"]),
-        ...(display && { display }),
+        ...(displayAnswer && { display: displayAnswer }),
         ...(typeof display?.name === "string" && { display_name: display.name }),
       },
     };

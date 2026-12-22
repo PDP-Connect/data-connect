@@ -57,11 +57,15 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
     rows.find((row) => related.some((item) => item.clientIds.includes(row.id)));
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
   const deletionByGrant = new Map<string, string>();
+  let deletionStatusUnavailable = false;
   if (!demo) {
     const ids = new Set(related.flatMap(item => item.grantIds));
     const clients = [...new Set(related.flatMap(item => item.clientIds))];
     if (ids.size && clients.length) {
-      const page = await listAppAccess(undefined, { include: "endings", client_id: clients }).catch(() => null);
+      const page = await listAppAccess(undefined, { include: "endings", client_id: clients }).catch(() => {
+        deletionStatusUnavailable = true;
+        return null;
+      });
       for (const item of page?.data ?? []) {
         for (const [grantId, lifecycle] of Object.entries(item.lifecycle_by_grant ?? {})) {
           if (!ids.has(grantId)) continue;
@@ -74,6 +78,6 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now, deletionByGrant });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
+    <AppPage app={app} demo={demo} deletionStatusUnavailable={deletionStatusUnavailable} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
   </RecordroomShellWithPalette>;
 }

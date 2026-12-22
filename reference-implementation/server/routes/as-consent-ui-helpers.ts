@@ -3657,6 +3657,16 @@ function consentFieldText(stream: Pick<HostedMcpPickerRow["streams"][number], "s
   };
 }
 
+function renderPickerFieldLabel(stream: HostedMcpPickerRow["streams"][number] | undefined, field: string, ui: ConsentUiRenderer): string {
+  const label = stream && consentFieldText(stream, field).label;
+  return `<bdi${label ? ' data-authorship="manifest"' : ""}>${ui.escapeHtml(label || humanizeStreamLabel(field))}</bdi>`;
+}
+
+function renderPickerFieldDescription(stream: HostedMcpPickerRow["streams"][number] | undefined, field: string, ui: ConsentUiRenderer): string {
+  const text = stream && consentFieldText(stream, field).description;
+  return text ? `<bdi data-authorship="manifest">${ui.escapeHtml(text)}</bdi>` : "";
+}
+
 function renderStreamScopeControls(
   sourceKey: string,
   streamName: string,
@@ -3676,18 +3686,20 @@ function renderStreamScopeControls(
         <p class="pdpp-caption">${recordIdentifierDisclosure}</p>
         ${scope.requiredFields
           .map(
-            (field) =>
-              `<label class="hosted-ui-scope-field hosted-ui-scope-field--required"><input type="checkbox" checked disabled /> <bdi>${ui.escapeHtml(
-                (stream ? consentFieldText(stream, field).label : "") || humanizeStreamLabel(field)
-              )}</bdi> <span class="hosted-ui-scope-required-note">always included</span>${stream && consentFieldText(stream, field).description ? `<span class="pdpp-caption"><bdi>${ui.escapeHtml(consentFieldText(stream, field).description)}</bdi></span>` : ""}</label>`
+            (field) => {
+              const description = renderPickerFieldDescription(stream, field, ui);
+              return `<label class="hosted-ui-scope-field hosted-ui-scope-field--required"><input type="checkbox" checked disabled /> ${renderPickerFieldLabel(stream, field, ui)} <span class="hosted-ui-scope-required-note">always included</span>${description ? `<span class="pdpp-caption">${description}</span>` : ""}</label>`;
+            }
           )
           .join("")}
         ${scope.optionalFields
           .map(
-            (field) =>
-              `<label class="hosted-ui-scope-field"><input type="checkbox" name="${ui.escapeHtml(
+            (field) => {
+              const description = renderPickerFieldDescription(stream, field, ui);
+              return `<label class="hosted-ui-scope-field"><input type="checkbox" name="${ui.escapeHtml(
                 scopeFieldsInputName(sourceKey, streamName)
-              )}" value="${ui.escapeHtml(field)}" checked /> <bdi>${ui.escapeHtml((stream ? consentFieldText(stream, field).label : "") || humanizeStreamLabel(field))}</bdi>${stream && consentFieldText(stream, field).description ? `<span class="pdpp-caption"><bdi>${ui.escapeHtml(consentFieldText(stream, field).description)}</bdi></span>` : ""}</label>`
+              )}" value="${ui.escapeHtml(field)}" checked /> ${renderPickerFieldLabel(stream, field, ui)}${description ? `<span class="pdpp-caption">${description}</span>` : ""}</label>`;
+            }
           )
           .join("")}
       </fieldset>`
@@ -3695,10 +3707,11 @@ function renderStreamScopeControls(
 
   // spec-core.md:545 — temporal consent is rendered in the stream's own terms
   // ("messages created on or after ..."), never as `time_range`.
+  const dateMeaning = scope.timeField ? renderPickerFieldDescription(stream, scope.timeField, ui) : "";
   const dateControls = scope.timeField
     ? `<fieldset class="hosted-ui-scope-dates">
         <legend class="hosted-ui-scope-legend">Dates</legend>
-        ${stream && consentFieldText(stream, scope.timeField).description ? `<p>Dates use: <bdi>${ui.escapeHtml(consentFieldText(stream, scope.timeField).description)}</bdi></p>` : ""}
+        ${dateMeaning ? `<p>Dates use: ${dateMeaning}</p>` : ""}
         <p class="hosted-ui-scope-hint">Leave blank for all <bdi>${ui.escapeHtml(label)}</bdi>, whenever they were <bdi>${ui.escapeHtml(
           describeTimeField(scope.timeField)
         )}</bdi>.</p>
@@ -3942,7 +3955,7 @@ export async function renderHostedMcpSourceSelection(
         });
         const id = `hosted-kind-${index}-${streamIndex}`;
         const description = stream.detail
-          ? `<bdi class="hosted-ui-stream-meta" data-approval-stream-description id="${id}-description">${ui.escapeHtml(stream.detail)}</bdi>`
+          ? `<bdi class="hosted-ui-stream-meta" data-authorship="manifest" data-approval-stream-description id="${id}-description">${ui.escapeHtml(stream.detail)}</bdi>`
           : "";
         const disclosure = description
           ? `<button type="button" data-approval-stream-more aria-controls="${id}-description" aria-expanded="false" hidden>More</button>`
@@ -3956,7 +3969,7 @@ export async function renderHostedMcpSourceSelection(
               <input type="checkbox" id="${id}" aria-labelledby="${id}-name"${describedBy ? ` aria-describedby="${describedBy}"` : ""} name="stream" value="${ui.escapeHtml(streamFormValue)}" data-hosted-mcp-stream-checkbox data-source-key="${ui.escapeHtml(row.sourceKey)}" data-stream-name="${ui.escapeHtml(stream.name)}" />
               <div data-approval-stream-head>
                 <label for="${id}" data-approval-stream-name>
-                  <span class="hosted-ui-stream-name" id="${id}-name"><bdi>${ui.escapeHtml(approvalTypeLabel(stream.name, stream.display?.label))}</bdi></span>
+                  <span class="hosted-ui-stream-name" id="${id}-name"><bdi${stream.display?.label?.trim() ? ' data-authorship="manifest"' : ""}>${ui.escapeHtml(approvalTypeLabel(stream.name, stream.display?.label))}</bdi></span>
                   ${description}
                   ${nothingCopied}
                 </label>
@@ -3967,7 +3980,21 @@ export async function renderHostedMcpSourceSelection(
           `;
       })
       .join("\n");
-    return `<div class="hosted-ui-option-streams" data-hosted-mcp-streams data-approval-streams data-streams-enabled="true" aria-disabled="false">${items}</div>`;
+    // Only the attributed values, not the surrounding server facts or controls, are the source's words.
+    const hasAuthoredText = row.streams.some((stream) => {
+      if (stream.detail || stream.display?.label?.trim()) return true;
+      const { scope } = stream;
+      if (scope.timeField && consentFieldText(stream, scope.timeField).description) return true;
+      return scope.supportsFieldNarrowing && scope.optionalFields.length > 0 &&
+        [...scope.requiredFields, ...scope.optionalFields].some((field) => {
+          const { label, description } = consentFieldText(stream, field);
+          return Boolean(label || description);
+        });
+    });
+    const authorship = hasAuthoredText
+      ? `<span class="pdpp-eyebrow hosted-ui-authorship-eyebrow" data-approval-source-authorship><bdi>${ui.escapeHtml(AUTHORSHIP_EYEBROW.manifest)}</bdi></span>`
+      : "";
+    return `<div class="hosted-ui-option-streams" data-hosted-mcp-streams data-approval-streams data-streams-enabled="true" aria-disabled="false">${authorship}${items}</div>`;
   };
 
   // If every row's resolved source.kind is the same (the common case), state
