@@ -118,7 +118,7 @@ import {
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
 import { buildGrantedAuthorizationDetail, type GrantedAuthorizationDetail } from "./source-approved-authorization.ts";
-import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
+import { InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
   retainDeclaredCollectionSourceIdentity,
@@ -6999,6 +6999,10 @@ export async function registerConnector(
 ): Promise<string> {
   manifest = await normalizeIncomingConnectorManifest(manifest);
   validateConnectorManifest(manifest, "invalid_request", { installedConnectorKeys: await listInstalledConnectorKeys() });
+  // An installed package was checked when it was built, and one kept from an earlier release must still start.
+  if (!options.verifiedSourceDeclaration) {
+    requireOfferedManifest(manifest);
+  }
   // The retained identity is read here and re-checked under the publication lock in
   // persistManifestAndAdvanceGenerations, which is what makes the choice atomic.
   const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest));
@@ -7486,6 +7490,23 @@ export async function normalizeIncomingConnectorManifest(
     );
   }
   return manifest;
+}
+
+/** What a manifest offered by a caller must also meet, checked before anything of it is retained. */
+function requireOfferedManifest(manifest: Record<string, unknown>): void {
+  try {
+    for (const [index, stream] of (manifest.streams as Record<string, unknown>[]).entries()) {
+      requireRecordSchemaMeta(stream.schema as object, String(stream.name), `/streams/${index}/schema`);
+    }
+    if (isRecord(manifest.source_declaration)) {
+      requireOfferedSourceDeclaration(manifest.source_declaration);
+    }
+  } catch (error) {
+    if (error instanceof InvalidSourceDeclarationError) {
+      throw invalidConnectorManifest(error.message);
+    }
+    throw error;
+  }
 }
 
 /** Validate an explicit declaration through the Core boundary before it is retained. */

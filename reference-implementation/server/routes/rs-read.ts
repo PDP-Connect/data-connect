@@ -138,6 +138,7 @@ import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerL
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
+import { serveRecordReferences } from "./record-references.ts";
 
 /** The client's grant stream when it froze filter capability at approval (a 0.2.0 grant). */
 function frozenFilterStream(tokenInfo: TokenInfo, streamName: string | null | undefined) {
@@ -2970,6 +2971,35 @@ function buildRecordsListDeps(
   };
 }
 
+/** Serve each `resource_ref` of a reply's records resolved or redacted, by what this caller could read as a record. */
+async function serveReferences(
+  ctx: MountRsReadContext,
+  tokenInfo: TokenInfo,
+  scope: { readonly manifest: ManifestLike; readonly storageBinding: StorageBindingLike },
+  records: readonly unknown[],
+  selectedInstanceId: string | null = null
+): Promise<void> {
+  const bindingsOf = new Map<string, Promise<ReadRequestBindingsResult>>();
+  await serveRecordReferences(records, {
+    manifest: scope.manifest,
+    readRecord: async (grant, stream, storedInstanceId, recordId) => {
+      const known = bindingsOf.get(`${stream}\u0000${storedInstanceId}`);
+      const resolving = known ?? ctx.resolveReadRequestBindings({
+        grant: grant as GrantLike,
+        ownerRead: tokenInfo.pdpp_token_kind === "owner",
+        person: personScopeFromBearer(tokenInfo),
+        requestParams: { connection_id: storedInstanceId },
+        storageBinding: scope.storageBinding,
+        streamName: stream,
+      });
+      bindingsOf.set(`${stream}\u0000${storedInstanceId}`, resolving);
+      const { bindings } = await resolving;
+      return await ctx.getRecordAcrossBindings(bindings, stream, recordId, grant as GrantLike, scope.manifest, {}, { extraWarnings: [] });
+    },
+    tokenInfo: tokenInfo as never,
+  }, selectedInstanceId);
+}
+
 function isTextBrowse(req: RouteRequest): boolean {
   return req.tokenInfo.pdpp_token_kind === "owner" &&
     req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
@@ -3107,6 +3137,9 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
             return await ctx.rejectQuery(res, req, queryContext, mappedErr);
           }
           throw err;
+        }
+        if (!clientReadInvalid) {
+          await serveReferences(ctx, tokenInfo, { manifest, storageBinding }, result.result.data);
         }
 
         await emitDisclosureServed(ctx, {
@@ -3301,6 +3334,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
           throw err;
         }
 
+        await serveReferences(ctx, tokenInfo, { manifest, storageBinding: pairwiseContext.storageBinding }, [result.record], selection.internalId);
         const projectedRecord = projectPairwiseDetailRecord(result.record, readMap);
         if (
           !projectedRecord ||

@@ -518,6 +518,17 @@ export const approvalDurationWords = {
   unknown: "The end date is not known yet.",
 };
 
+/**
+ * What a request for one-time access says beside its end date, so it does not read as ongoing access that ends that day.
+ * Ongoing access is what the end date already says, so it adds nothing.
+ */
+export const approvalOneTimeAccess = "One-time access: this app gets one short time to read.";
+
+/** The one-time sentence for a single-use request, "" for any other. */
+export function approvalAccessMode(mode: unknown): string {
+  return mode === "single_use" ? approvalOneTimeAccess : "";
+}
+
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
   if (expiresAt) {
     return `${approvalDurationWords.dated} ${approvalDate(expiresAt)}.`;

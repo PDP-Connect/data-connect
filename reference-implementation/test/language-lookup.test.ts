@@ -34,6 +34,7 @@ test("the declared default language decides when no requested language matches",
   const map = { es: "Datos", EN: "Data" };
   assert.deepEqual(lookupDisplayText(map, ["fr"], "en"), { languageTag: "EN", text: "Data" });
   assert.deepEqual(lookupDisplayText(map, [], "en"), { languageTag: "EN", text: "Data" });
+  assert.equal(lookupDisplayText(map, ["fr"]), null, "with no default language no version is guessed");
 });
 
 test("a plain string is in the default language, or in none that the declaration states", () => {

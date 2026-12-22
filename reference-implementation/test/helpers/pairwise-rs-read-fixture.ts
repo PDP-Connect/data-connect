@@ -79,6 +79,8 @@ export async function makeFixture(
 		installedDeclaration?: "active" | "retained" | "missing";
 		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
 		withBlobStream?: boolean;
+		/** Adds a stream, `mentions`, whose records carry a `resource_ref` in `target`, and grants it on both instances. */
+		withReferenceStream?: boolean;
 		/** Adds a declared stream, `folders`, that no grant lists. */
 		withUngrantedStream?: boolean;
 		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
@@ -155,6 +157,15 @@ export async function makeFixture(
 			name: "folders",
 			primary_key: ["id"],
 			schema: { properties: { id: { type: "string" }, title: { type: "string" } }, required: ["id"], type: "object" },
+			selection: { fields: true, resources: true },
+			semantics: "mutable_state",
+		});
+	}
+	if (options.withReferenceStream) {
+		declaration.streams.push({
+			name: "mentions",
+			primary_key: ["id"],
+			schema: { properties: { id: { type: "string" }, target: { type: "object" } }, required: ["id"], type: "object" },
 			selection: { fields: true, resources: true },
 			semantics: "mutable_state",
 		});
@@ -430,6 +441,9 @@ export async function makeFixture(
 	const blobStreamGrants = options.withBlobStream
 		? [{ fields: ["id", "blob_ref"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "attachments" }]
 		: [];
+	const referenceStreamGrants = options.withReferenceStream
+		? [{ fields: ["id", "target"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "mentions" }]
+		: [];
 	const issuedAt = new Date().toISOString();
 	const grant = {
 		access_mode: "continuous",
@@ -456,6 +470,7 @@ export async function makeFixture(
 				name: "children",
 			},
 			...blobStreamGrants,
+			...referenceStreamGrants,
 		],
 		subject: { id: PUBLIC_SUBJECT },
 		version: "0.1.0",
