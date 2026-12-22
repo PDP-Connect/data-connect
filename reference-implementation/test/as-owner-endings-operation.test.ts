@@ -55,6 +55,7 @@ function fixture(first: readonly OwnerGrantRecord[], second = first) {
     endAccess: async (ids: (typeof writes)[number]) => {
       writes.push(ids);
     },
+    onRecheckFailed: () => assert.fail("the second read must not fail here"),
   };
   return { deps, writes, reads: () => reads };
 }
@@ -167,4 +168,29 @@ test("disconnect reports incomplete only if its app has active access on the sec
     assert.equal(result.complete, complete);
     assert.deepEqual(f.writes, [{ grantIds: ["one"], packageIds: [], eraseGrantIds: [] }]);
   }
+});
+
+test("a failed second read still reports the saved endings, as not complete", async () => {
+  const { deps, writes } = fixture([grant("active")]);
+  const failures: unknown[] = [];
+  const unavailable = new Error("history unavailable");
+  let reads = 0;
+  const result = await endOwnerAccess(
+    { ...disconnect, dispositions: { active: "delete" } },
+    {
+      ...deps,
+      listOwnerGrants: () => {
+        reads += 1;
+        if (reads > 1) {
+          throw unavailable;
+        }
+        return deps.listOwnerGrants();
+      },
+      onRecheckFailed: (error) => failures.push(error),
+    }
+  );
+  assert.equal(writes.length, 1);
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.grants, [{ grant_id: "active", state: "recorded", ended: true, disposition: "delete" }]);
+  assert.deepEqual(failures, [unavailable]);
 });

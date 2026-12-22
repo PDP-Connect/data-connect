@@ -22,8 +22,9 @@ has not reached the app, shutting down the server permanently prevents the
 app from learning of it through that server.
 
 For `disconnect_client` or `decommission`, `complete: false` means the
-server rechecked after recording the choices and found a grant that may
-still allow reads. Review again for grants the choices did not cover.
+choices are recorded, but the server then found a grant that may still
+allow reads, or could not check. Review again for grants the choices did
+not cover.
 `complete: true` is not confirmation that the app deleted its copies.
 
 | Status and code | Meaning |
