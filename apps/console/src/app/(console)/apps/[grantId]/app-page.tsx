@@ -25,6 +25,8 @@ import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 import type { EndingDisposition } from "../../lib/ref-client.ts";
 import { EndingChoice } from "../ending-choice.tsx";
+import { ReviewAppRemoval } from "../remove-access-confirmation.tsx";
+import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
 import { endingRetention } from "../ending-disposition.ts";
 import type { AppConnectionRow } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
@@ -210,7 +212,7 @@ export function AppPage({
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
     <>
-      {question(
+      {demo ? question(
         "all",
         approvalOnly ? `Remove ${app.name}’s approved access?` : `Remove ${app.name}’s access?`,
         approvalOnly
@@ -218,8 +220,26 @@ export function AppPage({
           : `${app.name} will no longer be able to read your data.`,
         (choice) => void removal.remove("all", choice),
         removeAllLabel
-      )}
-      {failure("all", retryWith("all", (choice) => void removal.remove("all", choice)))}
+      ) : removal.question === "all" ? (
+        <ReviewAppRemoval
+          app={app.name}
+          clientIds={app.clientIds}
+          id={`${endingId}-all`}
+          sentence={approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : `Remove ${app.name}’s access?`}
+          submitLabel={removeAllLabel}
+          review={reviewAppEndingAction}
+          end={endAppAccessAction}
+          sourceName={(grant) => {
+            const source = app.sourceAccess.find((row) => row.grant_ids.includes(grant.grant_id))
+              ?? app.sourceAccess.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
+            return source ? source.name || appSourceName(source.source) || "Data source" : "Data source";
+          }}
+          date={(issuedAt) => Number.isFinite(Date.parse(issuedAt)) ? date(issuedAt) : "on an unknown date"}
+          onCancel={() => removal.setQuestion(null)}
+          onComplete={removal.completeReviewedRemoval}
+        />
+      ) : null}
+      {demo ? failure("all", retryWith("all", (choice) => void removal.remove("all", choice))) : null}
     </>
   );
   // A removal prompt in the identity sentence keeps the page-level action beside it.

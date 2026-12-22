@@ -4,7 +4,7 @@
 import { APP_ACCESS_REMOVAL_FAILED } from "./app-action-words.ts";
 import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
-import { type RemoveAppAccessInput, removeAppAccess } from "../lib/ref-client.ts";
+import { type EndAccessInput, type RemoveAppAccessInput, RefNotFoundError, endAccess, removeAppAccess, reviewAccessEnding } from "../lib/ref-client.ts";
 export async function removeAppAction(input: RemoveAppAccessInput) {
   await requireDashboardAccess("/apps");
   try {
@@ -22,4 +22,25 @@ export async function removeAppAction(input: RemoveAppAccessInput) {
   } catch (error) {
     return { ok: false, failureReason: "unknown" as const, message: error instanceof Error ? error.message : APP_ACCESS_REMOVAL_FAILED };
   }
+}
+
+export async function reviewAppEndingAction(clientId: string) {
+  await requireDashboardAccess("/apps");
+  try {
+    return await reviewAccessEnding(clientId);
+  } catch (error) {
+    // An app can hold several registrations, and one that never received access has nothing to review.
+    if (error instanceof RefNotFoundError) return { grants: [] };
+    throw error;
+  }
+}
+
+export async function endAppAccessAction(input: EndAccessInput) {
+  await requireDashboardAccess("/apps");
+  const result = await endAccess(input);
+  revalidatePath("/apps");
+  revalidatePath("/connect-an-app");
+  revalidatePath("/");
+  revalidatePath("/data-sources", "layout");
+  return result;
 }

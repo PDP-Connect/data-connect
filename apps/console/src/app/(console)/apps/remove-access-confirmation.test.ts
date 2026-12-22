@@ -7,7 +7,7 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RemoveAccessConfirmation, RemoveThisAccess } from "./remove-access-confirmation.tsx";
+import { RemoveAccessConfirmation, RemoveThisAccess, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
 
 // The vendored button compiles with the classic JSX runtime under tests.
 (globalThis as { React?: typeof React }).React = React;
@@ -120,4 +120,229 @@ test("a missing access message stays in the open confirmation", async () => {
     assert.equal(dom.window.document.querySelector('[role="alert"]')?.textContent, "That access was already removed.");
     assert.ok(dom.window.document.querySelector('[role="alertdialog"]'));
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});
+
+test("full-app review submits only explicit per-row choices and clears them when the review shifts", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  type Props = React.ComponentProps<typeof ReviewAppRemoval>;
+  type Grant = Awaited<ReturnType<Props["review"]>>["grants"][number];
+  const grant = (id: string, effect: Grant["effect"], required: boolean): Grant => ({
+    grant_id: id, source_id: id, issued_at: "2026-01-02", access_mode: "read",
+    read_state: effect === "end" ? "active" : "expired", ended_at: null,
+    effect, disposition_required: required, stage: required ? "offered" : "recorded",
+    options: { keep: { statements: ["Retention term"] }, delete: { statements: ["Deletion term"] } },
+  });
+  let reviewCalls = 0;
+  const posts: Parameters<Props["end"]>[0][] = [];
+  try {
+    await act(async () => root.render(React.createElement(ReviewAppRemoval, {
+      app: "Chat helper", id: "full", sentence: "Remove access?", submitLabel: "Remove access", clientIds: ["client"],
+      review: async () => { reviewCalls++; return { grants: [grant("first", "end", true), grant("second", "record", true), grant("locked", "record", false)] }; },
+      end: async (input) => { posts.push(input); return { complete: false, grants: [] }; },
+      sourceName: (row) => row.source_id ?? "Other", date: (value) => value, onCancel: noAction,
+      onComplete: () => assert.fail("an incomplete change must not close"),
+    })));
+    const doc = dom.window.document;
+    const submit = doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
+    assert.equal(submit.disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
+    assert.match(doc.body.textContent!, /Access that ends now/);
+    assert.match(doc.body.textContent!, /Access that already ended/);
+    await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="delete"]')!.click());
+    assert.equal(submit.disabled, true);
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-all"][value="keep"]')!.click());
+    assert.equal(submit.disabled, false);
+    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.checked, true);
+    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="keep"]')!.checked, true);
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="delete"]')!.click());
+    await act(async () => submit.click());
+    assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: { first: "keep", second: "delete" } }]);
+    assert.equal(reviewCalls, 2);
+    assert.equal(doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!.disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
+    assert.match(doc.querySelector('[role="alert"]')!.textContent!, /New access was given while you were deciding\. Check the list again\./);
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});
+
+type ReviewProps = React.ComponentProps<typeof ReviewAppRemoval>;
+type ReviewGrant = Awaited<ReturnType<ReviewProps["review"]>>["grants"][number];
+
+function reviewGrant(id: string, source: string, needsChoice = true): ReviewGrant {
+  return {
+    grant_id: id, source_id: source, issued_at: "2026-01-02", access_mode: "read",
+    read_state: needsChoice ? "active" : "expired", ended_at: null,
+    effect: needsChoice ? "end" : "record", disposition_required: needsChoice,
+    stage: needsChoice ? "offered" : "recorded",
+    options: { keep: { statements: ["Retention term"] }, delete: { statements: ["Deletion term"] } },
+  };
+}
+
+async function withRemoval(
+  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "clientIds" | "onComplete">>,
+  check: (doc: Document) => Promise<void>,
+) {
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, IS_REACT_ACT_ENVIRONMENT: true });
+  const doc = dom.window.document;
+  const root = createRoot(doc.getElementById("root")!);
+  try {
+    await act(async () => root.render(React.createElement(ReviewAppRemoval, {
+      app: "Chat helper", id: "full", sentence: "Remove access?", submitLabel: "Remove access",
+      clientIds: ["client"], sourceName: (row) => row.source_id ?? "Other", date: (value) => value,
+      onCancel: noAction, onComplete: () => assert.fail("unexpected completion"), ...overrides,
+    })));
+    await check(doc);
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+}
+
+const submitRemoval = (doc: Document) => doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
+const allKeep = (doc: Document) => doc.querySelector<HTMLInputElement>('input[name="full-all"][value="keep"]')!;
+const completeRemoval: Awaited<ReturnType<ReviewProps["end"]>> = { complete: true, grants: [] };
+
+test("failed app review cannot submit and Try again reads the list exactly once", async () => {
+  let reads = 0;
+  await withRemoval({
+    review: async () => {
+      if (++reads === 1) throw new Error("fixture review unavailable");
+      return { grants: [reviewGrant("one", "Calendar")] };
+    },
+    end: async () => assert.fail("failed review must not submit"),
+  }, async (doc) => {
+    assert.equal(reads, 1);
+    assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /access list could not be read/);
+    assert.equal(submitRemoval(doc).disabled, true);
+    await act(async () => submitRemoval(doc).click());
+    const retry = [...doc.querySelectorAll("button")].find((button) => button.textContent === "Try again");
+    assert.ok(retry);
+    await act(async () => retry.click());
+    assert.equal(reads, 2);
+    assert.equal(doc.querySelector('[role="alert"]'), null);
+    assert.match(doc.body.textContent!, /Calendar/);
+    assert.equal(submitRemoval(doc).disabled, true);
+  });
+});
+
+test("a second registration failure refreshes both lists without replaying the first choice", async () => {
+  const reads: string[] = [];
+  const posts: Parameters<ReviewProps["end"]>[0][] = [];
+  let completed = 0;
+  await withRemoval({
+    clientIds: ["first", "second"],
+    review: async (id) => {
+      reads.push(id);
+      return { grants: id === "first" && posts.length > 0 ? [] : [reviewGrant(id, id === "first" ? "Calendar" : "Photos")] };
+    },
+    end: async (input) => {
+      posts.push(input);
+      if (posts.length === 2) throw new Error("fixture second registration failed");
+      return completeRemoval;
+    },
+    onComplete: () => { completed++; },
+  }, async (doc) => {
+    assert.deepEqual(reads, ["first", "second"]);
+    await act(async () => allKeep(doc).click());
+    await act(async () => submitRemoval(doc).click());
+    assert.deepEqual(posts, [
+      { action: "disconnect_client", client_id: "first", dispositions: { first: "keep" } },
+      { action: "disconnect_client", client_id: "second", dispositions: { second: "keep" } },
+    ]);
+    assert.deepEqual(reads, ["first", "second", "first", "second"]);
+    assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /could not be removed completely/);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
+    assert.equal(submitRemoval(doc).disabled, true);
+    await act(async () => submitRemoval(doc).click());
+    assert.equal(posts.length, 2);
+    assert.equal(completed, 0);
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-all"][value="delete"]')!.click());
+    await act(async () => submitRemoval(doc).click());
+    assert.deepEqual(posts.slice(2), [
+      { action: "disconnect_client", client_id: "second", dispositions: { second: "delete" } },
+    ]);
+    assert.equal(completed, 1);
+  });
+});
+
+test("an empty registration is skipped when another registration can be removed", async () => {
+  const posts: Parameters<ReviewProps["end"]>[0][] = [];
+  await withRemoval({
+    clientIds: ["empty", "populated"],
+    review: async (id) => ({ grants: id === "empty" ? [] : [reviewGrant("one", "Calendar")] }),
+    end: async (input) => { posts.push(input); return completeRemoval; },
+    onComplete: noAction,
+  }, async (doc) => {
+    await act(async () => allKeep(doc).click());
+    await act(async () => submitRemoval(doc).click());
+    assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "populated", dispositions: { one: "keep" } }]);
+  });
+});
+
+test("two submit clicks while the first request is pending send one request per registration", async () => {
+  const posts: Parameters<ReviewProps["end"]>[0][] = [];
+  let settle!: () => void;
+  const pending = new Promise<void>((resolve) => { settle = resolve; });
+  let completed = 0;
+  await withRemoval({
+    clientIds: ["first", "second"],
+    review: async (id) => ({ grants: [reviewGrant(id, "Calendar")] }),
+    end: async (input) => { posts.push(input); if (input.client_id === "first") await pending; return completeRemoval; },
+    onComplete: () => { completed++; },
+  }, async (doc) => {
+    await act(async () => allKeep(doc).click());
+    await act(async () => {
+      const button = submitRemoval(doc);
+      button.click();
+      button.click();
+    });
+    assert.equal(posts.length, 1);
+    assert.equal(submitRemoval(doc).disabled, true);
+    await act(async () => settle());
+    assert.deepEqual(posts.map(({ client_id }) => client_id), ["first", "second"]);
+    assert.equal(completed, 1);
+  });
+});
+
+test("already recorded delete requests can submit without any disposition", async () => {
+  const posts: Parameters<ReviewProps["end"]>[0][] = [];
+  let completed = 0;
+  await withRemoval({
+    review: async () => ({ grants: [reviewGrant("recorded", "Calendar", false)] }),
+    end: async (input) => { posts.push(input); return completeRemoval; },
+    onComplete: () => { completed++; },
+  }, async (doc) => {
+    assert.match(doc.body.textContent!, /Delete request recorded/);
+    assert.equal(doc.querySelectorAll('input[type="radio"]').length, 0);
+    assert.equal(submitRemoval(doc).disabled, false);
+    await act(async () => submitRemoval(doc).click());
+    assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: {} }]);
+    assert.equal(completed, 1);
+  });
+});
+
+test("each source has its own native radio group and source-specific legend", async () => {
+  await withRemoval({
+    review: async () => ({ grants: [reviewGrant("one", "Calendar"), reviewGrant("two", "Photos")] }),
+    end: async () => assert.fail("radio navigation must not submit"),
+  }, async (doc) => {
+    await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    const groups = [...doc.querySelectorAll("fieldset")].filter((group) => group.querySelector(":scope > legend"));
+    const description = groups.map((group) => {
+      const radios = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+      assert.equal(radios.length, 2);
+      assert.equal(radios[0]!.name, radios[1]!.name);
+      assert.notEqual(radios[0]!.name, "");
+      radios[0]!.focus();
+      assert.equal(doc.activeElement, radios[0]);
+      return [radios[0]!.name, group.querySelector("legend")!.textContent];
+    });
+    assert.deepEqual(description, [
+      ["full-all", "Use one answer for all"],
+      ["full-end-0", "What should happen to data from Calendar?"],
+      ["full-end-1", "What should happen to data from Photos?"],
+    ]);
+  });
 });

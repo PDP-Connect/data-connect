@@ -16,17 +16,23 @@ export function EndingChoice({
   onChange,
   retention,
   value,
+  name = "pdpp_disposition",
+  legend,
+  statements,
 }: {
   app: string;
   id: string;
   onChange: (value: EndingDisposition) => void;
   retention: readonly string[];
   value: EndingDisposition | null;
+  name?: string;
+  legend?: string;
+  statements?: Record<EndingDisposition, readonly string[]>;
 }) {
-  const terms = approvalEndingTerms(app, retention);
+  const terms = statements ?? approvalEndingTerms(app, retention);
   return (
     <fieldset className="rr-g-stack">
-      <legend>{approvalEndingWords.question(app)}</legend>
+      <legend>{legend ?? approvalEndingWords.question(app)}</legend>
       {(["keep", "delete"] as const).map((choice) => (
         <div key={choice}>
           <label className="flex min-h-11 items-center gap-2">
@@ -34,7 +40,7 @@ export function EndingChoice({
               aria-describedby={`${id}-${choice}`}
               checked={value === choice}
               data-ending-choice={choice}
-              name="pdpp_disposition"
+              name={name}
               onChange={() => onChange(choice)}
               required
               type="radio"

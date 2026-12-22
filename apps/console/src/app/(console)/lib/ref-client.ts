@@ -1888,6 +1888,41 @@ export async function removeAppAccess(input: RemoveAppAccessInput): Promise<Remo
   })) as RemoveAppAccessResult;
 }
 
+export interface AccessEndingGrant {
+  grant_id: string;
+  source_id: string | null;
+  issued_at: string;
+  access_mode: string;
+  read_state: "active" | "expired" | "revoked" | "unknown";
+  ended_at: string | null;
+  effect: "end" | "record";
+  disposition_required: boolean;
+  stage: "offered" | "recorded" | "sent" | "receipt_reported";
+  warning?: string;
+  options: Record<EndingDisposition, { statements: readonly string[] }>;
+}
+
+export type EndAccessInput = {
+  action: "disconnect_client";
+  client_id: string;
+  dispositions: Record<string, EndingDisposition>;
+};
+export type EndAccessResult = { complete: boolean; grants: readonly {
+  grant_id: string; state: "recorded"; ended: boolean; disposition: EndingDisposition;
+}[] };
+
+export async function reviewAccessEnding(clientId: string): Promise<{ grants: readonly AccessEndingGrant[] }> {
+  return await refFetch("/_ref/access-endings/review", { action: "disconnect_client", client_id: clientId }) as { grants: readonly AccessEndingGrant[] };
+}
+
+export async function endAccess(input: EndAccessInput): Promise<EndAccessResult> {
+  return await refFetch("/_ref/access-endings", undefined, {
+    body: JSON.stringify(input),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  }) as EndAccessResult;
+}
+
 export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSummary>> {
   return (await refFetch(
     "/_ref/runs",

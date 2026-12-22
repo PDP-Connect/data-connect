@@ -175,6 +175,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/owner-device-approval-atomicity.test.ts",
   // Exercises the per-owner code-guess budget on a seeded database, not schema bootstrap.
   "test/owner-device-code-guess-budget.test.ts",
+  "test/owner-ending-storage-postgres.test.ts",
   "test/owner-password-verifier.test.ts",
   "test/owner-session.test.ts",
   "test/owner-token-malformed-expiry.test.ts",

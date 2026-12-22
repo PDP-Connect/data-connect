@@ -5,9 +5,9 @@
 
 import { Caption } from "@pdpp/brand-react";
 import { PendingButton } from "../components/pending-button.tsx";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
-import type { EndingDisposition } from "../lib/ref-client.ts";
+import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
 import { EndingChoice } from "./ending-choice.tsx";
 
 type RemoveAction = (formData: FormData) => void | { message: string } | Promise<void | { message: string }>;
@@ -163,4 +163,143 @@ export function TechnicalRemovePackage({ action, app, retention, packageId, chil
     {error ? <p role="alert">{error}</p> : null}
     <PendingButton data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
   </form>;
+}
+
+type EndingReview = { clientId: string; grants: readonly AccessEndingGrant[] };
+type EndingSelections = ReadonlyMap<string, EndingDisposition>;
+const REVIEW_CHANGED = "New access was given while you were deciding. Check the list again.";
+const REVIEW_FAILED = "The access list could not be read. Try again.";
+
+export function ReviewAppRemoval({
+  app, id, sentence, submitLabel, clientIds, review, end, sourceName, date, onCancel, onComplete,
+}: {
+  app: string;
+  id: string;
+  sentence: string;
+  submitLabel: string;
+  clientIds: readonly string[];
+  review: (clientId: string) => Promise<{ grants: readonly AccessEndingGrant[] }>;
+  end: (input: EndAccessInput) => Promise<EndAccessResult>;
+  sourceName: (grant: AccessEndingGrant) => string;
+  date: (issuedAt: string) => string;
+  onCancel: () => void;
+  onComplete: () => void;
+}) {
+  const [reviews, setReviews] = useState<readonly EndingReview[] | null>(null);
+  const [choices, setChoices] = useState<EndingSelections>(() => new Map());
+  const [all, setAll] = useState<EndingDisposition | null>(null);
+  const [each, setEach] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const clientKey = JSON.stringify([...new Set(clientIds)]);
+  useEffect(() => {
+    let current = true;
+    const ids: string[] = JSON.parse(clientKey);
+    void Promise.all(ids.map(async (clientId) => ({ clientId, grants: (await review(clientId)).grants })))
+      .then((next) => {
+        if (!current) return;
+        const grants = next.flatMap(({ grants }) => grants);
+        if (new Set(grants.map(({ grant_id }) => grant_id)).size !== grants.length) {
+          setLoadFailed(true);
+          return;
+        }
+        setReviews(next);
+      })
+      .catch(() => { if (current) setLoadFailed(true); });
+    return () => { current = false; };
+  }, [clientKey, reload, review]);
+
+  const grants = reviews?.flatMap(({ grants }) => grants) ?? [];
+  const required = grants.filter((grant) => grant.disposition_required);
+  const ready = grants.length > 0 && required.every(({ grant_id }) => choices.has(grant_id));
+  function chooseAll(disposition: EndingDisposition) {
+    setAll(disposition);
+    setChoices(new Map(required.map(({ grant_id }) => [grant_id, disposition])));
+  }
+  function chooseOne(grantId: string, disposition: EndingDisposition) {
+    setAll(null);
+    setChoices((previous) => new Map(previous).set(grantId, disposition));
+  }
+  function readAgain(message: string | null) {
+    setNotice(message);
+    setLoadFailed(false);
+    setReviews(null);
+    setAll(null);
+    setChoices(new Map());
+    setReload((previous) => previous + 1);
+  }
+  async function submit() {
+    if (!ready || !reviews || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setNotice(null);
+    try {
+      for (const entry of reviews) {
+        if (!entry.grants.length) continue;
+        const dispositions = Object.fromEntries(entry.grants.flatMap(({ grant_id, disposition_required }) => {
+          const choice = choices.get(grant_id);
+          return disposition_required && choice ? [[grant_id, choice] as const] : [];
+        }));
+        const result = await end({ action: "disconnect_client", client_id: entry.clientId, dispositions });
+        if (!result.complete) {
+          readAgain(REVIEW_CHANGED);
+          return;
+        }
+      }
+      onComplete();
+    } catch {
+      // Some earlier registrations may already be ended. Never replay the old map blindly.
+      readAgain("Access could not be removed completely. Check the list again.");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+  const terms = {
+    keep: [...new Set(required.flatMap((grant) => grant.options.keep.statements))],
+    delete: [...new Set(required.flatMap((grant) => grant.options.delete.statements))],
+  };
+  const states = { active: "Can read now", expired: "Expired", revoked: "Removed", unknown: "State unknown" };
+  const stages = { offered: "Delete request already recorded", recorded: "Delete request recorded", sent: "Delete request already sent", receipt_reported: "App reported receiving the delete request" };
+  return (
+    <div aria-labelledby={id} aria-modal="true" className="rr-g-stack" role="alertdialog">
+      <p id={id}><strong>{sentence}</strong></p>
+      {notice ? <p role="alert">{notice}</p> : null}
+      {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
+      {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
+      {reviews && !grants.length ? <p>No access to remove.</p> : null}
+      <fieldset disabled={busy} className="rr-g-stack">
+        {required.length > 0 ? <>
+          <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend="Use one answer for all" retention={[]} statements={terms} onChange={chooseAll} value={all} />
+          <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button>
+        </> : null}
+        {(["end", "record"] as const).map((effect) => {
+          const rows = grants.filter((grant) => grant.effect === effect);
+          return rows.length ? (
+            <section className="rr-g-stack" key={effect} aria-labelledby={`${id}-${effect}`}>
+              <h3 id={`${id}-${effect}`}>{effect === "end" ? "Access that ends now" : "Access that already ended"}</h3>
+              {rows.map((grant, index) => {
+                const rowId = `${id}-${effect}-${index}`;
+                return <div className="rr-g-stack" key={grant.grant_id}>
+                  <p><strong>{sourceName(grant)}</strong></p>
+                  <p className="rr-g-second">Allowed {date(grant.issued_at)} · {states[grant.read_state]}</p>
+                  {grant.disposition_required ? each ? (
+                    <EndingChoice app={app} id={rowId} name={rowId} legend={`What should happen to data from ${sourceName(grant)}?`} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
+                  ) : null : <p className="rr-g-second">{stages[grant.stage]}</p>}
+                  {grant.warning ? <p className="rr-g-second">{grant.warning}</p> : null}
+                </div>;
+              })}
+            </section>
+          ) : null;
+        })}
+      </fieldset>
+      <div className="rr-g-buttons">
+        <Button data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
+        <Button type="button" tone="outlined" disabled={busy} onClick={onCancel}>Cancel</Button>
+      </div>
+    </div>
+  );
 }

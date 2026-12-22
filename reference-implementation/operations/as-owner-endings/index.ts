@@ -99,9 +99,12 @@ function dispositionStage(erasure: OwnerGrantRecord["erasure"]): DispositionStag
   return erasure.sent_at === null ? "recorded" : "sent";
 }
 
+/** Not known to have ended. A grant whose state cannot be read counts, so it is never left out or taken for ended. */
+const mayStillRead = (grant: OwnerGrantRecord) => grant.read_state === "active" || grant.read_state === "unknown";
+
 /** The owner's grants the action covers. Ended grants stay in the set for as long as the app may still hold their data. */
 function affected(input: OwnerEndingInput, all: readonly OwnerGrantRecord[]): readonly OwnerGrantRecord[] {
-  const mayHoldData = (grant: OwnerGrantRecord) => !grant.erasure?.completion_reported_at;
+  const mayHoldData = (grant: OwnerGrantRecord) => mayStillRead(grant) || !grant.erasure?.completion_reported_at;
   if (input.action === "decommission") return all.filter(mayHoldData);
   if (input.action === "disconnect_client") {
     if (!input.client_id) throw new OwnerEndingError("invalid_request", "client_id names the app to disconnect");
@@ -130,7 +133,7 @@ function present(grant: OwnerGrantRecord): AffectedGrant {
     read_state: grant.read_state,
     ended_at: grant.ended_at,
     // A grant whose state cannot be read is ended like an active one: the owner's request is never refused for it.
-    effect: grant.read_state === "active" || grant.read_state === "unknown" ? "end" : "record",
+    effect: mayStillRead(grant) ? "end" : "record",
     disposition_required: grant.erasure === null,
     preselected: null,
     stage,
@@ -184,16 +187,16 @@ export async function endOwnerAccess(
     .map((grant) => grant.grant_id);
   const ending = new Set(grants.filter((grant) => grant.effect === "end").map((grant) => grant.grant_id));
   const grantIds = [...new Set([...ending, ...eraseGrantIds])];
-  // A package's own credential ends with it once no grant in it stays active.
+  // A package's own credential ends with it once no grant in it can still be read.
   const packageIds = [...new Set(records.flatMap((grant) => grant.package_id ?? []))].filter((id) =>
-    all.every((grant) => grant.package_id !== id || ending.has(grant.grant_id) || grant.read_state !== "active")
+    all.every((grant) => grant.package_id !== id || ending.has(grant.grant_id) || !mayStillRead(grant))
   );
   if (grantIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds });
   // An approval that landed after the review is not covered by the owner's choices, so the action says it is not done.
   const left = input.action === "revoke" ? [] : affected(input, await deps.listOwnerGrants());
   return {
     object: "access_ending_result" as const,
-    complete: !left.some((grant) => grant.read_state === "active"),
+    complete: !left.some(mayStillRead),
     grants: grants.map((grant) => ({
       grant_id: grant.grant_id,
       state: "recorded" as const,

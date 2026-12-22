@@ -100,7 +100,15 @@ export function useAppRemoval(
       : { status: "failed", reason: result.failureReason ?? "unknown" }));
   }
 
+  function completeReviewedRemoval() {
+    setError(null);
+    setAppQuestion(null);
+    setRemoved((previous) => [...previous, "all"]);
+    router.refresh();
+  }
+
   return {
+    completeReviewedRemoval,
     question, setQuestion, error, removed, busy, remove,
     earlierRemovals, confirmEarlier, cancelEarlier: () => setEarlierRemovals(closeEarlierConfirmations), removeEarlier,
   };
