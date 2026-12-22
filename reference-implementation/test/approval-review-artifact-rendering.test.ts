@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { parseHTML } from "linkedom";
@@ -55,6 +56,7 @@ interface ReviewStream {
   fields: string[];
   instance_ids: string[];
   name: string;
+  required_fields?: string[];
   resources?: string[];
   time_constraint?: { field: string; since?: string; until?: string };
 }
@@ -135,7 +137,7 @@ function sourceManifest() {
   };
 }
 
-async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
+async function startFixtureServer(dbPath: string): Promise<TestServerHandle> {
   // The consent page names a source that is not registered under its declared ID by
   // asking the signed registry catalog. An empty offline catalog keeps the test off the
   // network: the real client retries for about a minute per page when it is unreachable.
@@ -143,7 +145,11 @@ async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
     ...installedConnectorManifestRegistration,
     catalogLoader: async () => [],
   });
-  const server = (await startServer({ asPort: 0, connectorInstallService, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  return (await startServer({ asPort: 0, connectorInstallService, dbPath, quiet: true, rsPort: 0 })) as TestServerHandle;
+}
+
+async function setup(dbPath = ":memory:"): Promise<{ asUrl: string; server: TestServerHandle }> {
+  const server = await startFixtureServer(dbPath);
   const asUrl = `http://localhost:${server.asPort}`;
   const manifest = { ...loadSpotifyManifest(), source_declaration: sourceManifest().source_declaration };
   const registered = await fetch(`${asUrl}/connectors`, {
@@ -1075,6 +1081,7 @@ test("the owner sees the requested minimum and issuance keeps the fields and bou
       source_narrowing: { 0: { since: { top_artists: chosenSince } } },
     });
     assert.equal(Object.hasOwn(artifact, "requested_minimums"), false);
+    assert.deepEqual([...(artifact.resolved_streams?.[0]?.required_fields ?? [])].sort(), ["id", "name"]);
     const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
     const { document } = parseHTML(await technical.text());
     assert.equal(technical.status, 200);
@@ -1091,6 +1098,65 @@ test("the owner sees the requested minimum and issuance keeps the fields and bou
     assert.equal(Object.hasOwn(stream, "minimum"), false);
   } finally {
     await closeServer(server);
+  }
+});
+
+test("review freezes an equal or empty schema floor, not the requested minimum", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const floor of [["id", "name"], []]) {
+      if (floor.length === 0) {
+        const manifest = sourceManifest();
+        const [stream] = manifest.source_declaration.streams;
+        assert.ok(stream);
+        await registerConnector({ ...manifest, source_declaration: {
+          ...manifest.source_declaration,
+          declaration_version: "approval-artifact-empty-floor",
+          streams: [{ ...stream, schema: { ...stream.schema, required: [] } }],
+        } });
+      }
+      const detail = selection("Compare against the schema floor");
+      const [requested] = detail.streams as Record<string, unknown>[];
+      const uri = await stage(asUrl, [{ ...detail, streams: [{ ...requested, minimum: { fields: ["id", "name"] } }] }]);
+      const { artifact, revision } = await finalizeJsonReview(asUrl, uri);
+      const seen = artifact.resolved_streams?.[0]?.required_fields;
+      assert.ok(seen);
+      assert.deepEqual([...seen].sort(), floor);
+      const { grant } = await approveJson(asUrl, uri, revision) as { grant: { streams: ReviewStream[] } };
+      assert.deepEqual(grant.streams[0]?.required_fields, seen);
+    }
+  } finally { await closeServer(server); }
+});
+
+test("owner reads the same declaration and required fields after restarting the same database", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "approval-floor-"));
+  const dbPath = join(dir, "approval.db");
+  let server: TestServerHandle | undefined;
+  try {
+    const fixture = await setup(dbPath);
+    server = fixture.server;
+    const uri = await stage(fixture.asUrl, [selectionWithRetainedMinimum()]);
+    const { artifact, revision } = await finalizeJsonReview(fixture.asUrl, uri);
+    const { grant } = await approveJson(fixture.asUrl, uri, revision) as { grant: { grant_id: string } };
+    const read = async (asUrl: string) => {
+      const response = await fetch(`${asUrl}/_ref/grants/${grant.grant_id}/consent`);
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      return JSON.parse(body).evidence;
+    };
+    const before = await read(fixture.asUrl);
+    assert.equal(before.review_digest, revision);
+    assert.deepEqual(before.streams[0].required_fields, artifact.resolved_streams?.[0]?.required_fields);
+    assert.deepEqual(before.declaration, { source_id: SOURCE_ID, ...artifact.source_declaration });
+    await closeServer(server);
+    server = undefined;
+    closeDb();
+    server = await startFixtureServer(dbPath);
+    assert.deepEqual(await read(`http://localhost:${server.asPort}`), before);
+  } finally {
+    if (server) await closeServer(server);
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
   }
 });
 
@@ -1272,6 +1338,10 @@ test("retained batch consent follows the indexed child and legacy account identi
     const approved = await approveJson(asUrl, uri, revision);
     assert.equal(findMember(artifact, "review_member_index"), undefined);
     assert.equal(findMember(approved, "review_member_index"), undefined);
+    assert.equal(artifact.sources?.length, 2);
+    for (const source of artifact.sources ?? []) {
+      assert.deepEqual([...(source.resolved_streams[0]?.required_fields ?? [])].sort(), ["id", "name"]);
+    }
 
     const packageGrant = approved.grant as { child_grants: Array<{ grant_id: string }> };
     const children = packageGrant.child_grants;

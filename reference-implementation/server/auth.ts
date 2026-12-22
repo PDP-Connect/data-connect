@@ -79,6 +79,7 @@ import {
   validateCoreSelectionRequest,
   meetsCoreSelectionMinimum,
   readCoreSelectionMinimum,
+  withFrozenRequiredFields,
 } from "./core-source-authorization.ts";
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
@@ -5109,11 +5110,17 @@ function approvalReviewMinimumsDigest(request: Partial<PendingRequest> | StagedB
     : null;
 }
 
-// The review contract is closed and has no sort_field. It is derived from the reviewed declaration and fields,
-// so issuance adds it to the grant and the review leaves it out.
-function reviewedStreams(streams: ResolvedGrantStream[] | StreamSelection[]): Record<string, unknown>[] {
+// Freeze the same declaration floor as issuance. The review does not carry the derived sort field.
+function reviewedStreams(
+  streams: ResolvedGrantStream[] | StreamSelection[],
+  snapshot: SourceDeclarationSnapshot
+): Record<string, unknown>[] {
+  const declaration = snapshot.declaration as unknown as import("@pdpp/reference-contract/public/source").SourceDeclaration;
   return streams.map((stream) => {
-    const reviewed: Record<string, unknown> = { ...stream };
+    const reviewed: Record<string, unknown> = { ...withFrozenRequiredFields(
+      stream,
+      declaration.streams.find((entry) => entry.name === stream.name)
+    ) };
     delete reviewed.sort_field;
     return reviewed;
   });
@@ -5208,7 +5215,7 @@ function buildApprovalReviewArtifact(input: {
     expires_at: input.expiresAt,
     purpose_code: selection.purpose_code,
     purpose_description: selection.purpose_description ?? null,
-    resolved_streams: reviewedStreams(input.resolvedStreams),
+    resolved_streams: reviewedStreams(input.resolvedStreams, snapshot),
     retention: selection.retention ?? null,
     selection_preset: selection.selection_preset ?? null,
     source: describeSourceBinding(request.source_binding),
@@ -5331,7 +5338,7 @@ function buildBatchApprovalReviewArtifact(input: {
         index,
         purpose_code: request.selection.purpose_code,
         purpose_description: request.selection.purpose_description ?? null,
-        resolved_streams: reviewedStreams(resolvedStreams),
+        resolved_streams: reviewedStreams(resolvedStreams, snapshot),
         retention: request.selection.retention ?? null,
         selection_preset: request.selection.selection_preset ?? null,
         source: describeSourceBinding(request.source_binding),
@@ -5407,6 +5414,7 @@ function requireMatchingApprovalReview(
 ): {
   aiTrainingConsented: boolean | null;
   expiresAt: string | null;
+  artifact: Record<string, unknown>;
   resolvedStreams: ResolvedGrantStream[];
   subjectId: string;
 } {
@@ -5433,7 +5441,10 @@ function requireMatchingApprovalReview(
   return {
     aiTrainingConsented: typeof parsed.ai_training_consented === "boolean" ? parsed.ai_training_consented : null,
     expiresAt: typeof parsed.expires_at === "string" ? parsed.expires_at : null,
-    resolvedStreams: parsed.resolved_streams as ResolvedGrantStream[],
+    artifact: parsed,
+    resolvedStreams: Array.isArray(parsed.resolved_streams)
+      ? withoutReviewFloor(parsed.resolved_streams as ResolvedGrantStream[])
+      : [],
     subjectId: parsed.subject.id,
   };
 }
@@ -5482,7 +5493,7 @@ function parsePersistedApprovalReviewRow(
   }
   const validation = validateResponse("reviewConsent", {
     body: {
-      approval_review: parsed,
+      approval_review: validateApprovalReviewFloorExtension(parsed),
       approval_review_revision: row.approval_review_revision,
       batch: version === "reference.batch-approval-review.v1",
       request_uri: "urn:pdpp:pending-consent:review-validation",
@@ -5499,6 +5510,59 @@ function parsePersistedApprovalReviewRow(
   }
   requireReviewSourceTrustMatchesSourceKind(parsed);
   return parsed;
+}
+
+// Extend the packaged closed review schema locally without relaxing other fields.
+// Validate only the optional extension here; the original artifact stays digest-bound.
+function validateApprovalReviewFloorExtension(review: Record<string, unknown>): Record<string, unknown> {
+  const candidate = structuredClone(review);
+  const sources = candidate.version === "reference.batch-approval-review.v1" ? candidate.sources : [candidate];
+  if (!Array.isArray(sources)) return candidate;
+  for (const source of sources) {
+    if (!isRecord(source) || !Array.isArray(source.resolved_streams)) continue;
+    for (const stream of source.resolved_streams) {
+      if (!isRecord(stream) || !Object.hasOwn(stream, "required_fields")) continue;
+      const { fields, required_fields: floor } = stream;
+      if (!Array.isArray(fields) || !Array.isArray(floor) ||
+          !floor.every((field) => isNonEmptyString(field) && fields.includes(field)) ||
+          new Set(floor).size !== floor.length) {
+        throw bindingError("invalid_request", "Pending consent review is malformed; review the request again");
+      }
+      delete stream.required_fields;
+    }
+  }
+  return candidate;
+}
+
+function withoutReviewFloor<T extends StreamSelection>(streams: T[]): T[] {
+  return streams.map((stream) => {
+    const selection = { ...stream };
+    delete selection.required_fields;
+    return selection;
+  });
+}
+
+function requireUnchangedApprovalReview(rebuilt: { artifactJson: string }, approved: Record<string, unknown>): void {
+  const original = canonicalApprovalReviewJson(approved);
+  if (rebuilt.artifactJson === original) return;
+  // Preserve legacy approvals only when they stated no floor. Every other term must still match.
+  const oldContract = canonicalApprovalReviewJson(validateApprovalReviewFloorExtension(approved));
+  if (oldContract === original && canonicalApprovalReviewJson(validateApprovalReviewFloorExtension(JSON.parse(rebuilt.artifactJson))) === original) return;
+  throw bindingError("invalid_request", "Pending consent review is stale");
+}
+
+function requireIssuedReviewFloor(reviewRows: unknown, grant: GrantEnvelope): void {
+  if (!Array.isArray(reviewRows)) throw bindingError("invalid_request", "Pending consent review is stale");
+  for (const row of reviewRows) {
+    if (!isRecord(row) || !Object.hasOwn(row, "required_fields")) continue;
+    const matches = grant.streams.filter((stream) => stream.name === row.name);
+    const floor = matches[0]?.required_fields;
+    const approved = row.required_fields;
+    if (matches.length !== 1 || !Array.isArray(approved) || !Array.isArray(floor) ||
+        approved.length !== floor.length || !approved.every((field) => floor.includes(field))) {
+      throw bindingError("invalid_request", "Pending consent review is stale");
+    }
+  }
 }
 
 function requireReviewSourceTrustMatchesSourceKind(review: Record<string, unknown>): void {
@@ -8710,15 +8774,16 @@ function buildBatchConsentCardsFromReviewArtifact(
     }
     const entry = request.entries[Number(source.index)];
     if (!entry) throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
+    const streams = withoutReviewFloor(source.resolved_streams as StreamSelection[]);
     return {
-      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), source.resolved_streams as StreamSelection[], source.source_declaration as Record<string, unknown>, source.display_values),
+      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), streams, source.source_declaration as Record<string, unknown>, source.display_values),
       access_mode: source.access_mode || null,
       client_claims: normalizeApprovalReviewClientClaims(source.client_claims),
       index: source.index,
       manifestStreamNames: null,
       purpose_code: source.purpose_code || null,
       purpose_description: source.purpose_description || null,
-      resolvedStreams: source.resolved_streams,
+      resolvedStreams: streams,
       retention: source.retention ?? null,
       sensitivity: null,
       source: source.source,
@@ -9407,14 +9472,10 @@ async function approveStagedGrantBatch(
     ...persistedOptions,
     ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}),
   });
-  if (
-    batchState.review.revision !== pending.approval_review_revision ||
-    batchState.review.digest !== pending.approval_review_digest
-  ) {
-    throw bindingError("invalid_request", "Pending consent review is stale");
-  }
+  requireUnchangedApprovalReview(batchState.review, reviewed.artifact);
 
   return await persistApprovedBatchGrantAtomically({
+    approvedReview: reviewed.artifact,
     deviceCode,
     pending,
     subjectId,
@@ -9544,6 +9605,7 @@ async function buildReviewedBatchApprovalState(
 
 async function persistApprovedBatchGrantAtomically({
   approvedIndexes,
+  approvedReview,
   deviceCode,
   parentPackage,
   pending,
@@ -9553,6 +9615,7 @@ async function persistApprovedBatchGrantAtomically({
   subjectId,
   traceContext,
 }: ReviewedBatchApprovalState & {
+  approvedReview: Record<string, unknown>;
   deviceCode: string;
   pending: DbRow;
   subjectId: string;
@@ -9575,6 +9638,7 @@ async function persistApprovedBatchGrantAtomically({
 
   const parentPackageId = parentPackage ? parentPackage.package_id : null;
   const reviewPayload = JSON.parse(review.artifactJson) as { expires_at?: string | null };
+  requireBatchApprovalReviewArtifact(approvedReview);
   const childGrants: { grant: GrantEnvelope; source: Record<string, unknown> | null; token: string }[] = [];
   for (const resolved of resolvedEntries) {
     const grantId = generateId("grt");
@@ -9597,6 +9661,12 @@ async function persistApprovedBatchGrantAtomically({
       ) as unknown as import("./core-source-authorization.ts").RetainedCoreConsentSnapshot,
       subjectId,
     }) as GrantEnvelope;
+    const approvedSources = approvedReview.sources.filter((source) => isRecord(source) && source.index === resolved.index);
+    const approvedSource = approvedSources[0];
+    if (approvedSources.length !== 1 || !isRecord(approvedSource)) {
+      throw bindingError("invalid_request", "Pending consent review is stale");
+    }
+    requireIssuedReviewFloor(approvedSource.resolved_streams, grant);
     retainCimdClientDisplay(grant, registeredClient);
     const source = describePackageMemberSource(grant);
     if (!isNonEmptyString(grant.grant_id)) {
@@ -10034,7 +10104,7 @@ async function getReviewedPendingConsentProjection(
     return getPendingConsentBatch(request, row, opts);
   }
   const artifactStreams = Array.isArray(persisted.artifact.resolved_streams)
-    ? (persisted.artifact.resolved_streams as StreamSelection[])
+    ? withoutReviewFloor(persisted.artifact.resolved_streams as StreamSelection[])
     : [];
   return {
     consentDisplay: buildConsentDeclarationDisplay(request, artifactStreams, persisted.artifact.source_declaration as Record<string, unknown>, persisted.artifact.display_values),
@@ -10148,7 +10218,7 @@ function keptFromEarlierReview(
     ...(typeof earlier.expires_at === "string" ? { expiresAt: earlier.expires_at } : {}),
     ...(!statesNarrowing(opts) && Array.isArray(earlier.resolved_streams)
       ? {
-          streams: earlier.resolved_streams as StreamSelection[],
+          streams: withoutReviewFloor(earlier.resolved_streams as StreamSelection[]),
           omittedUnavailableStreams: parsePendingConsentRequest(row.params_json).approval_review_omissions_revision === row.approval_review_revision,
         }
       : {}),
@@ -10336,12 +10406,7 @@ export async function approveGrant(
     resolvedStreams,
     subjectId,
   });
-  if (
-    approvalArtifact.revision !== pending.approval_review_revision ||
-    approvalArtifact.digest !== pending.approval_review_digest
-  ) {
-    throw bindingError("invalid_request", "Pending consent review is stale");
-  }
+  requireUnchangedApprovalReview(approvalArtifact, reviewed.artifact);
 
   const grant = materializeCoreResolvedGrant({
     accessMode: selection.access_mode,
@@ -10361,6 +10426,7 @@ export async function approveGrant(
     subjectId,
   }) as GrantEnvelope;
 
+  requireIssuedReviewFloor(reviewed.artifact.resolved_streams, grant);
   retainCimdClientDisplay(grant, registeredClient);
   const token = await persistApprovedSingleGrantAtomically({
     accessMode: selection.access_mode,

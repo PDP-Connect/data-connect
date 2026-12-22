@@ -761,7 +761,7 @@ function freezeClientFilterFields(
  * a real value (an empty floor). Resolution already folds the set into `fields`, so a stream whose `fields` miss part
  * of it is refused here rather than widened.
  */
-function withFrozenRequiredFields(
+export function withFrozenRequiredFields(
   stream: CoreStreamSelection,
   declaration: SourceDeclaration["streams"][number] | undefined
 ): CoreStreamSelection & { required_fields: string[] } {

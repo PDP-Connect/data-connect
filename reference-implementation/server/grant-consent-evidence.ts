@@ -79,6 +79,10 @@ export function projectGrantConsentEvidence(input: {
   // The recipient accepted these terms by sending the request, so the request is what names them (Core 1274). The
   // declaration revision is their version: the same request is read against exactly one revision.
   const declaration = record(selected.source_declaration);
+  const source = record(selected.source);
+  if (typeof source?.id === "string" && typeof declaration?.version === "string" && typeof declaration.digest === "string") {
+    evidence.declaration = { source_id: source.id, version: declaration.version, digest: declaration.digest };
+  }
   if (typeof declaration?.version === "string") {
     evidence.recipient_terms = {
       id: REQUEST_TERMS_ID,
