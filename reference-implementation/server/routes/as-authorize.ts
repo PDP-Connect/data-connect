@@ -995,7 +995,7 @@ function rejectMissingHostedMcpSelection(
 // ─── Stale-review-revision rejection ───────────────────────────────────────
 //
 // The picker GET stamps a `review_digest` hidden field over exactly what it
-// rendered as choosable (see `resolveHostedMcpPickerSnapshotDigest` in
+// rendered as choosable (see `resolveHostedMcpPickerSnapshot` in
 // as-consent-ui-helpers.ts). Every real hosted-MCP client (ChatGPT, Claude,
 // any MCP connector) reaches the POST only via that GET, so every real
 // submission carries one. Before any source is validated or accumulated,
@@ -1025,7 +1025,7 @@ async function verifyHostedMcpPickerReview(
   req: RouteRequest,
   res: RouteResponse,
   body: Record<string, unknown>,
-  ownerSubjectId: string,
+  owner: PersonScope,
   client: OAuthClient,
   ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">
 ): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
@@ -1036,7 +1036,7 @@ async function verifyHostedMcpPickerReview(
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   let fresh: Awaited<ReturnType<typeof resolveHostedMcpPickerSnapshot>>;
   try {
-    fresh = await resolveHostedMcpPickerSnapshot(ctx.consentPickerCaps, ownerSubjectId, clientDisplay, body.ui_locales);
+    fresh = await resolveHostedMcpPickerSnapshot(ctx.consentPickerCaps, owner, clientDisplay, body.ui_locales);
   } catch (err) {
     if (req.wantsJson && err instanceof ActiveBindingLookupError) throw err;
     await renderHostedMcpPickerValidationPage(
@@ -1454,9 +1454,10 @@ async function handleHostedMcpPackageApproval(
   }
   const { client, selections, streamSelectionsBySource, packageAccessMode } = intake;
 
-  const ownerSubjectId = consentScopeFromRequest(req).personId;
+  const owner = consentScopeFromRequest(req);
+  const ownerSubjectId = owner.personId;
 
-  const pickerReview = await verifyHostedMcpPickerReview(req, res, body, ownerSubjectId, client, ctx);
+  const pickerReview = await verifyHostedMcpPickerReview(req, res, body, owner, client, ctx);
   if (pickerReview.stale) {
     return;
   }
@@ -1995,7 +1996,6 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = typeof body.consent_challenge === "string" ? body.consent_challenge.trim() : "";
       if (!id) return ctx.oauthError(res, 400, "invalid_request", "Review what you want to share before allowing access.");
       const scope = consentScopeFromRequest(req);
-      const ownerSubjectId = scope.personId;
       const challenge = await consentChallengeStore.readPending(scope, id);
       if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
       // The saved decision fixes the length; a posted length would be ignored, so refuse it.
@@ -2020,7 +2020,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ...req,
         body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
       };
-      if ((await verifyHostedMcpPickerReview(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)).stale) return;
+      if ((await verifyHostedMcpPickerReview(boundRequest, res, boundRequest.body, scope, client, ctx)).stale) return;
       return await issueHostedMcpDecision(req, res, withIssuerOfChallenge(ctx, req, challenge), {
         clientId,
         redirectUri,

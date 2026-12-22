@@ -27,8 +27,8 @@ eachBackend("owner delete returns the saved instruction, unchanged on replay", a
   await seed();
   const post = () => executeAsGrantRevoke({ grantId, requestId, endedBy: "owner", ownerErasureSubjectId: owner }, {
     revokeGrant,
-    readCommittedInstruction: async (id, subject) => {
-      const stored = await read(id, subject);
+    readCommittedInstruction: async (id) => {
+      const stored = await read(id, owner);
       assert.equal(stored?.read_state, "revoked");
       const erasure = stored?.erasure;
       assert.ok(erasure);
