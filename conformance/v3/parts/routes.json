@@ -49,7 +49,10 @@
         "content-type": "application/json"
       },
       "body": {
-        "request_uri": "{sessionId}"
+        "request_uri": "{sessionId}",
+        "source_narrowing": {
+          "0": "{ownerNarrowing?}"
+        }
       },
       "returns": {
         "artifact": "$.approval_review",
@@ -131,7 +134,7 @@
           "as": "stream",
           "body": {
             "name": "{stream.name}",
-            "semantics": "{stream.semantics?}",
+            "semantics": "mutable_state",
             "schema": {
               "type": "object",
               "properties": "{stream.properties}",
@@ -205,6 +208,52 @@
         "content-type": "{blob.contentType}"
       },
       "bodyBytes": true
+    },
+    "recoveryReview": {
+      "method": "GET",
+      "url": "{as}/consent?request_uri={sessionId}",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json"
+      },
+      "returns": {
+        "grantIds": "$.recovery.grants[*].grant_id",
+        "clientIds": "$.recovery.grants[*].client_id",
+        "sourceIds": "$.recovery.grants[*].source_id",
+        "issuedAts": "$.recovery.grants[*].issued_at",
+        "purposeDescriptions": "$.recovery.grants[*].purpose_description",
+        "purposeCodes": "$.recovery.grants[*].purpose_code",
+        "statement": "$.recovery.statement"
+      }
+    },
+    "recoveryApprove": {
+      "method": "POST",
+      "url": "{as}/consent/approve",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "request_uri": "{sessionId}",
+        "confirm_reviewed_decision": "true"
+      },
+      "returns": {
+        "redirectUri": "$.redirect_uri"
+      }
+    },
+    "tokenDisable": {
+      "method": "POST",
+      "url": "{as}/_ref/grants/lifecycle-token/disable",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "grant_id": "{grantId}",
+        "client_id": "{client.id}"
+      }
     }
   }
 }
