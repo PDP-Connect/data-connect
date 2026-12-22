@@ -44,7 +44,7 @@ function readGitRevision(): string {
     return cachedGitRevision;
   }
 
-  const sha = gitOutput(["rev-parse", "--short=12", "HEAD"]);
+  const sha = gitOutput(["rev-parse", "HEAD"]);
   if (!sha) {
     return "unknown";
   }
