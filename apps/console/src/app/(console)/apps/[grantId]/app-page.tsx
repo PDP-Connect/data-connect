@@ -53,11 +53,11 @@ export function AppPage({
 }) {
   const approvalOnly = Boolean(fullAccess) || fullAccessUnknown;
   const keepsFullAccess = fullAccess
-    ? `${app.name} keeps its full access and anything it already read.`
-    : "Any full access stays in place. It keeps anything it already read.";
+    ? `${app.name} keeps its full access.`
+    : "Any full access stays in place.";
   const earlierRemovalEffect = approvalOnly
     ? keepsFullAccess
-    : "It will no longer be able to read your data. It keeps anything it already read.";
+    : "It will no longer be able to read your data.";
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -93,7 +93,7 @@ export function AppPage({
   const confirmation = (
     key: string,
     title: string,
-    sentence: string,
+    sentence: string | null,
     submit: ((choice: EndingDisposition) => void) | undefined,
     label: string,
     cancel: () => void,
@@ -103,7 +103,7 @@ export function AppPage({
     return (
     <div aria-label={title} className="rr-g-stack" role="alertdialog">
       <p><strong>{title}</strong></p>
-      <p className="rr-g-second">{sentence}</p>
+      {sentence ? <p className="rr-g-second">{sentence}</p> : null}
       <EndingChoice
         app={app.name}
         id={`${endingId}-${key}`}
@@ -130,7 +130,7 @@ export function AppPage({
   const question = (
     key: string,
     title: string,
-    sentence: string,
+    sentence: string | null,
     submit: (choice: EndingDisposition) => void,
     label: string,
     sources?: typeof app.sourceAccess,
@@ -215,7 +215,7 @@ export function AppPage({
         approvalOnly ? `Remove ${app.name}’s approved access?` : `Remove ${app.name}’s access?`,
         approvalOnly
           ? keepsFullAccess
-          : `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
+          : `${app.name} will no longer be able to read your data.`,
         (choice) => void removal.remove("all", choice),
         removeAllLabel
       )}
@@ -311,7 +311,7 @@ export function AppPage({
                 {question(
                   key,
                   approvalOnly ? `Remove approval for ${name}?` : `Stop ${app.name} reading ${name}?`,
-                  approvalOnly ? keepsFullAccess : "It keeps anything it already read.",
+                  approvalOnly ? keepsFullAccess : null,
                   (choice) => void removal.remove(key, choice, source.source),
                   approvalOnly ? "Remove approval" : "Stop",
                   [source]
@@ -348,7 +348,7 @@ export function AppPage({
                 {question(
                   key,
                   removeConnectionQuestion(app.name, name),
-                  approvalOnly ? keepsFullAccess : "That connection will no longer be able to read your data. It keeps anything it already read.",
+                  approvalOnly ? keepsFullAccess : "That connection will no longer be able to read your data.",
                   (choice) => void removal.remove(key, choice, undefined, [connection.clientId]),
                   "Remove approval"
                 )}

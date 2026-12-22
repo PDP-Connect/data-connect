@@ -537,6 +537,7 @@ function request(
   if (template === "/_ref/app-access/remove") {
     body = {
       client_ids: [ids.appClientId],
+      pdpp_disposition: "keep",
       source: {
         kind: "connector",
         id: p.connectorId,
@@ -544,6 +545,9 @@ function request(
         connection_id: select(p.connectionId),
       },
     };
+  }
+  if (template === "/_ref/grant-packages/:id/revoke" || template === "/grants/:grantId/revoke") {
+    body = { pdpp_disposition: "keep" };
   }
   if (template === "/oauth/owner_bearer") {
     body = { client_id: "dataconnect-console" };

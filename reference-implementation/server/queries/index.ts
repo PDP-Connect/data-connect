@@ -197,6 +197,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantLifecycleInsertCredentialGrant: MutationQuery;
   readonly authGrantLifecycleListForOwner: ReadManyQuery;
   readonly authGrantLifecycleListRetainedReportsForOwner: ReadManyQuery;
+  readonly authGrantConsentEvidence: ReadManyQuery;
   readonly authGrantLifecycleLookupByDigest: ReadManyQuery;
   readonly authGrantLifecycleRecoveryReview: ReadOneQuery;
   readonly authGrantLifecycleRecordOwnerInstruction: MutationQuery;

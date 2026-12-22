@@ -46,6 +46,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/agent-connect-absent-only-expiry.test.ts",
   // Application queries use seeded storage; none of these tests exercise schema bootstrap.
   "test/app-access.test.ts",
+  "test/app-ending-disposition-postgres.test.ts",
   "test/app-history.test.ts",
   "test/app-looked-at.test.ts",
   // The dry-run store is read against a fixture database to show it cannot write; not schema bootstrap.
@@ -56,6 +57,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Lists seeded records before and after the background index build; the build is not part of schema bootstrap.
   "test/records-list-order-index.test.ts",
   "test/ref-app-history.test.ts",
+  "test/grant-consent-storage.test.ts",
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",

@@ -652,7 +652,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   async function revokeGrant(name: string) {
     const clientId = clients[name]
     if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
-    must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
+    must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId], pdpp_disposition: "keep" }), "Removing the app's access", "")
   }
 
   const invites: Record<string, string> = {}

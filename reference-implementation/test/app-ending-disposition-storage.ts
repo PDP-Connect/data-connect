@@ -1,0 +1,58 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { endAppAccess } from "../server/auth.ts";
+import { readOwnerGrantLifecycles } from "../server/stores/grant-lifecycle-storage.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
+
+const at = "2025-01-01T00:00:00.000Z";
+type Write = (sql: string, values: (string | null)[]) => Promise<unknown>;
+
+/** Synthetic backend fixture; no caller credentials or network reads. */
+export async function checkEndingDisposition(write: Write, disposition: "keep" | "delete") {
+  const subject = "fixture-ending-" + disposition;
+  const owner = scopeFor(subject);
+  const client = "fixture-client-" + disposition;
+  const packageId = "fixture-package-" + disposition;
+  const ids = ["single-a", "single-b", "package-a", "package-b"].map(name => subject + "-" + name);
+  const source = { kind: "connector", id: "https://sources.example/mail" };
+  for (const id of ids) {
+    await write(
+      "INSERT INTO grants(grant_id,subject_id,client_id,grant_json,storage_binding_json,access_mode,status,issued_at) VALUES(?,?,?,?,?,'continuous','active',?)",
+      [id, subject, client, JSON.stringify({
+        version: "0.1.0", grant_id: id, subject: { id: subject }, client: { client_id: client },
+        access_mode: "continuous", issued_at: at, purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+        purpose_description: "Use this data for personal ai assistant.",
+        source, source_declaration: { version: "1" },
+        streams: [{ name: "messages", instance_ids: ["fixture-mail"], fields: ["id"] }],
+      }), JSON.stringify({ connector_id: "mail" }), at]
+    );
+  }
+  await write("INSERT INTO grant_packages(package_id,subject_id,client_id,package_json,created_at,approved_at) VALUES(?,?,?,?,?,?)",
+    [packageId, subject, client, "{}", at, at]);
+  for (const id of ids.slice(2)) {
+    await write("INSERT INTO grant_package_members(package_id,grant_id,token_id,source_json,added_at) VALUES(?,?,?,?,?)",
+      [packageId, id, "fixture-member-" + id, JSON.stringify(source), at]);
+  }
+  const before = await readOwnerGrantLifecycles(ids, owner);
+  assert.equal(before.size, 4);
+  assert.ok([...before.values()].every(value => value.read_state === "active" && value.erasure === null));
+  const scope = { grantIds: ids, packageIds: [packageId] };
+  const context = disposition === "delete" ? { ownerErasureSubjectId: subject } : {};
+  const ended = await endAppAccess(owner, scope, context);
+  assert.deepEqual([...ended.ended_grant_ids].sort(), [...ids].sort());
+  const after = await readOwnerGrantLifecycles(ids, owner);
+  assert.equal(after.size, 4);
+  assert.ok([...after.values()].every(value => value.read_state === "revoked"));
+  const instructionIds = ids.map(id => after.get(id)?.erasure?.instruction_id ?? null);
+  if (disposition === "delete") {
+    assert.ok(instructionIds.every(id => typeof id === "string" && id.length > 0));
+    assert.equal(new Set(instructionIds).size, 4);
+  } else {
+    assert.ok(instructionIds.every(id => id === null));
+  }
+  await endAppAccess(owner, scope, context);
+  const repeated = await readOwnerGrantLifecycles(ids, owner);
+  assert.deepEqual(ids.map(id => repeated.get(id)?.erasure?.instruction_id ?? null), instructionIds);
+  assert.equal((await readOwnerGrantLifecycles(ids, scopeFor("another-fixture-person"))).size, 0);
+}

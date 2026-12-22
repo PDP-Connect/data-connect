@@ -524,7 +524,7 @@ test("POST /_ref/grant-packages/:id/revoke cascades revocation; second call retu
     });
 
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
+      body: JSON.stringify({ pdpp_disposition: "keep" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
@@ -554,7 +554,7 @@ test("POST /_ref/grant-packages/:id/revoke cascades revocation; second call retu
     }
 
     const again = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
+      body: JSON.stringify({ pdpp_disposition: "keep" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
@@ -605,7 +605,7 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
       BEGIN SELECT RAISE(ABORT, 'injected child revoke failure'); END`);
 
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
+      body: JSON.stringify({ pdpp_disposition: "keep" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
@@ -684,7 +684,7 @@ test("package revoke still revokes an invalid stored child grant", async () => {
       .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
       .run('{"not":"a valid persisted grant"}', child.grant_id);
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
+      body: JSON.stringify({ pdpp_disposition: "keep" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });

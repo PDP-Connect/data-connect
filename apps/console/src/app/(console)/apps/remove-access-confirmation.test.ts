@@ -24,19 +24,21 @@ test("the confirmation posts the named ids with the confirmation field, and Canc
   const html = renderToStaticMarkup(
     React.createElement(RemoveAccessConfirmation, {
       action: noAction,
+      app: "Chat helper",
+      retention: ["Chat helper states no limit for keeping your data."],
       fields: [
         ["grant_id", "access-1"],
         ["return_to", "/apps/access-1"],
       ],
       id: "remove-1",
       onCancel: noAction,
-      sentence: "Chat helper will no longer read Gmail. It keeps what it already read.",
+      sentence: "Chat helper will no longer read Gmail.",
       submitLabel: "Remove this access",
     })
   );
   // RAISE-RULES 5: the step names what will happen in one sentence.
   assert.match(html, /role="alertdialog"/);
-  assert.match(html, /Chat helper will no longer read Gmail\. It keeps what it already read\./);
+  assert.match(html, /Chat helper will no longer read Gmail\./);
   // Sweep 12-14 row 17: the question is in heading weight, asked once.
   assert.match(html, /<p class="[^"]*font-semibold[^"]*" id="remove-1">/);
   assert.equal(html.match(/Remove this access/g)?.length, 1);
@@ -51,6 +53,26 @@ test("the confirmation posts the named ids with the confirmation field, and Canc
   assert.doesNotMatch(html.replace(/name="grant_id"/g, ""), BANNED);
 });
 
+test("the confirmation asks what happens to the data, chooses nothing itself, and waits for the answer", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(React.createElement(RemoveAccessConfirmation, {
+      action: noAction, app: "Chat helper", retention: ["Chat helper states no limit for keeping your data."],
+      fields: [["grant_id", "access-1"]], id: "remove-1", onCancel: noAction, sentence: "Access will end.", submitLabel: "Remove access",
+    })));
+    const choices = [...dom.window.document.querySelectorAll<HTMLInputElement>('input[name="pdpp_disposition"]')];
+    assert.deepEqual(choices.map((choice) => [choice.value, choice.checked]), [["keep", false], ["delete", false]]);
+    assert.match(dom.window.document.querySelector('[data-ending-terms="keep"]')?.textContent ?? "", /states no limit for keeping your data/);
+    const submit = dom.window.document.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
+    assert.equal(submit.disabled, true);
+    await act(async () => choices[1]!.click());
+    assert.equal(submit.disabled, false);
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});
+
 test("Cancel closes the confirmation without calling the removal action", async () => {
   let actionCalls = 0;
   let cancelCalls = 0;
@@ -60,7 +82,7 @@ test("Cancel closes the confirmation without calling the removal action", async 
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
     await act(async () => root.render(React.createElement(RemoveAccessConfirmation, {
-      action: () => { actionCalls += 1; }, fields: [["package_id", "package-1"]], id: "remove-package",
+      action: () => { actionCalls += 1; }, app: "Chat helper", retention: [], fields: [["package_id", "package-1"]], id: "remove-package",
       onCancel: () => { cancelCalls += 1; }, sentence: "Access will be removed.", submitLabel: "Remove access",
     })));
     await act(async () => dom.window.document.querySelector<HTMLButtonElement>('button[type="button"]')!.click());
@@ -73,9 +95,11 @@ test("Remove this access starts closed: a plain button, no form", () => {
   const html = renderToStaticMarkup(
     React.createElement(RemoveThisAccess, {
       action: noAction,
+      app: "Chat helper",
+      retention: ["Chat helper states no limit for keeping your data."],
       grantId: "access-1",
       returnTo: "/apps/access-1",
-      sentence: "Chat helper will no longer read Gmail. It keeps what it already read.",
+      sentence: "Chat helper will no longer read Gmail.",
     })
   );
   assert.match(html, /<button[^>]*type="button"[^>]*>[\s\S]*?Remove this access[\s\S]*?<\/button>/);
@@ -89,7 +113,7 @@ test("a missing access message stays in the open confirmation", async () => {
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
     await act(async () => root.render(React.createElement(RemoveAccessConfirmation, {
-      action: async () => ({ message: "That access was already removed." }), fields: [["package_id", "missing"]],
+      action: async () => ({ message: "That access was already removed." }), app: "Chat helper", retention: [], fields: [["package_id", "missing"]],
       id: "remove-package", onCancel: noAction, sentence: "Access will be removed.", submitLabel: "Remove access",
     })));
     await act(async () => dom.window.document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));

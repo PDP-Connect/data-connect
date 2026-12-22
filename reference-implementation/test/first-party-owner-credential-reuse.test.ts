@@ -299,7 +299,7 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
 
   const appGrantBearer = await issueStandaloneAppBearer(isPostgres);
   const revokeAttempt = await fetch(`${asUrl}/grants/${STANDALONE_APP_GRANT_ID}/revoke`, {
-    body: JSON.stringify({}),
+    body: JSON.stringify({ pdpp_disposition: "keep" }),
     headers: { Authorization: `Bearer ${unboundConsole}`, "Content-Type": "application/json" },
     method: "POST",
   });

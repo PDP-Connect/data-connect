@@ -646,6 +646,7 @@ test("owner-source-to-mcp-closure", async () => {
       const grantActiveAfterSourceRevoke = introspectionActive(afterSourceRevoke.body);
 
       const grantRevoke = await fetchJson(`${asUrl}/grants/${encodeURIComponent(oauth.grantId)}/revoke`, {
+        body: JSON.stringify({ pdpp_disposition: "keep" }),
         headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
         method: "POST",
       });

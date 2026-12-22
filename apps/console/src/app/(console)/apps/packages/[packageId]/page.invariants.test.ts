@@ -44,7 +44,7 @@ const PACKAGE_SOURCE_NAMES = /appSourceName\(child\.source, sourceNames\)/g;
 const SERVER_DIRECTIVE_RE = /^"use server"/;
 const REQUIRE_ACCESS_RE = /requireDashboardAccess\(/;
 const CONFIRM_GUARD_RE = /confirm\s*!==\s*"yes"|confirm\s*===\s*"yes"/;
-const REVOKE_CALL_RE = /revokeGrantPackage\(\s*packageId\s*\)/;
+const REVOKE_CALL_RE = /revokeGrantPackage\(\s*packageId, disposition\s*\)/;
 const PARTIAL_FAILURE_IMPORT_RE = /GrantPackageRevokePartialFailureError/;
 const PARTIAL_FAILURE_BRANCH_RE = /err\s+instanceof\s+GrantPackageRevokePartialFailureError/;
 const REF_REQUEST_BODY_RE = /class RefRequestError[\s\S]*readonly bodyText: string/;
@@ -74,7 +74,7 @@ test("package detail presents app facts and confirms the effect in plain words",
   assert.match(src, /<ThingPage title=\{appName\}/);
   assert.match(src, /title="What it can read"/);
   assert.match(src, /title="Remove access"/);
-  assert.match(src, /will no longer read your data\. It keeps what it already read\./);
+  assert.match(src, /will no longer read your data\./);
 });
 
 test("package access removal uses the shared confirmation with Cancel", async () => {

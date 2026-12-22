@@ -516,7 +516,7 @@ test("parent linkage: an inactive (revoked) parent fails closed", async () => {
 
     // Revoke the whole root package.
     const revoke = await fetch(`${asUrl}/_ref/grant-packages/${rootPackageId}/revoke`, {
-      body: JSON.stringify({}),
+      body: JSON.stringify({ pdpp_disposition: "keep" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });

@@ -188,7 +188,7 @@ export default async function GrantPackageDetailPage({
             app={appName}
             packageId={pkg.package_id}
             retention={retention}
-            sentence={`${appName} will no longer read your data. It keeps what it already read.`}
+            sentence={`${appName} will no longer read your data.`}
           />
         </Section>
       ) : null}

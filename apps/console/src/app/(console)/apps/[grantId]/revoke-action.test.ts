@@ -15,7 +15,7 @@ class Redirect extends Error {
   }
 }
 
-const calls: { fetches: { auth: string | null; method: string; url: string }[]; packages: string[]; access: string[] } = {
+const calls: { fetches: { auth: string | null; body: unknown; method: string; url: string }[]; packages: string[][]; access: string[] } = {
   access: [],
   fetches: [],
   packages: [],
@@ -39,7 +39,7 @@ test("missing app access is refused in place without revoking", async () => {
   missingGrant = true;
   calls.fetches = [];
   const { revokeGrantAccessAction } = await import("./revoke-action.ts");
-  const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"], ["return_to", "/apps/missing"]]));
+  const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"], ["return_to", "/apps/missing"]]));
   assert.deepEqual(result, { message: "That access was already removed." });
   assert.deepEqual(calls.fetches, []);
   missingGrant = false;
@@ -64,15 +64,15 @@ mock.module("../../lib/ref-client.ts", {
     },
     listAppAccess: async () => ({ data: missingGrant || accessMissing ? [] : [{ sources: [{ grant_ids: ["other-1", "other-2", "other-3", "other-4", "other-5", ...queriedGrants] }] }] }),
     getGrantPackage: async (id: string) => ({ grant_package_id: id }),
-    revokeGrantPackage: async (packageId: string) => {
-      calls.packages.push(packageId);
+    revokeGrantPackage: async (packageId: string, disposition: string) => {
+      calls.packages.push([packageId, disposition]);
     },
   },
 });
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const headers = new Headers(init?.headers);
-  calls.fetches.push({ auth: headers.get("authorization"), method: init?.method ?? "GET", url: String(input) });
+  calls.fetches.push({ auth: headers.get("authorization"), body: JSON.parse(String(init?.body)), method: init?.method ?? "GET", url: String(input) });
   return new Response("{}", { status: 200 });
 }) as typeof fetch;
 
@@ -101,20 +101,20 @@ async function run(entries: readonly (readonly [string, string])[]): Promise<str
 test("one access is removed through POST /grants/{access id}/revoke with the owner bearer", async () => {
   const target = await run([
     ["grant_id", "grant-abc"],
-    ["confirm_revoke", "yes"],
+    ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"],
     ["return_to", "/apps/grant-abc"],
   ]);
   // RAISE-RULES 5: removal acts only after the confirmation and the owner check.
   assert.deepEqual(calls.access, ["/apps/grant-abc"]);
   assert.deepEqual(calls.fetches, [
-    { auth: "Bearer owner-token", method: "POST", url: `${AS_URL}/grants/grant-abc/revoke` },
+    { auth: "Bearer owner-token", body: { pdpp_disposition: "keep" }, method: "POST", url: `${AS_URL}/grants/grant-abc/revoke` },
   ]);
   assert.deepEqual(calls.packages, []);
   assert.equal(target, "/apps/grant-abc?access_removed=yes");
 });
 
 test("the last grant in a large account is found by exact ID and removed", async () => {
-  const target = await run([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["return_to", "/apps/grant-last"]]);
+  const target = await run([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"], ["return_to", "/apps/grant-last"]]);
   assert.equal(target, "/apps/grant-last?access_removed=yes");
   assert.equal(calls.fetches[0]?.url, `${AS_URL}/grants/grant-last/revoke`);
 });
@@ -124,7 +124,7 @@ test("a failed grant read does not claim access was removed", async () => {
   calls.fetches = [];
   try {
     const { revokeGrantAccessAction } = await import("./revoke-action.ts");
-    const result = await revokeGrantAccessAction(form([["grant_id", "grant-last"], ["confirm_revoke", "yes"]]));
+    const result = await revokeGrantAccessAction(form([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"]]));
     assert.deepEqual(result, { message: "Access could not be removed. Try again." });
     assert.deepEqual(calls.fetches, []);
   } finally { grantReadFailed = false; }
@@ -133,7 +133,7 @@ test("a failed grant read does not claim access was removed", async () => {
 test("a grant without a timeline is checked against the authoritative access list", async () => {
   timelineMissing = true;
   try {
-    const target = await run([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["return_to", "/apps/grant-last"]]);
+    const target = await run([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"], ["return_to", "/apps/grant-last"]]);
     assert.equal(target, "/apps/grant-last?access_removed=yes");
     assert.equal(calls.fetches[0]?.url, `${AS_URL}/grants/grant-last/revoke`);
   } finally { timelineMissing = false; }
@@ -144,7 +144,7 @@ test("an old timeline does not make a removed grant appear present", async () =>
   calls.fetches = [];
   try {
     const { revokeGrantAccessAction } = await import("./revoke-action.ts");
-    const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"]]));
+    const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"]]));
     assert.deepEqual(result, { message: "That access was already removed." });
     assert.deepEqual(calls.fetches, []);
   } finally { accessMissing = false; }
@@ -160,14 +160,23 @@ test("without the confirmation field nothing is removed", async () => {
   assert.equal(target, "/apps/grant-abc");
 });
 
+test("without an answer about the data nothing is removed", async () => {
+  calls.fetches = [];
+  calls.packages = [];
+  const { revokeGrantAccessAction } = await import("./revoke-action.ts");
+  const result = await revokeGrantAccessAction(form([["grant_id", "grant-abc"], ["package_id", "pkg-1"], ["confirm_revoke", "yes"]]));
+  assert.deepEqual(result, { message: "Choose what happens to the data it already has." });
+  assert.deepEqual([calls.fetches, calls.packages], [[], []]);
+});
+
 test("a whole app removes its packages through the package revoke and loose access one by one", async () => {
   const target = await run([
     ["package_id", "pkg-1"],
     ["grant_id", "grant-loose"],
-    ["confirm_revoke", "yes"],
+    ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"],
     ["return_to", "/connect-an-app"],
   ]);
-  assert.deepEqual(calls.packages, ["pkg-1"]);
+  assert.deepEqual(calls.packages, [["pkg-1", "keep"]]);
   assert.deepEqual(
     calls.fetches.map((call) => call.url),
     [`${AS_URL}/grants/grant-loose/revoke`]
@@ -178,7 +187,7 @@ test("a whole app removes its packages through the package revoke and loose acce
 test("an unknown return address falls back to Apps", async () => {
   const target = await run([
     ["grant_id", "grant-abc"],
-    ["confirm_revoke", "yes"],
+    ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"],
     ["return_to", "https://elsewhere.example/"],
   ]);
   assert.equal(target, "/apps?access_removed=yes");
@@ -188,7 +197,7 @@ test("a failed removal returns with one plain sentence", async () => {
   globalThis.fetch = (async () => new Response("{}", { status: 500 })) as typeof fetch;
   const target = await run([
     ["grant_id", "grant-abc"],
-    ["confirm_revoke", "yes"],
+    ["confirm_revoke", "yes"], ["pdpp_disposition", "keep"],
     ["return_to", "/apps/grant-abc"],
   ]);
   assert.match(target, /^\/apps\/grant-abc\?remove_error=/);

@@ -84,7 +84,8 @@ async function deleteRegistration(clientId: string, cookie: string): Promise<num
 
 async function revokeAsOwner(grantId: string, bearer: string): Promise<number> {
 	const response = await fetch(`${world.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
-		headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+		body: JSON.stringify({ pdpp_disposition: "keep" }),
+		headers: { Accept: "application/json", Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
 		method: "POST",
 	});
 	await response.arrayBuffer();

@@ -137,7 +137,7 @@ test("the sentence about what removing access does is in the confirm step, not s
   assert.match(closed, /Remove access/);
   assert.doesNotMatch(closed, /will no longer be able to read your data/);
   const open = await renderApp({ app, demo: "app-remove-question" });
-  assert.match(open, /will no longer be able to read your data\. It keeps anything it already read\./);
+  assert.match(open, /will no longer be able to read your data\./);
   assert.match(open, /role="alertdialog"/);
   assert.match(open, /<strong>Remove [^<]+access\?<\/strong>/, "the question is in heading weight");
   assert.equal(open.match(/>Remove access</g)?.length, 1, "only the question's own Remove access button shows");

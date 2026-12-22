@@ -23,14 +23,14 @@ Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 // biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
 const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@testing-library/react");
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
-let calls: { client_ids: string[] }[] = [];
+let calls: { client_ids: string[]; pdpp_disposition: string }[] = [];
 let failRemoval = false;
 let failMessage = "No.";
 let failureReason: "partial" | "unknown" | undefined;
 let removalGate: Promise<void> | undefined;
 mock.module("./remove-app-action.ts", {
   namedExports: {
-    removeAppAction: (input: { client_ids: string[] }) => {
+    removeAppAction: (input: { client_ids: string[]; pdpp_disposition: string }) => {
       calls.push(input);
       const result = failRemoval ? { ok: false, message: failMessage, failureReason } : { ok: true, message: null };
       return removalGate ? removalGate.then(() => result) : Promise.resolve(result);
@@ -58,6 +58,13 @@ afterEach(() => {
 });
 after(() => dom.window.close());
 
+const keepData = (question: Element) => {
+  const choice = question.querySelector('[data-ending-choice="keep"]');
+  assert.ok(choice, "the question asks what happens to the data");
+  assert.equal(question.querySelectorAll("input:checked").length, 0, "nothing is chosen for the person");
+  fireEvent.click(choice);
+};
+
 const grant = (id: string) => ({
   source: { kind: "connector" as const, id: "gmail", connector_id: "gmail", connection_id: "mail" },
   kinds: ["messages"], in_force: true, first_issued_at: "2026-11-01T00:00:00Z", expires_at: null, stopped_at: null,
@@ -80,6 +87,8 @@ test("Remove all ends every connection of the joined row and no other app", asyn
   assert.ok(screen.getByText("Approvals"));
   fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
   const question = await screen.findByRole("alertdialog");
+  assert.equal((within(question).getByRole("button", { name: "Remove all" }) as HTMLButtonElement).disabled, true, "no answer, no removal");
+  keepData(question);
   fireEvent.click(within(question).getByRole("button", { name: "Remove all" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, fourteen.map((registration) => registration.client_id));
@@ -92,6 +101,7 @@ test("a connection is removed on its own, and the others stay", async () => {
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 14, "each connection has its own remove control");
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Allowed/ })[3]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Claude: Allowed/ }));
+  keepData(await screen.findByRole("alertdialog"));
   fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, ["cli_3"]);
@@ -106,6 +116,7 @@ test("full access and approval can be removed independently from the same app", 
   fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
   const approvalQuestion = screen.getByRole("alertdialog");
   assert.match(approvalQuestion.textContent ?? "", /keeps its full access/);
+  keepData(approvalQuestion);
   fireEvent.click(within(approvalQuestion).getByRole("button", { name: "Remove approved access" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(fullAccessCalls, []);
@@ -123,6 +134,7 @@ test("removing an approval stays explicit when full access could not be checked"
   fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
   const question = screen.getByRole("alertdialog");
   assert.match(question.textContent ?? "", /Any full access stays in place/);
+  keepData(question);
   fireEvent.click(within(question).getByRole("button", { name: "Remove approved access" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, group.clientIds);
@@ -246,6 +258,7 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 8);
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Allowed/ })[0]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Codex: Allowed/ }));
+  keepData(await screen.findByRole("alertdialog"));
   fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
@@ -396,7 +409,9 @@ function openConfirmation() {
   const row = screen.getByRole("link", { name: connectionName }).parentElement;
   assert.ok(row);
   fireEvent.click(within(row).getByRole("button", { name: removeName }));
-  return screen.getByRole("alertdialog", { name: questionName });
+  const question = screen.getByRole("alertdialog", { name: questionName });
+  keepData(question);
+  return question;
 }
 
 type RemovalStatus = "pending" | "removing" | "failed" | "succeeded";
@@ -456,7 +471,7 @@ for (const transition of transitions) {
           assert.ok(!screen.queryByRole("alertdialog", { name: questionName }));
           assert.equal(screen.queryAllByRole("button", { name: removeName }).length, Number(Boolean(transition.before)));
         });
-        assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
+        assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }]);
         assert.ok(screen.getByRole("link", { name: connectionName }));
         assert.ok(screen.getByRole("link", { name: /Nov[ \u00a0]10.*never used/ }));
       }
@@ -497,7 +512,7 @@ for (const transition of transitions) {
           failRemoval = false;
           fireEvent.click(retry);
           await waitFor(() => assert.ok(!screen.queryByText("Access could not be removed.")));
-          assert.deepEqual(calls, [{ client_ids: [earlierClient] }, { client_ids: [earlierClient] }]);
+          assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }, { client_ids: [earlierClient], pdpp_disposition: "keep" }]);
           assert.equal(screen.queryByRole("button", { name: removeName }), null);
         } else {
           assert.equal(screen.queryByRole("button", { name: "Try again" }), null);
@@ -528,6 +543,7 @@ async function failRemovalOf(message: string, reason?: "partial" | "unknown") {
   render(React.createElement(AppPage, { app: group }));
   fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
   const question = screen.getByRole("alertdialog");
+  keepData(question);
   await React.act(async () => { fireEvent.click(within(question).getByRole("button", { name: "Remove all" })); });
   assert.ok(screen.getByText("Access could not be removed."));
 }
@@ -539,7 +555,7 @@ test("a failed removal says why only when known, never prints raw failure text, 
   failRemoval = false;
   await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
   assert.equal(screen.queryByText("Access could not be removed."), null);
-  assert.deepEqual(calls, [{ client_ids: group.clientIds }, { client_ids: group.clientIds }]);
+  assert.deepEqual(calls, [{ client_ids: group.clientIds, pdpp_disposition: "keep" }, { client_ids: group.clientIds, pdpp_disposition: "keep" }]);
 });
 
 test("a partial removal receipt says some access is still in place", async () => {
@@ -563,9 +579,9 @@ test("an earlier connection with a partial removal receipt keeps its scoped retr
   await React.act(async () => { fireEvent.click(within(confirmation).getByRole("button", { name: removeName })); });
   assert.ok(screen.getByText("Access could not be removed."));
   assert.ok(screen.getByText("Some of this access is still in place."));
-  assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
+  assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }]);
   failRemoval = false;
   await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
   assert.equal(screen.queryByText("Access could not be removed."), null);
-  assert.deepEqual(calls, [{ client_ids: [earlierClient] }, { client_ids: [earlierClient] }]);
+  assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }, { client_ids: [earlierClient], pdpp_disposition: "keep" }]);
 });

@@ -192,7 +192,7 @@ export function AppsGroups({
                 </RowGroup>
               ) : null}
               {foldShown ? (
-                <RowGroup note="Don’t recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
+                <RowGroup note="Don’t recognize an app, or no longer use it? Remove its access. You choose what happens to the data it already has.">
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => setSelected(visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
@@ -206,7 +206,6 @@ export function AppsGroups({
                     >
                       <Text as="p">Remove access for {formatCount(chosen.length, language)} apps?</Text>
                       <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {countWords(appSourceCount(app), { one: "data source", other: "data sources" }, language)}</li>)}</ul>
-                      <Text as="p">They keep anything they already read.</Text>
                       <EndingChoice
                         app={approvalEachApp}
                         id="remove-unused"

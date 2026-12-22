@@ -23,7 +23,7 @@ test("web-address practice includes stored and derived names and an unknown dyna
   ]);
   const [first] = registrations;
   assert.ok(first);
-  assert.equal((await source.removeAppAccess({ client_ids: [first.client_id] })).ended_count, 1);
+  assert.equal((await source.removeAppAccess({ client_ids: [first.client_id], pdpp_disposition: "keep" })).ended_count, 1);
   assert.equal((await source.listAppAccess()).data[1]?.sources[0]?.in_force, true);
 });
 
@@ -31,9 +31,9 @@ test("practice removal updates only the local complete app list and is repeatabl
   const source = createAppAccessDemoDataSource();
   const first = (await source.listAppAccess()).data[0];
   assert.ok(first);
-  assert.equal((await source.removeAppAccess({ client_ids: [first.client_id] })).ended_count, 1);
+  assert.equal((await source.removeAppAccess({ client_ids: [first.client_id], pdpp_disposition: "keep" })).ended_count, 1);
   assert.equal((await source.listAppAccess()).data[0]?.sources[0]?.in_force, false);
-  assert.equal((await source.removeAppAccess({ client_ids: [first.client_id] })).ended_count, 0);
+  assert.equal((await source.removeAppAccess({ client_ids: [first.client_id], pdpp_disposition: "keep" })).ended_count, 0);
 });
 
 test("practice apps supply complete access facts without a live request", () => {

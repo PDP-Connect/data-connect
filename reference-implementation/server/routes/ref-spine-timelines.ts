@@ -26,6 +26,8 @@ import {
   type RefSpineRunTerminalStatus,
 } from "../../operations/ref-spine-events-page/index.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope } from "../person-scope.ts";
+import { readOwnerGrantConsent } from "../stores/grant-consent-storage.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -163,6 +165,24 @@ export function mountRefTraceTimeline(app: AppLike, ctx: MountRefSpineTimelinesC
 
 export function mountRefGrantTimeline(app: AppLike, ctx: MountRefSpineTimelinesContext): void {
   mountTimeline(app, ctx, "/_ref/grants/:grantId/timeline", "grant", "grantId", "Grant timeline not found");
+  app.get("/_ref/grants/:grantId/consent", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
+    try {
+      const grantId = decodeURIComponent(req.params.grantId as string);
+      const scope = ownPersonScope(req);
+      const result = await readOwnerGrantConsent(grantId, scope);
+      if (result.kind === "grant_not_found") {
+        ctx.pdppError(res, 404, "not_found", "Grant timeline not found");
+        return;
+      }
+      if (result.kind === "review_not_found") {
+        ctx.pdppError(res, 404, "consent_review_not_found", "No retained consent review for this grant");
+        return;
+      }
+      return res.json(result.value);
+    } catch (err) {
+      return ctx.handleError(res, err);
+    }
+  });
 }
 
 export function mountRefRunTimeline(app: AppLike, ctx: MountRefSpineTimelinesContext): void {
