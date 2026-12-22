@@ -19,6 +19,7 @@ import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
+const GRANT_LIFECYCLE = "https://pdpp.dev/grant-lifecycle";
 
 function start(extra: Record<string, unknown> = {}): Promise<TestServer> {
   return startServer({
@@ -46,8 +47,8 @@ for (const [label, extra] of [
     const server = await start(extra);
     try {
       const doc = await metadata(`http://localhost:${server.asPort}`);
-      assert.deepEqual(doc.authorization_details_types_supported, [DATA_ACCESS]);
-      assert.deepEqual(doc.pdpp_authorization_details_types_supported, [DATA_ACCESS]);
+      assert.deepEqual(doc.authorization_details_types_supported, [DATA_ACCESS, GRANT_LIFECYCLE]);
+      assert.deepEqual(doc.pdpp_authorization_details_types_supported, [DATA_ACCESS, GRANT_LIFECYCLE]);
     } finally {
       await closeTestServer(server);
     }

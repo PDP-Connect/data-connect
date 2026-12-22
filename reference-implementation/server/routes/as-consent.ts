@@ -36,6 +36,7 @@ import { isDamagedPendingRequestError, isOwnerOnlyRefusal, type PendingConsentAc
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+import { type LifecycleRecoveryReview, lifecycleRecoveryReviewJson } from "../stores/lifecycle-recovery-review.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import type { ConsentSourceName, ConsentSourceNameLookup, ConsentUiRenderer, PendingGrant } from "./as-consent-ui-helpers.ts";
@@ -43,6 +44,7 @@ import {
   consentDisplayAccounts,
   HOSTED_DENIAL_COPY,
   renderPendingConsentNotFoundHtml,
+  renderLifecycleRecoveryHtml,
   renderUnmetRequestHtml,
   renderPendingGrantConsentHtml,
   resolvePendingSourceNames,
@@ -164,6 +166,14 @@ export interface MountAsConsentContext {
     deviceCode: string | null,
     opts: { packageId: string; token: string }
   ) => Promise<{ redirect_uri: string; code: string; issuer?: string | null; state?: string | null } | null>;
+  /** An app's request to look up grants it already received: its review and its one approval. */
+  lifecycleRecovery?: {
+    approve: (
+      deviceCode: string,
+      scope: PersonScope
+    ) => Promise<{ code: string; issuer: string | null; redirectUri: string; state: string | null } | null>;
+    read: (deviceCode: string, scope: PersonScope) => Promise<{ review: LifecycleRecoveryReview | undefined } | null>;
+  };
   ownerAuth: OwnerAuth;
   pdppError: PdppErrorFn;
   providerName: string;
@@ -178,6 +188,14 @@ export interface MountAsConsentContext {
    */
   resolveIssuer: (req: RouteRequest) => string;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
+}
+
+/** Said for every request that names a permission this owner did not give this app; never says which one. */
+const RECOVERY_UNMET_REASON =
+  "This app asked to look up permissions that were not all given to it by this account, so this can't be approved.";
+
+function sendRecoveryRefusal(res: RouteResponse): void {
+  res.status(400).json({ error: "invalid_authorization_details", error_description: RECOVERY_UNMET_REASON });
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
@@ -771,6 +789,18 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return false;
   }
 
+  /** The signed-in person's view of an app's request to restore grant history; null for any other request. */
+  async function pendingLifecycleRecovery(req: RouteRequest, requestUri: string | null | undefined) {
+    const deviceCode = requestUri ? ctx.consentStore.parseRequestUri(requestUri) : null;
+    const { lifecycleRecovery } = ctx;
+    if (!(deviceCode && lifecycleRecovery)) {
+      return null;
+    }
+    const scope = ownPersonScope(req);
+    const pending = await lifecycleRecovery.read(deviceCode, scope);
+    return pending && { ...pending, approve: () => lifecycleRecovery.approve(deviceCode, scope) };
+  }
+
   // Primary consent shell for the current provider-connect request/approval profile.
   app.get(
     "/consent",
@@ -781,6 +811,38 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         const requestUri = await resolveConsentReviewRequestUri(req);
         if (!requestUri) {
           ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
+          return;
+        }
+        const recovery = await pendingLifecycleRecovery(req, requestUri);
+        if (recovery && isClientCall(req)) {
+          if (recovery.review) {
+            res.json(lifecycleRecoveryReviewJson(recovery.review));
+            return;
+          }
+          sendRecoveryRefusal(res);
+          return;
+        }
+        if (recovery) {
+          const csrf = ctx.ownerAuth.ensureCsrfToken(req, res);
+          res.send(
+            recovery.review
+              ? renderLifecycleRecoveryHtml(
+                  recovery.review,
+                  requestUri,
+                  csrf,
+                  ctx.ownerAuth.csrfFieldName,
+                  ctx.providerName,
+                  ctx.consentUi
+                )
+              : renderUnmetRequestHtml(
+                  RECOVERY_UNMET_REASON,
+                  requestUri,
+                  csrf,
+                  ctx.ownerAuth.csrfFieldName,
+                  ctx.providerName,
+                  ctx.consentUi
+                )
+          );
           return;
         }
         const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, {
@@ -954,6 +1016,26 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         if (rejectFinalApprovalFrozenFacts(req, res)) {
           return;
         }
+        const recovery = await pendingLifecycleRecovery(req, requestUri);
+        if (recovery) {
+          const delivery = await recovery.approve();
+          if (!delivery) {
+            sendRecoveryRefusal(res);
+            return;
+          }
+          const location = buildAuthorizationResponseUrl(
+            delivery.redirectUri,
+            delivery.issuer ?? ctx.resolveIssuer(req),
+            { code: delivery.code, state: delivery.state }
+          );
+          applyCredentialResponseNoStoreHeaders(res);
+          if (isClientCall(req)) {
+            res.json({ redirect_uri: location });
+            return;
+          }
+          res.redirect(302, location);
+          return;
+        }
         if (await rejectInvalidReviewedBatchApproval(req, res, requestUri, batchSelection)) {
           return;
         }
@@ -1009,6 +1091,9 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       try {
         const deps = buildConsentDecisionDeps(req);
         const committed: { deviceCode: string | null } = { deviceCode: null };
+        // Core "Lifecycle recovery": a request naming a grant that is not this app's ends as an invalid request, not as the
+        // owner's refusal.
+        const recovery = await pendingLifecycleRecovery(req, requestUriFrom(req));
         const outcome = await executeAsConsentDecision(
           {
             action: "deny",
@@ -1048,8 +1133,9 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.redirect(
             302,
             buildAuthorizationResponseUrl(callback.redirectUri, callback.issuer ?? ctx.resolveIssuer(req), {
-              error: "access_denied",
-              error_description: "The owner denied the request",
+              ...(recovery && !recovery.review
+                ? { error: "invalid_authorization_details", error_description: "The grant-lifecycle request was rejected" }
+                : { error: "access_denied", error_description: "The owner denied the request" }),
               state: callback.state,
             })
           );

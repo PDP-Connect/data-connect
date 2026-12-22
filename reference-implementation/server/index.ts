@@ -167,7 +167,9 @@ import {
   deleteRegisteredClient,
   connectorDeclarationDigest,
   exchangeGrantScopedDeviceCode,
+  approveLifecycleRecovery,
   exchangeOAuthAuthorizationCode,
+  readPendingLifecycleRecovery,
   exchangeOAuthRefreshToken,
   getAcceptedDeclarationDigest,
   getCimdDocument,
@@ -633,6 +635,8 @@ import { mountRefRunObservations } from "./routes/ref-run-observations.ts";
 import { mountRefRunStatus } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
+import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
+import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
 import { mountRefAppAccess } from "./routes/ref-app-access.ts";
 import { mountRefGrantTimeline, mountRefRunTimeline, mountRefTraceTimeline } from "./routes/ref-spine-timelines.ts";
@@ -5951,6 +5955,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefTraces(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefTraces>[1]);
   mountRefGrants(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefGrants>[1]);
   mountRefRuns(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefRuns>[1]);
+  mountRefLifecycleTokenDisable(app as unknown as Parameters<typeof mountRefLifecycleTokenDisable>[0], {
+    disableLifecycleToken: disableLifecycleTokenForOwner,
+    disableLifecycleTokensOfGrant,
+    handleError,
+    pdppError,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+  } as unknown as Parameters<typeof mountRefLifecycleTokenDisable>[1]);
 
   mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
@@ -7743,6 +7755,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     issueOAuthAuthorizationCodeForDeviceCode,
     issueOAuthAuthorizationCodeForPackageDeviceCode,
+    lifecycleRecovery: { approve: approveLifecycleRecovery, read: readPendingLifecycleRecovery },
     ownerAuth,
     pdppError,
     providerName,

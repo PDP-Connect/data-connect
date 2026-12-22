@@ -43,6 +43,12 @@ import {
   verifyPrivateKeyJwtClientAssertion,
 } from "./oauth-client-auth.ts";
 import { claimLifecycleClientAssertionJti } from "./stores/lifecycle-client-assertion-replay.ts";
+import {
+  parseLifecycleRecoveryAuthorizationDetails,
+  redeemApprovedLifecycleRecoveryCode,
+  storeApprovedLifecycleRecoveryCode,
+} from "./stores/lifecycle-recovery.ts";
+import { type LifecycleRecoveryReview, readLifecycleRecoveryReview } from "./stores/lifecycle-recovery-review.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
@@ -256,6 +262,15 @@ interface UnmetRequest {
   request_version: string;
   trace_context: TraceContext;
   unmet: { code: string; message: string; source_ids: string[] };
+}
+
+/** An app's request to look up grants it already received. It never becomes a data grant. */
+interface LifecycleRecoveryRequest {
+  client: PendingRequestClient;
+  grant_ids: readonly string[];
+  request_kind: "pdpp_lifecycle_recovery";
+  request_version: string;
+  trace_context: TraceContext;
 }
 
 interface BatchEntry {
@@ -583,6 +598,8 @@ interface OwnerDeviceApprovalInput {
 
 interface OAuthPendingCodeRow extends DbRow {
   client_id: string;
+  code_challenge: string;
+  code_challenge_method: string;
   consumed_at: string | null;
   device_code: string;
   expires_at: string;
@@ -713,6 +730,12 @@ interface PreRegisteredClientInput {
 }
 
 interface PendingConsentStore {
+  /** The one approval of a lifecycle recovery request; changes nothing once it is decided or expired. */
+  claimLifecycleRecovery: (input: {
+    approvedAt: string;
+    deviceCode: string;
+    owner: PersonScope;
+  }) => MaybePromise<StoreWriteResult>;
   getByApprovalId: (approvalId: string) => MaybePromise<PendingConsentRow | null>;
   getByDeviceCode: (deviceCode: string) => MaybePromise<PendingConsentRow | null>;
   insert: (input: {
@@ -2208,12 +2231,20 @@ function isUnmetRequest(request: unknown): request is UnmetRequest {
   return isRecord(request) && request.request_kind === "pdpp_unmet_request" && isRecord(request.unmet);
 }
 
+function isLifecycleRecoveryRequest(request: unknown): request is LifecycleRecoveryRequest {
+  return isRecord(request) && request.request_kind === "pdpp_lifecycle_recovery" && Array.isArray(request.grant_ids);
+}
+
+function lifecycleRecoveryHasItsOwnPage(): AuthError {
+  return bindingError("invalid_request", "Open this app's own link to decide this request");
+}
+
 function isStagedBatchRequest(request: unknown): request is StagedBatchRequest {
   return isRecord(request) && request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries);
 }
 
 function getRequestTraceContext(
-  request: Partial<PendingRequest | StagedBatchRequest | UnmetRequest>,
+  request: Partial<PendingRequest | StagedBatchRequest | UnmetRequest | LifecycleRecoveryRequest>,
   scenarioId?: string | null
 ): TraceContext {
   if (request?.trace_context?.trace_id && request?.trace_context?.request_id) {
@@ -2367,6 +2398,9 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   // A request this server can't meet can only be declined: approving it answers with the reason the review shows.
   if (isUnmetRequest(request)) {
     throw bindingError(request.unmet.code, request.unmet.message);
+  }
+  if (isLifecycleRecoveryRequest(request)) {
+    throw lifecycleRecoveryHasItsOwnPage();
   }
   const unsupportedRequestFields = Object.keys(request).filter(
     (field) => !SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS.has(field)
@@ -3035,6 +3069,12 @@ const postgresPendingConsentStore: PendingConsentStore = {
         approvalId,
       ]
     ),
+  claimLifecycleRecovery: ({ approvedAt, deviceCode, owner }) =>
+    pgExec(
+      `UPDATE pending_consents SET status = 'approved', subject_id = $1, approved_at = $2
+       WHERE device_code = $3 AND status = 'pending' AND expires_at > $2`,
+      [requirePersonScope(owner).personId, approvedAt, deviceCode]
+    ),
   markApproved: ({ deviceCode, subjectId, grantId, tokenId, aiTrainingConsented, approvedAt }) =>
     pgExec(
       `UPDATE pending_consents
@@ -3100,6 +3140,13 @@ const sqlitePendingConsentStore: PendingConsentStore = {
       createdAt,
       expiresAt,
       approvalId,
+    ]),
+  claimLifecycleRecovery: ({ approvedAt, deviceCode, owner }) =>
+    exec(referenceQueries.authPendingConsentsClaimLifecycleRecovery, [
+      requirePersonScope(owner).personId,
+      approvedAt,
+      deviceCode,
+      approvedAt,
     ]),
   markApproved: ({ deviceCode, subjectId, grantId, tokenId, aiTrainingConsented, approvedAt }) =>
     exec(referenceQueries.authPendingConsentsMarkApproved, [
@@ -4559,8 +4606,8 @@ async function getPendingConsentRow(deviceCode: string): Promise<PendingConsentR
   return await getPendingConsentStore().getByDeviceCode(deviceCode);
 }
 
-function serializePendingConsentParams(params: PendingRequest | StagedBatchRequest | UnmetRequest): string {
-  if (isUnmetRequest(params)) {
+function serializePendingConsentParams(params: PendingRequest | StagedBatchRequest | UnmetRequest | LifecycleRecoveryRequest): string {
+  if (isUnmetRequest(params) || isLifecycleRecoveryRequest(params)) {
     return JSON.stringify(params);
   }
   if (isStagedBatchRequest(params)) {
@@ -4576,7 +4623,7 @@ function serializePendingConsentParams(params: PendingRequest | StagedBatchReque
 /** Stage a pending consent under a fresh user code and return that code. Also drops long-expired requests. */
 async function createPendingConsent(
   deviceCode: string,
-  params: PendingRequest | StagedBatchRequest | UnmetRequest,
+  params: PendingRequest | StagedBatchRequest | UnmetRequest | LifecycleRecoveryRequest,
   expiresAt: string
 ): Promise<string> {
   const createdAt = nowIso();
@@ -7941,6 +7988,13 @@ export async function initiateGrant(
   opts: InitiateGrantOptions = {}
 ): Promise<Record<string, unknown>> {
   const preparedOpts = await prepareInitiateGrantOptions(opts);
+  const recovery = parseLifecycleRecoveryAuthorizationDetails(input.authorization_details, input.scope);
+  if (recovery.kind === "invalid_authorization_details" || (recovery.kind === "recovery" && opts.deviceAuthorization)) {
+    throw bindingError("invalid_authorization_details", "The grant-lifecycle authorization detail is malformed or not alone");
+  }
+  if (recovery.kind === "recovery") {
+    return await stageLifecycleRecovery(input, preparedOpts, recovery.grantIds);
+  }
   try {
     return requiresStagedGrantBatch(input)
       ? await initiateStagedGrantBatch(input, preparedOpts)
@@ -7985,8 +8039,7 @@ async function stageUnmetRequest(
     request,
     await requireInitiationRegisteredClient(request, opts, traceContext)
   );
-  const deviceCode = generateId("dc");
-  const userCode = await createPendingConsent(deviceCode, request, expiresInIso(300));
+  const staged = await stagePendingRequest(request, opts);
   if (!recorded) {
     await emitSpineEvent({
       actor_id: request.client.client_id,
@@ -8002,6 +8055,16 @@ async function stageUnmetRequest(
       trace_id: traceContext.trace_id,
     });
   }
+  return staged;
+}
+
+/** Puts a request that is not a data grant before the owner, and answers the app as for any other request. */
+async function stagePendingRequest(
+  request: UnmetRequest | LifecycleRecoveryRequest,
+  opts: InitiateGrantOptions
+): Promise<Record<string, unknown>> {
+  const deviceCode = generateId("dc");
+  const userCode = await createPendingConsent(deviceCode, request, expiresInIso(300));
   const requestUri = buildPendingConsentRequestUri(deviceCode);
   return {
     authorization_url: buildPendingConsentAuthorizationUrl(requestUri, {
@@ -8009,8 +8072,117 @@ async function stageUnmetRequest(
     }),
     expires_in: 300,
     request_uri: requestUri,
-    trace_context: traceContext,
+    trace_context: request.trace_context,
     user_code: userCode,
+  };
+}
+
+/**
+ * Stages an app's request to look up its own earlier grants. Whether they are its grants is checked only for the
+ * signed-in owner, so the app gets the same answer for any grant id.
+ */
+async function stageLifecycleRecovery(
+  input: Record<string, unknown>,
+  opts: InitiateGrantOptions,
+  grantIds: readonly string[]
+): Promise<Record<string, unknown>> {
+  const clientId = input.client_id;
+  if (!isNonEmptyString(clientId)) {
+    throw bindingError("invalid_request", "client_id is required");
+  }
+  const traceContext = getRequestTraceContext({}, opts.scenarioId || null);
+  const request: LifecycleRecoveryRequest = {
+    client: { client_display: normalizeClientDisplay(input.client_display), client_id: clientId },
+    grant_ids: grantIds,
+    request_kind: "pdpp_lifecycle_recovery",
+    request_version: "reference.v1",
+    trace_context: traceContext,
+  };
+  applyRegisteredClientToPendingRequestClient(
+    request,
+    await requireInitiationRegisteredClient(request, opts, traceContext)
+  );
+  return await stagePendingRequest(request, opts);
+}
+
+type PendingLifecycleRecovery = {
+  readonly authorization: OAuthPendingCodeRow | null;
+  readonly clientId: string;
+  /** Absent when any named grant is not one this owner gave this app; which one is never said. */
+  readonly review: LifecycleRecoveryReview | undefined;
+  readonly traceContext: TraceContext;
+};
+
+/** The open recovery request behind this link, reviewed for this owner; null when the link is for anything else. */
+export async function readPendingLifecycleRecovery(
+  deviceCode: string,
+  scope: PersonScope
+): Promise<PendingLifecycleRecovery | null> {
+  const pending = await getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
+  if (pending?.status !== "pending" || isExpired(pending)) {
+    return null;
+  }
+  const request = readPendingConsentRequest(pending.params_json);
+  if (!isLifecycleRecoveryRequest(request)) {
+    return null;
+  }
+  const clientId = request.client.client_id;
+  const authorization = await getOAuthCodeStore().getByDeviceCode(deviceCode);
+  // Without a registered return address there is nowhere to deliver the result, so it can only be declined.
+  const deliverable =
+    authorization?.client_id === clientId &&
+    authorization.status === "pending" &&
+    authorization.code_challenge_method === "S256" &&
+    !isExpired(authorization);
+  return {
+    authorization: deliverable ? authorization : null,
+    clientId,
+    review: deliverable ? await readLifecycleRecoveryReview(scope, clientId, request.grant_ids) : undefined,
+    traceContext: requirePersistedPendingTraceContext(pending),
+  };
+}
+
+/** Records the owner's Allow once and returns where to send the one-time code; null when it can't be approved. */
+export async function approveLifecycleRecovery(
+  deviceCode: string,
+  scope: PersonScope
+): Promise<{ code: string; issuer: string | null; redirectUri: string; state: string | null } | null> {
+  const pending = await readPendingLifecycleRecovery(deviceCode, scope);
+  if (!(pending?.review && pending.authorization)) {
+    return null;
+  }
+  const { authorization, review, traceContext } = pending;
+  const approvedAt = nowIso();
+  const claimed = await getPendingConsentStore().claimLifecycleRecovery({
+    approvedAt,
+    deviceCode,
+    owner: scope,
+  });
+  if (claimed.changes !== 1) {
+    return null;
+  }
+  const code = await storeApprovedLifecycleRecoveryCode(review, authorization.redirect_uri, authorization.code_challenge);
+  await getOAuthCodeStore().markExpiredByDeviceCode(deviceCode);
+  await emitSpineEvent({
+    actor_id: scope.personId,
+    actor_type: "subject",
+    client_id: pending.clientId,
+    data: { grant_ids: review.grants.map((grant) => grant.grantId) },
+    event_type: "consent.lifecycle_recovery_approved",
+    object_id: deviceCode,
+    object_type: "pending_consent",
+    request_id: traceContext.request_id,
+    scenario_id: traceContext.scenario_id,
+    status: "succeeded",
+    subject_id: scope.personId,
+    subject_type: "subject",
+    trace_id: traceContext.trace_id,
+  });
+  return {
+    code,
+    issuer: authorization.issuer ?? null,
+    redirectUri: authorization.redirect_uri,
+    state: authorization.state,
   };
 }
 
@@ -9603,6 +9775,9 @@ async function displayPendingConsent(
   if (isUnmetRequest(request)) {
     throw bindingError(request.unmet.code, request.unmet.message);
   }
+  if (isLifecycleRecoveryRequest(request)) {
+    throw lifecycleRecoveryHasItsOwnPage();
+  }
   if (hasPersistedApprovalReview(row)) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
   }
@@ -10573,7 +10748,8 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
   getByDeviceCode: (deviceCode) =>
     pgOne<OAuthPendingCodeRow>(
       `SELECT id, device_code, client_id, redirect_uri, state, status, expires_at,
-              code AS issued_code, grant_id, package_id, token_id, issued_at, consumed_at, issuer
+              code AS issued_code, grant_id, package_id, token_id, issued_at, consumed_at, issuer,
+              code_challenge, code_challenge_method
          FROM oauth_authorization_codes
          WHERE device_code = $1`,
       [deviceCode]
@@ -12807,6 +12983,14 @@ export async function exchangeOAuthAuthorizationCode({
   projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   const normalized = requireOAuthAuthorizationCodeExchangeInput({ clientId, code, codeVerifier, redirectUri });
+  if (normalized.code.startsWith("lrc_")) {
+    // The endpoint has authenticated the client; the stored code is bound to it, its address and its verifier.
+    const recovered = await redeemApprovedLifecycleRecoveryCode(normalized);
+    if (!recovered) {
+      throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
+    }
+    return recovered;
+  }
   const oauthCodeStore = getOAuthCodeStore();
   const row = requireRedeemableOAuthAuthorizationCode(
     await oauthCodeStore.getByCode(normalized.code),
@@ -14104,6 +14288,9 @@ function describeStoredPendingRequest(request: unknown): { clientId: string; dat
   }
   if (isUnmetRequest(request)) {
     return { clientId: request.client.client_id, data: { source_ids: request.unmet.source_ids } };
+  }
+  if (isLifecycleRecoveryRequest(request)) {
+    return { clientId: request.client.client_id, data: { lifecycle_recovery: true } };
   }
   requireStructuredPendingRequestShape(request);
   return {
