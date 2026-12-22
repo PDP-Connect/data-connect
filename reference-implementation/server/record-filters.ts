@@ -34,7 +34,7 @@ interface ManifestStream {
 export type CompiledFilter =
   | (ClientFilter & { fieldSchema?: never; operators?: never })
   | { field: string; kind: "exact"; value: string }
-  | { field: string; kind: "range"; fieldSchema: Schema; operators: Record<string, number | string> };
+  | { field: string; kind: "range"; fieldSchema: Schema; operators: Record<string, number | string>; typedOperators?: Record<string, string> };
 interface CompiledFilterInput {
   type?: FilterField["type"];
   operator?: string | null;
@@ -42,6 +42,7 @@ interface CompiledFilterInput {
   fieldSchema?: Schema;
   kind?: string;
   operators?: Record<string, number | string | null>;
+  typedOperators?: Record<string, string>;
   value?: string;
 }
 interface SearchPlanEntry {
@@ -482,6 +483,8 @@ function compileRangeFilter(
   }
   const declaredOperatorSet = new Set(declaredOperators);
   const operators: Record<string, number | string> = {};
+  const typedOperators: Record<string, string> = {};
+  const format = fieldSchema.format === "date" || fieldSchema.format === "date-time" ? fieldSchema.format : undefined;
 
   for (const [operator, operand] of operatorEntries) {
     if (!SUPPORTED_RANGE_OPERATORS.has(operator)) {
@@ -495,6 +498,12 @@ function compileRangeFilter(
     if ((fieldSchema.format === "date" && !isFullDate) || (fieldSchema.format === "date-time" && isFullDate)) {
       throw invalidQueryError(`Invalid range value for '${field}': a ${fieldSchema.format} field takes a ${fieldSchema.format}`);
     }
+    if (format !== undefined) {
+      if (typeof operand !== "string" || compareRecordBounds(operand, operand, format) === null) {
+        throw invalidQueryError(`Invalid range value for '${field}'`);
+      }
+      typedOperators[operator] = operand;
+    }
     const comparable = coerceComparableValue(operand, fieldSchema, { strict: true });
     if (comparable === null) {
       throw invalidQueryError(`Invalid range value for '${field}'`);
@@ -502,7 +511,7 @@ function compileRangeFilter(
     operators[operator] = comparable;
   }
 
-  return { field, fieldSchema, kind: "range", operators };
+  return { field, fieldSchema, kind: "range", operators, ...(Object.keys(typedOperators).length ? { typedOperators } : {}) };
 }
 
 export function compileRequestFilters(
@@ -593,6 +602,20 @@ export function passesRequestFilters(
     if (filter.kind === "exact") {
       if (String(value) !== filter.value) {
         return false;
+      }
+      continue;
+    }
+
+    const format = filter.fieldSchema?.format;
+    if (filter.typedOperators && (format === "date" || format === "date-time")) {
+      if (typeof value !== "string") return false;
+      for (const [operator, bound] of Object.entries(filter.typedOperators)) {
+        const comparison = compareRecordBounds(value, bound, format);
+        if (comparison === null ||
+          (operator === "gte" && comparison < 0) ||
+          (operator === "gt" && comparison <= 0) ||
+          (operator === "lte" && comparison > 0) ||
+          (operator === "lt" && comparison >= 0)) return false;
       }
       continue;
     }
