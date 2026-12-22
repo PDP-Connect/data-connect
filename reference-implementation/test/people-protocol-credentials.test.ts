@@ -9,6 +9,8 @@ import { approveOwnerDeviceAuthorization, initiateOwnerDeviceAuthorization } fro
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
+import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
+import { changedTables, hashPersonRows } from "./helpers/people/row-fingerprint.ts";
 import { gmailManifest, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 /** A parsed JSON answer, read by field name; the shape differs per route, so the fields stay untyped. */
@@ -139,7 +141,9 @@ const LIFECYCLE_PROOF = "AS POST /oauth/grant-lifecycle";
 const AUTHORIZE_PROOF = "a consent challenge or authorization request made for one person cannot be read or decided by the other";
 
 test(LIFECYCLE_PROOF, async () => {
-  const { B } = world.people;
+  const { A, B } = world.people;
+  const db = openPersonalDb(world.backend);
+  const rowsOfA = async () => await hashPersonRows(db, await readSchema(db), A.subject);
   const client = await registerClient();
   const tokenA = await exchange(client, await approveFor("A", client));
   const tokenB = await exchange(client, await approveFor("B", client));
@@ -149,11 +153,13 @@ test(LIFECYCLE_PROOF, async () => {
   assert.equal(own.status, 200, own.text);
   assert.equal(own.body.grants[0].read_state, "active");
   // The same app, holding B's credential, learns nothing about A's grant: the answer is that of a grant that does not exist.
+  const beforeA = await rowsOfA();
   const others = await ask(tokenB.body.access_token, tokenA.body.grant_id);
   const unknown = await ask(tokenB.body.access_token, "grant_unknown");
   assert.deepEqual(others.body.grants, [{ error: "invalid_grant", grant_id: tokenA.body.grant_id }]);
   assert.deepEqual(unknown.body.grants, [{ error: "invalid_grant", grant_id: "grant_unknown" }]);
   assert.equal(others.status, unknown.status);
+  assert.deepEqual(changedTables(beforeA, await rowsOfA()), [], "none of A's rows changed");
 });
 
 test(AUTHORIZATION_CODE_PROOF, async () => {

@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "8e3649b887f4ed1653d67ef1e31361a844423458",
+      "suite": "14c1ff4c62eecbac672202bb3dee13fa403f69e9",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -24,11 +24,15 @@
     ],
     "envNames": [
       "OWNER_TOKEN",
-      "OWNER_PASSWORD"
+      "OWNER_PASSWORD",
+      "RS_CLIENT_ID",
+      "RS_CLIENT_SECRET"
     ]
   },
   "configurations": {
-    "builds": ["durable"]
+    "builds": [
+      "durable"
+    ]
   },
   "listeners": [
     "AS",

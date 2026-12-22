@@ -13,8 +13,13 @@
         "redirect_uris": [
           "{client.redirectUri}"
         ],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "response_types": [
+          "code"
+        ],
         "token_endpoint_auth_method": "none"
       },
       "returns": {
@@ -82,8 +87,12 @@
       "method": "GET",
       "url": "{as}/_ref/source-declaration?source={source}&connector_id={sourceAlias}",
       "as": "owner",
-      "headers": { "accept": "application/json" },
-      "returns": { "artifact": "$.declaration" }
+      "headers": {
+        "accept": "application/json"
+      },
+      "returns": {
+        "artifact": "$.declaration"
+      }
     },
     "tokenExchange": {
       "method": "POST",
@@ -106,7 +115,7 @@
         },
         "connector_key": "{sourceAlias}",
         "manifest_uri": "{source}",
-        "version": "1.0.0",
+        "version": "{declaration.source.version}",
         "display_name": "{declaration.source.name}",
         "runtime_requirements": {
           "bindings": {
@@ -122,7 +131,7 @@
           "as": "stream",
           "body": {
             "name": "{stream.name}",
-            "semantics": "mutable_state",
+            "semantics": "{stream.semantics}",
             "schema": {
               "type": "object",
               "properties": "{stream.properties}",
@@ -180,7 +189,13 @@
     "grantEnd": {
       "method": "POST",
       "url": "{as}/grants/{grantId}/revoke",
-      "as": "owner"
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "pdpp_disposition": "keep"
+      }
     },
     "blobUpload": {
       "method": "POST",

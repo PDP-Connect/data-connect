@@ -192,6 +192,9 @@ trap 'exit 0' TERM INT
 AS_PORT="$(port AS)"
 RS_PORT="$(port RS)"
 OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+# The credential a resource server presents to POST /introspect. Both halves are new on every start.
+RS_CLIENT_ID="conformance-rs-$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
+RS_CLIENT_SECRET="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
 AS="http://127.0.0.1:$AS_PORT"
 RS="http://127.0.0.1:$RS_PORT"
 JAR="$STATE/owner.cookies"
@@ -202,6 +205,7 @@ env -i PATH="$PATH" HOME="$STATE" \
   AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
   AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
   PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
+  PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
   PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
   node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
 pid=$!
@@ -266,9 +270,10 @@ rm -f -- "$JAR"
 
 # The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
 ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
-OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" python3 -I -c '
+OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" \
+  RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
 import json, os
-print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD")}))' > "$ENV_TMP"
+print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD", "RS_CLIENT_ID", "RS_CLIENT_SECRET")}))' > "$ENV_TMP"
 chmod 600 -- "$ENV_TMP"
 mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
 

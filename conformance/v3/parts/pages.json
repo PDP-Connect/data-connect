@@ -24,7 +24,7 @@
         [
           "wait",
           "css",
-          "form[action='/consent/review'], form[action='/consent/approve']"
+          "form[action='/consent/review'], form[action='/consent/approve'], form[action='/consent/deny']"
         ],
         [
           "capture",
