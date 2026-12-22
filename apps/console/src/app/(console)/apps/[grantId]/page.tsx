@@ -6,9 +6,9 @@ import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
-import { type AppEnding, grantDeletionLine, projectAppConnections } from "../app-presentation.ts";
+import { type AppEnding, grantDeletionLine, grantDeletionReceiptLines, projectAppConnections } from "../app-presentation.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
-import { personDate } from "../../history/day-cut.ts";
+import { personDate, personDateTime } from "../../history/day-cut.ts";
 import { AppPage } from "./app-page.tsx";
 import { FullAccessControls } from "../full-access-controls.tsx";
 import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "../full-access.ts";
@@ -56,7 +56,7 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const fullAccess = rows.find((row) => row.approvalId && approvalIds.has(row.approvalId)) ??
     rows.find((row) => related.some((item) => item.clientIds.includes(row.id)));
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
-  const deletionByGrant = new Map<string, string>();
+  const deletionByGrant = new Map<string, readonly string[]>();
   let deletionStatusUnavailable = false;
   const endings: AppEnding[] = [];
   if (!demo) {
@@ -70,8 +70,9 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
       for (const item of page?.data ?? []) {
         for (const [grantId, lifecycle] of Object.entries(item.lifecycle_by_grant ?? {})) {
           if (!ids.has(grantId)) continue;
-          const words = grantDeletionLine({ lifecycle }, value => personDate(value, zone, language, loaded.now));
-          if (words) deletionByGrant.set(grantId, words);
+          const stage = grantDeletionLine({ lifecycle }, value => personDate(value, zone, language, loaded.now));
+          const receipt = grantDeletionReceiptLines({ lifecycle }, value => personDateTime(value, zone, language, loaded.now));
+          if (stage || receipt.length) deletionByGrant.set(grantId, [...(stage ? [stage] : []), ...receipt]);
           if (app.grantIds.includes(grantId) && lifecycle?.ended_at) {
             endings.push({
               at: lifecycle.ended_at,

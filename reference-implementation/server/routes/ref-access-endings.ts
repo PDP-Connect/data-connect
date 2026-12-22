@@ -10,6 +10,7 @@ import {
   reviewOwnerEnding,
 } from "../../operations/as-owner-endings/index.ts";
 import type { PersonScope } from "../person-scope.ts";
+import { readOwnerGrantLifecycles } from "../stores/grant-lifecycle-storage.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface Request {
@@ -31,6 +32,7 @@ export interface AccessEndingsRouteContext {
   requireReadAuthority: MiddlewareHandler;
   ownerScope: (req: Request) => PersonScope;
   listOwnerGrants: (scope: PersonScope) => Promise<readonly OwnerGrantRecord[]>;
+  readSavedAnswers?: typeof readOwnerGrantLifecycles;
   endAccess: (
     scope: PersonScope,
     ids: { grantIds: readonly string[]; packageIds: readonly string[] },
@@ -106,6 +108,11 @@ export function mountRefAccessEndings(app: App, ctx: AccessEndingsRouteContext):
         { ...input, dispositions: jsonObject(body.dispositions) },
         {
           listOwnerGrants: () => ctx.listOwnerGrants(scope),
+          readCommittedAnswers: grantIds => (ctx.readSavedAnswers ?? readOwnerGrantLifecycles)(grantIds, scope),
+          onReceiptReadFailed: error => ctx.warn(
+            { error_class: error instanceof Error ? error.name : typeof error },
+            "access ended but the deletion receipt could not be read"
+          ),
           onRecheckFailed: (error) =>
             ctx.warn(
               { error_class: error instanceof Error ? error.name : typeof error },

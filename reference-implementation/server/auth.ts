@@ -15987,12 +15987,17 @@ export async function endGrantInPostgresTransaction(
   }
   if (ownerErasureSubjectId !== undefined) {
     const acceptedAt = nowIso();
+    // A permission that ended before the server kept this history has no row, or one with no ending. The owner's
+    // request is still recorded, from now on, and the ending stays unknown.
     const written = await client.query(
-      `UPDATE pdpp_lifecycle_grants SET
-         instruction_id = COALESCE(instruction_id, $1),
-         accepted_at = COALESCE(accepted_at, $2),
-         effective_at = COALESCE(effective_at, CASE WHEN instruction_id IS NULL THEN $2 ELSE ended_at END)
-       WHERE grant_id = $3 AND subject_id = $4 AND ending IS NOT NULL AND ended_at IS NOT NULL`,
+      `INSERT INTO pdpp_lifecycle_grants AS kept (grant_id, subject_id, client_id, instruction_id, accepted_at, effective_at)
+       SELECT grant_id, subject_id, client_id, $1::text, $2::text, $2::text FROM grants
+        WHERE grant_id = $3 AND subject_id = $4 AND status = 'revoked'
+       ON CONFLICT (grant_id) DO UPDATE SET
+         instruction_id = COALESCE(kept.instruction_id, excluded.instruction_id),
+         accepted_at = COALESCE(kept.accepted_at, excluded.accepted_at),
+         effective_at = COALESCE(kept.effective_at, CASE WHEN kept.instruction_id IS NULL THEN excluded.effective_at ELSE kept.ended_at END)
+       WHERE kept.subject_id = excluded.subject_id AND kept.client_id = excluded.client_id`,
       [generateId("ers"), acceptedAt, grantId, subject]
     );
     if (written.rowCount !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");

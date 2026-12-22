@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalEndingReason } from "@pdpp/display";
+import { approvalDeletionReceiptWords, approvalEndingReason, approvalSentenceName } from "@pdpp/display";
 import { personDate, type PersonZone } from "../history/day-cut.ts";
 import type { AppAccess } from "./app-access.ts";
 import type { GrantSummary } from "../lib/ref-client.ts";
@@ -20,6 +20,12 @@ export function appEndingLine(app: string, relative: string, endings: readonly A
   if (!latest) return `It ended ${relative}.`;
   if (latest.cause === null) return `It ended ${relative}. DataConnect did not record why.`;
   return `${approvalEndingReason(latest.cause, app).slice(0, -1)} ${relative}.`;
+}
+
+/** The owner's durable request, separate from what the app has reported about it. */
+export function grantDeletionReceiptLines(row: Pick<GrantSummary, "lifecycle">, formatTime: (iso: string) => string): readonly string[] {
+  const receipt = row.lifecycle?.erasure;
+  return receipt?.instruction_id ? approvalDeletionReceiptWords(approvalSentenceName(null), receipt, formatTime) : [];
 }
 
 /** Words for what the app has actually reported, not a promise of deletion. */
@@ -167,7 +173,7 @@ export interface AppConnectionRow {
 export function projectAppConnections(
   app: AppAccess,
   apps: readonly AppAccess[],
-  { demo, zone, language, now, deletionByGrant }: { demo?: string; zone: PersonZone; language: string; now: number; deletionByGrant?: ReadonlyMap<string, string> },
+  { demo, zone, language, now, deletionByGrant }: { demo?: string; zone: PersonZone; language: string; now: number; deletionByGrant?: ReadonlyMap<string, string | readonly string[]> },
 ): AppConnectionRow[] {
   const related = app.presentationIdentity ? apps.filter((item) => item.presentationIdentity === app.presentationIdentity) : [];
   const [group] = presentAppRegistrations(related);

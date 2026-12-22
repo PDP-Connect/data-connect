@@ -24,6 +24,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emitSpineEvent } from "../lib/spine.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 
 type TestServer = Awaited<ReturnType<typeof startServer>>;
@@ -95,6 +96,31 @@ async function seedSpotifyCorrelations() {
     trace_id: "trc_spotify_seed",
   });
 }
+
+test("the owner grant list gives receipt statements only for its stored instruction", async () => {
+  await withServer(async ({ asUrl }) => {
+    const owner = "owner_local";
+    const other = "another-fixture-person";
+    const at = "2026-02-01T08:01:02Z";
+    const insert = getDb().prepare(`INSERT INTO pdpp_lifecycle_grants
+      (grant_id, subject_id, client_id, ending, ended_at, instruction_id, accepted_at, effective_at)
+      VALUES (?, ?, 'fixture-app', 'revoked', ?, ?, ?, ?)`);
+    insert.run("grant_owned_receipt", owner, at, "fixture-receipt", at, at);
+    insert.run("grant_foreign_receipt", other, at, "foreign-fixture-receipt", at, at);
+    for (const [grant_id, subject_id] of [["grant_owned_receipt", owner], ["grant_foreign_receipt", other]] as const) {
+      await emitSpineEvent({
+        actor_id: "pdpp_reference", actor_type: "system", event_type: "grant.issued",
+        grant_id, subject_id, subject_type: "subject",
+      });
+    }
+    const response = await fetchJson(`${asUrl}/_ref/grants`);
+    assert.equal(response.status, 200);
+    const rows = response.body.data as { grant_id: string; lifecycle?: { statements?: string[] } }[];
+    const owned = rows.find(row => row.grant_id === "grant_owned_receipt");
+    assert.ok(owned?.lifecycle?.statements?.some(line => line.includes("not proof of deletion")));
+    assert.equal(rows.some(row => row.grant_id === "grant_foreign_receipt"), false);
+  });
+});
 
 const KINDS = [
   { idField: "run_id", path: "_ref/runs", seedId: "run_spotify_seed" },

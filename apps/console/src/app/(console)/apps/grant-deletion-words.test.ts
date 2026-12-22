@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { grantDeletionLine } from "./app-presentation.ts";
+import { approvalEndingTerms, approvalSentenceName } from "@pdpp/display";
+import { personDateTime } from "../history/day-cut.ts";
+import { grantDeletionLine, grantDeletionReceiptLines } from "./app-presentation.ts";
 
 const requested = { instruction_id: "i", requested_at: "2026-01-01T00:00:00Z" };
 const date = (iso: string) => iso.slice(0, 10);
@@ -13,6 +15,19 @@ test("deletion wording follows the observed progress and old rows are quiet", ()
   assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, sent_at: requested.requested_at } } }, date), "The app has been told to delete. It has not confirmed.");
   assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, receipt_reported_at: requested.requested_at, deletion_due_by: "2026-02-01T00:00:00Z" } } }, date), "The app confirmed the request. It must delete by 2026-02-01.");
   assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, completion_reported_at: "2026-01-02T00:00:00Z" } } }, date), "The app says it deleted the data on 2026-01-02.");
+});
+
+test("the grant receipt uses local times and the same terms as the delete choice", () => {
+  const format = (iso: string) => personDateTime(iso, "America/Chicago", "en-US", Date.parse("2026-01-01T12:00:00Z"));
+  const erasure = { ...requested, effective_at: "2026-01-01T01:30:00Z" };
+  const row = { lifecycle: { erasure } };
+  const lines = grantDeletionReceiptLines(row, format);
+  assert.match(lines[0] ?? "", /Dec\s+31,\s+2025.*6:00/);
+  assert.match(lines[1] ?? "", /Dec\s+31,\s+2025.*7:30/);
+  const terms = approvalEndingTerms(approvalSentenceName(null), []).delete;
+  assert.deepEqual(lines.slice(2), [...terms.slice(0, 4), terms.at(-1)]);
+  assert.deepEqual(grantDeletionReceiptLines({ lifecycle: {} }, format), []);
+  assert.equal(grantDeletionLine(row, date), "Deletion requested. The app has not asked for it yet.");
 });
 
 test("reported retention says what the app said and does not claim full deletion", () => {

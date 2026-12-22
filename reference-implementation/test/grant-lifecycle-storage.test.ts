@@ -129,6 +129,21 @@ test("SQLite keeps an explicit answer across reopen and does not let Keep undo D
     await endAppAccess(owner, { grantIds: ["old-grant"], packageIds: [] }, { endedBy: "owner", ownerKeepGrantIds: ["old-grant"] });
     const old = (await readOwnerGrantLifecycles(["old-grant"], owner)).get("old-grant");
     assert.deepEqual([old?.read_state, old?.ended_at, old?.disposition], ["unknown", null, "keep"]);
+
+    // The kept answer can become a delete request, and one old permission never stops the rest of the action.
+    getDb().prepare(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, status)
+      VALUES ('live-grant', 'owner-a', 'fixture-client', '{}', 'continuous', '2020-01-01T00:00:00Z', 'active'),
+             ('older-grant', 'owner-a', 'fixture-client', '{}', 'continuous', '2019-01-01T00:00:00Z', 'revoked')`).run();
+    const all = ["old-grant", "older-grant", "live-grant"];
+    await endAppAccess(owner, { grantIds: all, packageIds: [] },
+      { endedBy: "owner", ownerErasureSubjectId: "owner-a", ownerErasureGrantIds: ["old-grant", "older-grant"] });
+    const after = await readOwnerGrantLifecycles(all, owner);
+    assert.equal(after.get("live-grant")?.read_state, "revoked");
+    for (const id of ["old-grant", "older-grant"]) {
+      const saved = after.get(id);
+      assert.deepEqual([saved?.read_state, saved?.ended_at, saved?.disposition], ["unknown", null, "delete"]);
+      assert.ok(saved?.erasure?.effective_at, "a request made now takes effect now");
+    }
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });

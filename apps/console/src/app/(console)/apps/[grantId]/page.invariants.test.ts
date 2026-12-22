@@ -10,6 +10,14 @@ test("the app details keep rendering when the batched deletion-status read fails
   assert.match(source, /<AppPage[^>]*deletionStatusUnavailable=\{deletionStatusUnavailable\}/);
 });
 
+test("the app page renders scoped deletion receipts with the person's date-time while keeping stage words", () => {
+  const source = read("./page.tsx");
+  assert.match(source, /if \(!ids.has\(grantId\)\) continue/);
+  assert.match(source, /grantDeletionReceiptLines\(\{ lifecycle \}, value => personDateTime\(value, zone, language, loaded.now\)\)/);
+  assert.match(source, /deletionByGrant.set\(grantId, \[\.\.\.\(stage \? \[stage\] : \[\]\), \.\.\.receipt\]\)/);
+  assert.match(read("./app-page.tsx"), /\.flatMap\(row => row.deletionLines \?\? \[\]\)/);
+});
+
 test("every record keeps its filtered subscription and package links on the technical page", () => {
   const source = read("./technical/page.tsx");
   assert.match(source, /app.grantIds.map/);
