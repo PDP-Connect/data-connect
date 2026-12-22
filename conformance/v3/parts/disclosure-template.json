@@ -1,0 +1,140 @@
+{
+  "clientOffersDeletion": {
+    "offers": false,
+    "source": "The suite's fixture client is a callback listener with no page and no deletion control (reference clients of the version 3 kit: parts/clients.json)."
+  },
+  "disclosureTemplate": {
+    "language": "en",
+    "accepted": {
+      "keep-use-for-purpose": [
+        "This app may keep using data it received for the approved purpose after access ends."
+      ],
+      "no-retention-limit": [
+        "This app states no limit for keeping your data.",
+        "It may keep the data until it receives a deletion request."
+      ],
+      "owner-can-decline-unlimited": [
+        "You can decline access if no limit is stated."
+      ],
+      "deletion-any-time": [
+        "You can ask it to delete that data at any time."
+      ],
+      "learns-on-answer": [
+        "This app learns of a deletion request made here only when it next gets an answer from this server.",
+        "While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage."
+      ],
+      "attempt-not-answer": [
+        "This app may fail to get an answer when it checks.",
+        "There is no maximum delay before it learns of your request."
+      ],
+      "not-running-does-not-check": [
+        "This app does not check while it is not running.",
+        "It learns of your request only when it next runs and gets an answer."
+      ],
+      "outage-keeps-indefinitely": [
+        "If this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely."
+      ],
+      "erasure-scope": [
+        "Deleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.",
+        "Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval."
+      ],
+      "offered-deletion-instruction": [
+        "If this app offers deletion, choosing it there binds it at once as an instruction.",
+        "This is not instant physical deletion."
+      ],
+      "independent-recipient-restriction": [
+        "This app is not allowed to pass your data to anyone else, apart from services working on its behalf."
+      ],
+      "processor-acting-for-client": [
+        "This app is not allowed to pass your data to anyone else, apart from services working on its behalf."
+      ]
+    },
+    "contradicting": {},
+    "omissionSafe": {
+      "retention-limit-bounds": [
+        "This app must still follow any stated time limit for keeping data."
+      ]
+    },
+    "preventionClaims": [],
+    "nonPreventionClaims": [
+      "This is a rule it agrees to; DataConnect cannot prevent it.",
+      "DataConnect cannot enforce this promise.",
+      "Removing access stops new reads.",
+      "This app may keep what it has already read."
+    ],
+    "retention": [
+      {
+        "terms": {
+          "max_duration": "P7D",
+          "on_expiry": "delete"
+        },
+        "wording": [
+          "This app promises to delete its copy after 7 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P7D",
+          "on_expiry": "anonymize"
+        },
+        "wording": [
+          "This app promises to anonymize its copy after 7 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P30D",
+          "on_expiry": "delete"
+        },
+        "wording": [
+          "This app promises to delete its copy after 30 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P30D",
+          "on_expiry": "anonymize"
+        },
+        "wording": [
+          "This app promises to anonymize its copy after 30 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P90D",
+          "on_expiry": "delete"
+        },
+        "wording": [
+          "This app promises to delete its copy after 90 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P90D",
+          "on_expiry": "anonymize"
+        },
+        "wording": [
+          "This app promises to anonymize its copy after 90 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P365D",
+          "on_expiry": "delete"
+        },
+        "wording": [
+          "This app promises to delete its copy after 365 days."
+        ]
+      },
+      {
+        "terms": {
+          "max_duration": "P365D",
+          "on_expiry": "anonymize"
+        },
+        "wording": [
+          "This app promises to anonymize its copy after 365 days."
+        ]
+      }
+    ]
+  }
+}

@@ -52,7 +52,8 @@
         "request_uri": "{sessionId}",
         "source_narrowing": {
           "0": "{ownerNarrowing?}"
-        }
+        },
+        "expires_at": "{ownerExpiresAt?}"
       },
       "returns": {
         "artifact": "$.approval_review",

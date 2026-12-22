@@ -27,13 +27,16 @@
       "OWNER_PASSWORD",
       "OWNER_SESSION",
       "RS_CLIENT_ID",
-      "RS_CLIENT_SECRET"
+      "RS_CLIENT_SECRET",
+      "SECOND_OWNER_TOKEN",
+      "SECOND_OWNER_SESSION"
     ]
   },
   "configurations": {
     "builds": [
       "durable",
-      "lifetimes"
+      "lifetimes",
+      "secondOwner"
     ]
   },
   "listeners": [
@@ -61,6 +64,17 @@
       "pageSession": {
         "name": "pdpp_owner_session",
         "credential": "${OWNER_SESSION}",
+        "at": "{as}/device"
+      }
+    },
+    "secondOwner": {
+      "credential": "${SECOND_OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      },
+      "pageSession": {
+        "name": "pdpp_owner_session",
+        "credential": "${SECOND_OWNER_SESSION}",
         "at": "{as}/device"
       }
     }

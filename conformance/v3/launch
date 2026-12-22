@@ -141,23 +141,28 @@ esac
 : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
 # Builds: durable needs nothing, because every boot keeps its store under $PDPP_STATE_DIR. lifetimes sets how long an
 # access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS, 5 to 600); the server has no setting for another lifetime.
+# secondOwner invites a second person to the same server and signs them in, as the People page does.
 applied="$(CONFIG="$config" python3 -I -c '
 import json, os, sys
 c = json.loads(os.environ["CONFIG"] or "{}")
 if not isinstance(c, dict):
     raise SystemExit("configuration must be an object")
-unsupported = [k for k, v in c.items() if k not in ("durable", "lifetimes") and v]
-if "durable" in c and not isinstance(c["durable"], bool):
-    unsupported.append("durable")
+unsupported = [k for k, v in c.items() if k not in ("durable", "lifetimes", "secondOwner") and v]
+unsupported += [k for k in ("durable", "secondOwner") if k in c and not isinstance(c[k], bool)]
 lifetimes = c.get("lifetimes") or {}
 unsupported += ["lifetimes." + k for k in lifetimes if k != "accessToken"]
 token = lifetimes.get("accessToken")
 if token is not None and not (isinstance(token, int) and 5 <= token <= 600):
     unsupported.append("lifetimes.accessToken")
-print("unknown:" + ",".join(sorted(unsupported)) if unsupported else "token:%s" % ("" if token is None else token))')"
+print("unknown:" + ",".join(sorted(unsupported)) if unsupported
+      else "token:%s:%s" % ("" if token is None else token, "second" if c.get("secondOwner") else ""))')"
 case "$applied" in
 unknown:*) not_offered "configuration ${applied#unknown:} (the server has no setting for it)" ;;
-token:*) ACCESS_TOKEN_SECONDS="${applied#token:}" ;;
+token:*)
+  applied="${applied#token:}"
+  ACCESS_TOKEN_SECONDS="${applied%:*}"
+  SECOND_OWNER="${applied#*:}"
+  ;;
 *) die "the configuration could not be read" ;;
 esac
 
@@ -178,6 +183,7 @@ flock -n 9 || die "another instance owns this state directory"
 mkdir -p -- "$ACTIVE" "$STATE/data"
 rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
 JAR=""
+SECOND_JAR=""
 ENV_TMP=""
 child_stamp=""
 pid=""
@@ -192,6 +198,7 @@ cleanup_instance() {
     wait "$pid" 2>/dev/null || true
   fi
   [ -z "$JAR" ] || rm -f -- "$JAR"
+  [ -z "$SECOND_JAR" ] || rm -f -- "$SECOND_JAR"
   [ -z "$ENV_TMP" ] || rm -f -- "$ENV_TMP"
   rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
   rmdir -- "$ACTIVE"
@@ -258,40 +265,71 @@ if not (metadata.get("resource") == sys.argv[1] and sys.argv[2] in metadata.get(
 ' "$RS" "$AS")" || die "resource server metadata was not JSON"
 [ -z "$rs_mismatch" ] || die "the resource server advertised identities other than its suite listeners: $rs_mismatch"
 
-# The owner's bearer, through the deployed owner-agent entry: sign in with the password, register a public client,
-# ask for a device code, approve it as the signed-in owner, redeem it.
+# An owner's bearer, through the deployed owner-agent entry: the signed-in owner of cookie jar $1 approves a device code
+# of a public client, and the client redeems it. The request for the code
+# carries the owner's session, because a server with two people binds a code to the person who asked for it.
+owner_bearer() {
+  local jar="$1" client device user_code device_code page csrf code
+  client="$(curl_ -X POST "$AS/oauth/register" -H 'Content-Type: application/json' \
+    --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' | json_of client_id)" ||
+    die "public client registration failed"
+  device="$(curl_ -b "$jar" -X POST "$AS/oauth/device_authorization" --data-urlencode "client_id=$client")" ||
+    die "device authorization failed"
+  user_code="$(printf '%s' "$device" | json_of user_code)"
+  device_code="$(printf '%s' "$device" | json_of device_code)"
+  page="$(curl_ -c "$jar" -b "$jar" "$AS/device?user_code=$user_code")" || die "GET /device failed"
+  csrf="$(printf '%s' "$page" | csrf_of)"
+  [ -n "$csrf" ] || die "the device page carried no _csrf field"
+  code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$jar" -b "$jar" -X POST "$AS/device/approve" \
+    --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")"
+  case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
+  curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
+    --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token ||
+    die "owner token redemption failed"
+}
+# The signed-in browser session the owner's own pages and controls take. It lasts longer than any run.
+session_of() { awk '$6 == "pdpp_owner_session" { print $7 }' "$1"; }
+
 page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
 csrf="$(printf '%s' "$page" | csrf_of)"
 [ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
 code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
   --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
 case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
-grep -q pdpp_owner_session "$JAR" || die "the sign-in set no owner session cookie"
-client="$(curl_ -X POST "$AS/oauth/register" -H 'Content-Type: application/json' \
-  --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' | json_of client_id)" ||
-  die "public client registration failed"
-device="$(curl_ -X POST "$AS/oauth/device_authorization" --data-urlencode "client_id=$client")" || die "device authorization failed"
-user_code="$(printf '%s' "$device" | json_of user_code)"
-device_code="$(printf '%s' "$device" | json_of device_code)"
-page="$(curl_ -c "$JAR" -b "$JAR" "$AS/device?user_code=$user_code")" || die "GET /device failed"
-csrf="$(printf '%s' "$page" | csrf_of)"
-[ -n "$csrf" ] || die "the device page carried no _csrf field"
-code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/device/approve" \
-  --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")"
-case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
-OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
-  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token)" || die "owner token redemption failed"
-# The signed-in browser session the owner's own pages and controls take. It lasts longer than any run.
-OWNER_SESSION="$(awk '$6 == "pdpp_owner_session" { print $7 }' "$JAR")"
-[ -n "$OWNER_SESSION" ] || die "the owner session cookie has no value"
+OWNER_SESSION="$(session_of "$JAR")"
+[ -n "$OWNER_SESSION" ] || die "the sign-in set no owner session cookie"
+OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
+
+# The second person joins as people do: the first owner names themselves, makes an invitation, and the second person
+# accepts it with a password of their own. Accepting signs them in.
+SECOND_OWNER_SESSION=""
+SECOND_OWNER_TOKEN=""
+if [ -n "$SECOND_OWNER" ]; then
+  SECOND_JAR="$STATE/second-owner.cookies"
+  json_post() { curl_ -c "$1" -b "$1" -X POST "$AS$2" -H 'Content-Type: application/json' --data "$3"; }
+  json_post "$JAR" /owner/people/first-invite '{"signInName":"first","name":"First Owner"}' > /dev/null ||
+    die "the first owner could not start inviting"
+  invite="$(json_post "$JAR" /owner/people/invites '{"name":"Second Owner"}' | json_of link)" || die "no invitation was made"
+  accepted="$(INVITE="${invite#*#token=}" python3 -I -c '
+import json, os, secrets
+print(json.dumps({"token": os.environ["INVITE"], "signInName": "second", "password": secrets.token_urlsafe(32)}))')"
+  json_post "$SECOND_JAR" /owner/invite/accept "$accepted" > /dev/null || die "the invitation was not accepted"
+  SECOND_OWNER_SESSION="$(session_of "$SECOND_JAR")"
+  [ -n "$SECOND_OWNER_SESSION" ] || die "accepting the invitation set no owner session cookie"
+  SECOND_OWNER_TOKEN="$(owner_bearer "$SECOND_JAR")" || die "no bearer for the second owner"
+  rm -f -- "$SECOND_JAR"
+fi
 rm -f -- "$JAR"
 
 # The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
 ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
 OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
+  SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
   RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
 import json, os
-print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "RS_CLIENT_ID", "RS_CLIENT_SECRET")}))' > "$ENV_TMP"
+names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
+names += [n for n in ("SECOND_OWNER_TOKEN", "SECOND_OWNER_SESSION") if os.environ[n]]
+print(json.dumps({n: os.environ[n] for n in names}))' > "$ENV_TMP"
 chmod 600 -- "$ENV_TMP"
 mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
 
