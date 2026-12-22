@@ -194,6 +194,7 @@ async function issueStandaloneAppBearer(isPostgres: boolean): Promise<string> {
     grant_id: STANDALONE_APP_GRANT_ID,
     issued_at: issuedAt,
     purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+    purpose_description: "Use this data for personal ai assistant.",
     source: { id: "https://sources.example/records/test", kind: "connector" },
     source_declaration: { version: "session-binding-test-v1" },
     streams: [{ fields: ["id"], instance_ids: ["test-instance"], name: "records" }],

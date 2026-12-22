@@ -12,9 +12,12 @@ import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import {
 	CoreSourceAuthorizationError,
+	materializeCoreResolvedGrant,
+	parseCoreResolvedGrant,
 	resolveCoreSelection,
 	validateCoreSelectionRequest,
 } from "../server/core-source-authorization.ts";
+import { validateCanonicalSort } from "../server/record-query-helpers.ts";
 import { sourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/chatgpt";
@@ -145,4 +148,110 @@ test("a bound that is not a real full-date, or not a zoned date-time, is refused
 	assert.doesNotThrow(() =>
 		resolve(instantField.decl, instantField.stream.name, rangeOf("2026-03-03T10:00:00.5+05:30", "2027-01-01T00:00:00Z")),
 	);
+});
+
+// Frozen sort_field (records 5.3-4, 7-1401-4, AS-13b), beside the
+// time_constraint.type freeze tests above.
+const SORT_SOURCE = { id: "https://sources.example/core/github", kind: "connector" } as const;
+
+function sortDeclaration(format: string | undefined, cursorField: string | null = "updated_at") {
+  return {
+    declaration_version: "github-core-v1",
+    display: { name: "GitHub" },
+    extensions: {},
+    protocol_version: "0.1.0",
+    publisher: { id: "https://publishers.example/github" },
+    source: SORT_SOURCE,
+    streams: [
+      {
+        consent_time_field: "updated_at",
+        ...(cursorField ? { cursor_field: cursorField } : {}),
+        name: "issues",
+        primary_key: ["id"],
+        schema: {
+          properties: {
+            id: { type: "string" },
+            title: { type: "string" },
+            updated_at: { ...(format ? { format } : {}), type: "string" },
+          },
+          required: ["id"],
+          type: "object",
+        },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+      },
+    ],
+  };
+}
+
+function resolveSort(format: string | undefined, fields: string[], cursorField?: string | null) {
+  const [stream] = resolveCoreSelection(
+    { streams: [{ fields, name: "issues" }] },
+    sortDeclaration(format, cursorField) as never
+  );
+  return stream;
+}
+
+test("sort_field is frozen when cursor_field is date/date-time and granted", () => {
+  for (const format of ["date", "date-time"]) {
+    assert.equal(resolveSort(format, ["id", "updated_at"])?.sort_field, "updated_at", format);
+  }
+});
+
+test("sort_field is absent when cursor format is not date/date-time, ungranted, or undeclared", () => {
+  assert.equal(resolveSort("uuid", ["id", "updated_at"])?.sort_field, undefined);
+  assert.equal(resolveSort(undefined, ["id", "updated_at"])?.sort_field, undefined);
+  assert.equal(resolveSort("date-time", ["id", "title"])?.sort_field, undefined);
+  assert.equal(resolveSort("date-time", ["id", "updated_at"], null)?.sort_field, undefined);
+});
+
+function sortGrant(sortField: string | undefined) {
+  const decl = sortDeclaration("date-time");
+  return materializeCoreResolvedGrant({
+    accessMode: "continuous",
+    clientId: "research-app",
+    expiresAt: null,
+    grantId: "grant-sort-1",
+    issuedAt: "2026-08-11T12:00:00Z",
+    purposeCode: "https://pdpp.dev/purpose/research",
+    resolvedStreams: [
+      {
+        fields: ["id", "updated_at"],
+        instance_ids: ["opaque-1"],
+        name: "issues",
+        ...(sortField ? { sort_field: sortField } : {}),
+      },
+    ] as never,
+    snapshot: {
+      declaration: decl,
+      declaration_version: "github-core-v1",
+      source: SORT_SOURCE,
+      source_sensitivity: "sensitive",
+    } as never,
+    subjectId: "owner-1",
+  });
+}
+
+test("an issued grant carries sort_field and an old grant without it still parses", () => {
+  assert.equal(parseCoreResolvedGrant(sortGrant("updated_at")).streams[0]?.sort_field, "updated_at");
+  const old = parseCoreResolvedGrant(sortGrant(undefined));
+  assert.equal(old.streams[0]?.sort_field, undefined);
+  assert.equal(old.grant_id, "grant-sort-1");
+});
+
+test("client sort uses the frozen sort_field, not the current declaration; owner keeps declaration", () => {
+  const manifest = { cursor_field: "received_at" };
+  const client = { instance_ids: ["opaque-1"], sort_field: "updated_at" };
+  assert.deepEqual(validateCanonicalSort("-updated_at", manifest, client), {
+    direction: "DESC",
+    field: "updated_at",
+  });
+  assert.throws(() => validateCanonicalSort("received_at", manifest, client));
+  // Client grant with no frozen sort_field: nothing is sortable.
+  assert.throws(() => validateCanonicalSort("received_at", manifest, { instance_ids: ["opaque-1"] }));
+  // Owner read: declaration cursor_field.
+  assert.deepEqual(validateCanonicalSort("received_at", manifest), {
+    direction: "ASC",
+    field: "received_at",
+  });
 });

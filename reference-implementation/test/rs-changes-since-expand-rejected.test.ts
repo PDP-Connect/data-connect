@@ -138,6 +138,7 @@ async function approveClientGrant(asUrl: string, sourceId: string): Promise<stri
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/rs-records-projection-limit-test",
+          purpose_description: "Use this data for rs records projection limit test.",
           source: { id: sourceId, kind: "provider_native" },
           streams: [
             { fields: ["id", "kind", "title"], name: "notes" },
@@ -228,6 +229,16 @@ async function runScenario(backend: Backend): Promise<void> {
       ["owner", ownerToken, `${connection}&`],
       ["client", clientToken, ""],
     ] as const) {
+      // Core List records: an explicit default order must not change a change session.
+      const implicit = await get(token, `${extra}changes_since=beginning&limit=100`);
+      const explicit = await get(token, `${extra}changes_since=beginning&limit=100&order=desc`);
+      assert.equal(implicit.status, 200, JSON.stringify(implicit.body));
+      assert.equal(explicit.status, 200, `${backend.name} ${who}: ${JSON.stringify(explicit.body)}`);
+      const implicitIds = (implicit.body.data as Array<{ id: string }>).map(({ id }) => id);
+      const explicitIds = (explicit.body.data as Array<{ id: string }>).map(({ id }) => id);
+      assert.ok(implicitIds.length >= 2, "the order control needs at least two results");
+      assert.deepEqual(explicitIds, implicitIds);
+
       for (const query of [
         "changes_since=beginning&expand[]=folders",
         "changes_since=beginning&expand=folders",

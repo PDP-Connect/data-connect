@@ -135,7 +135,7 @@ async function initiate(
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Consent risk disclosure regression",
         source: { id: spotifyManifest.connector_id, kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
         type: "https://pdpp.dev/data-access",
         ...overrides,
       },
@@ -160,7 +160,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const par = await initiate(asUrl, spotifyManifest, {
           access_mode: "single_use",
-          streams: [{ name: "*" }],
+          streams: [{ fields: ["*"], name: "*" }],
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
@@ -205,7 +205,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         const par = await initiate(asUrl, spotifyManifest, {
           access_mode: "continuous",
           // No retention block: this is the no-expiry case.
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);

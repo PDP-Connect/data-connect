@@ -502,6 +502,56 @@ test("GET /consent returns a recoverable, branded 404 for an expired or unknown 
 
 // ── Boundary canonicalization and picker filtering tests ──────────────────────
 
+test("GET /oauth/authorize sends a refused request back to the app once its client and redirect_uri are known to be good", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const client = await registerAuthCodeClient(asUrl);
+    const ask = (changes: Record<string, string>) => {
+      const url = new URL(`${asUrl}/oauth/authorize`);
+      const request = {
+        client_id: client.client_id,
+        code_challenge: pkceChallenge(randomBytes(32).toString("base64url")),
+        code_challenge_method: "S256",
+        redirect_uri: "https://client.example/callback",
+        response_type: "code",
+        state: "refused-request",
+        ...changes,
+      };
+      for (const [name, value] of Object.entries(request)) {
+        if (value) url.searchParams.set(name, value);
+      }
+      return fetch(url, { redirect: "manual" });
+    };
+    for (const [changes, error] of [
+      [{ authorization_details: JSON.stringify([{ type: "https://pdpp.dev/data-access", source: { id: "x" }, streams: "all" }]) }, null],
+      [{ connector_id: "no-such-connector" }, "invalid_request"],
+      [{ code_challenge_method: "plain" }, "invalid_request"],
+      [{ code_challenge: "" }, "invalid_request"],
+      [{ response_type: "token" }, "unsupported_response_type"],
+    ] as const) {
+      const resp = await ask(changes);
+      assert.equal(resp.status, 302, JSON.stringify(changes));
+      const location = new URL(resp.headers.get("location") || "");
+      assert.equal(location.origin + location.pathname, "https://client.example/callback");
+      assert.equal(location.searchParams.get("state"), "refused-request");
+      assert.ok(location.searchParams.get("iss"));
+      assert.equal(location.searchParams.get("code"), null);
+      if (error) assert.equal(location.searchParams.get("error"), error);
+      else assert.ok(location.searchParams.get("error"));
+      assert.match(location.searchParams.get("error_description") || "", /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/u);
+    }
+    // Neither the client nor the address is proven, so nobody is sent anywhere.
+    for (const changes of [{ client_id: "nobody" }, { redirect_uri: "https://elsewhere.example/callback" }]) {
+      const resp = await ask(changes);
+      assert.equal(resp.status, 400, JSON.stringify(changes));
+      assert.equal(resp.headers.get("location"), null);
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("GET /oauth/authorize?connector_id=<URL> stages pending consent with canonical connector_id in storage_binding", async () => {
   // Regression: a URL-shaped connector_id passed via the `connector_id=`
   // shortcut must be canonicalized at the boundary so the pending consent

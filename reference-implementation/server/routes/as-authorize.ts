@@ -748,6 +748,15 @@ function issuedStreamNamesForSource(
 
 // ─── PAR-redirect helper (extracted to reduce GET handler complexity) ─────────
 
+function authorizeRequestError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+/** RFC 6749 4.1.2.1 allows printable ASCII without the double quote and the backslash in error_description. */
+function errorDescriptionText(message: string): string {
+  return message.replaceAll('"', "'").replaceAll(/[^\x20-\x7e]|\\/gu, " ");
+}
+
 // Initiates a pending-consent grant and redirects to its authorization_url.
 // Called when authorization_details or connector_id is present on GET /oauth/authorize.
 async function initiateGrantAndRedirect(
@@ -769,16 +778,11 @@ async function initiateGrantAndRedirect(
     const connectorId = selectedConnectorId as string;
     const manifest = await ctx.consentPickerCaps.getConnectorManifest(connectorId).catch(() => null);
     if (!manifest) {
-      return ctx.oauthError(res, 400, "invalid_request", `Unknown connector: ${connectorId}`);
+      throw authorizeRequestError("invalid_request", `Unknown connector: ${connectorId}`);
     }
     const source = resolveHostedMcpSourceDescriptor(manifest);
     if (!source) {
-      return ctx.oauthError(
-        res,
-        400,
-        "invalid_request",
-        `Connector ${connectorId} has no valid public source identity`
-      );
+      throw authorizeRequestError("invalid_request", `Connector ${connectorId} has no valid public source identity`);
     }
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
@@ -1805,7 +1809,11 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   //      grant and redirect to its authorization_url.
   //   3. connector_id present — shortcut for single-source connector grant;
   //      build authorization_details synthetically and take path 2.
+  //
+  // A refused request goes back to the app with `error` and its `state` (RFC 6749 4.1.2.1) once the client and its
+  // redirect_uri are known to be good. Until then the person who opened the link sees the error here.
   app.get("/oauth/authorize", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+    let returnTo: { readonly redirectUri: string; readonly state: string | null } | null = null;
     try {
       // RFC 9126 Section 4: a request that names a pushed request carries the client_id and the request_uri; the rest
       // of the request is what the client pushed. The request_uri works once, for the client that pushed it, until it
@@ -1825,12 +1833,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       }
       const clientId = requireAuthorizeString(req.query, "client_id");
       const redirectUri = requireAuthorizeString(req.query, "redirect_uri");
-      const responseType = requireAuthorizeString(req.query, "response_type");
-      const codeChallenge = requireAuthorizeString(req.query, "code_challenge");
-      const codeChallengeMethod = requireAuthorizeString(req.query, "code_challenge_method");
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const state = typeof req.query?.state === "string" ? req.query.state : null;
-      validateAuthorizePkce({ codeChallenge, codeChallengeMethod, responseType });
 
       const client = await ctx.getRegisteredClient(clientId, {
         requestId: ctx.ensureRequestId(res),
@@ -1840,6 +1844,12 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         return ctx.oauthError(res, 400, "invalid_client", "Unknown client_id");
       }
       requireRegisteredRedirectUri(client, redirectUri);
+      returnTo = { redirectUri, state };
+
+      const responseType = requireAuthorizeString(req.query, "response_type");
+      const codeChallenge = requireAuthorizeString(req.query, "code_challenge");
+      const codeChallengeMethod = requireAuthorizeString(req.query, "code_challenge_method");
+      validateAuthorizePkce({ codeChallenge, codeChallengeMethod, responseType });
 
       const authorizationDetails = parseAuthorizeAuthorizationDetails(req.query);
       const rawConnectorId =
@@ -1908,16 +1918,23 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         req
       );
     } catch (err) {
-      if (err instanceof ActiveBindingLookupError) {
-        return ctx.oauthError(res, 500, "server_error", "Unable to load active connection state");
+      const failedLookup = err instanceof ActiveBindingLookupError;
+      const errorCode = String((err as { code?: string }).code);
+      const error = failedLookup ? "server_error" : (OAUTH_AUTHORIZATION_ERROR_CODES[errorCode] ?? errorCode);
+      const description = failedLookup
+        ? "Unable to load active connection state"
+        : (err as Error).message || "Authorization request rejected";
+      if (returnTo) {
+        return res.redirect(
+          302,
+          buildAuthorizationResponseUrl(returnTo.redirectUri, ctx.resolveIssuer(req), {
+            error,
+            error_description: errorDescriptionText(description),
+            state: returnTo.state,
+          })
+        );
       }
-      const errorCode = (err as { code?: string }).code;
-      return ctx.oauthError(
-        res,
-        400,
-        OAUTH_AUTHORIZATION_ERROR_CODES[String(errorCode)] ?? String(errorCode),
-        (err as Error).message || "Authorization request rejected"
-      );
+      return ctx.oauthError(res, failedLookup ? 500 : 400, error, description);
     }
   });
 

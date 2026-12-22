@@ -408,6 +408,7 @@ export async function mintClientGrant(
 				{
 					access_mode: "continuous",
 					purpose_code: "https://pdpp.dev/purpose/legacy-profile-test",
+					purpose_description: "Use this data for legacy profile test.",
 					source: {
 						id: "https://registry.pdpp.dev/connectors/slack",
 						kind: "connector",

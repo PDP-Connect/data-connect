@@ -117,8 +117,9 @@ test("hosted CIMD package children persist the resolved display without changing
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+            purpose_description: "Use this data for personal ai assistant.",
             source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-            streams: [{ instance_ids: ["cin_identity"], name: "top_artists" }],
+            streams: [{ fields: ["*"], instance_ids: ["cin_identity"], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -288,6 +289,7 @@ export async function seedAppAccess(write: Write): Promise<void> {
           issued_at: ISSUED,
           ...(expiry ? { expires_at: expiry } : {}),
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { kind: "connector", id: "https://sources.example/mail" },
           source_declaration: { version: "1" },
           streams: [{ name: kind, instance_ids: [connection], fields: ["id"] }],

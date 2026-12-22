@@ -137,6 +137,7 @@ async function approveClientGrant(asUrl: string, sourceId: string): Promise<stri
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/rs-changes-since-filter-rejected-test",
+          purpose_description: "Use this data for rs changes since filter rejected test.",
           source: { id: sourceId, kind: "provider_native" },
           streams: [{ fields: ["id", "status", "title"], name: "notes" }],
           type: "https://pdpp.dev/data-access",

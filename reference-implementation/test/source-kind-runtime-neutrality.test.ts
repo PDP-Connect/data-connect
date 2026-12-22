@@ -198,6 +198,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
+            purpose_description: "Use this data for runtime neutrality test.",
             source: { id: sourceId, kind: oppositeKind },
             streams: [{ fields: ["*"], name: "items" }],
             type: "https://pdpp.dev/data-access",
@@ -217,6 +218,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
+            purpose_description: "Use this data for runtime neutrality test.",
             source: { id: sourceId, kind },
             streams: [{ fields: ["id", "label"], name: "items" }],
             type: "https://pdpp.dev/data-access",
@@ -342,6 +344,7 @@ async function approveConfiguredDefault(backend: Backend, kind: SourceKind): Pro
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/configured_default_neutrality_test",
+            purpose_description: "Use this data for configured default neutrality test.",
             source: { id: sourceId, kind },
             streams: [{ fields: ["id", "label"], name: "items" }],
             type: "https://pdpp.dev/data-access",

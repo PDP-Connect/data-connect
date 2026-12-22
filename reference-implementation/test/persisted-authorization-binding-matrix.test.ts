@@ -15,6 +15,7 @@ const grant = {
   grant_id: GRANT_ID,
   issued_at: "2026-08-11T12:00:00Z",
   purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+  purpose_description: "Use this data for personal ai assistant.",
   source: { id: "https://source.example/binding-matrix", kind: "connector" },
   source_declaration: { version: "1.0.0" },
   streams: [{ fields: ["id"], instance_ids: ["cin_binding_matrix"], name: "items" }],

@@ -212,7 +212,7 @@ test("issuance negotiates versions and freezes nullable scalar types and declare
   const selection = {
     access_mode: "continuous",
     purpose_code: "https://pdpp.dev/purpose/personalization",
-    streams: [{ instance_ids: ["instance_1"], name: "items" }],
+    streams: [{ fields: ["*"], instance_ids: ["instance_1"], name: "items" }],
     type: "https://pdpp.dev/data-access",
   };
   const snapshot = createRetainedCoreConsentSnapshot({

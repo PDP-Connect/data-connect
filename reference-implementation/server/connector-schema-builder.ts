@@ -324,6 +324,9 @@ export function buildStreamMetadataEntry({
     if (streamGrant.time_constraint && typeof streamGrant.time_constraint === "object") {
       entry.time_constraint = structuredClone(streamGrant.time_constraint);
     }
+    // Advertised sortable field for a client grant is its frozen sort_field,
+    // never the current declaration's cursor_field (absent => not sortable).
+    entry.cursor_field = typeof streamGrant.sort_field === "string" ? streamGrant.sort_field : undefined;
   }
   if (Array.isArray(grantedConnections)) {
     entry.granted_connections = grantedConnections;

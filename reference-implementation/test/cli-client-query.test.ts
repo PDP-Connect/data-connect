@@ -557,6 +557,7 @@ describe("PDPP CLI smoke", () => {
         source: { id: spotifyManifest.connector_id, kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             resources: [mostRecentVisible.id],
           },
@@ -664,7 +665,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         getDb()
@@ -714,7 +715,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
@@ -749,7 +750,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         getDb()

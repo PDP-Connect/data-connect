@@ -188,6 +188,7 @@ interface StreamSelection extends Record<string, unknown> {
   name: string;
   necessity?: string;
   resources?: string[];
+  sort_field?: string;
   time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
   time_range?: { since?: string; [key: string]: unknown };
   view?: string;
@@ -421,6 +422,7 @@ interface ResolvedGrantStream extends Record<string, unknown> {
   instance_ids: string[];
   name: string;
   resources?: string[];
+  sort_field?: string;
   time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
 
@@ -2227,6 +2229,7 @@ function buildResolvedSnapshotEvidence(
       instance_ids: [...stream.instance_ids],
       name: stream.name,
       ...(stream.resources ? { resources: cloneJson(stream.resources) } : {}),
+      ...(stream.sort_field ? { sort_field: stream.sort_field } : {}),
       ...(stream.time_constraint ? { time_constraint: cloneJson(stream.time_constraint) } : {}),
     })),
     source_declaration_snapshot: {
@@ -2631,6 +2634,23 @@ function isUnsupportedLegacyGrantShape(grant: DbRow): boolean {
 
 function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "invalid_request"): DbRow {
   const candidate = cloneJson(grant);
+  // Pinned contract schema is closed and predates sort_field: validate
+  // locally (non-empty, granted), strip before schema, reattach after.
+  const sortFields = new Map<number, string>();
+  if (isRecord(candidate) && Array.isArray(candidate.streams)) {
+    for (const [index, stream] of candidate.streams.entries()) {
+      if (!isRecord(stream) || !Object.hasOwn(stream, "sort_field")) continue;
+      if (
+        !isNonEmptyString(stream.sort_field) ||
+        !Array.isArray(stream.fields) ||
+        !stream.fields.includes(stream.sort_field)
+      ) {
+        throw bindingError(code, "Resolved grant stream sort_field must be a granted field");
+      }
+      sortFields.set(index, stream.sort_field);
+      delete stream.sort_field;
+    }
+  }
   if (!validateResolvedGrantContract(candidate)) {
     throw bindingError(code, `Resolved grant is invalid: ${contractValidationMessage(validateResolvedGrantContract)}`);
   }
@@ -2660,6 +2680,10 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
     ) {
       throw bindingError(code, `Resolved stream '${stream.name}' time_constraint.since must not follow until`);
     }
+  }
+  for (const [index, sortField] of sortFields) {
+    const stream = streams[index];
+    if (stream) stream.sort_field = sortField;
   }
   return resolved;
 }
@@ -4823,6 +4847,12 @@ function approvalReviewMinimumsDigest(request: Partial<PendingRequest> | StagedB
     : null;
 }
 
+// The review contract is closed and has no sort_field. It is derived from the reviewed declaration and fields,
+// so issuance adds it to the grant and the review leaves it out.
+function reviewedStreams(streams: ResolvedGrantStream[] | StreamSelection[]): Record<string, unknown>[] {
+  return streams.map(({ sort_field: _derived, ...reviewed }) => reviewed);
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
   client: PendingRequestClient;
@@ -4842,7 +4872,7 @@ function buildApprovalReviewArtifact(input: {
     expires_at: input.expiresAt,
     purpose_code: selection.purpose_code,
     purpose_description: selection.purpose_description ?? null,
-    resolved_streams: input.resolvedStreams,
+    resolved_streams: reviewedStreams(input.resolvedStreams),
     retention: selection.retention ?? null,
     selection_preset: selection.selection_preset ?? null,
     source: describeSourceBinding(request.source_binding),
@@ -4940,7 +4970,7 @@ function buildBatchApprovalReviewArtifact(input: {
         index,
         purpose_code: request.selection.purpose_code,
         purpose_description: request.selection.purpose_description ?? null,
-        resolved_streams: resolvedStreams,
+        resolved_streams: reviewedStreams(resolvedStreams),
         retention: request.selection.retention ?? null,
         selection_preset: request.selection.selection_preset ?? null,
         source: describeSourceBinding(request.source_binding),
@@ -8304,6 +8334,10 @@ function narrowResolvedStream(
   if (Object.hasOwn(fieldsNarrowing, narrowed.name)) {
     applyFieldNarrowing(narrowed, fieldsNarrowing[narrowed.name], sourceLabel);
     narrowed.fields = [...new Set([...(narrowed.fields ?? []), ...requiredFields])];
+    // A grant can only be ordered by a field it still contains.
+    if (narrowed.sort_field && !narrowed.fields.includes(narrowed.sort_field)) {
+      delete narrowed.sort_field;
+    }
   }
   if (Object.hasOwn(sinceNarrowing, narrowed.name)) {
     applySinceNarrowing(narrowed, sinceNarrowing[narrowed.name], sourceLabel);

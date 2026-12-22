@@ -800,6 +800,7 @@ test("handoff refuses a package token whose persisted subject drifted after code
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: spotifyManifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: ["cin_security_consent_handoff_spotify"], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",

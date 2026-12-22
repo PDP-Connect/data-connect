@@ -618,6 +618,7 @@ if (POSTGRES_URL) {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: manifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: [POSTGRES_AUTH_INSTANCE_ID], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",
@@ -775,6 +776,7 @@ if (POSTGRES_URL) {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: manifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: [POSTGRES_AUTH_INSTANCE_ID], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",
@@ -844,6 +846,7 @@ if (POSTGRES_URL) {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: manifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: [POSTGRES_AUTH_INSTANCE_ID], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",

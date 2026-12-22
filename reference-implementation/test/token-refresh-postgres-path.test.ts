@@ -225,7 +225,7 @@ async function prepareOauthCodeFlow({
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "token-refresh postgres-path proof",
       source: { id: manifest.connector_id, kind: "connector" },
-      streams: [{ name: "*" }],
+      streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
   ];
@@ -606,6 +606,7 @@ if (POSTGRES_URL) {
           grant_id: grantId,
           issued_at: "2026-08-11T12:00:00Z",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: sourceId, kind: "connector" },
           source_declaration: { version: "1.0.0" },
           streams: [{ fields: ["id", "name"], instance_ids: [SPOTIFY_INSTANCE_ID], name: "top_artists" }],

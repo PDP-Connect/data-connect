@@ -35,6 +35,7 @@ async function seedSingleUseGrant(): Promise<void> {
     grant_id: GRANT_ID,
     issued_at: ISSUED_AT,
     purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+    purpose_description: "Use this data for personal ai assistant.",
     source: { id: "https://source.example/audit-fixture", kind: "connector" },
     source_declaration: { version: "1.0.0" },
     streams: [

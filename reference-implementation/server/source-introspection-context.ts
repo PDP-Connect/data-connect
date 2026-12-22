@@ -41,6 +41,7 @@ const SUPPLEMENTARY_RIGHT_KEYS = [
   "fields",
   "instance_ids",
   "resources",
+  "sort_field",
   "streams",
   "time_constraint",
 ] as const;
@@ -115,6 +116,7 @@ function resolvedGrantInput(info: JsonObject, pdpp: JsonObject, detail: JsonObje
     ...(detail.selection_preset ? { selection_preset: detail.selection_preset } : {}),
     source,
     source_declaration: pdpp.source_declaration,
+    // detail.streams carry the frozen sort_field through unchanged.
     streams: detail.streams,
     subject: { id: pdpp.subject_id },
     version: pdpp.grant_version ?? "0.1.0",
@@ -145,13 +147,19 @@ export function resolveSourceIntrospectionContext(value: unknown): JsonObject {
   return { ...info, grant };
 }
 
-function requireApprovedStream(value: unknown, streamName: string): ResolvedGrantStream {
+function requireApprovedStream(
+  value: unknown,
+  streamName: string
+): ResolvedGrantStream & { sort_field?: string } {
   const info = requireObject(value, "context.rights_missing", "Resolved authorization context");
   const stream = parseCoreResolvedGrant(info.grant).streams.find((candidate) => candidate.name === streamName);
   return stream ?? fail("context.stream_not_allowed", `Stream '${streamName}' is not approved`);
 }
 
-function enforceSelectors(stream: ResolvedGrantStream, request: SourceReadRequest): void {
+function enforceSelectors(
+  stream: ResolvedGrantStream & { sort_field?: string },
+  request: SourceReadRequest
+): void {
   if (request.instance_id && !stream.instance_ids.includes(request.instance_id)) {
     fail("context.instance_mismatch", "The requested source instance is not approved");
   }

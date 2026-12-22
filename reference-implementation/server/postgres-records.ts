@@ -11,6 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { frozenSortField } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
@@ -55,6 +56,7 @@ import {
   normalizeExpandRequest,
   normalizePrimaryKey,
   rejectExpandWithChangesFeed,
+  rejectListOnlyParamsForChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -148,6 +150,7 @@ interface StreamGrant {
   required_fields?: string[];
   name: string;
   resources?: string[];
+  sort_field?: string;
   time_constraint?: { field: string; since?: string; until?: string } | null;
 }
 
@@ -423,21 +426,6 @@ function validateWindowKind(value: unknown): void {
   }
 }
 
-function rejectListOnlyParamsForChangesFeed(requestParams: QueryRequestParams): void {
-  const unsupported: string[] = [];
-  for (const key of ["sort", "count", "order", "window"]) {
-    if (requestParams[key] !== null && requestParams[key] !== undefined && requestParams[key] !== "") {
-      unsupported.push(key);
-    }
-  }
-  if (!unsupported.length) {
-    return;
-  }
-  throw invalidQueryError(
-    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
-    "invalid_request"
-  );
-}
 
 /**
  * Validate the canonical `sort` parameter against the manifest stream's
@@ -450,7 +438,11 @@ function rejectListOnlyParamsForChangesFeed(requestParams: QueryRequestParams): 
  * Returns `null` when no `sort` is supplied, or
  *   `{ field, direction: 'ASC' | 'DESC' }`.
  */
-function validateCanonicalSort(value: unknown, manifestStream: ManifestStream | null): ResolvedSort | null {
+function validateCanonicalSort(
+  value: unknown,
+  manifestStream: ManifestStream | null,
+  grantStream?: StreamGrant | null
+): ResolvedSort | null {
   if (value === null || value === undefined || value === "") {
     return null;
   }
@@ -462,8 +454,8 @@ function validateCanonicalSort(value: unknown, manifestStream: ManifestStream | 
   if (entries.length === 0) {
     return null;
   }
-  const cursorField = manifestStream?.cursor_field || null;
-  const sortableFields = cursorField ? new Set([cursorField]) : new Set();
+  const cursorField = frozenSortField(manifestStream, grantStream);
+  const sortableFields = cursorField ? new Set([cursorField]) : new Set<string>();
   let resolved: ResolvedSort | null = null;
   for (const entry of entries) {
     const direction = entry.startsWith("-") ? "DESC" : "ASC";
@@ -2927,7 +2919,7 @@ async function preparePostgresRecordRead(
   // A valid `window=exact` produces `meta.window` to parity with SQLite via
   // computePostgresRecordWindow below.
   validateWindowKind(requestParams.window);
-  const resolvedSort = validateCanonicalSort(requestParams.sort, manifestStream);
+  const resolvedSort = validateCanonicalSort(requestParams.sort, manifestStream, streamGrant);
   const orderDirection = resolveListOrder(requestParams.order, resolvedSort);
   const order = orderDirection === "ASC" ? "asc" : "desc";
   const { limit, clamped: limitClamped, requested: requestedLimit } = clampRecordsPageLimit(requestParams.limit);

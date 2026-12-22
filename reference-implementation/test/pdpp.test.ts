@@ -136,7 +136,7 @@ const REGEXP_70 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
 const REGEXP_71 = /does not support time_range/;
 const REGEXP_72 = /does not support time_range/;
 const REGEXP_73 = /exactly one of fields or view/;
-const REGEXP_74 = /view and fields are mutually exclusive/;
+const REGEXP_74 = /exactly one of fields or view/;
 const REGEXP_75 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_76 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_77 = /Unsupported pending request fields: redirect_uri/;
@@ -4258,6 +4258,7 @@ test("PDPP reference implementation integration", async (t) => {
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
+              purpose_description: "Use this data for financial planning.",
               source: { id: "northstar_hr", kind: "provider_native" },
               streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
@@ -5619,6 +5620,7 @@ test("PDPP reference implementation integration", async (t) => {
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
+              purpose_description: "Use this data for financial planning.",
               source: { id: "wrong_provider", kind: "provider_native" },
               streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
@@ -5648,6 +5650,7 @@ test("PDPP reference implementation integration", async (t) => {
                 access_mode: "continuous",
                 connector_id: "spotify",
                 purpose_code: "https://pdpp.dev/purpose/financial_planning",
+                purpose_description: "Use this data for financial planning.",
                 source: {
                   id: nativeManifest.provider_id,
                   kind: "provider_native",

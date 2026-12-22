@@ -156,7 +156,7 @@ async function initiate(
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: CLIENT_PURPOSE,
         source: { id: spotifyManifest.connector_id, kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
         type: "https://pdpp.dev/data-access",
         ...overrides,
       },
@@ -287,7 +287,7 @@ test("security: hosted consent renders the three authorship classes distinctly",
         const par = await initiate(asUrl, spotifyManifest, {
           client_claims: undefined,
           // No client_claims in this request.
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
@@ -329,6 +329,7 @@ test("security: hosted consent renders the three authorship classes distinctly",
                   client_claims: {
                     commitments: [CLIENT_CLAIM_COMMITMENT_A],
                   },
+                  fields: ["*"],
                   name: "top_artists",
                 },
               ],

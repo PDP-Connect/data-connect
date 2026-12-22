@@ -279,6 +279,7 @@ test(AUTHORIZE_PROOF, async () => {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: gmailManifest().source.id, kind: "connector" },
           streams: [{ fields: ["*"], name: "*" }],
           type: "https://pdpp.dev/data-access",

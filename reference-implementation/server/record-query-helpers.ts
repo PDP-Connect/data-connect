@@ -48,6 +48,26 @@ export interface ManifestStreamLike {
   cursor_field?: string | null | undefined;
 }
 
+export interface GrantStreamLike {
+  instance_ids?: string[] | undefined;
+  sort_field?: string | null | undefined;
+}
+
+/**
+ * Sortable field for a read: a client grant (instance_ids present) sorts
+ * only by its frozen sort_field (absent => not sortable, even if the
+ * current declaration names a cursor); an owner read (no grant stream, or
+ * no instance_ids) uses the declaration's cursor_field.
+ */
+export function frozenSortField(
+  manifestStream: ManifestStreamLike | null | undefined,
+  grantStream?: GrantStreamLike | null | undefined
+): string | null {
+  if (grantStream?.sort_field) return grantStream.sort_field;
+  if (grantStream && Array.isArray(grantStream.instance_ids)) return null;
+  return manifestStream?.cursor_field || null;
+}
+
 /**
  * Validate the requested count grade against the canonical
  * `none|estimated|exact` vocabulary. Absent / empty values pass through;
@@ -111,7 +131,8 @@ export function rejectListOnlyParamsForChangesFeed(requestParams: Record<string,
  */
 export function validateCanonicalSort(
   value: unknown,
-  manifestStream: ManifestStreamLike | null | undefined
+  manifestStream: ManifestStreamLike | null | undefined,
+  grantStream?: GrantStreamLike | null | undefined
 ): ResolvedSort | null {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -124,7 +145,7 @@ export function validateCanonicalSort(
   if (entries.length === 0) {
     return null;
   }
-  const cursorField = manifestStream?.cursor_field || null;
+  const cursorField = frozenSortField(manifestStream, grantStream);
   const sortableFields = cursorField ? new Set([cursorField]) : new Set<string>();
   let resolved: ResolvedSort | null = null;
   for (const entry of entries) {

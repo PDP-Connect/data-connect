@@ -82,6 +82,24 @@ export function invalidQueryError(message: string, code = "invalid_request"): Qu
   return new QueryError(message, code);
 }
 
+export function rejectListOnlyParamsForChangesFeed(requestParams: Record<string, unknown>): void {
+  const unsupported: string[] = [];
+  for (const key of ["sort", "count", "order", "window"]) {
+    // Explicitly asking for the default session direction does not change its shape.
+    if (key === "order" && requestParams.order === "desc") continue;
+    if (requestParams[key] !== null && requestParams[key] !== undefined && requestParams[key] !== "") {
+      unsupported.push(key);
+    }
+  }
+  if (!unsupported.length) {
+    return;
+  }
+  throw invalidQueryError(
+    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
+    "invalid_request"
+  );
+}
+
 export function normalizePrimaryKey(primaryKey: unknown): string[] {
   if (Array.isArray(primaryKey)) {
     return primaryKey.filter((field) => typeof field === "string" && field.length > 0);

@@ -111,7 +111,7 @@ function detail(sourceId: string, stream: string): Record<string, unknown> {
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: "CIMD batch reliance record",
     source: { id: sourceId },
-    streams: [{ name: stream }],
+    streams: [{ fields: ["*"], name: stream }],
     type: "https://pdpp.dev/data-access",
   }
 }

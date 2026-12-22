@@ -219,7 +219,7 @@ test("Core retained consent survives declaration object-key reordering but not r
   const requestSelection = validateCoreSelectionRequest({
     ...selection(),
     source: SOURCE,
-    streams: [{ instance_ids: [INSTANCE_A], name: "issues" }],
+    streams: [{ fields: ["private_note", "title"], instance_ids: [INSTANCE_A], name: "issues" }],
   });
   const snapshot = createRetainedCoreConsentSnapshot({
     declaration: declaration(),
@@ -275,4 +275,28 @@ test("a consent staged before the time constraint carried a type can still be re
     () => readRetainedCoreConsentSnapshot({ selection: requestSelection, snapshot: wrongType, source: SOURCE }),
     NOT_DERIVABLE_RE
   );
+});
+
+test("retention max_duration must be PnD positive whole days", () => {
+  for (const max_duration of ["P3M", "P1Y", "P2W", "PT24H", "P1DT12H", "P0D", "P-1D", "P1.5D", ""]) {
+    assert.throws(
+      () => validateCoreSelectionRequest({ ...selection(), retention: { max_duration, on_expiry: "delete" }, source: SOURCE }),
+      (error: unknown) => error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid",
+      max_duration
+    );
+  }
+  assert.ok(validateCoreSelectionRequest({ ...selection(), retention: { max_duration: "P90D", on_expiry: "delete" }, source: SOURCE }));
+});
+
+test("purpose outside Appendix A requires a non-empty purpose_description", () => {
+  const purpose_code = "https://example.com/purpose/custom";
+  for (const purpose_description of [undefined, "", "   "]) {
+    assert.throws(
+      () => validateCoreSelectionRequest({ ...selection(), purpose_code, purpose_description, source: SOURCE }),
+      (error: unknown) => error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid"
+    );
+  }
+  const described = validateCoreSelectionRequest({ ...selection(), purpose_code, purpose_description: "Custom use explained.", source: SOURCE });
+  assert.equal(described.purpose_description, "Custom use explained.");
+  assert.ok(validateCoreSelectionRequest({ ...selection(), source: SOURCE }));
 });

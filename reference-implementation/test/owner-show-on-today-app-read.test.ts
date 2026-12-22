@@ -119,6 +119,7 @@ async function readAfterHiding(backend: Backend): Promise<void> {
         authorization_details: [{
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/show_on_today_read_test",
+          purpose_description: "Use this data for show on today read test.",
           source: { id: sourceId, kind: "connector" },
           streams: [{ fields: ["id", "label"], name: "items" }],
           type: "https://pdpp.dev/data-access",

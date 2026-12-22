@@ -25,6 +25,7 @@ export type ApprovedAuthorizationFailureCode =
   | "auth.field_duplicate"
   | "auth.time_constraint_invalid"
   | "auth.time_field_changed"
+  | "auth.sort_field_invalid"
   | "auth.resources_empty"
   | "auth.resource_duplicate"
   | "auth.unknown_member"
@@ -46,6 +47,8 @@ export interface ApprovedAuthorizationStream {
   /** Core `required_fields`: the frozen consent floor, a subset of `fields`; absent on a grant stored before it. */
   required_fields?: string[];
   resources?: string[];
+  /** Frozen at issuance: declared cursor_field when date/date-time and granted; absent otherwise / on old grants. */
+  sort_field?: string;
   time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
 
@@ -79,7 +82,7 @@ const RAR_DETAIL_KEYS = new Set([
   "streams",
   "type",
 ]);
-const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "required_fields", "resources", "time_constraint"]);
+const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "required_fields", "resources", "sort_field", "time_constraint"]);
 const TIME_CONSTRAINT_KEYS = new Set(["field", "since", "type", "until"]);
 
 function fail(code: ApprovedAuthorizationFailureCode, message: string): never {
@@ -230,6 +233,36 @@ function requireRequiredFields(value: unknown, fields: string[], streamName: str
   return [...value];
 }
 
+/**
+ * Frozen sort_field: when present it must be the retained declaration's
+ * cursor_field, of date/date-time format, inside granted fields. Absent on
+ * an old grant: derive it from the retained declaration the same way
+ * issuance would, so old grants keep their sort; absent and ineligible
+ * stays absent.
+ */
+function requireSortField(
+  value: unknown,
+  fields: string[],
+  declarationStream: SourceDeclarationStream
+): string | undefined {
+  const cursor = (declarationStream as { cursor_field?: unknown }).cursor_field;
+  const format =
+    typeof cursor === "string"
+      ? (declarationStream.schema.properties as Record<string, { format?: string }> | undefined)?.[cursor]?.format
+      : undefined;
+  const eligible =
+    typeof cursor === "string" && fields.includes(cursor) && (format === "date" || format === "date-time")
+      ? cursor
+      : undefined;
+  if (value === undefined) {
+    return eligible;
+  }
+  if (!isNonEmptyString(value) || value !== eligible) {
+    fail("auth.sort_field_invalid", "sort_field does not match the retained SourceDeclaration");
+  }
+  return value;
+}
+
 function requireAuthorizationStream(value: unknown, declaration: SourceDeclaration): ApprovedAuthorizationStream {
   if (!isObject(value)) {
     fail("auth.stream_name_empty", "Each stream must be an object with a non-empty name");
@@ -263,12 +296,14 @@ function requireAuthorizationStream(value: unknown, declaration: SourceDeclarati
   const requiredFields = requireRequiredFields(value.required_fields, fields, value.name);
   const resources = requireCanonicalResources(value.resources, declarationStream);
   const timeConstraint = requireTimeConstraint(value.time_constraint, declarationStream);
+  const sortField = requireSortField(value.sort_field, fields, declarationStream);
   return {
     fields,
     instance_ids: instanceIds,
     name: value.name,
     ...(requiredFields ? { required_fields: requiredFields } : {}),
     ...(resources ? { resources } : {}),
+    ...(sortField ? { sort_field: sortField } : {}),
     ...(timeConstraint ? { time_constraint: timeConstraint } : {}),
   };
 }
@@ -427,7 +462,8 @@ export function requireApprovedAuthorizationNarrowing(
     if (
       !(limit && isSubset(stream.instance_ids, limit.instance_ids) && isSubset(stream.fields, limit.fields)) ||
       (limit.resources && !(stream.resources && isSubset(stream.resources, limit.resources))) ||
-      !isTimeConstraintNarrower(stream.time_constraint, limit.time_constraint)
+      !isTimeConstraintNarrower(stream.time_constraint, limit.time_constraint) ||
+      (stream.sort_field !== undefined && stream.sort_field !== limit.sort_field)
     ) {
       fail("auth.widened", `Approved stream '${stream.name}' exceeds the requested authorization`);
     }

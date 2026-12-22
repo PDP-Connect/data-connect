@@ -33,6 +33,7 @@ export interface CoreStreamSelection {
   instance_ids?: string[] | undefined;
   name: string;
   resources?: string[] | undefined;
+  sort_field?: string | undefined;
   time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | undefined;
   time_range?: { since?: string; until?: string } | undefined;
   view?: string | undefined;
@@ -360,6 +361,14 @@ export function meetsCoreSelectionMinimum(
   return lower !== null && lower <= 0 && upper !== null && upper >= 0;
 }
 
+/** Freeze sort field at issuance: declared cursor_field only when date/date-time and granted. */
+function resolveSortField(fields: readonly string[], stream: SourceDeclaration["streams"][number]): string | undefined {
+  const cursor = (stream as { cursor_field?: unknown }).cursor_field;
+  if (!isNonEmptyString(cursor) || !fields.includes(cursor)) return undefined;
+  const format = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[cursor]?.format;
+  return format === "date" || format === "date-time" ? cursor : undefined;
+}
+
 function projectResolvedStream(stream: CoreStreamSelection, requireInstances: boolean): CoreStreamSelection {
   if (!isNonEmptyString(stream.name) || stream.name === "*" || !isNonEmptyStringArray(stream.fields)) {
     fail("Resolved stream name and fields must be concrete and non-empty");
@@ -373,11 +382,15 @@ function projectResolvedStream(stream: CoreStreamSelection, requireInstances: bo
   ) {
     fail(`Resolved stream '${stream.name}' has invalid instance_ids`);
   }
+  if (stream.sort_field !== undefined && (!isNonEmptyString(stream.sort_field) || !stream.fields.includes(stream.sort_field))) {
+    fail(`Resolved stream '${stream.name}' sort_field must be a granted field`);
+  }
   return {
     fields: [...stream.fields],
     instance_ids: [...instanceIds],
     name: stream.name,
     ...(stream.resources ? { resources: cloneJson(stream.resources) } : {}),
+    ...(stream.sort_field ? { sort_field: stream.sort_field } : {}),
     ...(stream.time_constraint ? { time_constraint: cloneJson(stream.time_constraint) } : {}),
   };
 }
@@ -431,6 +444,7 @@ export function resolveCoreSelection(
     }
     const resources = resolveResources(request.resources, stream);
     const timeConstraint = resolveTimeConstraint(request.time_range, stream);
+    const sortField = resolveSortField(fields.fields ?? [], stream);
     if (request.minimum !== undefined) {
       const minimum = readCoreSelectionMinimum(request.minimum);
       const minTime = minimum.time_range ? resolveTimeConstraint(minimum.time_range, stream) : undefined;
@@ -444,6 +458,7 @@ export function resolveCoreSelection(
         instance_ids: [...instanceIds],
         name: stream.name,
         ...(resources ? { resources } : {}),
+        ...(sortField ? { sort_field: sortField } : {}),
         ...(timeConstraint ? { time_constraint: timeConstraint } : {}),
       },
       false
@@ -482,6 +497,31 @@ export function validateCoreSelectionRequest(value: unknown): CoreSelectionReque
   }
   if (isObject(candidate) && candidate.purpose_code === "https://pdpp.dev/purpose/ai_training") {
     fail("AI training is not supported by this server. Request ordinary access for a supported purpose.");
+  }
+  if (isObject(candidate)) {
+    // Core Appendix A purposes; any other code needs a description the owner can read (Core section 6).
+    const appendixAPurposes = new Set([
+      "https://pdpp.dev/purpose/personalization",
+      "https://pdpp.dev/purpose/analytics",
+      "https://pdpp.dev/purpose/export",
+      "https://pdpp.dev/purpose/agent_context",
+      "https://pdpp.dev/purpose/research",
+    ]);
+    if (
+      typeof candidate.purpose_code === "string" &&
+      !appendixAPurposes.has(candidate.purpose_code) &&
+      !isNonEmptyString(candidate.purpose_description)
+    ) {
+      fail("purpose_description is required for a purpose_code outside Appendix A");
+    }
+    // Core section 7: retention.max_duration is PnD, n a positive whole number of days.
+    if (
+      isObject(candidate.retention) &&
+      Object.hasOwn(candidate.retention, "max_duration") &&
+      !(typeof candidate.retention.max_duration === "string" && /^P[1-9]\d*D$/.test(candidate.retention.max_duration))
+    ) {
+      fail("retention.max_duration must be PnD with n a positive whole number of days");
+    }
   }
   if (!validateSelectionRequestSchema(candidate)) {
     const details = (validateSelectionRequestSchema.errors ?? [])
@@ -582,12 +622,17 @@ export function readRetainedCoreConsentSnapshot({
   // declaration, so derive it for such a stream the same way the resolver does: a person who had the consent
   // page open across an upgrade can still finish approving. A retained type is never replaced; it is compared.
   const derivedTypes = new Map(derivedStreams.map((stream) => [stream.name, stream.time_constraint?.type]));
+  const derivedSort = new Map(derivedStreams.map((stream) => [stream.name, stream.sort_field]));
   const retainedStreams = snapshot.resolved_streams.map((stream) => {
-    const projected = projectResolvedStream(stream, false);
+    let projected = projectResolvedStream(stream, false);
     const type = derivedTypes.get(projected.name);
-    return projected.time_constraint && projected.time_constraint.type === undefined && type
-      ? { ...projected, time_constraint: { ...projected.time_constraint, type } }
-      : projected;
+    if (projected.time_constraint && projected.time_constraint.type === undefined && type) {
+      projected = { ...projected, time_constraint: { ...projected.time_constraint, type } };
+    }
+    // Same upgrade bridge for sort_field staged before it existed; retained value never replaced.
+    const sortField = derivedSort.get(projected.name);
+    if (projected.sort_field === undefined && sortField) projected = { ...projected, sort_field: sortField };
+    return projected;
   });
   if (canonicalJson(retainedStreams) !== canonicalJson(derivedStreams)) {
     fail("Resolved streams are not derivable from the retained declaration and request");
@@ -842,8 +887,25 @@ export function normalizeAbsentOnlyExpiry(candidate: unknown): unknown {
  * the documented restriction the review asked for, so the migration exception
  * does not silently become permanent protocol acceptance.
  */
-export function parseCoreResolvedGrant(value: unknown): ResolvedGrant {
+export type CoreResolvedGrant = Omit<ResolvedGrant, "streams"> & {
+  streams: Array<ResolvedGrant["streams"][number] & { sort_field?: string }>;
+};
+
+export function parseCoreResolvedGrant(value: unknown): CoreResolvedGrant {
   const candidate = normalizeAbsentOnlyExpiry(cloneJson(value));
+  // Pinned contract schema is closed and predates sort_field (like minimum):
+  // validate locally, strip before schema, reattach after.
+  const sortFields = new Map<number, string>();
+  if (isObject(candidate) && Array.isArray(candidate.streams)) {
+    for (const [index, stream] of candidate.streams.entries()) {
+      if (!isObject(stream) || !Object.hasOwn(stream, "sort_field")) continue;
+      if (!isNonEmptyString(stream.sort_field) || !Array.isArray(stream.fields) || !stream.fields.includes(stream.sort_field)) {
+        fail("Resolved grant stream sort_field must be a granted field");
+      }
+      sortFields.set(index, stream.sort_field);
+      delete stream.sort_field;
+    }
+  }
   if (!validateResolvedGrantSchema(candidate)) {
     const details = (validateResolvedGrantSchema.errors ?? [])
       .map((error) => `${error.instancePath || "/"} ${error.message || "is invalid"}`)
@@ -855,7 +917,13 @@ export function parseCoreResolvedGrant(value: unknown): ResolvedGrant {
   if (!semantic.ok) {
     fail(`Resolved grant semantics are invalid: ${semantic.failures.map((item) => item.code).join(", ")}`);
   }
-  return grant;
+  return {
+    ...grant,
+    streams: grant.streams.map((stream, index) => {
+      const sortField = sortFields.get(index);
+      return sortField === undefined ? stream : { ...stream, sort_field: sortField };
+    }),
+  };
 }
 
 export function servePrecollectedCoreRecords({

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { frozenSortField } from "./record-query-helpers.ts";
 import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
@@ -134,6 +135,7 @@ import {
   normalizePrimaryKey,
   parseIntegerValue,
   rejectExpandWithChangesFeed,
+  rejectListOnlyParamsForChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -350,6 +352,7 @@ interface StreamGrant {
   fields?: string[] | null;
   instance_ids?: string[];
   resources?: string[];
+  sort_field?: string;
   time_constraint?: TimeConstraint | null;
 }
 interface EffectiveReadScope {
@@ -3578,13 +3581,14 @@ function normalizePaginationCursor(
 
 function validateTopLevelQueryParams(
   requestParams: RequestParams,
-  manifestStream: ManifestStream | null = null
+  manifestStream: ManifestStream | null = null,
+  grantStream?: StreamGrant | null
 ): { direction: PageOrder; field: string } | null {
   validateReadQueryKeys("records", requestParams);
   validateConnectionAlias(requestParams);
   validateCountKind(requestParams.count);
   validateWindowKind(requestParams.window);
-  return validateCanonicalSort(requestParams.sort, manifestStream);
+  return validateCanonicalSort(requestParams.sort, manifestStream, grantStream);
 }
 
 /**
@@ -3623,22 +3627,6 @@ function validateWindowKind(value: unknown): void {
   }
 }
 
-function rejectListOnlyParamsForChangesFeed(requestParams: RequestParams): void {
-  const unsupported: string[] = [];
-  for (const key of ["sort", "count", "order", "window"]) {
-    if (!isNullish(requestParams[key]) && requestParams[key] !== "") {
-      unsupported.push(key);
-    }
-  }
-  if (!unsupported.length) {
-    return;
-  }
-  throw invalidQueryError(
-    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
-    "invalid_request"
-  );
-}
-
 /**
  * Validate the canonical `sort` parameter against the manifest stream's
  * declared cursor field, and return the resolved direction the runtime
@@ -3668,7 +3656,8 @@ function rejectListOnlyParamsForChangesFeed(requestParams: RequestParams): void 
  */
 function validateCanonicalSort(
   value: unknown,
-  manifestStream: ManifestStream | null | undefined
+  manifestStream: ManifestStream | null | undefined,
+  grantStream?: StreamGrant | null
 ): { direction: PageOrder; field: string } | null {
   if (isNullish(value) || value === "") {
     return null;
@@ -3681,7 +3670,7 @@ function validateCanonicalSort(
   if (entries.length === 0) {
     return null;
   }
-  const cursorField = manifestStream?.cursor_field || null;
+  const cursorField = frozenSortField(manifestStream, grantStream);
   const sortableFields = cursorField ? new Set([cursorField]) : new Set<string>();
   let resolved: { direction: PageOrder; field: string } | null = null;
   for (const entry of entries) {
@@ -5484,7 +5473,7 @@ async function validateQueryRecordsRequest(
   }
   const consentTimeField = mStream.consent_time_field;
   const requiredFields = mStream.schema?.required ?? [];
-  const resolvedSort = validateTopLevelQueryParams(requestParams, mStream);
+  const resolvedSort = validateTopLevelQueryParams(requestParams, mStream, streamGrant);
   const order = resolveListOrder(requestParams.order, resolvedSort);
   const { warnings: requestWarnings } = resolveRequestConnectionId(requestParams);
   enforceConnectionNarrowing(requestParams, connectorInstanceId);
@@ -8472,7 +8461,14 @@ export async function queryRecordsAcrossBindings(
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
   const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
-  const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream));
+  const order = resolveListOrder(
+    requestParams.order,
+    validateCanonicalSort(
+      requestParams.sort,
+      manifestStream,
+      grant.streams.find((entry) => entry.name === stream) ?? null
+    )
+  );
   const scope = fanInTokenScope(ordered, grant, stream, opts);
   const pub: FanInPublicRead = {
     extraWarnings,
