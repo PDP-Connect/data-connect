@@ -528,6 +528,10 @@ export function validateCoreSelectionRequest(value: unknown): CoreSelectionReque
     if (stream.fields && stream.fields.length > 1 && stream.fields.includes("*")) {
       fail('"*" must be the only entry in fields');
     }
+    // Core "Selection request": record keys are only meaningful within one account.
+    if (stream.resources && (stream.instance_ids?.length ?? 0) > 1) {
+      fail("Stream resources need exactly one instance");
+    }
     // A minimum period outside the requested period is wrong in itself, whatever the declaration says.
     const minimumRange = minima.get(index)?.time_range;
     if (minimumRange && stream.time_range &&

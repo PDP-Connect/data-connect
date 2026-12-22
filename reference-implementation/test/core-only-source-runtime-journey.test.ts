@@ -110,8 +110,7 @@ test("Core-only connector validates, renders retained consent, issues a grant, a
         eligibleInstanceIdsByStream: { issues: [INSTANCE_B] },
         streams: consent.resolvedStreams,
       }),
-    (error: unknown) =>
-      error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid"
+    (error: unknown) => error instanceof CoreSourceAuthorizationError && error.code === "access_denied"
   );
 
   const grant = materializeCoreResolvedGrant({
@@ -299,4 +298,16 @@ test("purpose outside Appendix A requires a non-empty purpose_description", () =
   const described = validateCoreSelectionRequest({ ...selection(), purpose_code, purpose_description: "Custom use explained.", source: SOURCE });
   assert.equal(described.purpose_description, "Custom use explained.");
   assert.ok(validateCoreSelectionRequest({ ...selection(), source: SOURCE }));
+});
+
+test("record names are refused with more than one account, before anyone signs in", () => {
+  const asking = (instance_ids?: string[]) => () => validateCoreSelectionRequest({
+    ...selection(),
+    source: SOURCE,
+    streams: [{ fields: ["title"], name: "issues", resources: ["issue-1"], ...(instance_ids && { instance_ids }) }],
+  });
+  assert.throws(asking([INSTANCE_A, INSTANCE_B]), (error: unknown) =>
+    error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid");
+  assert.doesNotThrow(asking([INSTANCE_A]));
+  assert.doesNotThrow(asking());
 });
