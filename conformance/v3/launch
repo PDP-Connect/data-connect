@@ -139,17 +139,27 @@ esac
 
 : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
 : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
-unknown="$(CONFIG="$config" python3 -I -c '
-import json, os
+# Builds: durable needs nothing, because every boot keeps its store under $PDPP_STATE_DIR. lifetimes sets how long an
+# access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS, 5 to 600); the server has no setting for another lifetime.
+applied="$(CONFIG="$config" python3 -I -c '
+import json, os, sys
 c = json.loads(os.environ["CONFIG"] or "{}")
 if not isinstance(c, dict):
     raise SystemExit("configuration must be an object")
-unsupported = [k for k, v in c.items() if k != "durable" and v]
+unsupported = [k for k, v in c.items() if k not in ("durable", "lifetimes") and v]
 if "durable" in c and not isinstance(c["durable"], bool):
     unsupported.append("durable")
-print(",".join(sorted(unsupported)))')"
-[ -z "$unknown" ] || not_offered "configuration $unknown (the server has no setting for it)"
-
+lifetimes = c.get("lifetimes") or {}
+unsupported += ["lifetimes." + k for k in lifetimes if k != "accessToken"]
+token = lifetimes.get("accessToken")
+if token is not None and not (isinstance(token, int) and 5 <= token <= 600):
+    unsupported.append("lifetimes.accessToken")
+print("unknown:" + ",".join(sorted(unsupported)) if unsupported else "token:%s" % ("" if token is None else token))')"
+case "$applied" in
+unknown:*) not_offered "configuration ${applied#unknown:} (the server has no setting for it)" ;;
+token:*) ACCESS_TOKEN_SECONDS="${applied#token:}" ;;
+*) die "the configuration could not be read" ;;
+esac
 
 product_commit > /dev/null
 python3 -I -c 'import os, signal; assert hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")' || die "a Linux pidfd-capable Python is required"
@@ -210,6 +220,7 @@ env -i PATH="$PATH" HOME="$STATE" \
   AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
   PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
   PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
+  PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
   PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
   node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
 pid=$!

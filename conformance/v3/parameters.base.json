@@ -32,7 +32,8 @@
   },
   "configurations": {
     "builds": [
-      "durable"
+      "durable",
+      "lifetimes"
     ]
   },
   "listeners": [
@@ -43,7 +44,6 @@
     "authorizationServer": "{listener.AS}",
     "resourceServer": "{listener.RS}",
     "health": "{as}/.well-known/oauth-authorization-server",
-    "signIn": "{as}/owner/login?method=password",
     "consentEntry": "{as}/oauth/authorize?client_id={clientId}&request_uri={requestUri}",
     "reviewEntry": "{as}/consent?request_uri={sessionId}"
   },
@@ -58,9 +58,6 @@
       "presentation": {
         "kind": "bearer"
       },
-      "login": "owner",
-      "secret": "${OWNER_PASSWORD}",
-      "signIn": "page",
       "pageSession": {
         "name": "pdpp_owner_session",
         "credential": "${OWNER_SESSION}",
