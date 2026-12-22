@@ -109,6 +109,21 @@ jobs:
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
+      - name: Install the public document tunnel
+        run: |
+          set -euo pipefail
+          # Cloudflare's stable apt repository, with its key restricted to this source.
+          sudo install -d -m 0755 /usr/share/keyrings
+          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' |
+            sudo tee /etc/apt/sources.list.d/cloudflared.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloudflared
+      # Apps that identify themselves by a web address: the server reads their documents over public HTTPS.
+      - name: Start public fixture document host
+        run: |
+          host="$(bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host")"
+          printf 'PDPP_RUN_DOCUMENT_HOST=%s\n' "$host" >> "$GITHUB_ENV"
       - name: Measure throwaway AS and RS
         env:
           SUITE: ${{ steps.setup.outputs.suite }}
@@ -159,6 +174,9 @@ jobs:
             "$part/run.json" || true
           node conformance/scripts/measure-receipts.mjs slice \
             "$part" "$RUNNER_TEMP/dc-public-part" "$plan" "$PDPP_SUITE_COMMIT" "$PRODUCT"
+      - name: Stop the document host
+        if: always()
+        run: bash conformance/scripts/document-host.sh stop "$RUNNER_TEMP/conformance-host"
       - uses: actions/upload-artifact@v4
         with:
           name: dc-conformance-part-${{ matrix.slice }}

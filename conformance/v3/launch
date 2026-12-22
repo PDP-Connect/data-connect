@@ -200,6 +200,10 @@ RS="http://127.0.0.1:$RS_PORT"
 JAR="$STATE/owner.cookies"
 
 cd -- "$RI"
+# The pre-registered client must exist before the server opens the store: this boot's callback listener is its redirect.
+PDPP_DATA_DIR="$STATE/data" node --import tsx "$HERE/clients.ts" "$STATE/data/pdpp.sqlite" \
+  "http://127.0.0.1:$(port CALLBACK)/callback" >> "$STATE/server.log" 2>&1 < /dev/null ||
+  die "the pre-registered client could not be stored; private log withheld"
 env -i PATH="$PATH" HOME="$STATE" \
   PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
   AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \

@@ -71,7 +71,7 @@
     {
       "name": "client2",
       "type": "public",
-      "registration": "route"
+      "registration": "metadata-document"
     }
   ],
   "ownerReadScope": {
