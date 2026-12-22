@@ -532,7 +532,16 @@ export function validateCoreSelectionRequest(value: unknown): CoreSelectionReque
   const request = candidate as SelectionRequest;
   // Bound ordering is request grammar, independent of the source declaration.
   // Keep declaration-specific format checks in resolveTimeConstraint.
-  for (const stream of request.streams ?? []) {
+  for (const [index, stream] of (request.streams ?? []).entries()) {
+    if (stream.fields && stream.fields.length > 1 && stream.fields.includes("*")) {
+      fail('"*" must be the only entry in fields');
+    }
+    // A minimum period outside the requested period is wrong in itself, whatever the declaration says.
+    const minimumRange = minima.get(index)?.time_range;
+    if (minimumRange && stream.time_range &&
+      !meetsCoreSelectionMinimum({ time_range: minimumRange }, { time_constraint: { field: "", ...stream.time_range } })) {
+      fail("Stream minimum.time_range must lie inside the requested time_range");
+    }
     const { since, until } = stream.time_range ?? {};
     if (since && until) {
       const comparison = compareRecordBounds(since, until, "date") ?? compareRecordBounds(since, until, "date-time");

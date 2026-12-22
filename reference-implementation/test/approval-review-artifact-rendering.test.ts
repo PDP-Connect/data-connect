@@ -212,6 +212,18 @@ function selection(purposeDescription: string, claims?: { commitments: string[] 
   };
 }
 
+/** A request this server can't meet is staged like any other; only the owner's review says why (Core 1212). */
+async function unmetReason(asUrl: string, detail: Record<string, unknown>): Promise<{ code?: string; message?: string }> {
+  const requestUri = await stage(asUrl, [detail]);
+  const response = await fetch(`${asUrl}/consent/review`, {
+    body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(response.ok, false);
+  return ((await response.json()) as { error: { code?: string; message?: string } }).error;
+}
+
 async function finalizeJsonReview(
   asUrl: string,
   requestUri: string,
@@ -782,23 +794,23 @@ test("all-fields requests resolve before review even without field projection su
     }
     const subset = selection("Recommendations");
     (subset.streams as Array<Record<string, unknown>>)[0]!.fields = ["name"];
-    const response = await fetch(`${asUrl}/oauth/par`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: CLIENT_ID, authorization_details: [subset] }) });
-    assert.equal(response.status, 400);
-    assert.match(await response.text(), /does not support the requested field selection/);
+    assert.match((await unmetReason(asUrl, subset)).message ?? "", /does not support the requested field selection/);
   } finally { await closeServer(server); }
 });
 
 test("request fields must be declared own properties rather than inherited names", async () => {
   const { asUrl, server } = await setup();
   try {
-    for (const fields of [["toString"], ["constructor"], ["__proto__"], ["*", "id"]]) {
+    for (const fields of [["toString"], ["constructor"], ["__proto__"]]) {
       const detail = selection("Recommendations");
       (detail.streams as Array<Record<string, unknown>>)[0]!.fields = fields;
-      const response = await fetch(`${asUrl}/oauth/par`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: CLIENT_ID, authorization_details: [detail] }) });
-      assert.equal(response.status, 400, JSON.stringify(fields));
-      const body = await response.json() as { error: { code: string } };
-      assert.equal(body.error.code, "invalid_authorization_details");
+      assert.equal((await unmetReason(asUrl, detail)).code, "source.authorization_details_invalid", JSON.stringify(fields));
     }
+    const mixed = selection("Recommendations");
+    (mixed.streams as Array<Record<string, unknown>>)[0]!.fields = ["*", "id"];
+    const refused = await fetch(`${asUrl}/oauth/par`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: CLIENT_ID, authorization_details: [mixed] }) });
+    assert.equal(refused.status, 400);
+    assert.equal(((await refused.json()) as { error: { code: string } }).error.code, "invalid_authorization_details");
     const manifest = sourceManifest();
     (manifest as Record<string, unknown>).version = "1.0.1";
     manifest.source_declaration.declaration_version = "declared-constructor-v2";
@@ -925,7 +937,6 @@ test("PAR rejects a missing fields or view selector and validates explicit minim
       { ...requested, minimum: {} },
       { ...requested, minimum: { resources: ["x"] } },
       { ...requested, minimum: { fields: ["source_updated_at", "source_updated_at"] } },
-      { ...requested, minimum: { fields: ["unmapped_projection_field"] } },
       { ...requested, minimum: { time_range: { since: start, until: "2026-01-03T00:00:00Z" } } },
     ]) {
       const refused = await send(stream);
@@ -933,6 +944,8 @@ test("PAR rejects a missing fields or view selector and validates explicit minim
       const refusal = (await refused.json()) as { error?: string | { code?: string } };
       assert.equal(typeof refusal.error === "object" ? refusal.error.code : refusal.error, "invalid_authorization_details");
     }
+    const undeclared = forms({ ...requested, minimum: { fields: ["unmapped_projection_field"] } });
+    assert.equal((await unmetReason(asUrl, undeclared)).code, "source.authorization_details_invalid");
     const uri = await stage(asUrl, [forms({ ...requested, minimum })]);
     const reviewed = await finalizeJsonReview(asUrl, uri);
     assert.equal(Object.hasOwn(reviewed.artifact, "requested_minimums"), false);

@@ -74,7 +74,8 @@ type ResolvedGrant = PairwiseGrant & {
 
 export interface PairwiseBindingProducer {
   /**
-   * Add `pdpp_instance_bindings` to an active client or owner introspection response. It never fails the
+   * Add `pdpp_instance_bindings` to an active client or owner introspection response, and for a client the grant as
+   * its app sees it (`client_visible_grant`, which the wire answer carries inside `authorization_details`). It never fails the
    * introspection: when the bindings cannot be built, for any reason, the answer comes back as it was given and
    * `onAttachError` is told. The resource side reads absent bindings as `grant_invalid`.
    */
@@ -315,14 +316,16 @@ export function createPairwiseBindingProducer(
     }
   }
 
-  async function clientBindings(info: IntrospectionInfo): Promise<readonly PairwiseInstanceBinding[]> {
+  async function clientBindings(
+    info: IntrospectionInfo
+  ): Promise<{ client_visible_grant: ResolvedGrant; pdpp_instance_bindings: readonly PairwiseInstanceBinding[] }> {
     const grant = info.grant as ResolvedGrant;
     const subjectId = info.subject_id as string;
     const clientId = info.client_id as string;
     await context.ensureClientSector(clientId);
     await repairAuthorityForGrant(info);
     const projected = await projectPairwiseGrant(grant, subjectId, context);
-    return buildPairwiseInstanceBindings({
+    const bindings = await buildPairwiseInstanceBindings({
       clientId,
       context,
       internalSubjectId: subjectId,
@@ -338,6 +341,7 @@ export function createPairwiseBindingProducer(
         ),
       },
     });
+    return { client_visible_grant: projected, pdpp_instance_bindings: bindings };
   }
 
   async function ownerBindings(info: IntrospectionInfo): Promise<readonly PairwiseInstanceBinding[]> {
@@ -406,7 +410,7 @@ export function createPairwiseBindingProducer(
       }
       try {
         if (info.pdpp_token_kind === "client") {
-          return { ...info, pdpp_instance_bindings: await clientBindings(info) };
+          return { ...info, ...(await clientBindings(info)) };
         }
         if (info.pdpp_token_kind === "owner") {
           return { ...info, pdpp_instance_bindings: await ownerBindings(info) };

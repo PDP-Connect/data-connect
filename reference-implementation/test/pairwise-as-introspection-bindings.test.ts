@@ -319,6 +319,14 @@ async function realAsBindings(databaseUrl: string | undefined) {
       assert.match(String(binding?.instance_id), /^inst_v1_/);
       assert.notEqual(binding?.instance_id, ctx.instanceId);
 
+      // Core 2001: the element carries the whole grant as the app sees it, named by the app's own handles.
+      const element = (clientInfo.body.authorization_details as JsonObject[])[0];
+      const grant = element?.grant as { grant_id: string; streams: JsonObject[] } | undefined;
+      assert.equal(grant?.grant_id, clientInfo.body.grant_id);
+      assert.deepEqual(grant?.streams[0]?.instance_ids, [binding?.instance_id]);
+      assert.ok(Array.isArray(grant?.streams[0]?.required_fields));
+      assert.ok(!JSON.stringify(grant).includes(ctx.instanceId), "the grant named the stored instance id");
+
       // The instance was created after boot, so this introspection recorded its authority: the transition repair
       // in `repairAuthorityForGrant`. When creating an instance records it, this becomes `0`.
       assert.equal(await authorityRows(), 1, "introspection recorded authority for an instance created after boot");

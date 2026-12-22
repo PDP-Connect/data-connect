@@ -182,13 +182,18 @@ export function projectSourceIntrospectionWireContext(value: unknown): JsonObjec
   }
   const grant = parseCoreResolvedGrant(info.grant);
   const {
+    client_visible_grant: clientVisibleGrant,
     grant: _internalGrant,
     grant_trust_signal: relianceRecord,
     ...bindingAndLifecycle
   } = info;
   return {
     ...bindingAndLifecycle,
-    authorization_details: [buildGrantedAuthorizationDetail(grant)],
+    // Core 2001: one `{ type, grant }` element, the same grant the app got with its token. The flat members beside
+    // it name stored instances and are what this server's own resource side enforces from.
+    authorization_details: [
+      { ...buildGrantedAuthorizationDetail(grant), ...(clientVisibleGrant ? { grant: clientVisibleGrant } : {}) },
+    ],
     pdpp: {
       client_id: info.client_id,
       context_kind: "oauth_rar_0_1",

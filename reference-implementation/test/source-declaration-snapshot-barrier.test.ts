@@ -85,6 +85,14 @@ function loadNativeManifest(): Record<string, unknown> {
   return JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/northstar-hr.json", import.meta.url), "utf8"));
 }
 
+/** Staging never tells the app what this server lacks; the owner's review does (Core 1212). */
+async function reviewNewRequest(request: Parameters<typeof initiateGrant>[0]): Promise<unknown> {
+  const started = await initiateGrant(request);
+  const deviceCode = parsePendingConsentRequestUri(started.request_uri);
+  assert.ok(deviceCode);
+  return getPendingConsent(deviceCode, { subjectId: "owner_local" });
+}
+
 async function seedActiveSpotifyInstance(connectorInstanceId: string, account: string): Promise<void> {
   const now = new Date().toISOString();
   await createSqliteConnectorInstanceStore().upsert({
@@ -565,7 +573,7 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
     // Installation may share a current source; a source-only grant still needs an unambiguous local binding.
     await assert.rejects(
       () =>
-        initiateGrant({
+        reviewNewRequest({
           authorization_details: [
             {
               access_mode: "continuous",
@@ -818,7 +826,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
     await registerConnector(compoundManifest);
     await assert.rejects(
       () =>
-        initiateGrant({
+        reviewNewRequest({
           authorization_details: [
             {
               ...base,
