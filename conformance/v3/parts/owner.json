@@ -62,6 +62,36 @@
           }
         }
       }
+    },
+    {
+      "url": "{as}/_ref/access-endings/review",
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "choices": "options",
+          "selected": "preselected",
+          "readState": "read_state",
+          "effect": {
+            "path": "effect",
+            "map": {
+              "end": "end-grant",
+              "record": "record-disposition"
+            }
+          },
+          "stage": "stage",
+          "deliveryWarning": {
+            "path": "warning",
+            "optional": true
+          },
+          "delete": "options.delete",
+          "keep.purpose": "purpose_code",
+          "keep.ordinarySurvivingUse": "options.keep.statements.0",
+          "keep.allowsNewUse": "options.keep.allows_new_use",
+          "keep.independentRecipientDisclosure": "options.keep.independent_recipient_disclosure",
+          "keep.retention": "options.keep.retention_limit"
+        }
+      }
     }
   ],
   "routes": {
@@ -111,6 +141,33 @@
       "as": "owner",
       "returns": {
         "instanceIds": "$.data[*].connection_id"
+      }
+    },
+    "ownerOffer": {
+      "method": "GET",
+      "url": "{as}/_ref/access-endings/review?action=revoke&grant_id={grantId}",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id",
+        "grants": "$.grants[*]"
+      }
+    },
+    "ownerClientOffer": {
+      "method": "GET",
+      "url": "{as}/_ref/access-endings/review?action=disconnect_client&client_id={client.id}",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id",
+        "grants": "$.grants[*]"
+      }
+    },
+    "ownerDecommission": {
+      "method": "GET",
+      "url": "{as}/_ref/access-endings/review?action=decommission",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id",
+        "grants": "$.grants[*]"
       }
     }
   }

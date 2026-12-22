@@ -17,11 +17,11 @@
   "items": {
     "separated-topology": {
       "answer": false,
-      "source": "repo:conformance/v3/launch#L188"
+      "source": "repo:conformance/v3/launch#L237"
     },
     "multi-instance": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#L944"
+      "answer": true,
+      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#L946"
     },
     "views": {
       "answer": true,

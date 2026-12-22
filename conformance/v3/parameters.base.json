@@ -20,7 +20,8 @@
       "prepare",
       "up",
       "down",
-      "release"
+      "release",
+      "fault"
     ],
     "envNames": [
       "OWNER_TOKEN",
@@ -29,7 +30,11 @@
       "RS_CLIENT_ID",
       "RS_CLIENT_SECRET",
       "SECOND_OWNER_TOKEN",
-      "SECOND_OWNER_SESSION"
+      "SECOND_OWNER_SESSION",
+      "FIXTURE_CONNECTION",
+      "FIXTURE_SECOND_CONNECTION",
+      "SELECTION_CONNECTION",
+      "ALTERNATE_CONNECTION"
     ]
   },
   "configurations": {
@@ -126,5 +131,17 @@
       "The end date will be shown when you review this request."
     ]
   },
-  "detectedRestorePaths": []
+  "detectedRestorePaths": [],
+  "connectionAliases": {
+    "https://fixture.invalid/source": {
+      "first": "${FIXTURE_CONNECTION}",
+      "second": "${FIXTURE_SECOND_CONNECTION}"
+    },
+    "https://pdpp-conformance.invalid/source/selection": "${SELECTION_CONNECTION}",
+    "https://fixture.invalid/owner-alternate-source": "${ALTERNATE_CONNECTION}"
+  },
+  "persistedGrantVersions": [
+    "0.1.0",
+    "0.2.0"
+  ]
 }

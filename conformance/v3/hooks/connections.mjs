@@ -1,0 +1,73 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The connections the suite writes its records to, set up as an owner adds accounts: each source is registered with a
+// sign-in form, and each account is added through POST /_ref/connectors/<id>/draft-connection. The first records make a
+// connection active. The suite declares its own version of each source afterwards.
+// Reads AS and OWNER_SESSION from the environment; prints {"<launcher name>": "<connection id>"}.
+
+const { AS, OWNER_SESSION } = process.env;
+
+/** Launcher name (`connectionAliases` in the parameters) to the connector and the account it names. */
+const CONNECTIONS = {
+  FIXTURE_CONNECTION: ["pdpp-conformance-fixture", "https://fixture.invalid/source", "first"],
+  FIXTURE_SECOND_CONNECTION: ["pdpp-conformance-fixture", "https://fixture.invalid/source", "second"],
+  SELECTION_CONNECTION: ["pdpp-conformance-selection", "https://pdpp-conformance.invalid/source/selection", "first"],
+  ALTERNATE_CONNECTION: ["pdpp-conformance-alternate", "https://fixture.invalid/owner-alternate-source", "first"],
+};
+
+async function post(path, body) {
+  const reply = await fetch(`${AS}${path}`, {
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json", cookie: `pdpp_owner_session=${OWNER_SESSION}` },
+    method: "POST",
+  });
+  if (!reply.ok) throw new Error(`POST ${path} answered ${reply.status}: ${(await reply.text()).slice(0, 300)}`);
+  return reply.json();
+}
+
+const manifest = (connector, source) => ({
+  capabilities: {},
+  connector_id: connector,
+  connector_key: connector,
+  display_name: "Conformance source",
+  manifest_uri: source,
+  protocol_version: "0.1.0",
+  runtime_requirements: { bindings: { network: { required: false } } },
+  setup: {
+    credential_capture: {
+      credential_kind: "username_password",
+      fields: [
+        { identity: true, label: "Account", name: "account", required: true, secret: false },
+        { env: ["PDPP_CONFORMANCE_PASSWORD"], label: "Password", name: "password", required: true, secret: true },
+      ],
+      kind: "username_password",
+      label: "Account",
+    },
+    modality: "static_secret",
+  },
+  source: { id: source },
+  streams: [
+    {
+      coverage_strategy: "full_inventory",
+      freshness_strategy: "manual_as_of",
+      name: "placeholder",
+      primary_key: ["id"],
+      schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+      semantics: "mutable_state",
+    },
+  ],
+  version: "0.0.1",
+});
+
+const ids = {};
+const registered = new Set();
+for (const [name, [connector, source, account]] of Object.entries(CONNECTIONS)) {
+  if (!registered.has(connector)) {
+    await post("/connectors", manifest(connector, source));
+    registered.add(connector);
+  }
+  const draft = await post(`/_ref/connectors/${connector}/draft-connection`, { setup_fields: { account } });
+  ids[name] = draft.connection_id;
+}
+process.stdout.write(`${JSON.stringify(ids)}\n`);

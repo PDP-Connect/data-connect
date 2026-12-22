@@ -10,6 +10,9 @@
 #   launch up [--config <json>]   boot the server, write $PDPP_ENV_FILE once ready, stay in the foreground
 #   launch down                   stop the server of $PDPP_STATE_DIR
 #   launch release                nothing left to remove after down; exits 0
+#   launch fault <name> [--arg <value>]                        change the stored state of the stopped server
+#   launch fault --change <change> --grant <id> [--selector <value>]
+#                                 stop the running server, change one stored grant, start it again on the same state
 #
 # The suite sets PDPP_STATE_DIR, PDPP_ENV_FILE and one port per listener (PDPP_LISTEN_AS, PDPP_LISTEN_RS).
 # `up` loads no records: the suite seeds its own through the declaration and ingest routes. The server runs in the
@@ -105,9 +108,17 @@ PY
 verb="${1:-}"
 [ $# -gt 0 ] && shift
 config='{}'
+fault=""
+fault_args=()
+change=""
+grant=""
+if [ "$verb" = fault ] && [ $# -gt 0 ] && [ "$1" != --change ]; then fault="$1"; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
   --config) config="${2:?--config needs a value}"; shift 2 ;;
+  --arg | --selector) fault_args+=("${2?$1 needs a value}"); shift 2 ;;
+  --change) change="${2:?--change needs a value}"; shift 2 ;;
+  --grant) grant="${2:?--grant needs a value}"; shift 2 ;;
   *) die "unknown option $1" ;;
   esac
 done
@@ -131,6 +142,44 @@ down)
       IFS= read -r state
   } < "$PDPP_STATE_DIR/active-server/identity" || die "cannot read the complete server identity"
   stop_instance "$pid" "$stamp" "$state"
+  exit 0
+  ;;
+fault)
+  : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+  state_fault() { node "$HERE/hooks/state-fault.mjs" "$@"; }
+  if [ -z "$change" ]; then
+    [ -n "$fault" ] || die "fault needs a name"
+    if [ "$fault" = serving-instance ]; then
+      { IFS= read -r pid && IFS= read -r stamp; } < "$PDPP_STATE_DIR/active-server/identity" || die "no server is running"
+      [ "$(process_start "$pid")" = "$stamp" ] || die "the server that is named does not run"
+      printf 'pid %s started %s\n' "$pid" "$stamp"
+      exit 0
+    fi
+    if [ "$fault" != history-devices ]; then
+      exec 9>"$PDPP_STATE_DIR/launcher.lock"
+      flock -w 10 9 || die "the server still runs on this state"
+    fi
+    state_fault "$fault" "$PDPP_STATE_DIR/instance/data" ${fault_args[@]+"${fault_args[@]}"} 9>&-
+    exit
+  fi
+  # `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending, then
+  # starts the server again with the same credentials and writes `resumed`.
+  ACTIVE="$PDPP_STATE_DIR/active-server"
+  { IFS= read -r pid && IFS= read -r stamp && IFS= read -r state; } < "$ACTIVE/identity" || die "no server is running"
+  rm -f -- "$ACTIVE/resumed"
+  : > "$ACTIVE/hold"
+  trap 'rm -f -- "$ACTIVE/hold"' EXIT
+  stop_instance "$pid" "$stamp" "$state"
+  status=0
+  said="$(state_fault --change "$change" "$state/data" "$grant" ${fault_args[@]+"${fault_args[@]}"})" || status=$?
+  rm -f -- "$ACTIVE/hold"
+  deadline=$((SECONDS + 100))
+  until [ -f "$ACTIVE/resumed" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || die "the server did not come back after the change"
+    sleep 0.2
+  done
+  [ "$status" = 0 ] || exit "$status"
+  printf '%s\n' "$said"
   exit 0
   ;;
 up) ;;
@@ -181,7 +230,7 @@ STATE="$STATE_ROOT/instance"
 exec 9>"$STATE_ROOT/launcher.lock"
 flock -n 9 || die "another instance owns this state directory"
 mkdir -p -- "$ACTIVE" "$STATE/data"
-rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/resumed"
 JAR=""
 SECOND_JAR=""
 ENV_TMP=""
@@ -200,7 +249,7 @@ cleanup_instance() {
   [ -z "$JAR" ] || rm -f -- "$JAR"
   [ -z "$SECOND_JAR" ] || rm -f -- "$SECOND_JAR"
   [ -z "$ENV_TMP" ] || rm -f -- "$ENV_TMP"
-  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/resumed"
   rmdir -- "$ACTIVE"
   exit "$status"
 }
@@ -215,38 +264,43 @@ RS_CLIENT_SECRET="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(3
 AS="http://127.0.0.1:$AS_PORT"
 RS="http://127.0.0.1:$RS_PORT"
 JAR="$STATE/owner.cookies"
+[ -s "$STATE/credential.key" ] || python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > "$STATE/credential.key"
 
 cd -- "$RI"
 # The pre-registered client must exist before the server opens the store: this boot's callback listener is its redirect.
 PDPP_DATA_DIR="$STATE/data" node --import tsx "$HERE/clients.ts" "$STATE/data/pdpp.sqlite" \
   "http://127.0.0.1:$(port CALLBACK)/callback" >> "$STATE/server.log" 2>&1 < /dev/null ||
   die "the pre-registered client could not be stored; private log withheld"
-env -i PATH="$PATH" HOME="$STATE" \
-  PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
-  AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
-  AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
-  PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
-  PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
-  PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
-  PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
-  node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
-pid=$!
-child_stamp="$(process_start "$pid")"
-printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
-mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+start_server() {
+  env -i PATH="$PATH" HOME="$STATE" \
+    PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
+    AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
+    AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
+    PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
+    PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
+    PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE="$STATE/credential.key" \
+    PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
+    PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
+    node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
+  pid=$!
+  child_stamp="$(process_start "$pid")"
+  printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
+  mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
 
-ready=false
-deadline=$((SECONDS + 120))
-while [ "$SECONDS" -lt "$deadline" ]; do
-  kill -0 "$pid" 2>/dev/null || die "the server exited during start; private log withheld"
-  if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
-     curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
-    ready=true
-    break
-  fi
-  sleep 0.5
-done
-[ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
+  ready=false
+  deadline=$((SECONDS + 120))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    kill -0 "$pid" 2>/dev/null || die "the server exited during start; private log withheld"
+    if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
+       curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
+      ready=true
+      break
+    fi
+    sleep 0.5
+  done
+  [ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
+}
+start_server
 
 csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
 json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
@@ -299,6 +353,12 @@ case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
 OWNER_SESSION="$(session_of "$JAR")"
 [ -n "$OWNER_SESSION" ] || die "the sign-in set no owner session cookie"
 OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
+# The connections stay the same when the suite starts this state again.
+if [ ! -s "$STATE/connections.json" ]; then
+  AS="$AS" OWNER_SESSION="$OWNER_SESSION" node "$HERE/hooks/connections.mjs" > "$STATE/connections.tmp" ||
+    die "the suite's connections could not be added"
+  mv -- "$STATE/connections.tmp" "$STATE/connections.json"
+fi
 
 # The second person joins as people do: the first owner names themselves, makes an invitation, and the second person
 # accepts it with a password of their own. Accepting signs them in.
@@ -326,12 +386,18 @@ ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
 OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
   SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
   RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
-import json, os
+import json, os, sys
 names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
 names += [n for n in ("SECOND_OWNER_TOKEN", "SECOND_OWNER_SESSION") if os.environ[n]]
-print(json.dumps({n: os.environ[n] for n in names}))' > "$ENV_TMP"
+print(json.dumps({**{n: os.environ[n] for n in names}, **json.load(open(sys.argv[1]))}))' "$STATE/connections.json" > "$ENV_TMP"
 chmod 600 -- "$ENV_TMP"
 mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
 
-wait "$pid" || true
-die "the server (PID $pid) stopped"
+while true; do
+  wait "$pid" || true
+  [ -f "$ACTIVE/hold" ] || die "the server (PID $pid) stopped"
+  # `launch fault --change` stopped it: the same server starts again once the stored grant is changed.
+  while [ -f "$ACTIVE/hold" ]; do sleep 0.2; done
+  start_server
+  : > "$ACTIVE/resumed"
+done

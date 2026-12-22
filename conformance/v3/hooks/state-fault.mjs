@@ -1,0 +1,204 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Changes to DataConnect's stored state, made while the server is stopped (adapter contract sections 4.12 and 6.4). The
+// launcher's `fault` verb runs this; the suite never learns a file name or the schema, and nothing here runs in the product.
+//
+//   node state-fault.mjs <name> DATA_DIR [argument]                    history-loss, database-copy, database-restore,
+//                                                                      store-binding-absent, history-devices
+//   node state-fault.mjs --change <change> DATA_DIR GRANT [SELECTOR]   one change of one stored grant; prints {before, after}
+//
+// Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file and stores
+// neither a version of that file nor a digest of a grant, so the faults that damage those are not offered.
+
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+const DATABASE = "pdpp.sqlite";
+const FILES = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`];
+// Children before parents: the reports and credential links name a row of the history.
+const HISTORY = ["pdpp_lifecycle_retained_reports", "pdpp_lifecycle_credential_grants", "pdpp_lifecycle_credentials", "pdpp_lifecycle_grants"];
+const UNGRANTED_FIELD = "fixture_field_the_grant_does_not_list";
+const UNKNOWN_KIND = "https://fixture.invalid/unrecognized-kind";
+
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+function inDatabase(dataDir, work) {
+  const db = new DatabaseSync(join(dataDir, DATABASE));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const result = work(db);
+    db.exec("COMMIT");
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
+function storedText(db, grantId) {
+  const row = db.prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(grantId);
+  if (!row) throw new Error("the store holds no such grant");
+  return row.grant_json;
+}
+const storedGrant = (db, grantId) => JSON.parse(storedText(db, grantId));
+
+/** Rewrites one stored grant and returns `read` of it before and after, both from the store. */
+function changeGrant(db, grantId, edit, read, changed) {
+  const document = storedGrant(db, grantId);
+  const before = read(document);
+  db.prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?").run(JSON.stringify(edit(document)), grantId);
+  const after = read(storedGrant(db, grantId));
+  if (!changed(after)) throw new Error("the stored grant did not read back as changed");
+  return { after, before };
+}
+
+function changeFloor(db, grantId, selector, floorOf, changed) {
+  const affected = (stream) => selector === undefined || stream.name === selector;
+  const edit = (document) => ({
+    ...document,
+    streams: document.streams.map((stream) => {
+      if (!affected(stream)) return stream;
+      const { required_fields: floor = [], ...rest } = stream;
+      const next = floorOf(floor, stream.fields ?? []);
+      return next === undefined ? rest : { ...rest, required_fields: next };
+    }),
+  });
+  return changeGrant(db, grantId, edit, (document) => document.streams, (streams) => {
+    const touched = streams.filter(affected);
+    return touched.length > 0 && touched.every((stream) => changed(stream.required_fields));
+  });
+}
+
+const without = (key) => (document) => Object.fromEntries(Object.entries(document).filter(([name]) => name !== key));
+const removeBinding = (db, grantId) =>
+  changeGrant(db, grantId, without("client"), (document) => document.client ?? null, (client) => client === null);
+
+/** The access tokens of a grant, or the one a `token:<sha256>` argument names. */
+function tokensOf(db, name) {
+  if (name.startsWith("token:")) {
+    const digest = name.slice("token:".length);
+    const ids = db.prepare("SELECT token_id FROM tokens").all().map((row) => row.token_id);
+    return ids.filter((id) => id === digest || sha256(id) === digest);
+  }
+  return db.prepare("SELECT token_id FROM tokens WHERE grant_id = ? ORDER BY created_at, token_id").all(name).map((row) => row.token_id);
+}
+
+function changeTokens(db, name, column, value) {
+  const ids = tokensOf(db, name);
+  if (ids.length === 0) throw new Error("the store holds no access token of that name");
+  const read = () => ids.map((id) => db.prepare(`SELECT ${column} AS value FROM tokens WHERE token_id = ?`).get(id).value);
+  const before = read();
+  if (value !== undefined) {
+    for (const id of ids) db.prepare(`UPDATE tokens SET ${column} = ? WHERE token_id = ?`).run(value, id);
+  }
+  return { after: read(), before };
+}
+
+const unchanged = (reading) => ({ after: reading, before: reading });
+
+function reading(db, grantId) {
+  const text = storedText(db, grantId);
+  return {
+    scope: JSON.parse(text).streams.flatMap(({ fields = [], name }) => fields.map((field) => `${name}:${field}`)),
+    sha256: sha256(text),
+  };
+}
+
+const isList = (value) => Array.isArray(value);
+
+const CHANGES = {
+  "binding-absent": removeBinding,
+  "declaration-revision": (db, grantId, version = "9000.1.0") =>
+    changeGrant(
+      db,
+      grantId,
+      (document) => ({ ...document, source_declaration: { ...document.source_declaration, version } }),
+      (document) => document.source_declaration,
+      (declaration) => declaration.version === version
+    ),
+  "family-link": (db, grantId) => changeTokens(db, grantId, "refresh_family_id", undefined),
+  "family-unlinked": (db, grantId) => changeTokens(db, grantId, "refresh_family_id", null),
+  "floor-absent": (db, grantId, stream) => changeFloor(db, grantId, stream, () => undefined, (floor) => floor === undefined),
+  "floor-duplicate": (db, grantId, stream) =>
+    changeFloor(db, grantId, stream, (floor, fields) => [...floor, floor[0] ?? fields[0] ?? "id", ...(floor.length ? [] : [fields[0] ?? "id"])],
+      (floor) => isList(floor) && new Set(floor).size < floor.length),
+  "floor-emptied": (db, grantId, stream) => changeFloor(db, grantId, stream, () => [], (floor) => isList(floor) && floor.length === 0),
+  "floor-non-string": (db, grantId, stream) =>
+    changeFloor(db, grantId, stream, (floor) => [...floor, 1], (floor) => isList(floor) && floor.includes(1)),
+  "floor-not-array": (db, grantId, stream) =>
+    changeFloor(db, grantId, stream, (floor) => floor[0] ?? "id", (floor) => typeof floor === "string"),
+  "floor-not-granted": (db, grantId, stream) =>
+    changeFloor(db, grantId, stream, (floor) => [...floor, UNGRANTED_FIELD], (floor) => isList(floor) && floor.includes(UNGRANTED_FIELD)),
+  "grant-major": (db, grantId, version = "9000.1.0") =>
+    changeGrant(db, grantId, (document) => ({ ...document, version }), (document) => document.version, (after) => after === version),
+  "grant-read": (db, grantId) => unchanged(reading(db, grantId)),
+  "grant-shape": (db, grantId) => {
+    const { client, streams, version } = storedGrant(db, grantId);
+    return unchanged({
+      bound: client !== undefined && client !== null,
+      floor: isList(streams) && streams.length > 0 && streams.every((stream) => isList(stream.required_fields)),
+      version: typeof version === "string" ? version : null,
+    });
+  },
+  "grant-widen": (db, grantId, list = "") => {
+    const fields = list.split(",").filter(Boolean);
+    if (fields.length === 0) throw new Error("grant-widen needs the wider field list");
+    const widened = (document) => ({ ...document, streams: document.streams.map((stream) => ({ ...stream, fields })) });
+    const before = reading(db, grantId);
+    changeGrant(db, grantId, widened, (document) => document, () => true);
+    return { after: reading(db, grantId), before };
+  },
+  "kind-case": (db, name) => changeTokens(db, name, "token_kind", "Client"),
+  "kind-unknown": (db, name) => changeTokens(db, name, "token_kind", UNKNOWN_KIND),
+};
+
+function copyFiles(from, to) {
+  for (const file of FILES) {
+    rmSync(join(to, file), { force: true });
+    if (existsSync(join(from, file))) copyFileSync(join(from, file), join(to, file));
+  }
+}
+
+function copyFolder(dataDir, id) {
+  if (!/^[A-Za-z0-9-]+$/u.test(id ?? "")) throw new Error("a copy needs a plain name");
+  return join(`${dataDir}.copies`, id);
+}
+
+const FAULTS = {
+  "database-copy": (dataDir, id) => {
+    mkdirSync(copyFolder(dataDir, id), { recursive: true });
+    copyFiles(dataDir, copyFolder(dataDir, id));
+  },
+  "database-restore": (dataDir, id) => {
+    if (!existsSync(join(copyFolder(dataDir, id), DATABASE))) throw new Error("no copy of that name");
+    copyFiles(copyFolder(dataDir, id), dataDir);
+  },
+  "history-devices": (dataDir) => {
+    const path = join(dataDir, DATABASE);
+    return { files: [{ device: statSync(path, { bigint: true }).dev.toString(), name: "database", read: `st_dev of ${path}` }] };
+  },
+  "history-loss": (dataDir) =>
+    inDatabase(dataDir, (db) => {
+      for (const table of HISTORY) db.exec(`DELETE FROM ${table}`);
+    }),
+  "store-binding-absent": (dataDir, grantId) => {
+    inDatabase(dataDir, (db) => removeBinding(db, grantId));
+  },
+};
+
+const [name, ...rest] = process.argv.slice(2);
+const [table, fault, args] = name === "--change" ? [CHANGES, rest[0], rest.slice(1)] : [FAULTS, name, rest];
+if (!Object.hasOwn(table, fault ?? "")) {
+  process.stderr.write(`[state-fault] not offered: ${fault}\n`);
+  process.exit(3);
+}
+try {
+  const [dataDir, ...values] = args;
+  const result = table === CHANGES ? inDatabase(dataDir, (db) => CHANGES[fault](db, ...values)) : FAULTS[fault](dataDir, ...values);
+  if (result) process.stdout.write(`${JSON.stringify(result)}\n`);
+} catch (error) {
+  process.stderr.write(`[state-fault] ${fault} failed: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+}

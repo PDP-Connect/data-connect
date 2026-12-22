@@ -160,7 +160,7 @@
     },
     "ingest": {
       "method": "POST",
-      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&collection_mode=full_refresh",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}&collection_mode=full_refresh",
       "as": "owner",
       "headers": {
         "content-type": "application/x-ndjson"
@@ -180,7 +180,7 @@
     },
     "ingestDelete": {
       "method": "POST",
-      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&collection_mode=full_refresh",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}&collection_mode=full_refresh",
       "as": "owner",
       "headers": {
         "content-type": "application/x-ndjson"
@@ -206,7 +206,7 @@
     },
     "blobUpload": {
       "method": "POST",
-      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",
+      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&connector_instance_id={instance}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",
       "as": "owner",
       "headers": {
         "content-type": "{blob.contentType}"
