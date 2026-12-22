@@ -4,15 +4,17 @@
 // The connections the suite writes its records to, set up as an owner adds accounts: each source is registered with a
 // sign-in form, and each account is added through POST /_ref/connectors/<id>/draft-connection. The first records make a
 // connection active. The suite declares its own version of each source afterwards.
-// Reads AS and OWNER_SESSION from the environment; prints {"<launcher name>": "<connection id>"}.
+// SELECTION_SECOND_CONNECTION starts disconnected: the owner connects it again while an approval waits for them.
+// Reads AS and OWNER_SESSION from the environment, and RS and OWNER_TOKEN for the first owner; prints {"<launcher name>": "<connection id>"}.
 
-const { AS, OWNER_SESSION } = process.env;
+const { AS, OWNER_SESSION, OWNER_TOKEN, RS } = process.env;
 
 /** Launcher name (`connectionAliases` in the parameters) to the connector and the account it names. */
 const CONNECTIONS = {
   FIXTURE_CONNECTION: ["pdpp-conformance-fixture", "https://fixture.invalid/source", "first"],
   FIXTURE_SECOND_CONNECTION: ["pdpp-conformance-fixture", "https://fixture.invalid/source", "second"],
   SELECTION_CONNECTION: ["pdpp-conformance-selection", "https://pdpp-conformance.invalid/source/selection", "first"],
+  SELECTION_SECOND_CONNECTION: ["pdpp-conformance-selection", "https://pdpp-conformance.invalid/source/selection", "second"],
   ALTERNATE_CONNECTION: ["pdpp-conformance-alternate", "https://fixture.invalid/owner-alternate-source", "first"],
 };
 
@@ -24,6 +26,21 @@ async function post(path, body) {
   });
   if (!reply.ok) throw new Error(`POST ${path} answered ${reply.status}: ${(await reply.text()).slice(0, 300)}`);
   return reply.json();
+}
+
+/** Only a connection that holds a record can be disconnected and connected again; an unused draft is discarded. */
+async function useAndDisconnect(connector, id) {
+  const record = { data: { id: "first" }, emitted_at: "2026-01-01T00:00:00Z", key: "first", stream: "placeholder", type: "RECORD" };
+  const steps = [
+    [`/v1/ingest/placeholder?connector_id=${connector}&connector_instance_id=${id}`, "application/x-ndjson", `${JSON.stringify(record)}\n`],
+    [`/v1/owner/connections/${id}/revoke`, "application/json", "{}"],
+  ];
+  for (const [path, type, body] of steps) {
+    const headers = { authorization: `Bearer ${OWNER_TOKEN}`, "content-type": type };
+    const reply = await fetch(`${RS}${path}`, { body, headers, method: "POST" });
+    if (!reply.ok) throw new Error(`POST ${path} answered ${reply.status}: ${(await reply.text()).slice(0, 300)}`);
+    await reply.arrayBuffer();
+  }
 }
 
 const manifest = (connector, source) => ({
@@ -77,5 +94,6 @@ for (const [name, [connector, source, account]] of Object.entries(targets)) {
     throw new Error("The second owner fixture returned no connection id");
   }
   ids[name] = draft.connection_id;
+  if (name === "SELECTION_SECOND_CONNECTION") await useAndDisconnect(connector, draft.connection_id);
 }
 process.stdout.write(`${JSON.stringify(ids)}\n`);

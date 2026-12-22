@@ -34,7 +34,9 @@
       "SECOND_OWNER_SESSION",
       "FIXTURE_CONNECTION",
       "FIXTURE_SECOND_CONNECTION",
+      "SECOND_OWNER_FIXTURE_CONNECTION",
       "SELECTION_CONNECTION",
+      "SELECTION_SECOND_CONNECTION",
       "ALTERNATE_CONNECTION"
     ]
   },
@@ -145,9 +147,13 @@
   "connectionAliases": {
     "https://fixture.invalid/source": {
       "first": "${FIXTURE_CONNECTION}",
-      "second": "${FIXTURE_SECOND_CONNECTION}"
+      "second": "${FIXTURE_SECOND_CONNECTION}",
+      "secondOwner": "${SECOND_OWNER_FIXTURE_CONNECTION}"
     },
-    "https://pdpp-conformance.invalid/source/selection": "${SELECTION_CONNECTION}",
+    "https://pdpp-conformance.invalid/source/selection": {
+      "first": "${SELECTION_CONNECTION}",
+      "second": "${SELECTION_SECOND_CONNECTION}"
+    },
     "https://fixture.invalid/owner-alternate-source": "${ALTERNATE_CONNECTION}"
   },
   "persistedGrantVersions": [

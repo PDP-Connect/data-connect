@@ -387,7 +387,7 @@ OWNER_SESSION="$(session_of "$JAR")"
 OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
 # The connections stay the same when the suite starts this state again.
 if [ ! -s "$STATE/connections.json" ]; then
-  AS="$AS" OWNER_SESSION="$OWNER_SESSION" node "$HERE/hooks/connections.mjs" > "$STATE/connections.tmp" ||
+  AS="$AS" RS="$RS" OWNER_SESSION="$OWNER_SESSION" OWNER_TOKEN="$OWNER_TOKEN" node "$HERE/hooks/connections.mjs" > "$STATE/connections.tmp" ||
     die "the suite's connections could not be added"
   mv -- "$STATE/connections.tmp" "$STATE/connections.json"
 fi
@@ -443,7 +443,8 @@ OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNE
 import json, os, sys
 names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "OWNER_SUBJECT", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
 names += [n for n in ("SECOND_OWNER_TOKEN", "SECOND_OWNER_SESSION") if os.environ[n]]
-print(json.dumps({**{n: os.environ[n] for n in names}, **json.load(open(sys.argv[1]))}))' "$STATE/connections.json" > "$ENV_TMP"
+connections = {k: v for path in sys.argv[1:] for k, v in json.load(open(path)).items()}
+print(json.dumps({**{n: os.environ[n] for n in names}, **connections}))' "$STATE/connections.json" ${SECOND_OWNER:+"$STATE/second-owner-connection.json"} > "$ENV_TMP"
 chmod 600 -- "$ENV_TMP"
 mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
 

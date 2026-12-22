@@ -67,6 +67,8 @@ test("second fixture owner writes and reads its own record; restarting keeps bot
     assert.equal(typeof second, "string");
     assert.notEqual(second, before.FIXTURE_CONNECTION);
     assert.notEqual(second, before.FIXTURE_SECOND_CONNECTION);
+    assert.equal(before.SECOND_OWNER_FIXTURE_CONNECTION, second);
+    assert.notEqual(before.SELECTION_SECOND_CONNECTION, before.SELECTION_CONNECTION);
 
     const declaration = JSON.parse(await readFile(kit, "utf8")).routes.ingest;
     const connector = "pdpp-conformance-fixture";
