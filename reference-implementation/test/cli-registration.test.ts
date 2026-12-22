@@ -103,6 +103,8 @@ describe("PDPP CLI smoke", () => {
 
         assert.ok(typeof result.json.client_id === "string" && result.json.client_id.startsWith("cli_"));
         assert.equal(result.json.client_name, "Dynamic Longview");
+        assert.equal(result.json.policy_uri, "https://longview.example/privacy");
+        assert.equal(result.json.tos_uri, "https://longview.example/terms");
         assert.equal(result.json.token_endpoint_auth_method, "none");
         assert.deepEqual(result.json.redirect_uris, ["https://longview.example/callback"]);
         assert.ok(typeof result.json.request_id === "string" && result.json.request_id.startsWith("req_"));

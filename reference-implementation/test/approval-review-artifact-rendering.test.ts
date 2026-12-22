@@ -14,8 +14,9 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { createConnectorInstallService } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb } from "../server/db.ts";
+import { escapeHtml } from "../server/hosted-ui.ts";
 import { startServer } from "../server/index.ts";
-import { buildHostedMcpHeldDataDisclosure } from "../server/routes/as-consent-ui-helpers.ts";
+import { buildHostedMcpHeldDataDisclosure, renderReviewedScopeFacts } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -736,7 +737,14 @@ test("wildcard breadth is frozen and disappears after narrowing the reviewed str
       const final = await defaultPage(asUrl, requestUri);
       assert.doesNotMatch(final, /Types it adds later are not included|Saved favorites/);
       assert.match(final, /Reviewed artists/);
-      assert.equal((batch ? reviewed.artifact.sources?.[0]?.resolved_streams : reviewed.artifact.resolved_streams)?.length, 1);
+      const facts = parseHTML(final).document.querySelector("details[data-approval-final-facts]");
+      assert.ok(facts);
+      assert.deepEqual(Array.from(facts.querySelectorAll("[data-approval-stream-facts]")).map((row) => (row as { getAttribute(name: string): string | null }).getAttribute("data-approval-stream-facts")), ["top_artists"]);
+      const stream = (batch ? reviewed.artifact.sources?.[0]?.resolved_streams : reviewed.artifact.resolved_streams)?.[0];
+      assert.ok(stream);
+      assert.equal(facts.querySelector("[data-approval-exact-fields]")?.textContent, `Fields: ${stream.fields.join(", ")}`);
+      assert.equal(facts.querySelector("[data-approval-exact-instances]")?.textContent, `Instance IDs: ${stream.instance_ids.join(", ")}`);
+      assert.equal(facts.querySelector("[data-approval-client-id]")?.textContent, reviewed.artifact.client.client_id);
     }
   } finally { await closeServer(server); }
 });
@@ -764,6 +772,11 @@ test("review omits optional streams but refuses dropping required streams after 
             detail.streams = [{ ...first, ...(kind === "default" ? {} : { necessity: kind }) }, { ...first, name: "more_artists", necessity: "optional" }];
           }
           const uri = await stage(asUrl, batch ? [detail, { ...detail, purpose_description: "Other recommendations" }] : [detail]);
+          if (!batch && kind === "required") {
+            const { document } = parseHTML(await defaultPage(asUrl, uri));
+            assert.equal(document.querySelector("[data-narrow-stream='top_artists'] [data-approval-necessity]")?.textContent, "Required by the app");
+            assert.equal(document.querySelector("[data-narrow-stream='more_artists'] [data-approval-necessity]")?.textContent, "Optional");
+          }
           const response = await fetch(`${asUrl}/consent/review`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -1122,10 +1135,29 @@ test("review freezes an equal or empty schema floor, not the requested minimum",
       const seen = artifact.resolved_streams?.[0]?.required_fields;
       assert.ok(seen);
       assert.deepEqual([...seen].sort(), floor);
+      const { document } = parseHTML(await defaultPage(asUrl, uri));
+      const pinned = document.querySelector("details[data-approval-final-facts]");
+      assert.ok(pinned);
+      assert.equal(pinned.hasAttribute("open"), false);
+      assert.equal(pinned.querySelector("[data-approval-exact-floor]")?.textContent, `Always included fields: ${seen.length ? seen.join(", ") : "None"}`);
+      assert.equal(document.querySelector("[data-approval-retention-promise]")?.textContent, "This app promises to delete its copy after 30 days. DataConnect cannot enforce this promise.");
+      assert.equal(pinned.querySelector("[data-approval-purpose-code]")?.textContent, detail.purpose_code);
+      const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(uri)}&technical=1`);
+      assert.equal(technical.status, 200);
+      const technicalDoc = parseHTML(await technical.text()).document;
+      const label = (Array.from(technicalDoc.querySelectorAll("dt")) as { nextElementSibling: { textContent: string } | null; textContent: string }[]).find(row => row.textContent === "Always included fields");
+      assert.equal(label?.nextElementSibling?.textContent, seen.length ? seen.join(", ") : "None");
       const { grant } = await approveJson(asUrl, uri, revision) as { grant: { streams: ReviewStream[] } };
       assert.deepEqual(grant.streams[0]?.required_fields, seen);
     }
   } finally { await closeServer(server); }
+});
+
+test("a legacy reviewed stream does not show an unstated schema floor", () => {
+  const legacy = { name: "legacy_notes", fields: ["id", "title"], instance_ids: ["instance-fixture"] };
+  const { document } = parseHTML(renderReviewedScopeFacts(legacy, { escapeHtml }));
+  assert.equal(document.querySelector("[data-approval-exact-floor]"), null);
+  assert.equal(document.querySelector("[data-approval-exact-fields] bdi")?.textContent, "id, title");
 });
 
 test("owner reads the same declaration and required fields after restarting the same database", async () => {

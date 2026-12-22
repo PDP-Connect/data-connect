@@ -1648,6 +1648,13 @@ function normalizeUri(value: unknown, fieldName: string): string | null | undefi
   return trimmed;
 }
 
+/** Policy and terms are optional links, never destinations for server requests. */
+function clientPolicyUri(value: unknown): string | null {
+  if (!isNonEmptyString(value) || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password ? value : null;
+}
+
 function normalizeUriArray(value: unknown, fieldName: string): string[] | undefined {
   const values = normalizeStringArray(value, fieldName);
   if (!values) {
@@ -8026,12 +8033,12 @@ function normalizeCimdRegisteredClient(value: unknown): RegisteredClient {
         ? { token_endpoint_auth_signing_alg: value.metadata.token_endpoint_auth_signing_alg }
         : {}),
       logo_uri: isNonEmptyString(value.metadata.logo_uri) ? value.metadata.logo_uri : null,
-      policy_uri: isNonEmptyString(value.metadata.policy_uri) ? value.metadata.policy_uri : null,
+      policy_uri: clientPolicyUri(value.metadata.policy_uri),
       redirect_uris: Array.isArray(value.metadata.redirect_uris)
         ? value.metadata.redirect_uris.filter(isNonEmptyString)
         : [],
       token_endpoint_auth_method: tokenEndpointAuthMethod,
-      tos_uri: isNonEmptyString(value.metadata.tos_uri) ? value.metadata.tos_uri : null,
+      tos_uri: clientPolicyUri(value.metadata.tos_uri),
     },
     registration_mode: isNonEmptyString(value.registration_mode)
       ? value.registration_mode
