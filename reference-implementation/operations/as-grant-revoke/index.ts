@@ -7,7 +7,7 @@
  * Owns the grant-revocation envelope semantics for `POST
  * /grants/:grantId/revoke`: the call into `revokeGrant` with the request-id
  * propagated as audit context, the trace-id surface for adapter header
- * propagation, and the canonical `{revoked: true}` response envelope.
+ * propagation, and the canonical revocation response envelope, optionally with a saved owner deletion instruction.
  *
  * The host adapter owns Express plumbing, owner/client revoke
  * authorization (`requireRevokeAuth`), request-id ensure, and response
@@ -33,15 +33,24 @@ export interface AsGrantRevokeRevokeResult {
   readonly [extra: string]: unknown;
 }
 
+export interface GrantDeletionInstruction {
+  readonly instruction_id: string;
+  readonly accepted_at: string;
+  /** Null when the time from which it counts is not known. */
+  readonly effective_at: string | null;
+}
+
 export interface AsGrantRevokeDependencies {
   revokeGrant: (
     grantId: string,
     context: { request_id: string; endedBy: "owner" | "client"; ownerErasureSubjectId?: string }
   ) => Promise<AsGrantRevokeRevokeResult> | AsGrantRevokeRevokeResult;
+  readCommittedInstruction?: (grantId: string, ownerSubjectId: string) => Promise<GrantDeletionInstruction | undefined>;
+  onReceiptReadFailed?: (error: unknown) => void;
 }
 
 export interface AsGrantRevokeOutput {
-  readonly envelope: { readonly revoked: true };
+  readonly envelope: { readonly revoked: true; readonly instruction?: GrantDeletionInstruction };
   readonly traceId: string | null;
 }
 
@@ -54,8 +63,16 @@ export async function executeAsGrantRevoke(
     endedBy: input.endedBy,
     ...(input.ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId: input.ownerErasureSubjectId }),
   });
+  let instruction: GrantDeletionInstruction | undefined;
+  if (input.endedBy === "owner" && input.ownerErasureSubjectId !== undefined && deps.readCommittedInstruction) {
+    try {
+      instruction = await deps.readCommittedInstruction(input.grantId, input.ownerErasureSubjectId);
+    } catch (error) {
+      deps.onReceiptReadFailed?.(error);
+    }
+  }
   return {
-    envelope: { revoked: true },
+    envelope: { revoked: true, ...(instruction && { instruction }) },
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
     traceId: result?.trace_id ?? null,
   };
