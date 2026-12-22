@@ -11,6 +11,7 @@
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
 import { isThisDeviceHost } from "./this-device-host.ts";
+import { isValidLanguageTag, languagePriorityList, lookupDisplayText } from "./language-lookup.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
@@ -243,7 +244,9 @@ interface PendingRequest {
   source_binding?: SourceBinding | null | undefined;
   source_declaration_snapshot?: SourceDeclarationSnapshot | undefined;
   storage_binding?: StorageBinding | null | undefined;
+  owner_language?: string | undefined;
   trace_context?: TraceContext | undefined;
+  ui_locales?: string | undefined;
 }
 
 interface BatchEntry {
@@ -266,7 +269,9 @@ interface StagedBatchRequest {
   request_version: string;
   soft_cap: number;
   soft_cap_warning: boolean;
+  owner_language?: string | undefined;
   trace_context?: TraceContext | undefined;
+  ui_locales?: string | undefined;
   warning_threshold: number;
 }
 
@@ -1086,6 +1091,7 @@ const SUPPORTED_PENDING_REQUEST_FIELDS = new Set([
   "client_id",
   "parent_package_id",
   "scenario_id",
+  "ui_locales",
 ]);
 const SUPPORTED_STREAM_SELECTION_FIELDS = new Set([
   "fields",
@@ -1102,6 +1108,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "device_authorization",
   "client",
   "manifest_version",
+  "owner_language",
   "request_kind",
   "request_version",
   "selection",
@@ -1109,6 +1116,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "source_binding",
   "storage_binding",
   "trace_context",
+  "ui_locales",
 ]);
 const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode", "set_up_on_server"]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
@@ -2052,6 +2060,7 @@ async function normalizePendingGrantRequest(
     selection: entry.selection,
     source_binding: entry.source_binding,
     storage_binding: entry.storage_binding,
+    ...(typeof input.ui_locales === "string" && input.ui_locales ? { ui_locales: input.ui_locales } : {}),
   };
 }
 
@@ -2109,6 +2118,7 @@ async function normalizeStagedGrantRequestBatch(
     soft_cap: BATCH_CONSENT_STAGED_ENTRY_SOFT_CAP,
     soft_cap_warning: entryCount >= BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD,
     warning_threshold: BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD,
+    ...(typeof input.ui_locales === "string" && input.ui_locales ? { ui_locales: input.ui_locales } : {}),
   };
 }
 
@@ -4878,6 +4888,39 @@ function reviewedStreams(streams: ResolvedGrantStream[] | StreamSelection[]): Re
   return streams.map(({ sort_field: _derived, ...reviewed }) => reviewed);
 }
 
+/** Every declared language map shown for this declaration, resolved once via Lookup. */
+function shownDisplayEntries(snapshot: SourceDeclarationSnapshot, languages: readonly string[]) {
+  const declaration = snapshot.declaration as Record<string, unknown>;
+  const entries: Array<{ path: string; value: unknown; text: string; language_tag: string | null }> = [];
+  const add = (path: string, value: unknown) => {
+    const shown = lookupDisplayText(value, languages);
+    if (shown) entries.push({ path, value: shown.value, text: shown.text, language_tag: shown.languageTag });
+  };
+  const display = isRecord(declaration.display) ? declaration.display : {};
+  add("source.display.name", display.name);
+  add("source.display.description", display.description);
+  const streams = Array.isArray(declaration.streams) ? declaration.streams : [];
+  for (const stream of streams) {
+    if (!isRecord(stream) || typeof stream.name !== "string") continue;
+    const streamDisplay = isRecord(stream.display) ? stream.display : {};
+    add(`streams.${stream.name}.display.label`, streamDisplay.label);
+    add(`streams.${stream.name}.display.detail`, streamDisplay.detail);
+    const fields = isRecord(streamDisplay.fields) ? streamDisplay.fields : {};
+    for (const [fieldName, field] of Object.entries(fields)) {
+      if (!isRecord(field)) continue;
+      add(`streams.${stream.name}.display.fields.${fieldName}.label`, field.label);
+      add(`streams.${stream.name}.display.fields.${fieldName}.meaning`, field.meaning);
+    }
+    const properties = isRecord(stream.schema) && isRecord(stream.schema.properties) ? stream.schema.properties : {};
+    for (const [fieldName, property] of Object.entries(properties)) {
+      if (!isRecord(property)) continue;
+      add(`streams.${stream.name}.schema.${fieldName}.title`, property.title);
+      add(`streams.${stream.name}.schema.${fieldName}.description`, property.description);
+    }
+  }
+  return entries;
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
   client: PendingRequestClient;
@@ -4902,6 +4945,8 @@ function buildApprovalReviewArtifact(input: {
     selection_preset: selection.selection_preset ?? null,
     source: describeSourceBinding(request.source_binding),
     source_declaration: buildApprovalReviewSourceDeclaration(snapshot),
+    display_languages: languagePriorityList(request.owner_language, request.ui_locales),
+    shown_display: shownDisplayEntries(snapshot, languagePriorityList(request.owner_language, request.ui_locales)),
     subject: { id: input.subjectId },
     version: "reference.approval-review.v1",
   };
@@ -4928,17 +4973,20 @@ function buildConsentDeclarationDisplay(
     const declaration = snapshot.declaration;
     const declared = declaration.streams as {
       name: string;
-      description?: string;
-      display?: { label?: string };
+      description?: unknown;
+      display?: { label?: unknown };
       schema?: { properties?: Record<string, unknown> };
     }[];
+    const languages = languagePriorityList(request.owner_language, request.ui_locales);
     const selected = new Set(streams.map(stream => stream.name));
     return {
       // These are the client's staged terms, not members of the review wire artifact.
       requestedMinimums: requestedMinimums(request.selection),
-      sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
+      sourceName: isRecord(declaration.display) ? lookupDisplayText(declaration.display.name, languages)?.text ?? null : null,
+      displayLanguages: languages,
+      shownDisplay: shownDisplayEntries(snapshot, languages),
       streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
-        approvalTypeLabel(stream.name, stream.display?.label),
+        approvalTypeLabel(stream.name, lookupDisplayText(stream.display?.label, languages)?.text ?? null),
       ])),
       fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
         ? [[stream.name, Object.keys(stream.schema.properties).length]]
@@ -5000,6 +5048,8 @@ function buildBatchApprovalReviewArtifact(input: {
         selection_preset: request.selection.selection_preset ?? null,
         source: describeSourceBinding(request.source_binding),
         source_declaration: buildApprovalReviewSourceDeclaration(snapshot),
+        display_languages: languagePriorityList(request.owner_language, request.ui_locales),
+        shown_display: shownDisplayEntries(snapshot, languagePriorityList(request.owner_language, request.ui_locales)),
       };
     }),
     subject: { id: input.subjectId },
@@ -5019,18 +5069,26 @@ async function persistApprovalReviewArtifact(input: {
   subjectId: string;
 }): Promise<void> {
   const minimaDigest = approvalReviewMinimumsDigest(input.request, input.digest);
+  // Persist the owner language the artifact was resolved with, in the same
+  // update, so approve-time recompute reads the identical value from
+  // params_json and the review digest cannot diverge.
+  const ownerLanguage = isValidLanguageTag(input.request.owner_language) ? input.request.owner_language : null;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `UPDATE pending_consents
           SET approval_review_revision = $2,
               approval_review_digest = $3,
               approval_review_json = $4::jsonb,
-              params_json = CASE WHEN $6::text IS NULL THEN params_json - 'approval_review_minima_digest'
-                ELSE jsonb_set(params_json, '{approval_review_minima_digest}', to_jsonb($6::text)) END
+              params_json = CASE WHEN $7::text IS NULL
+                THEN (CASE WHEN $6::text IS NULL THEN params_json - 'approval_review_minima_digest'
+                  ELSE jsonb_set(params_json, '{approval_review_minima_digest}', to_jsonb($6::text)) END) - 'owner_language'
+                ELSE jsonb_set(CASE WHEN $6::text IS NULL THEN params_json - 'approval_review_minima_digest'
+                  ELSE jsonb_set(params_json, '{approval_review_minima_digest}', to_jsonb($6::text)) END,
+                  '{owner_language}', to_jsonb($7::text)) END
         WHERE device_code = $1
           AND status = 'pending'
           AND (approval_review_json IS NULL OR approval_review_json #>> '{subject,id}' = $5)`,
-      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId, minimaDigest]
+      [input.deviceCode, input.revision, input.digest, input.artifactJson, input.subjectId, minimaDigest, ownerLanguage]
     );
     if (result.rowCount !== 1) {
       const err: AuthError = new Error("Pending consent approval conflict");
@@ -5044,12 +5102,15 @@ async function persistApprovalReviewArtifact(input: {
         SET approval_review_revision = ?,
             approval_review_digest = ?,
             approval_review_json = ?,
-            params_json = CASE WHEN ? IS NULL THEN json_remove(params_json, '$.approval_review_minima_digest')
-              ELSE json_set(params_json, '$.approval_review_minima_digest', ?) END
+            params_json = CASE WHEN ? IS NULL
+              THEN json_remove(CASE WHEN ? IS NULL THEN json_remove(params_json, '$.approval_review_minima_digest')
+                ELSE json_set(params_json, '$.approval_review_minima_digest', ?) END, '$.owner_language')
+              ELSE json_set(CASE WHEN ? IS NULL THEN json_remove(params_json, '$.approval_review_minima_digest')
+                ELSE json_set(params_json, '$.approval_review_minima_digest', ?) END, '$.owner_language', ?) END
       WHERE device_code = ?
         AND status = 'pending'
         AND (approval_review_json IS NULL OR json_extract(approval_review_json, '$.subject.id') = ?)`,
-    [input.revision, input.digest, input.artifactJson, minimaDigest, minimaDigest, input.deviceCode, input.subjectId]
+    [input.revision, input.digest, input.artifactJson, ownerLanguage, minimaDigest, minimaDigest, minimaDigest, minimaDigest, ownerLanguage, input.deviceCode, input.subjectId]
   );
   if (result.changes !== 1) {
     const err: AuthError = new Error("Pending consent approval conflict");
@@ -7961,6 +8022,8 @@ function asSingleEntryRequestSlice(batchRequest: StagedBatchRequest, entry: Batc
     storage_binding: entry.storage_binding,
     ...(entry.manifest_version ? { manifest_version: entry.manifest_version } : {}),
     ...(batchRequest.trace_context ? { trace_context: batchRequest.trace_context } : {}),
+    ...(batchRequest.ui_locales ? { ui_locales: batchRequest.ui_locales } : {}),
+    ...(batchRequest.owner_language ? { owner_language: batchRequest.owner_language } : {}),
   };
 }
 
@@ -8455,6 +8518,7 @@ interface PendingConsentDisplayOptions extends Record<string, unknown> {
   confirmedApproveAll?: boolean;
   finalizeReview?: boolean;
   nativeManifest?: DbRow | null;
+  ownerLanguage?: string | undefined;
   personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
   sourceNarrowing?: Record<string, unknown>;
   subjectId?: string | null;
@@ -9431,6 +9495,14 @@ async function displayPendingConsent(
   request.trace_context = requirePersistedPendingTraceContext(row);
   if (hasPersistedApprovalReview(row)) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
+  }
+  // First owner-authenticated consent read: capture the owner's language
+  // (never from the client's initiation request). In-memory for display;
+  // persistApprovalReviewArtifact writes it to params_json with the artifact.
+  if (isValidLanguageTag(opts.ownerLanguage)) {
+    request.owner_language = opts.ownerLanguage;
+  } else {
+    delete request.owner_language;
   }
   if (isStagedBatchRequest(request)) {
     return getPendingConsentBatch(request, row, opts);

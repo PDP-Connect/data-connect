@@ -29,6 +29,7 @@ import type {
   AsConsentDecisionPendingRow,
 } from "../../operations/as-consent-decision/index.ts";
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
+import { ownerLanguageFromRequest } from "../language-lookup.ts";
 import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
@@ -50,6 +51,7 @@ import {
 // ─── Local structural types ───────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly headers?: Readonly<Record<string, string | string[] | undefined>>;
   readonly readAuthority?: ReadAuthority;
   accepts: (types: string[]) => string | false;
   readonly body?: Readonly<Record<string, unknown>>;
@@ -112,6 +114,7 @@ interface ConsentStore {
       baseUrl?: string | null;
       confirmedApproveAll?: boolean;
       finalizeReview?: boolean;
+      ownerLanguage?: string | undefined;
       personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
       sourceNarrowing?: Record<number, SourceNarrowing>;
       subjectId?: string | null;
@@ -627,7 +630,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
 
   async function getPendingGrantFromRequestUri(
     requestUri: string,
-    opts: { baseUrl: string | null; scope: PersonScope }
+    opts: { baseUrl: string | null; ownerLanguage?: string | undefined; scope: PersonScope }
   ): Promise<{
     deviceCode: string | null;
     pending: PendingGrant | null;
@@ -641,6 +644,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     }
     const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
       baseUrl: opts.baseUrl,
+      ownerLanguage: opts.ownerLanguage,
       personalScope: { allowUnbound: true, scope: opts.scope, surface: "link" },
       subjectId: opts.scope.personId,
     });
@@ -746,6 +750,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     }
     const { pending } = await getPendingGrantFromRequestUri(requestUri, {
       baseUrl: resolveBaseUrlForRequest(req),
+      ownerLanguage: ownerLanguageFromRequest(req),
       scope: ownPersonScope(req),
     });
     if (!pending?.batch) {
@@ -784,7 +789,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         }
         const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, {
           baseUrl: resolveBaseUrlForRequest(req),
-          scope: ownPersonScope(req),
+          ownerLanguage: ownerLanguageFromRequest(req),
+      scope: ownPersonScope(req),
         });
         if (!pending) {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
@@ -847,6 +853,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           ai_training_consented: req.body?.ai_training_consented,
           baseUrl: resolveBaseUrlForRequest(req),
           finalizeReview: true,
+          ownerLanguage: ownerLanguageFromRequest(req),
           personalScope: { allowUnbound: true, scope, surface: "link" },
           subjectId,
           ...batchSelection,
@@ -876,6 +883,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
+                displayLanguages: pending.consentDisplay.displayLanguages,
+                shownDisplay: pending.consentDisplay.shownDisplay,
                 accounts: consentDisplayAccounts(await resolveSourceNames(pending, ownDataOwner(req))),
               }
             : undefined;

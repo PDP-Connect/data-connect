@@ -159,7 +159,7 @@ export function mountAsPar(app: AppLike, ctx: MountAsParContext): void {
         return void ctx.oauthError(res, 400, "invalid_request", "authorization_details is required");
       }
       // Unrecognized parameters are ignored (RFC 6749 Section 3.1); only the ones above reach the grant.
-      const output = await ctx.initiateGrant({ authorization_details: details, client_id: clientId }, {
+      const output = await ctx.initiateGrant({ authorization_details: details, client_id: clientId, ...(typeof body.ui_locales === "string" ? { ui_locales: body.ui_locales } : {}) }, {
         baseUrl,
         nativeManifest: ctx.nativeManifest,
       });

@@ -27,6 +27,7 @@ import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import { personLanguage } from "@pdpp/display/date-words";
+import { languagePriorityList, ownerLanguageFromRequest } from "../language-lookup.ts";
 import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
@@ -152,6 +153,7 @@ const CARRIED_AUTHORIZE_PARAMS = [
   "response_type",
   "scope",
   "state",
+  "ui_locales",
 ] as const;
 
 function serializeAuthorizeParams(query: Record<string, unknown>): Record<string, string | null> {
@@ -789,7 +791,7 @@ async function initiateGrantAndRedirect(
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
@@ -963,6 +965,7 @@ async function renderHostedMcpPickerValidationPage(
     ctx.consentUi,
     {
       client: client ? toPendingGrantRequestClient(client) : null,
+      ownerLanguage: ownerLanguageFromRequest(req),
       registeredRedirectUris: client?.metadata?.redirect_uris ?? [],
       validationError: message,
     }
@@ -1075,7 +1078,7 @@ async function renderHostedMcpChallengePicker(
     ctx.providerName,
     ctx.consentPickerCaps,
     ctx.consentUi,
-    { client: toPendingGrantRequestClient(client), registeredRedirectUris: client.metadata?.redirect_uris ?? [] }
+    { client: toPendingGrantRequestClient(client), ownerLanguage: ownerLanguageFromRequest(req), registeredRedirectUris: client.metadata?.redirect_uris ?? [] }
   ));
 }
 
@@ -1594,7 +1597,8 @@ function submittedStreamFields(value: unknown): Map<string, string[]> {
 async function buildChallengeApprovalBody(
   challenge: ConsentChallengeRecord,
   submitted: Record<string, unknown>,
-  ctx: MountAsAuthorizeContext
+  ctx: MountAsAuthorizeContext,
+  ownerLanguage: string | undefined
 ): Promise<Record<string, unknown>> {
   const model = await buildHostedMcpConsentChallengeModel(
     challenge.id,
@@ -1603,7 +1607,8 @@ async function buildChallengeApprovalBody(
     ctx.consentUi,
     toPendingGrantRequestClient(challenge.client as OAuthClient),
     challenge.authorizeParams.redirect_uri,
-    ctx.clientLogoFetchOptions
+    ctx.clientLogoFetchOptions,
+    languagePriorityList(ownerLanguage, challenge.authorizeParams.ui_locales)
   );
   const chosenSourceIds = new Set(submittedStrings(submitted.source_id));
   const chosenStreamIds = new Set(submittedStrings(submitted.stream));
@@ -2120,7 +2125,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ctx.consentUi,
         toPendingGrantRequestClient(challenge.client as OAuthClient),
         challenge.authorizeParams.redirect_uri,
-        ctx.clientLogoFetchOptions
+        ctx.clientLogoFetchOptions,
+        languagePriorityList(ownerLanguageFromRequest(req), challenge.authorizeParams.ui_locales)
       );
       // Where several people share this install, the page says whose approval this is, so the wrong
       // person can say "not you". Alone, there is no one else it could be.
@@ -2148,7 +2154,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         }
         // Resolve and validate before consuming, so invalid decisions can be
         // corrected. The shared issuer atomically consumes just before minting.
-        const body = await buildChallengeApprovalBody(challenge, submitted, ctx);
+        const body = await buildChallengeApprovalBody(challenge, submitted, ctx, ownerLanguageFromRequest(req));
         const { response, redirectUrl } = captureRedirectResponse(res);
         const boundRequest = { ...req, body, wantsJson: true };
         await handleHostedMcpPackageApproval(
