@@ -122,11 +122,7 @@ test("compound resource IDs preserve only the canonical nonempty string tuple", 
 	]) {
 		assert.throws(
 			() => resolveCoreSelection(request(bad), decl),
-			(error: any) => {
-				assert.deepEqual(error.streams, [stream.name]);
-				assert.equal(error.code, "source.authorization_details_invalid");
-				return true;
-			},
+			{ code: "source.authorization_details_invalid", streams: [stream.name] },
 		);
 	}
 });

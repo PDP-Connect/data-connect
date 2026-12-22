@@ -38,7 +38,14 @@ export async function runGrant(argv: string[]): Promise<void> {
     // own client bearer. See
     // openspec/changes/harden-reference-auth-surfaces/specs/
     //   reference-implementation-architecture/spec.md
-    const token = flags.token || process.env.PDPP_CLIENT_TOKEN || process.env.PDPP_OWNER_TOKEN;
+    const { PDPP_CLIENT_TOKEN: clientToken, PDPP_OWNER_TOKEN: ownerToken } = process.env;
+    // Only the owner makes the choice, so a call that carries it acts as the owner when both tokens are set.
+    const token = flags.token || (disposition ? ownerToken || clientToken : clientToken || ownerToken);
+    if (token && token === ownerToken && disposition === undefined) {
+      throw new PdppUsageError(
+        "Add --data keep (the app may keep what it has) or --data delete (the app must delete it)."
+      );
+    }
     if (!token) {
       throw new PdppUsageError(
         "Missing required token. Use --token, PDPP_OWNER_TOKEN, or PDPP_CLIENT_TOKEN. " +
