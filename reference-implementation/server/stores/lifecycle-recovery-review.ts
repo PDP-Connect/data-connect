@@ -67,7 +67,8 @@ export function lifecycleRecoveryReviewJson(review: LifecycleRecoveryReview) {
         grant_id: grant.grantId,
         issued_at: grant.issuedAt,
         purpose_code: grant.purposeCode,
-        ...(grant.purposeDescription && { purpose_description: grant.purposeDescription }),
+        // Null, not absent, so a caller can read each member as one list across the grants.
+        purpose_description: grant.purposeDescription ?? null,
         source_id: grant.source,
       })),
       statement: RECOVERY_STATEMENT,

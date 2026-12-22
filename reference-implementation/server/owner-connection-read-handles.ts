@@ -11,6 +11,19 @@ export function ownerConnectionReadHandles(token: PairwiseReadToken | null | und
   return pairwiseOwnerReadMap(token).byInternalId;
 }
 
+/** Map only entries already selected by the owner-scope freshness reader. Match record-list handle fallback. */
+export function projectOwnerFreshnessHandles(
+  freshness: unknown,
+  handles: ReadonlyMap<string, string>
+): unknown {
+  if (!Array.isArray(freshness)) return freshness;
+  return freshness.map((entry: unknown) => {
+    if (!isRow(entry) || typeof entry.instance_id !== "string") return entry;
+    const handle = handles.get(entry.instance_id);
+    return handle ? { ...entry, instance_id: handle } : entry;
+  });
+}
+
 /**
  * Give each owner list row the handle that introspection names for its connection. The rows already passed the read
  * checks. A connection without a handle (ended, or from a connector that declares no source) keeps its stored id: the
@@ -49,7 +62,11 @@ export function projectOwnerListHandles(
       ...(isRow(value.expanded) ? { expanded: mapValues(value.expanded, projectRelation) } : {}),
     };
   };
-  return { ...body, data: body.data.map((row) => project(row)) };
+  return {
+    ...body,
+    data: body.data.map((row) => project(row)),
+    ...(Object.hasOwn(body, "freshness") ? { freshness: projectOwnerFreshnessHandles(body.freshness, handles) } : {}),
+  };
 }
 
 function isRow(value: unknown): value is Record<string, unknown> {

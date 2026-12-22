@@ -252,7 +252,7 @@
       },
       "body": {
         "grant_id": "{grantId}",
-        "client_id": "{clientId}"
+        "client_id": "{client.id}"
       }
     }
   }

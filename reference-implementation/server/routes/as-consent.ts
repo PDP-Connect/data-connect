@@ -355,15 +355,21 @@ async function dispatchApproveResponse(
 // accepted:
 //   - JSON branch: a structured `source_narrowing` object (agent-friendly):
 //       { "<index>": { streams?: string[], fields?: { [stream]: string[] }, since?: { [stream]: ISO } } }
+//     A caller that names what it leaves out sends `declined_streams` for `streams`, and
+//     `time_ranges: { [stream]: { since?, until? } }` when it moves the end of a window too.
 //   - HTML form branch: flat fields the rendered ceremony posts:
 //       narrow_streams_<index>            (repeated) - stream names to keep
 //       narrow_fields_<index>__<stream>   (repeated) - field names to keep
 //       narrow_since_<index>__<stream>    (single)   - tightened ISO since bound
 //     `<stream>` is base64url-encoded in the field name to stay key-safe.
 interface SourceNarrowing {
+  /** The streams to leave out, for a caller that names those and not the kept ones. JSON branch only. */
+  declined_streams?: unknown[];
   fields?: Record<string, string[]>;
   since?: Record<string, string>;
   streams?: string[];
+  /** Per stream, either end of a tighter window. JSON branch only. */
+  time_ranges?: Record<string, unknown>;
 }
 
 function decodeStreamKey(encoded: string | undefined): string | null {
@@ -443,6 +449,12 @@ function parseStructuredSourceNarrowing(raw: unknown): Record<number, SourceNarr
     const since = parseStreamSinceMap(entry.since);
     if (since) {
       narrowing.since = since;
+    }
+    if (Array.isArray(entry.declined_streams)) {
+      narrowing.declined_streams = entry.declined_streams;
+    }
+    if (entry.time_ranges && typeof entry.time_ranges === "object" && !Array.isArray(entry.time_ranges)) {
+      narrowing.time_ranges = entry.time_ranges as Record<string, unknown>;
     }
     out[index] = narrowing;
   }

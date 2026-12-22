@@ -96,7 +96,6 @@ import {
   storedIdsOf,
   translateClientSelector,
 } from "../pairwise-rs-list.ts";
-import { ownerConnectionReadHandles } from "../owner-connection-read-handles.ts";
 import {
   clientGrantForPairwiseDetail,
   pairwiseClientReadMap,
@@ -135,7 +134,7 @@ import {
   readableFieldNames,
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
-import { projectOwnerListHandles } from "../owner-connection-read-handles.ts";
+import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
@@ -2568,7 +2567,11 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
           data: await Promise.all(
             (result.streams as unknown as Record<string, unknown>[]).map(async (summary) => {
               const freshness = await freshnessEntries(summary);
-              return freshness ? { ...summary, freshness } : summary;
+              return freshness
+                ? { ...summary, freshness: tokenInfo.pdpp_token_kind === "owner"
+                    ? projectOwnerFreshnessHandles(freshness, ownerConnectionReadHandles(tokenInfo))
+                    : freshness }
+                : summary;
             })
           ),
           has_more: false,
@@ -2653,7 +2656,10 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const moneyFields = streamGrant
               ? (await readGrantedMoneyFields(tokenInfo.grant, name)).get(name)
               : undefined;
-            const freshness = await ctx.getVisibleStreamFreshness({ storageBinding, stream: name, tokenInfo });
+            const rawFreshness = await ctx.getVisibleStreamFreshness({ storageBinding, stream: name, tokenInfo });
+            const freshness = tokenInfo.pdpp_token_kind === "owner"
+              ? projectOwnerFreshnessHandles(rawFreshness, ownerConnectionReadHandles(tokenInfo))
+              : rawFreshness;
             const entry = ctx.buildStreamMetadataEntry({
               freshness,
               grantStreams: tokenInfo.grant?.streams || [],

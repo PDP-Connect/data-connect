@@ -35,6 +35,7 @@ import {
   RECORDS_LIST_ORDER_INDEX_NAME,
   runPostgresRunHistoryIndexMaintenance,
 } from "../server/postgres-storage.ts";
+import { buildPostgresChangeCandidatesSql } from "../server/postgres-records.ts";
 import { queryRecords } from "../server/records.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -283,6 +284,46 @@ if (configuredPostgresTestUrl) {
             ["asc after cursor", "asc first page", "desc after cursor", "desc first page"],
             "all four statement shapes were planned"
           );
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  });
+  test("wide change windows use the record-key index for first and cursor pages", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `pdpp_test_change_order_${process.pid}_${Date.now().toString(36)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          await seed();
+          await runPostgresRunHistoryIndexMaintenance();
+          forgetPostgresReadIndexValidity();
+          assert.equal(await isPostgresReadIndexValid("idx_pg_records_key_order"), true);
+          await postgresQuery("ANALYZE records", []);
+          // Fan-in walks one SQL window per account, not a global multi-account SQL sort.
+          const keyIndex = /\bIndex (?:Only )?Scan(?: Backward)? using idx_pg_records_key_order\b/u;
+          for (const ids of [[TARGET_ID], [TARGET_ID, FILLER_ID]]) {
+            for (const id of ids) {
+              for (const after of [null, id === TARGET_ID ? "e000007" : "f7"]) {
+                const statement = buildPostgresChangeCandidatesSql(
+                  id, STREAM, "asc", { epoch: "test", since: 0, max: 100_000, after }, 100_000, PAGE_SIZE
+                );
+                // biome-ignore lint/performance/noAwaitInLoops: independent bounded plan probes.
+                const text = await plan({ text: statement.sql, params: statement.params });
+                const label = `${ids.length} account(s), ${id}, ${after === null ? "first" : "cursor"}`;
+                assert.match(text, keyIndex, `${label}: reads the key-order index\n${text}`);
+                assert.ok(!/\bSeq Scan on records\b/u.test(text), `${label}: not a sequential records scan\n${text}`);
+                assert.ok(!SORT_NODE.test(text), `${label}: no sort\n${text}`);
+              }
+            }
+          }
         } finally {
           await closePostgresStorage();
           closeDb();

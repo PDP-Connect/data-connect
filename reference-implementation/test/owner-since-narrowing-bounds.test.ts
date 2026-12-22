@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applySinceNarrowing } from "../server/auth.ts";
+import { applySinceNarrowing, applyUntilNarrowing } from "../server/auth.ts";
 
 type Stream = Parameters<typeof applySinceNarrowing>[0];
 
@@ -73,4 +73,15 @@ test("a staged date-time without an offset is refused; no timezone is inferred",
     /staged bound.*cannot be read/u
   );
   assert.deepEqual(stream, untouched);
+});
+
+test("the end of the window takes an earlier bound and refuses a later one or one at the start", () => {
+  const stream = dated();
+  applyUntilNarrowing(stream, "2026-03-01", "Payroll");
+  assert.deepEqual(stream.time_constraint, { field: "day", since: "2026-01-01", type: "date", until: "2026-03-01" });
+  for (const until of ["2026-07-01", "2026-01-01", "2026-03-01T00:00:00Z"]) {
+    assert.throws(() => applyUntilNarrowing(dated(), until, "Payroll"), /widening|must be/u, until);
+  }
+  const open: Stream = { fields: ["id"], name: "events" };
+  assert.throws(() => applyUntilNarrowing(open, "2026-03-01T00:00:00Z", "Events"), /no time bound/u);
 });

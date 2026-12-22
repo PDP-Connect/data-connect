@@ -8551,6 +8551,8 @@ function narrowingHasAnyDirective(narrowing: unknown): narrowing is Record<strin
   }
   return Boolean(
     Array.isArray(narrowing.streams) ||
+      Array.isArray(narrowing.declined_streams) ||
+      (narrowing.time_ranges && typeof narrowing.time_ranges === "object") ||
       (narrowing.fields && typeof narrowing.fields === "object") ||
       (narrowing.since && typeof narrowing.since === "object")
   );
@@ -8600,6 +8602,33 @@ function resolveKeptStreamNames(
     seen.add(name);
   }
   return baseline.map((stream) => stream.name).filter((name) => seen.has(name));
+}
+
+/** The streams an owner's choice keeps, from the names they keep or the names they leave out. */
+function keptStreamNamesOfChoice(
+  baseline: StreamSelection[],
+  narrowing: Record<string, unknown>,
+  baselineByName: Map<string, StreamSelection>,
+  sourceLabel: string
+): string[] {
+  const declined = narrowing.declined_streams;
+  if (declined === undefined) {
+    return resolveKeptStreamNames(baseline, narrowing.streams, baselineByName, sourceLabel);
+  }
+  if (narrowing.streams !== undefined) {
+    throw bindingError("invalid_request", `Name the streams to keep or to leave out of '${sourceLabel}', not both`);
+  }
+  // Reads the names under the same rules as kept names; an empty list leaves nothing out.
+  const dropped = new Set(
+    Array.isArray(declined) && declined.length === 0
+      ? []
+      : resolveKeptStreamNames(baseline, declined ?? [], baselineByName, sourceLabel)
+  );
+  const kept = baseline.map((stream) => stream.name).filter((name) => !dropped.has(name));
+  if (kept.length === 0) {
+    throw bindingError("invalid_request", `Narrowed stream set for '${sourceLabel}' must keep at least one stream`);
+  }
+  return kept;
 }
 
 function requireNarrowingTargetsKept(
@@ -8709,10 +8738,59 @@ export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: u
   narrowed.time_constraint = { ...baselineConstraint, since: requestedSince };
 }
 
+/** The mirror of `applySinceNarrowing` for the end of the window. */
+export function applyUntilNarrowing(narrowed: StreamSelection, requestedUntil: unknown, sourceLabel: string): void {
+  const { name, time_constraint: staged } = narrowed;
+  const stagedBound = staged?.until ?? staged?.since;
+  if (!(staged && isNonEmptyString(stagedBound))) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot set a time bound on '${sourceLabel}' stream '${name}': the staged request placed no time bound on it, so a tighter bound cannot be proven against it`
+    );
+  }
+  requireIsoInstant(requestedUntil, { sourceLabel, streamName: name });
+  const type = staged.type ?? (FULL_DATE_BOUND.test(stagedBound) ? "date" : "date-time");
+  if (readBoundOfType(requestedUntil, type) === null) {
+    throw bindingError(
+      "invalid_request",
+      `Narrowed time bound for '${sourceLabel}' stream '${name}' must be a ${type === "date" ? "full-date such as 2026-03-01" : "date-time such as 2026-03-01T00:00:00Z"}, the form of its staged bound '${stagedBound}'`
+    );
+  }
+  const orderToEnd = isNonEmptyString(staged.until) ? compareRecordBounds(requestedUntil, staged.until, type) : -1;
+  if (orderToEnd === null || orderToEnd > 0) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}' to end at '${requestedUntil}': that is later than the staged end '${staged.until}' (widening is forbidden)`
+    );
+  }
+  const orderFromStart = isNonEmptyString(staged.since) ? compareRecordBounds(staged.since, requestedUntil, type) : -1;
+  if (orderFromStart === null || orderFromStart >= 0) {
+    throw bindingError(
+      "invalid_request",
+      `Cannot narrow '${sourceLabel}' stream '${name}' to end at '${requestedUntil}': the end must be after the start '${staged.since}'`
+    );
+  }
+  narrowed.time_constraint = { ...staged, until: requestedUntil };
+}
+
+/** Both ends of the owner's window. Each end is optional; `since` applies first, so `until` is checked against it. */
+function applyWindowNarrowing(narrowed: StreamSelection, window: unknown, sourceLabel: string): void {
+  if (!isRecord(window)) {
+    throw bindingError("invalid_request", `Narrowed time range for '${sourceLabel}' stream '${narrowed.name}' must be an object`);
+  }
+  if (window.since !== undefined) {
+    applySinceNarrowing(narrowed, window.since, sourceLabel);
+  }
+  if (window.until !== undefined) {
+    applyUntilNarrowing(narrowed, window.until, sourceLabel);
+  }
+}
+
 function narrowResolvedStream(
   baseStream: StreamSelection,
   fieldsNarrowing: Record<string, unknown>,
   sinceNarrowing: Record<string, unknown>,
+  windowNarrowing: Record<string, unknown>,
   sourceLabel: string,
   requiredFields: string[]
 ): StreamSelection {
@@ -8727,6 +8805,9 @@ function narrowResolvedStream(
   }
   if (Object.hasOwn(sinceNarrowing, narrowed.name)) {
     applySinceNarrowing(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
+  }
+  if (Object.hasOwn(windowNarrowing, narrowed.name)) {
+    applyWindowNarrowing(narrowed, windowNarrowing[narrowed.name], sourceLabel);
   }
   return narrowed;
 }
@@ -8753,7 +8834,7 @@ function narrowResolvedSelectionForSource(
     return baseline;
   }
   const baselineByName = new Map(baseline.map((stream) => [stream.name, stream]));
-  const keptNames = resolveKeptStreamNames(baseline, narrowing.streams, baselineByName, sourceLabel);
+  const keptNames = keptStreamNamesOfChoice(baseline, narrowing, baselineByName, sourceLabel);
   const droppedRequired = requiredStreamNames.filter((name) => !keptNames.includes(name));
   if (droppedRequired.length > 0) {
     throw bindingError(
@@ -8763,7 +8844,8 @@ function narrowResolvedSelectionForSource(
   }
   const fieldsNarrowing = isRecord(narrowing.fields) ? narrowing.fields : {};
   const sinceNarrowing = isRecord(narrowing.since) ? narrowing.since : {};
-  requireNarrowingTargetsKept(keptNames, [fieldsNarrowing, sinceNarrowing], sourceLabel);
+  const windowNarrowing = isRecord(narrowing.time_ranges) ? narrowing.time_ranges : {};
+  requireNarrowingTargetsKept(keptNames, [fieldsNarrowing, sinceNarrowing, windowNarrowing], sourceLabel);
   return keptNames.map((name) => {
     const baseStream = baselineByName.get(name);
     if (!baseStream) {
@@ -8777,6 +8859,7 @@ function narrowResolvedSelectionForSource(
       baseStream,
       fieldsNarrowing,
       sinceNarrowing,
+      windowNarrowing,
       sourceLabel,
       coreSchemaRequiredFields(
         declarationStream as unknown as import("@pdpp/reference-contract/public/source").SourceDeclarationStream
