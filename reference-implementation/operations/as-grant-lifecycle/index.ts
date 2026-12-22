@@ -97,6 +97,12 @@ function dateTime(value: string): number | undefined {
   return Number.isFinite(time) ? time : undefined;
 }
 
+/** The epoch time of a reported moment, or undefined when it is no date-time or lies after the request. */
+export function parseReportedAt(value: string, requestTimeMs: number): number | undefined {
+  const time = dateTime(value);
+  return time === undefined || time > requestTimeMs ? undefined : time;
+}
+
 /** Pass the decoded form, preserving repeated grant_id keys, and the receipt time captured at ingress. */
 export function parseLifecycleRequest(form: URLSearchParams, requestTimeMs: number): LifecycleRequest | InvalidRequest {
   const grantIds = form.getAll("grant_id");
@@ -129,8 +135,8 @@ export function parseLifecycleRequest(form: URLSearchParams, requestTimeMs: numb
   if (report !== "retained" && (retainedUntil !== undefined || retentionBasis !== undefined || retentionScope !== undefined)) {
     return bad("Retention fields are accepted only with a retained report");
   }
-  const reportedAtMs = reportedAt === undefined ? undefined : dateTime(reportedAt);
-  if (reportedAt !== undefined && (reportedAtMs === undefined || reportedAtMs > requestTimeMs)) {
+  const reportedAtMs = reportedAt === undefined ? undefined : parseReportedAt(reportedAt, requestTimeMs);
+  if (reportedAt !== undefined && reportedAtMs === undefined) {
     return bad("reported_at must be a date-time no later than the request");
   }
   let action: LifecycleAction = { kind: "query" };

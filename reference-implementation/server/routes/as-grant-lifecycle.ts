@@ -11,8 +11,8 @@ import {
 import type { RouteArg } from "./_route-contract.ts";
 
 export const AS_GRANT_LIFECYCLE_PATH = "/oauth/grant-lifecycle";
-const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
-const MAX_FORM_BYTES = 16 * 1024;
+export const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
+export const MAX_FORM_BYTES = 16 * 1024;
 const DEFAULT_RETRY_SECONDS = 300;
 
 interface LifecycleHttpRequest {
@@ -43,7 +43,7 @@ export interface MountAsGrantLifecycleContext<Credential extends LifecycleCreden
   }, req: unknown) => LifecycleDependencies<Credential>;
 }
 
-function strictForm(body: unknown): URLSearchParams | undefined {
+export function strictForm(body: unknown): URLSearchParams | undefined {
   // The ordinary qs object silently coalesces some distinct form keys and can drop excess values.
   // This route exclusively accepts a raw form from a lossless transport parser.
   if (typeof body !== "string" || body.startsWith("?") || Buffer.byteLength(body) > MAX_FORM_BYTES) return undefined;

@@ -475,6 +475,8 @@ import { mountAsDcr } from "./routes/as-dcr.ts";
 import { mountAsDeviceUi } from "./routes/as-device-ui.ts";
 import { grantLifecycleDependencies } from "./stores/grant-lifecycle-operation.ts";
 import { mountAsGrantLifecycle } from "./routes/as-grant-lifecycle.ts";
+import { mountAsTokenRevocation } from "./routes/as-token-revocation.ts";
+import { revokePresentedToken } from "./stores/token-revocation.ts";
 import { buildApplyGrantRevokeSideEffects, mountAsGrantRevoke } from "./routes/as-grant-revoke.ts";
 import { mountAsDeviceAuthorization, mountAsIntrospect, mountAsToken } from "./routes/as-oauth.ts";
 import { mountAsPar } from "./routes/as-par.ts";
@@ -5827,31 +5829,49 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
     getStore: getDefaultClientEventSubscriptionStore,
   });
+  // Core: an assertion for these operations names the AS issuer, and nothing else, as its audience.
+  const lifecycleClientAuthentication = (req: unknown) => {
+    const issuer = resolveAsIssuer(req as Parameters<typeof resolveAsIssuer>[0]);
+    const clientOptions = {
+      baseUrl: issuer,
+      ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+    };
+    return {
+      authenticateConfidentialClient: ({ clientAssertion, clientAssertionType, clientId }: {
+        readonly clientAssertion?: string;
+        readonly clientAssertionType?: string;
+        readonly clientId?: string;
+      }) =>
+        authenticateOAuthTokenClient({
+          ...clientOptions,
+          audiences: [issuer],
+          clientAssertion,
+          clientAssertionType,
+          clientId,
+          lifecycleIssuer: issuer,
+        }),
+      clientMustAuthenticate: (clientId: string) => oauthClientMustAuthenticate(clientId, clientOptions),
+    };
+  };
   mountAsGrantLifecycle(app, {
-    dependenciesFor: (_headers, req) => {
-      const issuer = resolveAsIssuer(req);
-      const clientOptions = {
-        baseUrl: issuer,
-        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
-      };
-      return grantLifecycleDependencies({
-        // Core: an assertion for this operation names the AS issuer, and nothing else, as its audience.
-        authenticateConfidentialClient: ({ clientAssertion, clientAssertionType, clientId }) =>
-          authenticateOAuthTokenClient({
-            ...clientOptions,
-            audiences: [issuer],
-            clientAssertion,
-            clientAssertionType,
-            clientId,
-            lifecycleIssuer: issuer,
-          }),
-        clientMustAuthenticate: (clientId) => oauthClientMustAuthenticate(clientId, clientOptions),
+    dependenciesFor: (_headers, req) =>
+      grantLifecycleDependencies({
+        ...lifecycleClientAuthentication(req),
         onGrantEnded: async (grantId) => {
           await announceGrantRevoked(grantId);
           await applyLifecycleEndingSideEffects(grantId);
         },
-      });
-    },
+      }),
+  });
+  mountAsTokenRevocation(app, {
+    revoke: (request, requestTimeMs, req) =>
+      revokePresentedToken(request, requestTimeMs, {
+        ...lifecycleClientAuthentication(req),
+        onGrantEnded: async (grantId) => {
+          await applyLifecycleEndingSideEffects(grantId);
+        },
+        warn: (err, message) => app.fastify.log.warn({ err }, message),
+      }),
   });
 
   // GET /device, POST /device/approve, POST /device/deny extracted to

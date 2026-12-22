@@ -46,11 +46,12 @@ async function exercise(write: Write) {
       { index: 2, source, client_claims: null, resolved_streams: [{ name: "other-notes", fields: ["id"] }] },
     ],
   });
+  const displayed = { client: { client_id: "fixture-client", display: { name: "Original name" }, display_name: "Original name" } };
   const retained = await readOwnerGrantConsent("single", owner);
   assert.deepStrictEqual(retained, { kind: "review", value: {
     object: "grant_consent", grant_id: "single", approved_at: at,
     evidence: { review_digest: "review-single-revision", streams: [{ name: "notes", fields: ["id"] }],
-      client_claims: { commitments: ["  Exactly retained  "], attributed_to: "Original name" } },
+      client_claims: { commitments: ["  Exactly retained  "], attributed_to: "Original name" }, displayed },
   } });
   assert.deepStrictEqual(await readOwnerGrantConsent("single", other), { kind: "grant_not_found" });
   assert.deepStrictEqual(await readOwnerGrantConsent("absent", other), { kind: "grant_not_found" });
@@ -58,7 +59,7 @@ async function exercise(write: Write) {
   const batch = await readOwnerGrantConsent("batch", owner);
   assert.deepStrictEqual(batch, { kind: "review", value: {
     object: "grant_consent", grant_id: "batch", approved_at: at,
-    evidence: { review_digest: "review-batch-revision", streams: [{ name: "other-notes", fields: ["id"] }] },
+    evidence: { review_digest: "review-batch-revision", streams: [{ name: "other-notes", fields: ["id"] }], displayed },
   } });
 }
 

@@ -138,6 +138,7 @@ const AUTHORIZATION_CODE_PROOF = "an authorization code, its access token and it
 const DEVICE_CODE_PROOF = "a device code polled for one person is answered with that person's token and no other's";
 const INTROSPECT_PROOF = "introspection answers about the token it is given and names no other person's grant";
 const LIFECYCLE_PROOF = "AS POST /oauth/grant-lifecycle";
+const REVOCATION_PROOF = "AS POST /oauth/revoke";
 const AUTHORIZE_PROOF = "a consent challenge or authorization request made for one person cannot be read or decided by the other";
 
 test(LIFECYCLE_PROOF, async () => {
@@ -160,6 +161,83 @@ test(LIFECYCLE_PROOF, async () => {
   assert.deepEqual(unknown.body.grants, [{ error: "invalid_grant", grant_id: "grant_unknown" }]);
   assert.equal(others.status, unknown.status);
   assert.deepEqual(changedTables(beforeA, await rowsOfA()), [], "none of A's rows changed");
+});
+
+const revokeCredential = (form: Record<string, string>, cookie?: string) => send("/oauth/revoke", { ...(cookie ? { cookie } : {}), form });
+const refreshWith = (client: { client_id: string }, token: string) =>
+  send("/oauth/token", { form: { client_id: client.client_id, grant_type: "refresh_token", refresh_token: token } });
+
+test(REVOCATION_PROOF, async () => {
+  const { A, B } = world.people;
+  const db = openPersonalDb(world.backend);
+  const rowsOfA = async () => await hashPersonRows(db, await readSchema(db), A.subject);
+  const client = await registerClient();
+  const tokenA = (await exchange(client, await approveFor("A", client))).body;
+  const tokenB = (await exchange(client, await approveFor("B", client))).body;
+  const beforeA = await rowsOfA();
+  // The same app gives back B's credential: only B's access ends.
+  const ended = await revokeCredential({ client_id: client.client_id, token: tokenB.refresh_token }, A.sessionCookie);
+  assert.deepEqual([ended.status, ended.text, ended.headers.get("cache-control")], [200, "", "no-store"]);
+  assert.equal((await introspectToken(tokenB.access_token)).body.active, false);
+  assert.deepEqual(changedTables(beforeA, await rowsOfA()), [], "none of A's rows changed");
+  assert.equal((await introspectToken(tokenA.access_token)).body.active, true);
+
+  // A token no one was issued is already gone. Another app, an app that does not say who it is, and a password are refused.
+  const other = await registerClient();
+  assert.equal((await revokeCredential({ client_id: client.client_id, token: "never-issued" })).status, 200);
+  const refusals = [
+    await revokeCredential({ client_id: other.client_id, token: tokenA.refresh_token }),
+    await revokeCredential({ token: tokenA.refresh_token }),
+    await revokeCredential({ client_id: client.client_id, client_secret: "x", token: tokenA.refresh_token }),
+    await revokeCredential({ client_id: client.client_id }),
+    await revokeCredential({ client_id: client.client_id, pdpp_disposition: "maybe", token: tokenA.refresh_token }),
+    await revokeCredential({ client_id: client.client_id, pdpp_disposition: "keep", reported_at: new Date().toISOString(), token: tokenA.refresh_token }),
+  ];
+  assert.deepEqual(refusals.map((answer) => [answer.status, answer.body.error]), [
+    [400, "invalid_grant"], [401, "invalid_client"], [401, "invalid_client"],
+    [400, "invalid_request"], [400, "invalid_request"], [400, "invalid_request"],
+  ]);
+  assert.deepEqual(changedTables(beforeA, await rowsOfA()), [], "a refused request ends nothing");
+  assert.ok(B.subject);
+});
+
+test("an app that disconnects ends its grant and passes on whether to delete the data", async () => {
+  const client = await registerClient();
+  const issue = async () => (await exchange(client, await approveFor("A", client))).body;
+  const historyOf = async (grant: Body) =>
+    (await send("/oauth/grant-lifecycle", { form: { client_id: client.client_id, grant_id: grant.grant_id, token: grant.access_token } })).body.grants[0];
+
+  const metadata = await send("/.well-known/oauth-authorization-server", {});
+  assert.equal(new URL(metadata.body.revocation_endpoint).pathname, "/oauth/revoke");
+  assert.deepEqual(metadata.body.revocation_endpoint_auth_methods_supported, ["none", "private_key_jwt"]);
+
+  // The access token alone ends only itself while the refresh token still covers the grant.
+  const access = await issue();
+  const lost = await revokeCredential({ client_id: client.client_id, pdpp_disposition: "delete", token: access.access_token });
+  assert.deepEqual([lost.status, lost.body.error], [400, "invalid_request"], "a request to delete is never dropped silently");
+  assert.equal((await introspectToken(access.access_token)).body.active, true);
+  assert.equal((await revokeCredential({ client_id: client.client_id, token: access.access_token, token_type_hint: "refresh_token" })).status, 200);
+  assert.equal((await introspectToken(access.access_token)).body.active, false);
+  assert.equal((await refreshWith(client, access.refresh_token)).status, 200, "the grant goes on");
+
+  // The current refresh token ends the grant and records the request to delete; repeating it changes nothing.
+  const deleted = await issue();
+  const reportedAt = new Date(Date.now() - 1000).toISOString();
+  const disconnect = { client_id: client.client_id, pdpp_disposition: "delete", reported_at: reportedAt, token: deleted.refresh_token };
+  assert.equal((await revokeCredential(disconnect)).status, 200);
+  const told = await historyOf(deleted);
+  assert.deepEqual([told.read_state, told.held_data], ["revoked", "erase"]);
+  assert.equal((await refreshWith(client, deleted.refresh_token)).body.error, "invalid_grant");
+  assert.equal((await revokeCredential({ ...disconnect, reported_at: new Date().toISOString() })).status, 200);
+  const repeated = await historyOf(deleted);
+  assert.deepEqual([repeated.ended_at, repeated.erasure], [told.ended_at, told.erasure]);
+
+  // A replaced refresh token still ends the grant. It does not prove who asks now, so no request to delete is recorded.
+  const replaced = await issue();
+  assert.equal((await refreshWith(client, replaced.refresh_token)).status, 200);
+  assert.equal((await revokeCredential({ client_id: client.client_id, pdpp_disposition: "delete", token: replaced.refresh_token })).status, 200);
+  const unproven = await historyOf(replaced);
+  assert.deepEqual([unproven.read_state, unproven.held_data], ["revoked", "permitted"]);
 });
 
 /** The app asks for its lost lifecycle access back, in the browser of the signed-in person. */

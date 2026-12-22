@@ -52,6 +52,7 @@ export interface AsAuthorizationServerMetadataBuilderInput {
   readonly registrationEndpoint: string | null;
   readonly registrationModesSupported: readonly string[];
   readonly responseTypesSupported: readonly string[];
+  readonly revocationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly tokenEndpointAuthMethodsSupported: readonly string[];
   readonly tokenEndpointAuthSigningAlgValuesSupported: readonly string[];
@@ -105,6 +106,7 @@ export function executeAsAuthorizationServerMetadata(
     registrationEndpoint: dynamicClientRegistrationEnabled ? `${issuer}/oauth/register` : null,
     registrationModesSupported,
     responseTypesSupported: ["code"],
+    revocationEndpoint: `${issuer}/oauth/revoke`,
     tokenEndpoint: `${issuer}/oauth/token`,
     tokenEndpointAuthMethodsSupported: ["none", "private_key_jwt"],
     tokenEndpointAuthSigningAlgValuesSupported: ["RS256"],
