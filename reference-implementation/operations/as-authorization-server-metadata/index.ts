@@ -74,7 +74,7 @@ export function executeAsAuthorizationServerMetadata(
     : registrationModesBase;
   return deps.buildAuthorizationServerMetadata({
     agentConnectEndpoint: `${issuer}/agent-connect`,
-    authorizationDetailsTypesSupported: ["https://pdpp.dev/data-access"],
+    authorizationDetailsTypesSupported: ["https://pdpp.dev/data-access", "https://pdpp.dev/grant-lifecycle"],
     authorizationEndpoint: `${issuer}/oauth/authorize`,
     cimdEnabled,
     codeChallengeMethodsSupported: ["S256"],

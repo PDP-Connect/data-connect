@@ -187,6 +187,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantLifecycleReadAccessToken: ReadOneQuery;
   readonly authGrantLifecycleReadRefreshToken: ReadOneQuery;
   readonly authGrantLifecycleReadPackageGrants: ReadManyQuery;
+  readonly authGrantLifecycleDisableClientGrantCredentials: MutationQuery;
   readonly authGrantLifecycleDisableCompromisedCredential: MutationQuery;
   readonly authGrantLifecycleInsertRecoveryCode: MutationQuery;
   readonly authGrantLifecycleConsumeRecoveryCode: MutationReturningOneQuery;
@@ -257,6 +258,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOwnerDeviceCodeGuessesReserve: MutationQuery;
   readonly authPendingConsentsGetByApprovalId: ReadOneQuery;
   // Auth — pending_consents (device-flow staged consent records)
+  readonly authPendingConsentsClaimLifecycleRecovery: MutationQuery;
   readonly authPendingConsentsDeleteExpiredUnowned: MutationQuery;
   readonly authPendingConsentsGetByDeviceCode: ReadOneQuery;
   readonly authPendingConsentsInsert: MutationQuery;
@@ -860,6 +862,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authPendingConsentsGetByDeviceCode",
     "authPendingConsentsGetByApprovalId",
     "authPendingConsentsInsert",
+    "authPendingConsentsClaimLifecycleRecovery",
     "authPendingConsentsMarkApproved",
     "authPendingConsentsMarkDenied",
     "authPendingConsentsMarkExpired",
@@ -925,6 +928,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authGrantLifecycleReadAccessToken",
     "authGrantLifecycleReadRefreshToken",
     "authGrantLifecycleReadPackageGrants",
+    "authGrantLifecycleDisableClientGrantCredentials",
     "authGrantLifecycleDisableCompromisedCredential",
     "authGrantLifecycleInsertRecoveryCode",
     "authGrantLifecycleConsumeRecoveryCode",

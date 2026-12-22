@@ -162,6 +162,152 @@ test(LIFECYCLE_PROOF, async () => {
   assert.deepEqual(changedTables(beforeA, await rowsOfA()), [], "none of A's rows changed");
 });
 
+/** The app asks for its lost lifecycle access back, in the browser of the signed-in person. */
+async function askRecovery(who: Who, client: { client_id: string }, details: unknown) {
+  const verifier = randomBytes(32).toString("base64url");
+  const url = new URL("/oauth/authorize", world.asUrl);
+  url.searchParams.set("client_id", client.client_id);
+  url.searchParams.set("redirect_uri", REDIRECT);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("state", "recovery-state");
+  url.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
+  url.searchParams.set("code_challenge_method", "S256");
+  url.searchParams.set("authorization_details", JSON.stringify(details));
+  const cookie = world.people[who].sessionCookie;
+  const authorize = await send(url.pathname + url.search, { cookie });
+  const requestUri = new URL(authorize.headers.get("location") ?? "https://none.example").searchParams.get("request_uri");
+  return { authorize, requestUri: requestUri as string, verifier };
+}
+
+const recoveryOf = (...grantIds: string[]) => [{ grant_ids: grantIds, type: "https://pdpp.dev/grant-lifecycle" }];
+
+test("a lost app recovers grant history, and nothing else, for its own grants of the person who approves", async () => {
+  const { A, B } = world.people;
+  const client = await registerClient();
+  const lost = (await exchange(client, await approveFor("A", client))).body;
+  const reviewOf = (requestUri: string, cookie: string) =>
+    send(`/consent?request_uri=${encodeURIComponent(requestUri)}`, { cookie });
+  const decide = (decision: string, requestUri: string, cookie: string) =>
+    send(`/consent/${decision}`, { body: { confirm_reviewed_decision: "true", request_uri: requestUri }, cookie });
+
+  const asked = await askRecovery("A", client, recoveryOf(lost.grant_id));
+  const review = await reviewOf(asked.requestUri, A.sessionCookie);
+  assert.equal(review.status, 200, review.text);
+  assert.deepEqual(
+    review.body.recovery.grants.map((grant: Body) => [grant.grant_id, grant.client_id, grant.source_id, grant.purpose_description]),
+    [[lost.grant_id, client.client_id, gmailManifest().source.id, "Use PDPP data through hosted MCP."]],
+  );
+  assert.ok(Number.isFinite(Date.parse(review.body.recovery.grants[0].issued_at)));
+  assert.match(review.body.recovery.statement, /no read or processing authority/u);
+
+  const approved = await decide("approve", asked.requestUri, A.sessionCookie);
+  assert.equal(approved.status, 200, approved.text);
+  const returned = new URL(approved.body.redirect_uri);
+  assert.equal(returned.searchParams.get("state"), "recovery-state");
+  const code = returned.searchParams.get("code") as string;
+  assert.notEqual((await decide("approve", asked.requestUri, A.sessionCookie)).status, 200, "one request is approved once");
+
+  const token = await exchange(client, { code, verifier: asked.verifier });
+  assert.equal(token.status, 200, token.text);
+  assert.equal(token.body.refresh_token, undefined);
+  assert.deepEqual(token.body.authorization_details, recoveryOf(lost.grant_id));
+  assert.equal((await exchange(client, { code, verifier: asked.verifier })).body.error, "invalid_grant", "a code redeems once");
+  assert.equal((await introspectToken(token.body.access_token)).body.active, false, "it is no read token");
+  const read = await fetch(new URL("/v1/streams", world.rsUrl), { headers: { Authorization: `Bearer ${token.body.access_token}` } });
+  assert.equal(read.status, 401);
+  const history = await send("/oauth/grant-lifecycle", {
+    form: { client_id: client.client_id, grant_id: lost.grant_id, token: token.body.access_token },
+  });
+  assert.equal(history.status, 200, history.text);
+  assert.equal(history.body.grants[0].read_state, "active");
+
+  // A grant of another person, an unknown grant and a mix with an own grant get one answer, which names no grant.
+  const refusals: Body[] = [];
+  for (const [who, details] of [
+    ["B", recoveryOf(lost.grant_id)],
+    ["A", recoveryOf("grant_unknown")],
+    ["A", recoveryOf(lost.grant_id, "grant_unknown")],
+  ] as const) {
+    const { requestUri } = await askRecovery(who, client, details);
+    const cookie = world.people[who].sessionCookie;
+    const refused = await reviewOf(requestUri, cookie);
+    assert.equal(refused.status, 400, refused.text);
+    assert.equal(refused.body.error, "invalid_authorization_details");
+    assert.ok(!refused.text.includes("grant_unknown") && !refused.text.includes(lost.grant_id));
+    assert.equal((await decide("approve", requestUri, cookie)).status, 400);
+    refusals.push(refused.body);
+    const denied = await decide("deny", requestUri, cookie);
+    const location = denied.headers.get("location") ?? denied.body?.redirect_uri;
+    if (location) {
+      assert.equal(new URL(location).searchParams.get("error"), "invalid_authorization_details");
+    }
+  }
+  assert.deepEqual(refusals[1], refusals[0]);
+  assert.deepEqual(refusals[2], refusals[0]);
+  assert.ok(B.subject);
+});
+
+test("a recovery request that is malformed or mixed with a data request is refused before anyone is asked", async () => {
+  const client = await registerClient();
+  for (const details of [
+    [{ type: "https://pdpp.dev/grant-lifecycle" }],
+    recoveryOf(),
+    [...recoveryOf("grant_a"), ...recoveryOf("grant_b")],
+    [...recoveryOf("grant_a"), { type: "https://pdpp.dev/data-access" }],
+  ]) {
+    const pushed = await send("/oauth/par", {
+      body: {
+        authorization_details: details,
+        client_id: client.client_id,
+        code_challenge: createHash("sha256").update("verifier").digest("base64url"),
+        code_challenge_method: "S256",
+        redirect_uri: REDIRECT,
+        response_type: "code",
+      },
+    });
+    assert.equal(pushed.status, 400, pushed.text);
+    assert.match(pushed.text, /invalid_authorization_details/u);
+  }
+});
+
+test("AS POST /_ref/grants/lifecycle-token/disable", async () => {
+  const { A, B } = world.people;
+  const db = openPersonalDb(world.backend);
+  const rowsOfA = async () => await hashPersonRows(db, await readSchema(db), A.subject);
+  const client = await registerClient();
+  const first = (await exchange(client, await approveFor("A", client))).body;
+  const second = (await exchange(client, await approveFor("A", client))).body;
+  const disable = (body: unknown, cookie: string) => send("/_ref/grants/lifecycle-token/disable", { body, cookie });
+  const ask = (token: string, grantId: string) =>
+    send("/oauth/grant-lifecycle", { form: { client_id: client.client_id, grant_id: grantId, token } });
+
+  // B, holding A's own token and grant, changes nothing of A's and is told what an unknown token gets.
+  const beforeB = await rowsOfA();
+  const byGrant = { client_id: client.client_id, grant_id: first.grant_id };
+  for (const body of [{ token: first.access_token }, byGrant, { token: "never-issued" }]) {
+    const answer = await disable(body, B.sessionCookie);
+    assert.deepEqual([answer.status, answer.text], [204, ""]);
+  }
+  assert.deepEqual(changedTables(beforeB, await rowsOfA()), [], "none of A's rows changed");
+  assert.equal((await ask(first.access_token, first.grant_id)).status, 200);
+
+  // A disables one token: only that token loses grant history; the grant and reading go on.
+  assert.equal((await disable({ token: first.access_token }, A.sessionCookie)).status, 204);
+  const refused = await ask(first.access_token, first.grant_id);
+  assert.deepEqual([refused.status, refused.body.error], [401, "invalid_token"]);
+  assert.equal((await ask(first.refresh_token, first.grant_id)).status, 200);
+  assert.equal((await introspectToken(first.access_token)).body.active, true);
+
+  // A disables everything the app holds for one grant; its other grant is untouched.
+  assert.equal((await disable(byGrant, A.sessionCookie)).status, 204);
+  assert.equal((await ask(first.refresh_token, first.grant_id)).status, 401);
+  assert.equal((await ask(second.access_token, second.grant_id)).status, 200);
+
+  for (const body of [{}, { grant_id: first.grant_id }, { ...byGrant, token: first.access_token }]) {
+    assert.equal((await disable(body, A.sessionCookie)).status, 400);
+  }
+});
+
 test(AUTHORIZATION_CODE_PROOF, async () => {
   const { A, B } = world.people;
   const client = await registerClient();
@@ -176,10 +322,9 @@ test(AUTHORIZATION_CODE_PROOF, async () => {
   assert.equal(seenA.body.subject_id, A.subject);
   assert.equal(seenB.body.subject_id, B.subject);
   assert.notEqual(tokenA.body.grant_id, tokenB.body.grant_id);
+  // The grant shows the app's own handles; the bindings beside it say which connections of the server they stand for.
   const instances = (body: Body) =>
-    (body.authorization_details as { streams: { instance_ids: string[] }[] }[]).flatMap((entry) =>
-      entry.streams.flatMap((stream) => stream.instance_ids),
-    );
+    (body.pdpp_instance_bindings as { rs_instance: string }[]).map((binding) => binding.rs_instance);
   assert.deepEqual([...new Set(instances(seenA.body))], [A.connectionId], "A's token names only A's connection");
   assert.deepEqual([...new Set(instances(seenB.body))], [B.connectionId], "B's token names only B's connection");
 

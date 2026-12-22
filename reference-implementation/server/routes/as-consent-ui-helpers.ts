@@ -18,6 +18,7 @@
 import { escapeHtml } from "../hosted-ui.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
+import { type LifecycleRecoveryReview, renderLifecycleRecoveryDisclosure } from "../stores/lifecycle-recovery-review.ts";
 import { connectorIconMask } from "../../vendor/brand-react/src/connector-icon-mask.ts";
 import type { ConnectorIconLike } from "../../vendor/brand-react/src/connector-icon-types.ts";
 import { resolvePackagedConnectorAssetDir } from "../../vendor/brand-react/src/connector-manifests-dir.ts";
@@ -1483,6 +1484,36 @@ export function renderUnmetRequestHtml(
     consoleStyle: true,
     providerName,
     title: UNMET_REQUEST_COPY.title,
+  });
+}
+
+/** The review of an app's request to look up grants it already received: what it covers, then Allow or Decline. */
+export function renderLifecycleRecoveryHtml(
+  review: LifecycleRecoveryReview,
+  requestUri: string,
+  csrfToken: string | null,
+  csrfFieldName: string,
+  providerName: string,
+  ui: ConsentUiRenderer
+): string {
+  const fields = [
+    ...(csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : []),
+    { name: "request_uri", value: requestUri },
+  ];
+  const inputs = fields
+    .map((field) => `<input type="hidden" name="${ui.escapeHtml(field.name)}" value="${ui.escapeHtml(field.value)}" />`)
+    .join("");
+  return ui.renderHostedDocument({
+    body: [
+      renderLifecycleRecoveryDisclosure(review, ui),
+      `<div class="hosted-ui-actions">${renderApprovalTick(REVIEWED_ALLOW_FORM_ID)}<form class="hosted-ui-form" id="${REVIEWED_ALLOW_FORM_ID}" method="POST" action="/consent/approve">${inputs}<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button></form></div>`,
+      ui.renderActionRow([
+        { action: "/consent/deny", hidden: fields, label: "Decline", method: "POST", variant: "default" },
+      ]),
+    ].join("\n"),
+    consoleStyle: true,
+    providerName,
+    title: "Restore access to grant history",
   });
 }
 

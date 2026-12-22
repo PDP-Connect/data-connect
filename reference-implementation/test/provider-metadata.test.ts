@@ -1134,6 +1134,7 @@ test("provider metadata routes expose current honest capability set", async () =
     assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
     assert.deepEqual(authorizationServer.body.pdpp_authorization_details_types_supported, [
       "https://pdpp.dev/data-access",
+      "https://pdpp.dev/grant-lifecycle",
     ]);
     assert.equal(authorizationServer.body.token_endpoint, `${asUrl}/oauth/token`);
     assert.deepEqual(authorizationServer.body.token_endpoint_auth_methods_supported, ["none", "private_key_jwt"]);

@@ -54,6 +54,27 @@ export async function readLifecycleRecoveryReview(
   return { subjectId: personId, clientId, grants };
 }
 
+const RECOVERY_STATEMENT =
+  "This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.";
+
+/** The same review for a caller that draws its own page. */
+export function lifecycleRecoveryReviewJson(review: LifecycleRecoveryReview) {
+  return {
+    recovery: {
+      client_id: review.clientId,
+      grants: review.grants.map((grant) => ({
+        client_id: review.clientId,
+        grant_id: grant.grantId,
+        issued_at: grant.issuedAt,
+        purpose_code: grant.purposeCode,
+        ...(grant.purposeDescription && { purpose_description: grant.purposeDescription }),
+        source_id: grant.source,
+      })),
+      statement: RECOVERY_STATEMENT,
+    },
+  };
+}
+
 /** Renders real disclosure only: it presents no approval button or action of its own. */
 export function renderLifecycleRecoveryDisclosure(
   review: LifecycleRecoveryReview,
@@ -68,6 +89,6 @@ export function renderLifecycleRecoveryDisclosure(
     ui.renderSurface({
       surface: "human",
       ariaLabel: "Grant lifecycle recovery",
-      children: `<dl>${fact("Client", review.clientId)}</dl><p data-lifecycle-recovery-statement>This allows lifecycle queries, erasure reports, and erasure requests submitted by the app for the grants below. It gives no read or processing authority.</p><ul>${grants.join("")}</ul>`,
+      children: `<dl>${fact("Client", review.clientId)}</dl><p data-lifecycle-recovery-statement>${e(RECOVERY_STATEMENT)}</p><ul>${grants.join("")}</ul>`,
     });
 }
