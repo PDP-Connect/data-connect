@@ -287,7 +287,7 @@ export function ReviewAppRemoval({
                   <p><strong>{sourceName(grant)}</strong></p>
                   <p className="rr-g-second">Allowed {date(grant.issued_at)} · {states[grant.read_state]}</p>
                   {grant.disposition_required ? each ? (
-                    <EndingChoice app={app} id={rowId} name={rowId} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
+                    <EndingChoice app={app} id={rowId} name={rowId} legend={`What should happen to data from ${sourceName(grant)}?`} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
                   ) : null : <p className="rr-g-second">{stages[grant.stage]}</p>}
                   {grant.warning ? <p className="rr-g-second">{grant.warning}</p> : null}
                 </div>;
