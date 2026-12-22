@@ -2610,7 +2610,8 @@ function buildBatchSourceCards(
   cards: PendingConsentCard[],
   ui: ConsentUiRenderer,
   selectionFormId?: string,
-  sourceNames?: ConsentSourceName[]
+  sourceNames?: ConsentSourceName[],
+  appName = "This app"
 ): string {
   return cards
     .map((card, position) => {
@@ -2627,7 +2628,7 @@ function buildBatchSourceCards(
             rowLabel
           )}" data-record-count="${streams.length}" /><span data-approval-reviewed-source-name><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
         : "";
-      const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId, new Set(card.requiredStreams)) : "";
+      const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId, new Set(card.requiredStreams), appName) : "";
       // The one list a person can change: the types are named visibly under the
       // source card (not only inside "Choose types of data"), carrying the
       // data-approval-source/type hooks the live-count script reads.
@@ -2698,7 +2699,8 @@ function buildSourceNarrowingControls(
   card: PendingConsentCard,
   ui: ConsentUiRenderer,
   formId: string,
-  requiredStreams: ReadonlySet<string> = new Set()
+  requiredStreams: ReadonlySet<string>,
+  appName: string
 ): string {
   const streams = Array.isArray(card.resolvedStreams) ? card.resolvedStreams : [];
   if (streams.length === 0) {
@@ -2717,14 +2719,23 @@ function buildSourceNarrowingControls(
 
       const fields = Array.isArray(stream.fields) ? stream.fields : null;
       const required = new Set(card.consentDisplay?.requiredFields?.[stream.name]);
+      const minimum = new Set((card.consentDisplay?.requestedMinimums ?? [])
+        .filter(entry => entry.stream === stream.name)
+        .flatMap(entry => entry.fields ?? []));
       const fieldName = `narrow_fields_${index}__${encoded}`;
       const fieldControls = fields?.length
         ? `<div class="hosted-ui-narrow-fields" aria-label="Fields for ${ui.escapeHtml(stream.name)}">${fields
             .map(field => {
-              const alwaysIncluded = required.has(field);
+              const appNeeds = minimum.has(field);
+              const alwaysIncluded = required.has(field) || (locked && appNeeds);
+              const caption = appNeeds && alwaysIncluded
+                ? `${appName} needs this field.`
+                : appNeeds
+                  ? `Without this field, ${appName} gets none of these records.`
+                  : alwaysIncluded ? "Always included" : null;
               const name = ui.escapeHtml(fieldName);
               const value = ui.escapeHtml(field);
-              return `<label class="hosted-ui-narrow-field"><input type="checkbox" name="${name}" value="${value}" checked${alwaysIncluded ? " disabled" : ""}${formAttribute} /> <bdi>${ui.escapeHtml(humanizeStreamLabel(field))}</bdi>${alwaysIncluded ? ' <span class="pdpp-caption">Always included</span>' : ""}</label>${alwaysIncluded ? `<input type="hidden" name="${name}" value="${value}"${formAttribute} />` : ""}`;
+              return `<label class="hosted-ui-narrow-field"><input type="checkbox" name="${name}" value="${value}" checked${alwaysIncluded ? " disabled" : ""}${formAttribute} /> <bdi>${ui.escapeHtml(humanizeStreamLabel(field))}</bdi>${caption ? ` <span class="pdpp-caption">${ui.escapeHtml(caption)}</span>` : ""}</label>${alwaysIncluded ? `<input type="hidden" name="${name}" value="${value}"${formAttribute} />` : ""}`;
             })
             .join("")}<p class="pdpp-caption">${recordIdentifierDisclosure}</p></div>`
         : "";
@@ -2765,7 +2776,7 @@ function buildSingleSourceNarrowing(pending: PendingGrant, streams: StreamItem[]
     return (streams.length > 1 && !required.has(stream.name)) || Boolean(stream.time_constraint?.since) || Boolean(stream.fields?.some(field => !fixed.has(field)));
   });
   return canNarrow
-    ? buildSourceNarrowingControls({ consentDisplay: pending.consentDisplay, index: 0, resolvedStreams: streams }, ui, REQUEST_ALLOW_FORM_ID, required)
+    ? buildSourceNarrowingControls({ consentDisplay: pending.consentDisplay, index: 0, resolvedStreams: streams }, ui, REQUEST_ALLOW_FORM_ID, required, buildConsentClientDisplay(pending.request.client || {}, ui).displayName)
     : "";
 }
 
@@ -3101,7 +3112,7 @@ function renderBatchConsentHtml(
   const perSourceForm = sourceFormId
     ? buildPerSourceConfirmForm(requestUri, null, csrfToken, csrfFieldName, ui)
     : "";
-  const sourceCards = buildBatchSourceCards(cards, ui, sourceFormId ?? undefined, sourceNames);
+  const sourceCards = buildBatchSourceCards(cards, ui, sourceFormId ?? undefined, sourceNames, clientDisplay.displayName);
   const allowButton = sourceFormId
     ? `<button type="submit" form="${ui.escapeHtml(sourceFormId)}" class="hosted-ui-button" data-variant="primary" data-approval-action="allow">${approvalLabels.allow}</button>`
     : "";
