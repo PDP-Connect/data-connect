@@ -1527,7 +1527,7 @@ function renderConsentPolicyLinks(clientDisplay: ConsentClientDisplay | null, ui
   return `<p class="hosted-ui-client-policy-links">${clientDisplay.policyLinks
     .map(
       (link) =>
-        `<a href="${ui.escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer"><bdi>${ui.escapeHtml(link.label)}</bdi></a>`
+        `<a href="${ui.escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer" data-approval-app-link="${link.kind}"><bdi>${ui.escapeHtml(link.label)}</bdi></a>`
     )
     .join(" · ")}</p>`;
 }
@@ -1601,7 +1601,9 @@ export function renderSingleConsentIdentity(
   });
   const factsLine = identity.address ? `<p class="hosted-ui-client-trust" data-approval-address><bdi>${ui.escapeHtml(identity.address)}</bdi></p>` : "";
   const warning = identity.warning ? `<p class="hosted-ui-approval-attention" data-approval-warning>${identity.warning}</p>` : "";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><div data-approval-identity><p data-approval-claim><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</div></section>`;
+  // How far this server checked the app, for a reader of the page that is not a person.
+  const trust = client.isUnverified ? "unverified" : client.verifiedDomain ? "domain" : "operator";
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><div data-approval-identity data-approval-app-trust="${trust}"><p data-approval-claim><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</div></section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
@@ -2143,7 +2145,7 @@ export interface ConsentClientDisplay {
   nameNotice?: string | null;
   // MAY-level secondary disclosures (client-display:674): the client's own
   // policy_uri/tos_uri, when the resolved metadata carries them.
-  policyLinks: Array<{ href: string; label: string }>;
+  policyLinks: ClientPolicyLink[];
   // PROTOCOL: server-resolved identity facts (the client_id origin / metadata
   // document URL). Empty for pre-registered clients with no derived identity.
   protocolFacts: Array<{ label: string; value?: unknown; html?: string }>;
@@ -2215,15 +2217,21 @@ function buildClientMonogram(name: string): string {
   return first.slice(0, 2).toUpperCase();
 }
 
+interface ClientPolicyLink {
+  href: string;
+  kind: "policy" | "terms";
+  label: string;
+}
+
 function buildClientPolicyLinks(
   clientDisplay: PendingGrantRequestClientDisplay | null | undefined
-): Array<{ href: string; label: string }> {
-  const links: Array<{ href: string; label: string }> = [];
+): ClientPolicyLink[] {
+  const links: ClientPolicyLink[] = [];
   if (clientDisplay?.policy_uri) {
-    links.push({ href: clientDisplay.policy_uri, label: "Privacy policy" });
+    links.push({ href: clientDisplay.policy_uri, kind: "policy", label: "Privacy policy" });
   }
   if (clientDisplay?.tos_uri) {
-    links.push({ href: clientDisplay.tos_uri, label: "Terms of service" });
+    links.push({ href: clientDisplay.tos_uri, kind: "terms", label: "Terms of service" });
   }
   return links;
 }
