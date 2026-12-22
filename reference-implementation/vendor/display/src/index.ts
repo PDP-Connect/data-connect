@@ -88,6 +88,9 @@ export {
   approvalTypeLabel,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
+  approvalEachApp,
+  approvalEndingTerms,
+  approvalEndingWords,
 } from "./identity/approval-words.ts";
 export { isThisDeviceHost } from "./identity/this-device-host.ts";
 export {

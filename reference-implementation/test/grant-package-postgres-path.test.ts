@@ -729,7 +729,7 @@ if (POSTGRES_URL) {
       await postgresQuery(`CREATE TRIGGER ${triggerName} BEFORE UPDATE OF status ON grants
         FOR EACH ROW EXECUTE FUNCTION ${triggerName}()`);
       const response = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-        body: "{}",
+        body: JSON.stringify({ pdpp_disposition: "keep" }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });

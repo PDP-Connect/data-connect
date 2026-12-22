@@ -29,6 +29,7 @@
 //   operations/as-grant-revoke/index.ts  → owns envelope, trace_id surface
 //   operations/as-client-event-subscriptions/index.ts → owns side-effect
 
+import { ENDING_DISPOSITION_REQUIRED } from "../../lib/remove-app-access.ts";
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
@@ -191,6 +192,10 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
         return;
       }
       const owner = req.tokenInfo as IntrospectInfo | undefined;
+      if (owner?.pdpp_token_kind === "owner" && disposition === undefined) {
+        ctx.pdppError(res, 400, "invalid_request", ENDING_DISPOSITION_REQUIRED);
+        return;
+      }
       if (disposition === "delete" && (owner?.pdpp_token_kind !== "owner" || !owner.subject_id)) {
         ctx.pdppError(res, 403, "permission_error", "Only the owner may request erasure on this route");
         return;

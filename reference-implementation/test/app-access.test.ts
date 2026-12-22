@@ -478,7 +478,7 @@ async function checkRemoval(
     list: async () => spine.listAppAccess("owner_apps", NOW),
     endAccess: (ids: { grantIds: string[]; packageIds: string[] }) => endAppAccess(scopeFor("owner_apps"), ids, { request_id: "remove-request" }),
   };
-  await assert.rejects(removeAppAccess({ client_ids: ["app", "foreign_app"] }, deps), { status: 403 });
+  await assert.rejects(removeAppAccess({ pdpp_disposition: "keep", client_ids: ["app", "foreign_app"] }, deps), { status: 403 });
   assert.equal(
     (await deps.list()).find((app) => app.client_id === "app")?.sources.filter((s) => s.in_force).length,
     2,
@@ -491,7 +491,7 @@ async function checkRemoval(
     }
   });
   try {
-    await assert.rejects(removeAppAccess({ client_ids: ["app"] }, deps), /injected failure after the grants were revoked/);
+    await assert.rejects(removeAppAccess({ pdpp_disposition: "keep", client_ids: ["app"] }, deps), /injected failure after the grants were revoked/);
   } finally {
     __setCrashPointHookForTest(null);
   }
@@ -512,7 +512,7 @@ async function checkRemoval(
     .find((app) => app.client_id === "app")
     ?.sources.find((s) => s.source.connection_id === "cin_mail")?.source;
   assert.ok(source);
-  const partial = await removeAppAccess({ client_ids: ["app"], source }, deps);
+  const partial = await removeAppAccess({ pdpp_disposition: "keep", client_ids: ["app"], source }, deps);
   assert.equal(partial.ended_count, 2);
   assert.equal(partial.failed_count, 0);
   const after = (await deps.list()).find((app) => app.client_id === "app");
@@ -522,7 +522,7 @@ async function checkRemoval(
     (await read("SELECT status FROM grant_packages WHERE package_id='package'"))[0]?.status,
     "active",
   );
-  assert.equal((await removeAppAccess({ client_ids: ["app"], source }, deps)).ended_count, 0);
+  assert.equal((await removeAppAccess({ pdpp_disposition: "keep", client_ids: ["app"], source }, deps)).ended_count, 0);
   const events = await read(
     "SELECT event_type, actor_id, actor_type, client_id, subject_id, status, request_id, data_json FROM spine_events WHERE grant_id='in_force' AND event_type='grant.revoked'",
   );
@@ -539,7 +539,7 @@ async function checkRemoval(
     kind: "connector",
     id: "https://sources.example/mail",
   });
-  const all = await removeAppAccess({ client_ids: ["app"] }, deps);
+  const all = await removeAppAccess({ pdpp_disposition: "keep", client_ids: ["app"] }, deps);
   assert.equal(all.ended_count, 1);
   assert.equal(all.failed_count, 0);
   assert.equal(
@@ -550,7 +550,7 @@ async function checkRemoval(
     (await read("SELECT status FROM grant_packages WHERE package_id='package'"))[0]?.status,
     "revoked",
   );
-  assert.equal((await removeAppAccess({ client_ids: ["app"] }, deps)).ended_count, 0);
+  assert.equal((await removeAppAccess({ pdpp_disposition: "keep", client_ids: ["app"] }, deps)).ended_count, 0);
   assert.equal(
     (await read("SELECT event_id FROM spine_events WHERE event_type='grant_package.revoked'")).length,
     1,
@@ -574,7 +574,7 @@ async function checkRemoval(
       [grantId, clientId, JSON.stringify(grant), JSON.stringify({ connector_id: "mail" }), ISSUED]
     );
   }
-  const removedWeb = await removeAppAccess({ client_ids: webIds.slice(0, 2) }, deps);
+  const removedWeb = await removeAppAccess({ pdpp_disposition: "keep", client_ids: webIds.slice(0, 2) }, deps);
   assert.equal(removedWeb.ended_count, 2);
   assert.equal(removedWeb.failed_count, 0);
   assert.deepEqual(
@@ -730,7 +730,7 @@ test("a multi-connection permission attributes reads to the right connection and
     let writes = 0;
     await assert.rejects(
       removeAppAccess(
-        { client_ids: ["app"], source: mail.source },
+        { pdpp_disposition: "keep", client_ids: ["app"], source: mail.source },
         {
           authorizePackage: async () => undefined,
           list: async () => apps,
@@ -799,10 +799,10 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
   assert.equal(all.connection_ids?.length,3);
   const revoked:string[]=[];
   const deps={authorizePackage:async()=>undefined,list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},endAccess:async(ids:{grantIds:string[];packageIds:string[]})=>{assert.deepEqual(ids.packageIds,[],'scoped removal must not cascade');revoked.push(...ids.grantIds);return {ended_grant_ids:ids.grantIds};}};
-  assert.equal((await removeAppAccess({client_ids:['merge_app'],source:solo.source},deps)).ended_count,2);
+  assert.equal((await removeAppAccess({pdpp_disposition:'keep',client_ids:['merge_app'],source:solo.source},deps)).ended_count,2);
   assert.deepEqual(revoked.sort(),['solo_service','solo_specific']);
   revoked.length=0;
-  assert.equal((await removeAppAccess({client_ids:['merge_app'],source:all.source},deps)).ended_count,1);
+  assert.equal((await removeAppAccess({pdpp_disposition:'keep',client_ids:['merge_app'],source:all.source},deps)).ended_count,1);
   assert.deepEqual(revoked,['multi_service']);
 }
 test('SQLite merges service-only access using the owner connection inventory and removes exactly its permissions',async()=>{
@@ -891,7 +891,7 @@ test("app removal stops before any write when a package cannot be looked up or i
     const writes: string[] = [];
     await assert.rejects(
       removeAppAccess(
-        { client_ids: ["app"] },
+        { pdpp_disposition: "keep", client_ids: ["app"] },
         {
           authorizePackage: async () => {
             throw failure;

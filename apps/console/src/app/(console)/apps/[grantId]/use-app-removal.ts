@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
-import type { AppAccessSourceIdentity } from "../../lib/ref-client.ts";
+import type { AppAccessSourceIdentity, EndingDisposition } from "../../lib/ref-client.ts";
 import { removeAppAction } from "../remove-app-action.ts";
 
 export type EarlierRemoval =
@@ -59,10 +59,10 @@ export function useAppRemoval(
   }
 
   /** `only` narrows the removal to some of this app's registrations. */
-  async function remove(key: string, source?: AppAccessSourceIdentity, only?: string[]) {
+  async function remove(key: string, disposition: EndingDisposition, source?: AppAccessSourceIdentity, only?: string[]) {
     if (busy) return;
     setError(null);
-    await performRemoval({ client_ids: only ?? clientIds, ...(source ? { source } : {}) }, (result) => {
+    await performRemoval({ client_ids: only ?? clientIds, pdpp_disposition: disposition, ...(source ? { source } : {}) }, (result) => {
       if (!result.ok) {
         setError({ source: key, reason: result.failureReason ?? "unknown" });
         return;
@@ -83,7 +83,7 @@ export function useAppRemoval(
     });
   }
 
-  async function removeEarlier(clientId: string, words: string, grantIds: readonly string[]) {
+  async function removeEarlier(clientId: string, disposition: EndingDisposition, words: string, grantIds: readonly string[]) {
     if (busy) return;
     const update = (outcome: { status: "removing" } | { status: "removed" } | { status: "failed"; reason: AppAccessRemovalFailure }) => {
       setEarlierRemovals((previous) => {
@@ -95,7 +95,7 @@ export function useAppRemoval(
       });
     };
     update({ status: "removing" });
-    await performRemoval({ client_ids: [clientId] }, (result) => update(result.ok
+    await performRemoval({ client_ids: [clientId], pdpp_disposition: disposition }, (result) => update(result.ok
       ? { status: "removed" }
       : { status: "failed", reason: result.failureReason ?? "unknown" }));
   }

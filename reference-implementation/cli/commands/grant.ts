@@ -29,6 +29,11 @@ export async function runGrant(argv: string[]): Promise<void> {
   const grantId = requirePositional(positionals, 0, "grant-id");
 
   if (subcommand === "revoke") {
+    // The server refuses an owner's request without this choice. An app that gives up its own grant makes none.
+    const disposition = flags.data;
+    if (disposition !== undefined && disposition !== "keep" && disposition !== "delete") {
+      throw new PdppUsageError("--data is keep (the app may keep what it has) or delete (the app must delete it).");
+    }
     // The reference revoke endpoint requires an owner bearer or the grant's
     // own client bearer. See
     // openspec/changes/harden-reference-auth-surfaces/specs/
@@ -41,7 +46,8 @@ export async function runGrant(argv: string[]): Promise<void> {
       );
     }
     const { body, headers } = await fetchJson(`${asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
-      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(disposition ? { pdpp_disposition: disposition } : {}),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       method: "POST",
     });
     const format = resolveFormat(flags, "json", "json");
@@ -61,7 +67,7 @@ export async function runGrant(argv: string[]): Promise<void> {
   throw new PdppUsageError(
     "Usage: pdpp grant <start|revoke|timeline> ...\n" +
       "  start <path-or-> [--as-url <url> | --rs-url <url>] [--format json|table]\n" +
-      "  revoke <grant-id> [--as-url <url> | --rs-url <url>] [--format json|table]\n" +
+      "  revoke <grant-id> --data keep|delete [--as-url <url> | --rs-url <url>] [--format json|table]\n" +
       "  timeline <grant-id> [--as-url <url> | --rs-url <url>] [--format json|table]"
   );
 }

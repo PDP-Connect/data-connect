@@ -40,6 +40,7 @@ import {
   listGrants,
   getCumulativeClientAccess,
   getGrantPackage,
+  listAppAccess,
 } from "../../../lib/ref-client.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
@@ -47,6 +48,7 @@ import { lastReadSnapshot, readChildGrants } from "../last-read.ts";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { loadSourceNames } from "../../load-source-names.ts";
+import { endingRetention } from "../../ending-disposition.ts";
 import { RemovePackageAccess, TechnicalRemovePackage } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "../../packages/[packageId]/revoke-action.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
@@ -106,10 +108,11 @@ export default async function GrantPackageDetailPage({
   // looking for them in its first page misses them once the client holds many.
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   // The reads are capped, and one that fails leaves the page standing: only the name and Last read depend on them.
-  const [childGrantRead, namesRead, { language, zone }] = await Promise.all([
+  const [childGrantRead, namesRead, { language, zone }, accessRead] = await Promise.all([
     readChildGrants([...childIds], (grantId) => listGrants({ grant_id: grantId, limit: 1 })),
     readServerData(optionalServerData(loadSourceNames())),
     readPersonDateSettings(),
+    readServerData(optionalServerData(listAppAccess())),
   ]);
   const childGrants = childGrantRead.grants;
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
@@ -117,6 +120,12 @@ export default async function GrantPackageDetailPage({
     childGrants.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
     UNKNOWN_APP_NAME
   );
+  const retention = accessRead.available && accessRead.data
+    ? endingRetention(
+        appName,
+        accessRead.data.data.flatMap((app) => app.sources).filter((source) => source.package_ids.includes(packageId)),
+      )
+    : ["How long the app may keep data could not be read right now."];
   const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
@@ -176,8 +185,10 @@ export default async function GrantPackageDetailPage({
         <Section title="Remove access">
           <RemovePackageAccess
             action={revokePackageAction}
+            app={appName}
             packageId={pkg.package_id}
-            sentence={`${appName} will no longer read your data. It keeps what it already read.`}
+            retention={retention}
+            sentence={`${appName} will no longer read your data.`}
           />
         </Section>
       ) : null}
@@ -303,7 +314,7 @@ export default async function GrantPackageDetailPage({
           description="Revoking the package dispatches one revoke per active child grant and invalidates the package’s MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
           title="Revoke"
         >
-          <TechnicalRemovePackage action={revokePackageAction} childCount={childCount} packageId={pkg.package_id} />
+          <TechnicalRemovePackage action={revokePackageAction} app={appName} childCount={childCount} packageId={pkg.package_id} retention={retention} />
         </Section>
       ) : null}
       </details>

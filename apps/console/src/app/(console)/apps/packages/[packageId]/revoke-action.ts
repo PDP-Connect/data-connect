@@ -20,6 +20,7 @@
  */
 
 import { redirect } from "next/navigation";
+import { ENDING_CHOICE_NEEDED, endingDisposition } from "../../ending-disposition.ts";
 import { requireDashboardAccess } from "../../../lib/dashboard-access.ts";
 import { getGrantPackage, GrantPackageRevokePartialFailureError, revokeGrantPackage } from "../../../lib/ref-client.ts";
 
@@ -54,9 +55,12 @@ export async function revokePackageAction(formData: FormData): Promise<void | { 
     redirect(detailHref(packageId, { revoke_error: "Confirmation required: tick the box before submitting." }));
   }
 
+  const disposition = endingDisposition(formData);
+  if (disposition === null) return { message: ENDING_CHOICE_NEEDED };
+
   try {
     if (!await getGrantPackage(packageId)) return { message: "That access was already removed." };
-    await revokeGrantPackage(packageId);
+    await revokeGrantPackage(packageId, disposition);
   } catch (err) {
     redirect(detailHref(packageId, { revoke_error: errorMessage(err) }));
   }

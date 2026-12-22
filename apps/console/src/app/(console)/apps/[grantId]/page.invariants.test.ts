@@ -13,8 +13,8 @@ test("every record keeps its filtered subscription and package links on the tech
 });
 test("the app page asks before removing all registrations or one source", () => {
   const source = read("./app-page.tsx");
-  assert.match(source, /role="alertdialog"/); assert.match(source, /It keeps anything it already read/);
-  assert.match(source, /removal.remove\("all"\)/); assert.match(source, /removal.remove\(key, source.source\)/);
+  assert.match(source, /role="alertdialog"/); assert.doesNotMatch(source, /It keeps anything it already read/, "the person chooses that, so the page does not say it for them");
+  assert.match(source, /removal.remove\("all", choice\)/); assert.match(source, /removal.remove\(key, choice, source.source\)/);
   assert.match(source, /source.name \|\| appSourceName\(source.source\)/);
 });
 test("the per-row menu item on an app's page says what its dialog says", () => {
@@ -51,6 +51,14 @@ test("the approval controls name the app and still remove only the selected regi
   const approvals = source.slice(start, source.indexOf("</RowGroup>", start));
   assert.match(approvals, /const removeApprovalLabel = approvalOnly \? `Remove \$\{app\.name\}’s approval` : `Remove \$\{app\.name\}`/);
   assert.match(approvals, /\{removeApprovalLabel\}<\/Menu\.Item>/);
-  assert.match(approvals, /removal\.remove\(key, undefined, \[connection\.clientId\]\)/);
+  assert.match(approvals, /removal\.remove\(key, choice, undefined, \[connection\.clientId\]\)/);
   assert.doesNotMatch(approvals, /Remove this connection/);
+});
+
+test("the detail page batches lifecycle reads by related registrations", () => {
+  const source = read("./page.tsx");
+  assert.doesNotMatch(source, /\blistGrants\(/);
+  assert.equal((source.match(/\blistAppAccess\(/g) ?? []).length, 1);
+  assert.match(source, /listAppAccess\(undefined, \{ include: "endings", client_id: clients \}\)/);
+  assert.match(source, /if \(!ids.has\(grantId\)\) continue/);
 });

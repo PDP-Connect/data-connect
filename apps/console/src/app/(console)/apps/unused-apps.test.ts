@@ -19,7 +19,7 @@ test("bulk removal sends exactly unused app identities and names partial failure
     [apps[1]!.hrefId, apps[2]!.hrefId]
   );
   let input: unknown;
-  const result = await removeUnusedApps(unused, (value) => {
+  const result = await removeUnusedApps(unused, "delete", (value) => {
     input = value;
     return Promise.resolve({
       ok: false,
@@ -27,12 +27,12 @@ test("bulk removal sends exactly unused app identities and names partial failure
       failedGrantIds: apps[2]!.grantIds,
     });
   });
-  assert.deepEqual(input, { client_ids: [...apps[1]!.clientIds, ...apps[2]!.clientIds] });
+  assert.deepEqual(input, { client_ids: [...apps[1]!.clientIds, ...apps[2]!.clientIds], pdpp_disposition: "delete" });
   assert.deepEqual(result.failedNames, [apps[2]!.name]);
 });
 test("an unavailable removal reports every targeted app without including used apps", async () => {
   const apps = buildAppPractice("five").apps.slice(0, 2);
-  const result = await removeUnusedApps(apps, async () => ({ ok: false, message: "Try again." }));
+  const result = await removeUnusedApps(apps, "keep", async () => ({ ok: false, message: "Try again." }));
   assert.deepEqual(
     result.failedNames,
     apps.map((app) => app.name)
@@ -64,7 +64,7 @@ test("removing a joined app removes every registration in it and never a same-na
   const verified = apps.filter((app) => app.clientIds.includes("cli_a"));
   assert.equal(verified.length, 1);
   let input: { client_ids: string[] } | undefined;
-  await removeUnusedApps(verified, async (value) => {
+  await removeUnusedApps(verified, "keep", async (value) => {
     input = value;
     return { ok: true, message: null };
   });

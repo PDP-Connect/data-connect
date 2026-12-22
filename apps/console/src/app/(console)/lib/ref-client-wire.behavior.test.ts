@@ -49,7 +49,7 @@ test("partial grant revocation reports the grouped count and names every remaini
     revoked_child_grants: [],
     status: "partial_failure",
   }, { status: 409 }));
-  await assert.rejects(revokeGrantPackage("package"), {
+  await assert.rejects(revokeGrantPackage("package", "keep"), {
     message: "Partial revoke: 1,234 source authorizations revoked; 2 not revoked: first-grant (first_error) and second-grant (second_error). Access remains active.",
     name: "GrantPackageRevokePartialFailureError",
   });

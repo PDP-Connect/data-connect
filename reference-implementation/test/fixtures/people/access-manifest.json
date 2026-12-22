@@ -459,6 +459,13 @@
 			},
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/grants/:grantId/consent": {
+			"class": "person",
+			"evidence": "read",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/grants/:grantId/timeline": {
 			"class": "person",
 			"evidence": "replayed",

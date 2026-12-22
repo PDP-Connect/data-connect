@@ -12,6 +12,7 @@ test("missing package access is refused in place without revoking", async () => 
   const form = new FormData();
   form.set("package_id", "missing");
   form.set("confirm_revoke", "yes");
+  form.set("pdpp_disposition", "keep");
   assert.deepEqual(await revokePackageAction(form), { message: "That access was already removed." });
   assert.equal(mutations, 0);
 });

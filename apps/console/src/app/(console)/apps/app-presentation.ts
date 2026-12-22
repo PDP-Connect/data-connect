@@ -3,6 +3,32 @@
 
 import { personDate, type PersonZone } from "../history/day-cut.ts";
 import type { AppAccess } from "./app-access.ts";
+import type { GrantSummary } from "../lib/ref-client.ts";
+
+/** Words for what the app has actually reported, not a promise of deletion. */
+export function grantDeletionLine(row: Pick<GrantSummary, "lifecycle">, formatDate: (iso: string) => string): string | null {
+  const evidence = row.lifecycle?.erasure;
+  if (!evidence || (!evidence.requested_at && !evidence.instruction_id)) return null;
+  const exception = [...(evidence.exceptions ?? [])].sort((a, b) =>
+    timestamp(b.received_at ?? b.reported_at ?? null) - timestamp(a.received_at ?? a.reported_at ?? null))[0];
+  if (exception) {
+    const retained = exception.retained_until;
+    const end = retained && retained.kind !== "unknown"
+      ? (retained.kind === "date" && /[Tt]/.test(retained.value) ? formatDate(retained.value) : retained.value)
+      : null;
+    const sentence = end ? `The app says it keeps some data until ${end}.` : "The app says it keeps some data.";
+    return exception.retention_basis ? `${sentence} Reason: ${exception.retention_basis}.` : sentence;
+  }
+  const completed = evidence.completion_reported_at;
+  if (completed) return `The app says it deleted the data on ${formatDate(completed)}.`;
+  if (evidence.completion_recorded_at) return "The app says it deleted the data.";
+  if (evidence.receipt_reported_at || evidence.receipt_recorded_at) {
+    return evidence.deletion_due_by ? `The app confirmed the request. It must delete by ${formatDate(evidence.deletion_due_by)}.` : "The app confirmed the request.";
+  }
+  if (evidence.sent_at) return "The app has been told to delete. It has not confirmed.";
+  return "Deletion requested. The app has not asked for it yet.";
+}
+
 
 export interface AppPresentationInput {
   readonly hrefId: string;
@@ -117,13 +143,14 @@ export interface AppConnectionRow {
   readonly technicalHref: string;
   readonly words: string;
   readonly activeGrantIds: readonly string[] | null;
+  readonly deletionLines?: readonly string[];
 }
 
 /** Preserve the presentation order while making any registration available to an in-progress removal. */
 export function projectAppConnections(
   app: AppAccess,
   apps: readonly AppAccess[],
-  { demo, zone, language, now }: { demo?: string; zone: PersonZone; language: string; now: number },
+  { demo, zone, language, now, deletionByGrant }: { demo?: string; zone: PersonZone; language: string; now: number; deletionByGrant?: ReadonlyMap<string, string> },
 ): AppConnectionRow[] {
   const related = app.presentationIdentity ? apps.filter((item) => item.presentationIdentity === app.presentationIdentity) : [];
   const [group] = presentAppRegistrations(related);
@@ -153,6 +180,9 @@ export function projectAppConnections(
         lastRead: single ? registration.lastRead : (connection?.lastRead ?? registration.lastRead),
         primaryConnectedAt,
       }, zone, language, now),
+      ...(deletionByGrant ? {
+        deletionLines: [...new Set((connection?.allGrantIds ?? (single ? registration.grantIds : connection?.grantIds ?? [])).flatMap(id => deletionByGrant.get(id) ?? []))],
+      } : {}),
       activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
         ? connection.grantIds : null,
     }));

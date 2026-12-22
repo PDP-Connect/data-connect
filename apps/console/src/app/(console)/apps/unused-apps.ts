@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { EndingDisposition } from "../lib/ref-client.ts";
 import type { AppAccess } from "./app-access.ts";
 export function unusedApps(apps: readonly AppAccess[], now = Date.now()): AppAccess[] {
   return apps.filter(
@@ -8,11 +9,13 @@ export function unusedApps(apps: readonly AppAccess[], now = Date.now()): AppAcc
 }
 export async function removeUnusedApps(
   apps: readonly AppAccess[],
+  disposition: EndingDisposition,
   remove: (input: {
     client_ids: string[];
+    pdpp_disposition: EndingDisposition;
   }) => Promise<{ ok: boolean; failedGrantIds?: string[]; message: string | null }>
 ) {
-  const result = await remove({ client_ids: [...new Set(apps.flatMap((app) => app.clientIds))] });
+  const result = await remove({ client_ids: [...new Set(apps.flatMap((app) => app.clientIds))], pdpp_disposition: disposition });
   const failed = result.ok
     ? []
     : apps.filter((app) => !result.failedGrantIds || app.grantIds.some((id) => result.failedGrantIds?.includes(id)));

@@ -188,10 +188,13 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   const question = view.getByRole("alertdialog");
   const chosen = [ticks[0]!,ticks[2]!].map(tick=>apps.find(app=>app.hrefId===(tick as HTMLInputElement).value)!);
   for (const app of chosen) { assert.ok(question.textContent?.includes(app.name)); }
-  assert.equal(question.querySelectorAll("li").length,2);
+  assert.equal(question.querySelectorAll("li:not([data-ending-terms] li)").length,2);
   assert.equal(calls.length,0);
-  await React.act(async()=>fireEvent.click(question.querySelector("button")!));
-  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds)}]);
+  const submit=question.querySelector<HTMLButtonElement>("button[data-ending-submit]")!;
+  assert.equal(submit.disabled,true,"no answer about the data, no removal");
+  fireEvent.click(question.querySelector('[data-ending-choice="delete"]')!);
+  await React.act(async()=>fireEvent.click(submit));
+  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds),pdpp_disposition:"delete"}]);
 });
 test("unused registrations grouped under a recent sibling can still be removed", () => {
   const { apps } = buildAppPractice("one");
@@ -268,7 +271,8 @@ test("partial failure names remaining access and retry always reopens the named 
   const failed=apps.find(app=>app.hrefId===(ticks[0] as HTMLInputElement).value)!;
   response={ok:false,message:"Some access could not be removed.",failedGrantIds:failed.grantIds};
   fireEvent.click(view.getByRole("button",{name:"Remove access for 2 apps"}));
-  await React.act(async()=>fireEvent.click(view.getByRole("alertdialog").querySelector("button")!));
+  fireEvent.click(view.getByRole("alertdialog").querySelector('[data-ending-choice="keep"]')!);
+  await React.act(async()=>fireEvent.click(view.getByRole("alertdialog").querySelector("button[data-ending-submit]")!));
   assert.ok(view.getByRole("alert").textContent?.includes(failed.name));
   const question=view.getByRole("alertdialog");
   const cancel=[...question.querySelectorAll("button")].find(button=>button.textContent==="Cancel")!;

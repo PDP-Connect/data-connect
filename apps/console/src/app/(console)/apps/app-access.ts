@@ -92,6 +92,8 @@ export interface AppConnection {
   clientId: string;
   /** The grants this registration reads through now. */
   grantIds: string[];
+  /** Historical grant IDs are display evidence only, never removal targets. */
+  allGrantIds?: string[];
   inForce: boolean;
   lastRead: string | null;
   since: string | null;
@@ -459,6 +461,7 @@ export function groupGrantAccessByApp(
     (app.connections ??= []).push({
       clientId: registration.client_id,
       grantIds: [...new Set(live.flatMap((row) => row.active_grant_ids))],
+      allGrantIds: [...new Set(registration.sources.flatMap((row) => row.grant_ids))],
       inForce: live.length > 0,
       lastRead: newestRead(registration.sources.map((row) => row.last_read_at), (value) => value, now)?.at ?? null,
       since: issued,

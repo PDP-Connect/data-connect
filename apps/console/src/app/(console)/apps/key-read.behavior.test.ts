@@ -29,6 +29,7 @@ mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { l
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
+    listAppAccess: () => Promise.resolve({ data: [] }),
     listOwnerIssuedClients: () =>
       failed ? Promise.reject(new Error("offline")) : Promise.resolve({ data, has_more: more }),
   },

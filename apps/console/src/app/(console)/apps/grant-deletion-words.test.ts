@@ -1,0 +1,21 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { grantDeletionLine } from "./app-presentation.ts";
+
+const requested = { instruction_id: "i", requested_at: "2026-01-01T00:00:00Z" };
+const date = (iso: string) => iso.slice(0, 10);
+test("deletion wording follows the observed progress and old rows are quiet", () => {
+  assert.equal(grantDeletionLine({}, date), null);
+  assert.equal(grantDeletionLine({ lifecycle: {} }, date), null);
+  assert.equal(grantDeletionLine({ lifecycle: { erasure: requested } }, date), "Deletion requested. The app has not asked for it yet.");
+  assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, sent_at: requested.requested_at } } }, date), "The app has been told to delete. It has not confirmed.");
+  assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, receipt_reported_at: requested.requested_at, deletion_due_by: "2026-02-01T00:00:00Z" } } }, date), "The app confirmed the request. It must delete by 2026-02-01.");
+  assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, completion_reported_at: "2026-01-02T00:00:00Z" } } }, date), "The app says it deleted the data on 2026-01-02.");
+});
+
+test("reported retention says what the app said and does not claim full deletion", () => {
+  assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, completion_reported_at: requested.requested_at, exceptions: [{ retained_until: { kind: "event", value: "the audit closes" }, retention_basis: "Audit" }] } } }, date), "The app says it keeps some data until the audit closes. Reason: Audit.");
+  assert.equal(grantDeletionLine({ lifecycle: { erasure: { ...requested, exceptions: [{ retained_until: { kind: "date", value: "2026-09-01" } }] } } }, date), "The app says it keeps some data until 2026-09-01.");
+});

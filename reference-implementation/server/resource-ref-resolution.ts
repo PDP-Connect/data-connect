@@ -20,6 +20,29 @@ export interface ResourceRefScope {
   sourceId: string | null;
   targetFor(stream: string, storedInstanceId: string): RefTargetRule | null;
 }
+/**
+ * The route supplies only stream-instance rules already authorized by the
+ * requesting owner or the same client grant. Never infer a rule from a
+ * neighboring stream, a different instance, or a default. Ambiguous duplicate
+ * bindings are denied rather than combined.
+ */
+export function buildResourceRefScope(
+  sourceId: string | null,
+  authorized: readonly { stream: string; storedInstanceId: string; rule: RefTargetRule }[]
+): ResourceRefScope {
+  const byInstance = new Map<string, Map<string, RefTargetRule | null>>();
+  for (const { stream, storedInstanceId, rule } of authorized) {
+    if (!stream || !storedInstanceId) continue;
+    let byStream = byInstance.get(storedInstanceId);
+    if (!byStream) byInstance.set(storedInstanceId, byStream = new Map());
+    byStream.set(stream, byStream.has(stream) ? null : rule);
+  }
+  return {
+    sourceId,
+    targetFor: (stream, storedInstanceId) => byInstance.get(storedInstanceId)?.get(stream) ?? null,
+  };
+}
+
 export type RefLookup = (
   storedInstanceId: string, stream: string, recordKeys: readonly string[]
 ) => Promise<ReadonlyMap<string, unknown>>;

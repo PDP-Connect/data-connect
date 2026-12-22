@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { APP_ACCESS_REMOVAL_FAILED, APP_ACCESS_REMOVAL_PARTIAL } from "../app-action-words.ts";
+import { ENDING_CHOICE_NEEDED, endingDisposition } from "../ending-disposition.ts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getAsInternalUrl, getOwnerToken, referenceFetch } from "../../lib/owner-token.ts";
@@ -35,9 +36,12 @@ export async function revokeGrantAccessAction(formData: FormData) {
   // a package is removed one by one through the per-access revoke.
   const packageIds = formIds(formData, "package_id");
   const grantIds = formIds(formData, "grant_id");
+  const disposition = endingDisposition(formData);
   if (asString(formData.get("confirm_revoke")) !== "yes" || (grantIds.length === 0 && packageIds.length === 0)) {
     redirect(path);
   }
+
+  if (disposition === null) return { message: ENDING_CHOICE_NEEDED };
 
   // A retry resubmits the whole removal, including parts an earlier try
   // already removed. A missing package or grant is already done, not a
@@ -72,7 +76,7 @@ export async function revokeGrantAccessAction(formData: FormData) {
   let failed = 0;
   for (const packageId of livePackageIds) {
     try {
-      await revokeGrantPackage(packageId);
+      await revokeGrantPackage(packageId, disposition);
       removed += 1;
     } catch {
       failed += 1;
@@ -91,7 +95,7 @@ export async function revokeGrantAccessAction(formData: FormData) {
         const response = await referenceFetch(
           `${getAsInternalUrl()}/grants/${encodeURIComponent(grantId)}/revoke`,
           {
-            body: "{}",
+            body: JSON.stringify({ pdpp_disposition: disposition }),
             cache: "no-store",
             headers: {
               Authorization: `Bearer ${token}`,

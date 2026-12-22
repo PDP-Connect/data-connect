@@ -10,6 +10,10 @@ import { StateMark } from "../components/state-mark.tsx";
 import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { approvalEachApp } from "@pdpp/display";
+import type { EndingDisposition } from "../lib/ref-client.ts";
+import { EndingChoice } from "./ending-choice.tsx";
+import { endingRetention } from "./ending-disposition.ts";
 import type { AppAccess } from "./app-access.ts";
 import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
@@ -93,6 +97,7 @@ export function AppsGroups({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
+  const [ending, setEnding] = useState<EndingDisposition | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
@@ -132,10 +137,11 @@ export function AppsGroups({
     .filter(({ hrefId }) => stoppedIds.has(hrefId))
     .sort((a, b) => (b.stoppedAt || "").localeCompare(a.stoppedAt || ""));
   async function remove() {
+    if (ending === null) return;
     setBusy(true);
     setFailed([]);
     try {
-      const result = await removeUnusedApps(chosen, demo ? () => Promise.resolve({ ok: true, message: null }) : removeAppAction);
+      const result = await removeUnusedApps(chosen, ending, demo ? () => Promise.resolve({ ok: true, message: null }) : removeAppAction);
       setFailed(result.failedNames);
       if (result.ok) {
         setConfirm(false);
@@ -186,7 +192,7 @@ export function AppsGroups({
                 </RowGroup>
               ) : null}
               {foldShown ? (
-                <RowGroup note="Don’t recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
+                <RowGroup note="Don’t recognize an app, or no longer use it? Remove its access. You choose what happens to the data it already has.">
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => setSelected(visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
@@ -200,8 +206,14 @@ export function AppsGroups({
                     >
                       <Text as="p">Remove access for {formatCount(chosen.length, language)} apps?</Text>
                       <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {countWords(appSourceCount(app), { one: "data source", other: "data sources" }, language)}</li>)}</ul>
-                      <Text as="p">They keep anything they already read.</Text>
-                      <Button tone="danger" disabled={busy} onClick={remove}>
+                      <EndingChoice
+                        app={approvalEachApp}
+                        id="remove-unused"
+                        retention={chosen.flatMap((app) => endingRetention(app.name, app.sourceAccess))}
+                        onChange={setEnding}
+                        value={ending}
+                      />
+                      <Button data-ending-submit="" tone="danger" disabled={busy || ending === null} onClick={remove}>
                         Remove access for {formatCount(chosen.length, language)} apps
                       </Button>
                       <Button tone="outlined" disabled={busy} onClick={() => setConfirm(false)}>

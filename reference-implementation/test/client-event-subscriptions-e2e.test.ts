@@ -529,7 +529,8 @@ test("grant revoke disables subscription and notifies client", async () => {
 
     // Revoke via owner bearer.
     const revokeResp = await fetch(`${asUrl}/grants/${grantId}/revoke`, {
-      headers: { Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({ pdpp_disposition: "keep" }),
+      headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
       method: "POST",
     });
     assert.equal(revokeResp.status, 200);

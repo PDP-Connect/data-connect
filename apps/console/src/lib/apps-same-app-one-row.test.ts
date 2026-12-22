@@ -68,7 +68,7 @@ test("presentation never combines mutation IDs; removing an earlier raw row sele
   assert.deepEqual(display?.earlier, [{ hrefId: "old", lastRead: null }]);
   assert.equal("grantIds" in (display ?? {}), false);
   let clientIds: string[] | undefined;
-  await removeUnusedApps([earlier], async (input) => {
+  await removeUnusedApps([earlier], "keep", async (input) => {
     clientIds = input.client_ids;
     return { ok: true, message: null };
   });

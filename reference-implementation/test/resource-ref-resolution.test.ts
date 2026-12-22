@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  collectResourceRefs, isStoredResourceRef, resolveResourceRefs,
+  buildResourceRefScope, collectResourceRefs, isStoredResourceRef, resolveResourceRefs,
   type RefTargetRule, type ResourceRefScope,
 } from "../server/resource-ref-resolution.ts";
 
@@ -77,4 +77,38 @@ test("deep JSON references are traversed and copied iteratively", async () => {
   let value = root;
   for (let i = 0; i < 10000; i++) value = (value as { inner: unknown }).inner;
   assert.deepEqual(value, hidden);
+});
+
+test("a 50-row page looks up each authorized stream and instance once", async () => {
+  const other = { ...ref, stream: "other" };
+  const source = buildResourceRefScope(ref.source_id, [
+    { stream: "notes", storedInstanceId: "fixture-instance", rule },
+    { stream: "other", storedInstanceId: "fixture-instance", rule },
+    { stream: "notes", storedInstanceId: "second-instance", rule },
+  ]);
+  const rows = Array.from({ length: 50 }, (_, index) =>
+    index < 25
+      ? row({ link: index % 2 ? ref : other })
+      : { data: { link: ref }, storedInstanceId: "second-instance", handle: "second-handle" });
+  const calls: string[] = [];
+  const result = await resolveResourceRefs(rows, source, async (instance, stream, keys) => {
+    calls.push(instance + "/" + stream);
+    assert.deepEqual(keys, ["one"]);
+    return new Map([["one", {}]]);
+  });
+  assert.deepEqual(calls.sort(), ["fixture-instance/notes", "fixture-instance/other", "second-instance/notes"]);
+  assert.deepEqual(result[0], { link: { ...other, instance_id: "display-handle" } });
+  assert.deepEqual(result[49], { link: { ...ref, instance_id: "second-handle" } });
+});
+
+test("strict scope rejects unknown and duplicate bindings without lookup", async () => {
+  const source = buildResourceRefScope(ref.source_id, [
+    { stream: "notes", storedInstanceId: "fixture-instance", rule },
+    { stream: "notes", storedInstanceId: "fixture-instance", rule },
+  ]);
+  const result = await resolveResourceRefs(
+    [row(ref), { data: ref, storedInstanceId: "other-instance", handle: "other-handle" }, row({ ordinary: true })],
+    source, async () => assert.fail("unqualified target looked up")
+  );
+  assert.deepEqual(result, [hidden, hidden, { ordinary: true }]);
 });

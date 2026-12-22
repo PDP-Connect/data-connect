@@ -325,7 +325,30 @@ export interface TraceSummary {
   trace_id: string;
 }
 
+export interface GrantDeletionException {
+  readonly reported_at?: string;
+  readonly received_at?: string;
+  readonly retained_until?: { readonly kind: "date" | "event"; readonly value: string } | { readonly kind: "unknown" } | null;
+  readonly retention_basis?: string | null;
+  readonly retention_scope?: string | null;
+}
+
+export interface GrantDeletionEvidence {
+  readonly instruction_id?: string;
+  readonly requested_at?: string;
+  readonly effective_at?: string | null;
+  readonly sent_at?: string | null;
+  readonly receipt_reported_at?: string | null;
+  readonly completion_reported_at?: string | null;
+  readonly receipt_recorded_at?: string | null;
+  readonly completion_recorded_at?: string | null;
+  readonly deletion_due_by?: string | null;
+  readonly exceptions?: readonly GrantDeletionException[];
+  readonly latest_stage?: "requested" | "sent" | "receipt_reported" | "exception_reported" | "completion_reported";
+}
+
 export interface GrantSummary {
+  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; erasure?: GrantDeletionEvidence | null } | null;
   client?: {
     client_id: string;
     client_name: string | null;
@@ -1840,9 +1863,18 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
   )) as ListResponse<GrantSummary>;
 }
 
-export async function listAppAccess(signal?: AbortSignal): Promise<ListResponse<AppAccess>> {
-  return (await refFetch("/_ref/app-access", undefined, { signal })) as ListResponse<AppAccess>;
+export type AppAccessWithEndings = AppAccess & {
+  lifecycle_by_grant?: Record<string, GrantSummary["lifecycle"]>;
+};
+export async function listAppAccess(
+  signal?: AbortSignal,
+  options?: { include: "endings"; client_id: readonly string[] }
+): Promise<ListResponse<AppAccessWithEndings>> {
+  return (await refFetch("/_ref/app-access", options, { signal })) as ListResponse<AppAccessWithEndings>;
 }
+
+/** Whether the app may keep the data it has or must delete it. The server refuses an ending without one. */
+export type EndingDisposition = RemoveAppAccessInput["pdpp_disposition"];
 
 export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
   return (await refFetch("/_ref/app-access/remove", undefined, {
@@ -3896,10 +3928,13 @@ export async function getCumulativeClientAccess(packageId: string): Promise<Cumu
   }
 }
 
-export async function revokeGrantPackage(packageId: string): Promise<GrantPackageRevokeResult> {
+export async function revokeGrantPackage(
+  packageId: string,
+  disposition: EndingDisposition,
+): Promise<GrantPackageRevokeResult> {
   try {
     return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, undefined, {
-      body: "{}",
+      body: JSON.stringify({ pdpp_disposition: disposition }),
       headers: { "content-type": "application/json" },
       method: "POST",
     })) as GrantPackageRevokeResult;
