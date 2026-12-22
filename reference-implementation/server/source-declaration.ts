@@ -139,6 +139,22 @@ export function assertLocalSchemaReferences(schema: unknown, path: string): void
   visitSchema(schema, path, schema);
 }
 
+/** Validate the embedded schema itself, without compiling it or fetching remote schemas. */
+export function requireRecordSchemaMeta(schema: object, streamName: string, path: string): void {
+  let valid = false;
+  try {
+    valid = ajv.validateSchema(schema);
+  } catch {
+    throw new InvalidSourceDeclarationError(`Invalid stream '${streamName}' schema at ${path}: unsupported or invalid meta-schema`);
+  }
+  if (!valid) {
+    const details = (ajv.errors ?? [])
+      .map((error) => `${error.instancePath || "/"} ${error.message || "is invalid"}`)
+      .join("; ");
+    throw new InvalidSourceDeclarationError(`Invalid stream '${streamName}' schema at ${path}: ${details}`);
+  }
+}
+
 function requireEmbeddedStreamSchemas(declaration: SourceDeclaration): void {
   for (const [index, stream] of declaration.streams.entries()) {
     if (!ajv.validateSchema(stream.schema)) {
@@ -159,8 +175,13 @@ function requireEmbeddedStreamSchemas(declaration: SourceDeclaration): void {
   }
 }
 
-/** Parse an untrusted value through the common connector/native Core boundary. */
-export function requireSourceDeclaration(value: unknown): SourceDeclaration {
+/**
+ * A declaration kept from an earlier release can name a time field that holds no date, such as an epoch integer. It
+ * stays readable, and its stream cannot be limited by date; only a declaration offered now is refused for it.
+ */
+const TOLERATED_WHEN_RETAINED = "source.declaration.ineligible_consent_time_field";
+
+function parseSourceDeclaration(value: unknown, offeredNow: boolean): SourceDeclaration {
   const candidate = cloneJson(value);
   if (!validateSourceDeclarationSchema(candidate)) {
     throw new InvalidSourceDeclarationError(`Invalid SourceDeclaration: ${validationMessage()}`);
@@ -168,11 +189,22 @@ export function requireSourceDeclaration(value: unknown): SourceDeclaration {
   const declaration = candidate as SourceDeclaration;
   requireEmbeddedStreamSchemas(declaration);
   const semantic = validateSourceDeclarationSemantics(declaration);
-  if (!semantic.ok) {
-    const details = semantic.failures.map((failure) => `${failure.path}: ${failure.code}`).join("; ");
+  const failures = semantic.ok ? [] : semantic.failures.filter(({ code }) => offeredNow || code !== TOLERATED_WHEN_RETAINED);
+  if (failures.length > 0) {
+    const details = failures.map((failure) => `${failure.path}: ${failure.code}`).join("; ");
     throw new InvalidSourceDeclarationError(`Invalid SourceDeclaration semantics: ${details}`);
   }
   return declaration;
+}
+
+/** Parse an untrusted value through the common connector/native Core boundary. */
+export function requireSourceDeclaration(value: unknown): SourceDeclaration {
+  return parseSourceDeclaration(value, false);
+}
+
+/** Check a declaration at the moment it is offered to this server (Core: the AS MUST reject an ineligible time field). */
+export function requireOfferedSourceDeclaration(value: unknown): SourceDeclaration {
+  return parseSourceDeclaration(value, true);
 }
 
 /** Validate and retain one detached immutable SourceDeclaration value. */
