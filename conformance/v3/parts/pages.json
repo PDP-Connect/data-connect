@@ -35,7 +35,7 @@
         [
           "capture",
           "accessMode",
-          "[data-hosted-approval-duration]",
+          "[data-approval-duration] [data-authorship='protocol']",
           "text"
         ],
         [

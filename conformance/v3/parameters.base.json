@@ -104,7 +104,15 @@
   },
   "sourceAliases": {
     "https://fixture.invalid/source": "pdpp-conformance-fixture",
-    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
+    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection",
+    "https://pdpp-conformance.invalid/source/operator": "pdpp-conformance-operator",
+    "https://fixture.invalid/owner-alternate-source": "pdpp-conformance-alternate",
+    "urn:pdpp:conformance:library": "pdpp-conformance-library",
+    "urn:conformance:source:admission": "pdpp-conformance-admission",
+    "urn:conformance:source:retrieved": "pdpp-conformance-retrieved",
+    "urn:pdpp:conformance:evidence": "pdpp-conformance-evidence",
+    "urn:pdpp:conformance:evidence-discovery": "pdpp-conformance-evidence-discovery",
+    "urn:pdpp:conformance:processing": "pdpp-conformance-processing"
   },
   "refusalNotice": "[data-consent-refusal]",
   "refusalStatusAttribute": "data-http-status",
@@ -112,5 +120,11 @@
     "the app",
     "this app"
   ],
+  "accessModeWords": {
+    "continuous": [
+      "Until ",
+      "The end date will be shown when you review this request."
+    ]
+  },
   "detectedRestorePaths": []
 }
