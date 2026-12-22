@@ -177,6 +177,17 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authConsentExchangeCodesGetForRedemption: ReadOneQuery;
   readonly authConsentExchangeCodesInsert: MutationQuery;
   readonly authConsentExchangeCodesMarkRedeemed: MutationQuery;
+  readonly authGrantLifecycleClaimAssertionJti: MutationQuery;
+  readonly authGrantLifecycleDisableCompromisedCredential: MutationQuery;
+  readonly authGrantLifecycleInsertRecoveryCode: MutationQuery;
+  readonly authGrantLifecycleConsumeRecoveryCode: MutationReturningOneQuery;
+  readonly authGrantLifecycleReadRedeemableRecoveryCode: ReadOneQuery;
+  readonly authGrantLifecycleEnsureGrant: MutationQuery;
+  readonly authGrantLifecycleInsertCredential: MutationQuery;
+  readonly authGrantLifecycleInsertCredentialGrant: MutationQuery;
+  readonly authGrantLifecycleLookupByDigest: ReadManyQuery;
+  readonly authGrantLifecycleRecoveryReview: ReadOneQuery;
+  readonly authGrantLifecycleRecordOwnerInstruction: MutationQuery;
   readonly authGrantPackageMembersExpiriesByPackage: SmallEnumerationQuery;
   readonly authGrantPackageMembersGetPackageIdByGrant: ReadOneQuery;
   readonly authGrantPackageMembersInsert: MutationQuery;
@@ -896,6 +907,17 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authTokensRevokeByRefreshFamily",
     // Auth — grant_packages
     "authGrantPackagesListAll",
+    "authGrantLifecycleClaimAssertionJti",
+    "authGrantLifecycleDisableCompromisedCredential",
+    "authGrantLifecycleInsertRecoveryCode",
+    "authGrantLifecycleConsumeRecoveryCode",
+    "authGrantLifecycleReadRedeemableRecoveryCode",
+    "authGrantLifecycleEnsureGrant",
+    "authGrantLifecycleRecoveryReview",
+    "authGrantLifecycleInsertCredential",
+    "authGrantLifecycleInsertCredentialGrant",
+    "authGrantLifecycleLookupByDigest",
+    "authGrantLifecycleRecordOwnerInstruction",
     "authGrantPackageMembersListAllByPackage",
     "authGrantPackageMembersExpiriesByPackage",
     "authGrantPackageMembersGetPackageIdByGrant",

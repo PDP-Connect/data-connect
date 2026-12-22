@@ -35,6 +35,7 @@ import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts"
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly body?: unknown;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   readonly params: Readonly<Record<string, string>>;
 }
@@ -75,7 +76,7 @@ export interface MountAsGrantRevokeContext {
   /** Revokes the grant row, returns trace_id for header propagation. */
   revokeGrant: (
     grantId: string,
-    context: { request_id: string }
+    context: { request_id: string; ownerErasureSubjectId?: string }
   ) => Promise<{ trace_id?: string | null; [extra: string]: unknown }>;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
 }
@@ -182,8 +183,25 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
     try {
       const requestId = ctx.ensureRequestId(res) as string;
       const grantId = req.params.grantId as string;
+      const body = typeof req.body === "object" && req.body !== null && !Array.isArray(req.body)
+        ? req.body as Record<string, unknown> : {};
+      const disposition = Object.hasOwn(body, "pdpp_disposition") ? body.pdpp_disposition : undefined;
+      if (disposition !== undefined && disposition !== "keep" && disposition !== "delete") {
+        ctx.pdppError(res, 400, "invalid_request", "Invalid grant disposition");
+        return;
+      }
+      const owner = req.tokenInfo as IntrospectInfo | undefined;
+      if (disposition === "delete" && (owner?.pdpp_token_kind !== "owner" || !owner.subject_id)) {
+        ctx.pdppError(res, 403, "permission_error", "Only the owner may request erasure on this route");
+        return;
+      }
+      if (disposition === "delete" && Object.hasOwn(body, "reported_at")) {
+        ctx.pdppError(res, 400, "invalid_request", "An owner erasure request does not report client receipt");
+        return;
+      }
+      const ownerErasureSubjectId = disposition === "delete" ? owner?.subject_id ?? undefined : undefined;
       const output: AsGrantRevokeOutput = await executeAsGrantRevoke(
-        { grantId, requestId },
+        { grantId, requestId, ...(ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId }) },
         { revokeGrant: ctx.revokeGrant }
       );
       if (output.traceId) {
@@ -200,6 +218,11 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       }
       res.json(output.envelope);
     } catch (err) {
+      if (typeof err === "object" && err !== null && "code" in err && err.code === "grant_lifecycle_history_unavailable") {
+        res.setHeader("Retry-After", "60");
+        ctx.pdppError(res, 503, "temporarily_unavailable", "Grant lifecycle history is unavailable");
+        return;
+      }
       ctx.handleError(res, err);
     }
   };

@@ -17,6 +17,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ import {
 	introspect,
 	issueOAuthAuthorizationCodeForDeviceCode,
 	issueToken,
+	revokeGrant,
 } from "../server/auth.ts";
 import { executeAsConsentExchange } from "../operations/as-consent-exchange/index.ts";
 import { hasLivePackageMember, isGrantLive } from "../server/grant-lifecycle.ts";
@@ -252,6 +254,52 @@ for (const backend of ["sqlite", "postgres"] as const) {
 		backend === "postgres" && !POSTGRES_URL
 			? "PDPP_TEST_POSTGRES_URL unset"
 			: false;
+
+	test(
+		`lifecycle digests keep grant coverage across refresh rotation [${backend}]`,
+		{ skip },
+		() => withStorage(backend, async (spec) => {
+			const app = await appWithRefreshToken(spec);
+			const rotated = await refresh(app.refreshToken);
+			const pkg = await packageWithRefreshToken(spec);
+			const firstChild = pkg.childGrantIds[0];
+			assert.ok(firstChild);
+			await setGrantEndDate(spec, firstChild, pastDate());
+			const rotatedPackage = await refresh(pkg.refreshToken);
+			const verify = async (token: unknown, kind: string, grants: readonly string[]) => {
+				assert.ok(typeof token === "string" && token.length > 0);
+				const digest = createHash("sha256").update(token).digest("hex");
+				const bindings = await rows<{ grant_id: string; token_kind: string; disabled_at: string | null }>(spec,
+					`SELECT g.grant_id, c.token_kind, c.disabled_at FROM pdpp_lifecycle_credential_grants g
+					JOIN pdpp_lifecycle_credentials c ON c.token_digest = g.token_digest
+					WHERE g.token_digest = ? ORDER BY g.grant_id`, [digest]);
+				assert.deepEqual(bindings.map(({ grant_id, token_kind, disabled_at }) => ({ grant_id, token_kind, disabled_at })),
+					[...grants].sort().map((grant_id) => ({ grant_id, token_kind: kind, disabled_at: null })));
+				assert.equal((await rows(spec, "SELECT 1 FROM pdpp_lifecycle_credentials WHERE token_digest = ?", [token])).length, 0);
+			};
+			await verify(app.accessToken, "access_token", [app.grantId]);
+			await verify(app.refreshToken, "refresh_token", [app.grantId]);
+			await verify(pkg.packageToken, "access_token", pkg.childGrantIds);
+			await verify(pkg.refreshToken, "refresh_token", pkg.childGrantIds);
+			await verify(rotated.access_token, "access_token", [app.grantId]);
+			await verify(rotated.refresh_token, "refresh_token", [app.grantId]);
+			await verify(rotatedPackage.access_token, "access_token", pkg.childGrantIds);
+			await verify(rotatedPackage.refresh_token, "refresh_token", pkg.childGrantIds);
+			await assert.rejects(revokeGrant(app.grantId, { ownerErasureSubjectId: "another-owner" }), /Not permitted/u);
+			await revokeGrant(app.grantId, { ownerErasureSubjectId: "owner_local" });
+			const instructionRows = () => rows<{
+				instruction_id: string; ending: string; accepted_at: string; effective_at: string; receipt_reported_at: string | null;
+			}>(spec, "SELECT instruction_id, ending, accepted_at, effective_at, receipt_reported_at FROM pdpp_lifecycle_grants WHERE grant_id = ?", [app.grantId]);
+			const first = (await instructionRows())[0];
+			assert.ok(first?.instruction_id);
+			assert.equal(first.ending, "revoked");
+			assert.equal(first.accepted_at, first.effective_at);
+			assert.equal(first.receipt_reported_at, null);
+			await revokeGrant(app.grantId, { ownerErasureSubjectId: "owner_local" });
+			assert.deepEqual((await instructionRows())[0], first);
+			await verify(app.accessToken, "access_token", [app.grantId]);
+		}),
+	);
 
 	test(
 		`no new access token is issued for a grant past its end date [${backend}]`,

@@ -39,8 +39,10 @@ import type { CimdFetchDependencies, CimdTransportFailureEvent } from "./cimd.ts
 import {
   OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE,
   clientAssertionIssuer,
+  type VerifiedLifecycleAssertion,
   verifyPrivateKeyJwtClientAssertion,
 } from "./oauth-client-auth.ts";
+import { claimLifecycleClientAssertionJti } from "./lifecycle-client-assertion-replay.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
@@ -78,6 +80,12 @@ import {
   isGrantLive,
   type PackageMemberLifecycleInput,
 } from "./grant-lifecycle.ts";
+import {
+  lifecycleCredentialDigest,
+  lifecycleRefreshDigest,
+  recordPostgresLifecycleCredential,
+  recordSqliteLifecycleCredential,
+} from "./grant-lifecycle-credentials.ts";
 import {
   base64UrlSha256,
   generateOAuthRefreshToken,
@@ -7724,6 +7732,7 @@ export async function authenticateOAuthTokenClient({
   clientId,
   cimdFetchDependencies,
   audiences,
+  lifecycleIssuer,
 }: {
   baseUrl: string;
   clientAssertion: unknown;
@@ -7732,7 +7741,11 @@ export async function authenticateOAuthTokenClient({
   cimdFetchDependencies?: CimdFetchDependencies;
   /** What a private_key_jwt assertion may name as its audience: this server's token endpoint or issuer. */
   audiences: readonly string[];
+  lifecycleIssuer?: string;
 }): Promise<string | null> {
+  if (lifecycleIssuer !== undefined && clientAssertionType !== OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE) {
+    throw clientAuthenticationFailed("assertion_type_mismatch");
+  }
   const hasAssertion = clientAssertion !== undefined || clientAssertionType !== undefined;
   let resolvedClientId = isNonEmptyString(clientId) ? clientId : null;
   if (!resolvedClientId && clientAssertion !== undefined) {
@@ -7770,16 +7783,24 @@ export async function authenticateOAuthTokenClient({
     if (clientAssertionType !== OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE) {
       throw clientAuthenticationFailed("assertion_type_mismatch");
     }
+    let verified: VerifiedLifecycleAssertion | undefined;
     try {
-      await verifyPrivateKeyJwtClientAssertion({
+      verified = await verifyPrivateKeyJwtClientAssertion({
         assertion: clientAssertion,
         clientId: resolvedClientId,
         ...(cimdFetchDependencies ? { dependencies: cimdFetchDependencies } : {}),
         metadata: registeredClient.metadata,
         audiences,
+        ...(lifecycleIssuer !== undefined ? { lifecycleIssuer } : {}),
       });
     } catch (err) {
       throw clientAuthenticationFailed((err as { reason?: unknown }).reason);
+    }
+    if (lifecycleIssuer !== undefined) {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (!(verified && await claimLifecycleClientAssertionJti(resolvedClientId, verified, nowSeconds))) {
+        throw clientAuthenticationFailed("assertion_replay_or_expiry");
+      }
     }
     return resolvedClientId;
   }
@@ -9121,6 +9142,13 @@ async function persistApprovedBatchRowsAtomically(input: {
          VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
         [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
+      await recordPostgresLifecycleCredential(client, {
+        tokenDigest: lifecycleCredentialDigest(packageToken),
+        subjectId: input.subjectId,
+        clientId: input.clientId,
+        kind: "access_token",
+        grantIds: input.childGrants.map(({ grant }) => grant.grant_id),
+      });
       await postgresEmitSpineEventInTransaction(client, input.grantPackageIssuedEvent(packageToken) as SpineEventInput);
       const finalApproval = await client.query(
         `UPDATE pending_consents
@@ -9265,6 +9293,13 @@ async function persistApprovedBatchRowsAtomically(input: {
       null,
       nowIso(),
     ]);
+    recordSqliteLifecycleCredential({
+      tokenDigest: lifecycleCredentialDigest(packageToken),
+      subjectId: input.subjectId,
+      clientId: input.clientId,
+      kind: "access_token",
+      grantIds: input.childGrants.map(({ grant }) => grant.grant_id),
+    });
     emitRawSpineEvent(input.grantPackageIssuedEvent(packageToken) as SpineEventInput, db);
     const finalApproval = db
       .prepare(
@@ -11030,6 +11065,13 @@ async function persistHostedPackageAtomically(input: {
          VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
         [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
+      await recordPostgresLifecycleCredential(client, {
+        tokenDigest: lifecycleCredentialDigest(packageToken),
+        subjectId: input.subjectId,
+        clientId: input.clientId,
+        kind: "access_token",
+        grantIds: input.children.map(({ grant }) => grant.grant_id),
+      });
       await forEachSequential(input.packageEvents(packageToken), async (event) => {
         await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
       });
@@ -11060,6 +11102,13 @@ async function persistHostedPackageAtomically(input: {
       null,
       nowIso(),
     ]);
+    recordSqliteLifecycleCredential({
+      tokenDigest: lifecycleCredentialDigest(packageToken),
+      subjectId: input.subjectId,
+      clientId: input.clientId,
+      kind: "access_token",
+      grantIds: input.children.map(({ grant }) => grant.grant_id),
+    });
     for (const event of input.packageEvents(packageToken)) {
       emitRawSpineEvent(event as SpineEventInput, db);
     }
@@ -12436,6 +12485,13 @@ async function consumeOAuthAuthorizationCodeAtomically({
           refresh.expiresAt,
         ]
       );
+      await recordPostgresLifecycleCredential(client, {
+        tokenDigest: lifecycleRefreshDigest(refresh.refreshTokenHash),
+        subjectId: subjectId,
+        clientId: refresh.clientId,
+        kind: "refresh_token",
+        grantIds: packageId ? (await readPostgresPackageAuthorizationMembers(client, packageId)).map(({ grant_id }) => grant_id) : [bindingId],
+      });
       const linked = await client.query(
         `UPDATE tokens
             SET refresh_family_id = $1, expires_at = $2
@@ -12478,6 +12534,13 @@ async function consumeOAuthAuthorizationCodeAtomically({
         refreshTokenHash: refresh.refreshTokenHash,
         subjectId,
       });
+      recordSqliteLifecycleCredential({
+        tokenDigest: lifecycleRefreshDigest(refresh.refreshTokenHash),
+        subjectId: subjectId,
+        clientId: refresh.clientId,
+        kind: "refresh_token",
+        grantIds: readAllMemberPages(referenceQueries.authGrantPackageMembersListAllByPackage, refresh.packageId).map(({ grant_id }) => grant_id),
+      });
       const linked = exec(referenceQueries.authTokensLinkRefreshFamily, [
         refresh.familyId,
         accessTokenExpiresAt,
@@ -12501,6 +12564,13 @@ async function consumeOAuthAuthorizationCodeAtomically({
       parentGeneration: null,
       refreshTokenHash: refresh.refreshTokenHash,
       subjectId,
+    });
+    recordSqliteLifecycleCredential({
+      tokenDigest: lifecycleRefreshDigest(refresh.refreshTokenHash),
+      subjectId: subjectId,
+      clientId: refresh.clientId,
+      kind: "refresh_token",
+      grantIds: [refresh.grantId],
     });
     const linked = exec(referenceQueries.authTokensLinkRefreshFamily, [
       refresh.familyId,
@@ -12775,6 +12845,13 @@ async function issuePostgresRefreshGrantAccessToken(
      ) VALUES($1, $2, $3, $4, $5, 'client', $6, $7)`,
     [tokenId, grantId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
+  await recordPostgresLifecycleCredential(client, {
+    tokenDigest: lifecycleCredentialDigest(tokenId),
+    subjectId: row.subject_id,
+    clientId: row.client_id,
+    kind: "access_token",
+    grantIds: [grantId],
+  });
   await postgresEmitSpineEventInTransaction(
     client,
     refreshTokenIssuedEvent({
@@ -12868,6 +12945,13 @@ async function issuePostgresRefreshPackageAccessToken(
      ) VALUES($1, NULL, $2, $3, $4, $5, 'mcp_package', $6, $7)`,
     [tokenId, packageId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
+  await recordPostgresLifecycleCredential(client, {
+    tokenDigest: lifecycleCredentialDigest(tokenId),
+    subjectId: row.subject_id,
+    clientId: row.client_id,
+    kind: "access_token",
+    grantIds: members.map(({ grant_id }) => grant_id),
+  });
   await postgresEmitSpineEventInTransaction(
     client,
     refreshTokenIssuedEvent({
@@ -12920,6 +13004,13 @@ function issueSqliteRefreshGrantAccessToken(
     accessTokenExpiresAt,
     nowIso(),
   ]);
+  recordSqliteLifecycleCredential({
+    tokenDigest: lifecycleCredentialDigest(tokenId),
+    subjectId: row.subject_id,
+    clientId: row.client_id,
+    kind: "access_token",
+    grantIds: [grantId],
+  });
   emitRawSpineEvent(
     refreshTokenIssuedEvent({
       grantId,
@@ -12963,6 +13054,13 @@ function issueSqliteRefreshPackageAccessToken(
     accessTokenExpiresAt,
     nowIso(),
   ]);
+  recordSqliteLifecycleCredential({
+    tokenDigest: lifecycleCredentialDigest(tokenId),
+    subjectId: row.subject_id,
+    clientId: row.client_id,
+    kind: "access_token",
+    grantIds: members.map(({ grant_id }) => grant_id),
+  });
   emitRawSpineEvent(
     refreshTokenIssuedEvent({
       packageId,
@@ -13108,6 +13206,13 @@ async function rotatePostgresOAuthRefreshToken({
         row.expires_at,
       ]
     );
+    await recordPostgresLifecycleCredential(client, {
+      tokenDigest: lifecycleRefreshDigest(successorTokenHash),
+      subjectId: row.subject_id,
+      clientId: row.client_id,
+      kind: "refresh_token",
+      grantIds: row.package_id ? (await readPostgresPackageAuthorizationMembers(client, row.package_id)).map(({ grant_id }) => grant_id) : (row.grant_id === null ? [] : [row.grant_id]),
+    });
     await afterRefreshSuccessorForTest?.();
     return { accessToken, accessTokenExpiresAt, kind: "rotated", row };
   });
@@ -13183,6 +13288,13 @@ function rotateSqliteOAuthRefreshToken({
     } else {
       throw buildOAuthRefreshTokenError("invalid_grant", "Refresh token has no authorization binding");
     }
+    recordSqliteLifecycleCredential({
+      tokenDigest: lifecycleRefreshDigest(successorTokenHash),
+      subjectId: row.subject_id,
+      clientId: row.client_id,
+      kind: "refresh_token",
+      grantIds: row.package_id ? readAllMemberPages(referenceQueries.authGrantPackageMembersListAllByPackage, row.package_id).map(({ grant_id }) => grant_id) : (row.grant_id === null ? [] : [row.grant_id]),
+    });
     return { accessToken, accessTokenExpiresAt, kind: "rotated", row };
   });
 }
@@ -14527,6 +14639,13 @@ async function insertPostgresGrantToken(
      VALUES($1, $2, $3, $4, 'client', $5, $6)`,
     [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]
   );
+  await recordPostgresLifecycleCredential(client, {
+    tokenDigest: lifecycleCredentialDigest(tokenId),
+    subjectId: subjectId,
+    clientId: clientId,
+    kind: "access_token",
+    grantIds: [grantId],
+  });
   return {
     grantRow: row,
     persistedGrant,
@@ -14569,6 +14688,13 @@ function insertSqliteGrantTokenInCurrentTransaction({
   }
   const tokenId = generateToken();
   exec(referenceQueries.authTokensInsertClient, [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]);
+  recordSqliteLifecycleCredential({
+    tokenDigest: lifecycleCredentialDigest(tokenId),
+    subjectId: subjectId,
+    clientId: clientId,
+    kind: "access_token",
+    grantIds: [grantId],
+  });
   return { grantRow, persistedGrant, tokenId };
 }
 
@@ -14939,12 +15065,14 @@ export async function getGrantSubjectId(grantId: string): Promise<string | null>
  * Revoke a grant
  */
 interface GrantRevocationContext {
+  /** Only the authenticated owner route may supply this for an explicit delete choice. */
+  ownerErasureSubjectId?: string;
   request_id?: string | null;
   scenario_id?: string | null;
   trace_id?: string | null;
 }
 
-async function revokeGrantStorage(grantId: string): Promise<void> {
+async function revokeGrantStorage(grantId: string, ownerErasureSubjectId?: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
   // The person's key, the grant's key, then the rows in the order above (`lockAccessRows`).
   if (isPostgresStorageBackend()) {
@@ -14952,6 +15080,9 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
       const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [
         grantId,
       ]);
+      if (ownerErasureSubjectId !== undefined && owner.rows[0]?.subject_id !== ownerErasureSubjectId) {
+        throw bindingError("access_denied", "Not permitted to revoke this grant");
+      }
       if (!owner.rows[0]) {
         return;
       }
@@ -14964,15 +15095,39 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
       crashPoint("grant-revoke:in-cascade");
       await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
       await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
+      if (ownerErasureSubjectId !== undefined) {
+        const acceptedAt = nowIso();
+        const written = await client.query(
+          `UPDATE pdpp_lifecycle_grants SET
+             instruction_id = COALESCE(instruction_id, $1),
+             accepted_at = COALESCE(accepted_at, $2),
+             effective_at = COALESCE(effective_at, CASE WHEN instruction_id IS NULL THEN $2 ELSE ended_at END)
+           WHERE grant_id = $3 AND subject_id = $4 AND ending IS NOT NULL AND ended_at IS NOT NULL`,
+          [generateId("ers"), acceptedAt, grantId, subject],
+        );
+        if (written.rowCount !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
+      }
     });
     return;
   }
-  transaction(() => {
+  const ending = () => {
+    if (ownerErasureSubjectId !== undefined) {
+      const owner = getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+      if (owner?.subject_id !== ownerErasureSubjectId) throw bindingError("access_denied", "Not permitted to revoke this grant");
+    }
     exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
     crashPoint("grant-revoke:in-cascade");
     exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
     exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
-  });
+    if (ownerErasureSubjectId !== undefined) {
+      const acceptedAt = nowIso();
+      const written = exec(referenceQueries.authGrantLifecycleRecordOwnerInstruction,
+        [generateId("ers"), acceptedAt, acceptedAt, grantId, ownerErasureSubjectId]);
+      if (written.changes !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
+    }
+  };
+  if (ownerErasureSubjectId !== undefined) writeTransaction(ending);
+  else transaction(ending);
 }
 
 async function emitGrantRevoked(
@@ -15020,7 +15175,7 @@ export async function revokeGrant(
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
 
-  await revokeGrantStorage(grantId);
+  await revokeGrantStorage(grantId, context.ownerErasureSubjectId);
   if (row0) {
     await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);
   }

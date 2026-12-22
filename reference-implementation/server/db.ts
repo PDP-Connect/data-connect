@@ -37,6 +37,7 @@ import {
   makeConnectorInstanceSourceBindingKey as canonicalSourceBindingKey,
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { GRANT_LIFECYCLE_SCHEMA, SQLITE_GRANT_FIRST_ENDING_SCHEMA } from "./grant-lifecycle-schema.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
@@ -993,6 +994,9 @@ CREATE TABLE IF NOT EXISTS grants (
   trace_id       TEXT,
   scenario_id    TEXT
 );
+
+${GRANT_LIFECYCLE_SCHEMA}
+${SQLITE_GRANT_FIRST_ENDING_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS pairwise_identity_handles (
   issuer TEXT NOT NULL,
@@ -1958,6 +1962,13 @@ CREATE TABLE IF NOT EXISTS scheduler_last_run_times (
   connector_id       TEXT NOT NULL,
   last_run_time_ms   INTEGER NOT NULL,
   updated_at         TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pdpp_lifecycle_client_assertions (
+  client_id TEXT NOT NULL,
+  jti_digest TEXT NOT NULL,
+  valid_until_seconds INTEGER NOT NULL,
+  PRIMARY KEY (client_id, jti_digest)
 );
 
 CREATE TABLE IF NOT EXISTS oauth_clients (

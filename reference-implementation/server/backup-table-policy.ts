@@ -9,6 +9,22 @@ export interface BackupTableInventoryEntry {
 }
 
 export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> = {
+  pdpp_lifecycle_grants: {
+    classification: "backup_required",
+    reason: "First endings, erasure instructions and recorded receipts are durable owner state.",
+  },
+  pdpp_lifecycle_retained_reports: {
+    classification: "backup_required",
+    reason: "Client legal-retention reports form an append-only history.",
+  },
+  pdpp_lifecycle_credentials: {
+    classification: "backup_required",
+    reason: "Lifecycle credential bindings and disablements cannot be reconstructed safely.",
+  },
+  pdpp_lifecycle_credential_grants: {
+    classification: "backup_required",
+    reason: "Lifecycle authorization covers only the grants originally bound to the credential.",
+  },
   acquisition_batches: {
     classification: "backup_required",
     reason: "Manual/import acquisition history and artifact linkage are owner state.",

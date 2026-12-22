@@ -1,0 +1,138 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { disableCompromisedLifecycleCredential, lookupGrantLifecycleByCredentialDigest } from "../server/grant-lifecycle-storage.ts";
+
+test("lifecycle schema retains independent records across SQLite reopen and rejects mismatched bindings", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-lifecycle-store-"));
+  const file = join(dir, "store.db");
+  try {
+    initDb(file);
+    const db = getDb();
+    db.prepare("INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("grant-lifecycle", "owner-a", "client-a", "{}", "continuous", "2026-01-01T00:00:00Z");
+    db.prepare(`INSERT INTO pdpp_lifecycle_grants
+      (grant_id, subject_id, client_id, ended_at, ending, instruction_id, accepted_at, effective_at, first_returned_at, receipt_reported_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run("grant-lifecycle", "owner-a", "client-a", "2026-01-02T00:00:00Z", "revoked", "instruction-a",
+        "2026-01-02T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z");
+    const retain = db.prepare(`INSERT INTO pdpp_lifecycle_retained_reports
+      (report_id, instruction_id, subject_id, arrived_at, reported_at, retained_until) VALUES (?, ?, ?, ?, ?, ?)`);
+    retain.run("report-a", "instruction-a", "owner-a", "2026-01-05T00:00:00Z", "2026-01-04T00:00:00Z", "unknown");
+    retain.run("report-b", "instruction-a", "owner-a", "2026-01-06T00:00:00Z", "2026-01-04T00:00:00Z", "event:audit ends");
+    assert.throws(() => retain.run("wrong-owner", "instruction-a", "owner-b", "2026-01-05T00:00:00Z", "2026-01-04T00:00:00Z", "unknown"));
+    const digest = "a".repeat(64);
+    const credential = db.prepare("INSERT INTO pdpp_lifecycle_credentials (token_digest, subject_id, client_id, token_kind) VALUES (?, ?, ?, ?)");
+    credential.run(digest, "owner-a", "client-a", "access_token");
+    const cover = db.prepare("INSERT INTO pdpp_lifecycle_credential_grants (token_digest, grant_id, subject_id, client_id) VALUES (?, ?, ?, ?)");
+    cover.run(digest, "grant-lifecycle", "owner-a", "client-a");
+    assert.throws(() => cover.run(digest, "grant-lifecycle", "owner-b", "client-a"));
+    assert.throws(() => cover.run(digest, "grant-lifecycle", "owner-a", "client-b"));
+    assert.throws(() => db.prepare("INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, ending) VALUES (?, ?, ?, ?)")
+      .run("missing-time", "owner-a", "client-a", "revoked"));
+    db.prepare("DELETE FROM grants WHERE grant_id = ?").run("grant-lifecycle");
+    closeDb();
+    initDb(file);
+    const reread = getDb();
+    assert.deepEqual(reread.prepare("SELECT first_returned_at, receipt_reported_at, completed_reported_at FROM pdpp_lifecycle_grants WHERE grant_id = ?")
+      .get("grant-lifecycle"), { first_returned_at: "2026-01-03T00:00:00Z", receipt_reported_at: "2026-01-04T00:00:00Z", completed_reported_at: null });
+    assert.deepEqual(reread.prepare("SELECT retained_until FROM pdpp_lifecycle_retained_reports WHERE instruction_id = ? ORDER BY arrived_at")
+      .all("instruction-a"), [{ retained_until: "unknown" }, { retained_until: "event:audit ends" }]);
+    assert.ok(reread.prepare("SELECT 1 FROM pdpp_lifecycle_credential_grants WHERE token_digest = ?").get(digest));
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+test("grant revocation durably records the first ending in the same SQLite transaction", () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const insert = db.prepare(`INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at, expires_at, status)
+      VALUES (?, 'owner-a', 'client-a', '{}', 'continuous', '2020-01-01T00:00:00Z', ?, ?)`);
+    const end = db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ?");
+    const history = db.prepare("SELECT ending, ended_at FROM pdpp_lifecycle_grants WHERE grant_id = ?");
+    const past = "2021-01-01T00:00:00Z";
+    insert.run("live", null, "active");
+    insert.run("expired", past, "active");
+    insert.run("legacy", null, "revoked");
+    insert.run("rollback", null, "active");
+    insert.run("invalid-clock", "not-an-instant", "active");
+    end.run("live");
+    const first = history.get("live") as { ending: string; ended_at: string } | undefined;
+    assert.equal(first?.ending, "revoked");
+    assert.ok(first && Number.isFinite(Date.parse(first.ended_at)));
+    end.run("live");
+    assert.deepEqual(history.get("live"), first);
+    end.run("expired");
+    assert.deepEqual(history.get("expired"), { ending: "expired", ended_at: past });
+    end.run("legacy");
+    assert.equal(history.get("legacy"), undefined);
+    end.run("invalid-clock");
+    assert.deepEqual(history.get("invalid-clock"), { ending: null, ended_at: null });
+    assert.throws(() => db.transaction(() => { end.run("rollback"); throw new Error("fixture rollback"); })());
+    assert.equal(history.get("rollback"), undefined);
+    assert.deepEqual(db.prepare("SELECT status FROM grants WHERE grant_id = ?").get("rollback"), { status: "active" });
+  } finally {
+    closeDb();
+  }
+});
+
+test("explicit compromise disable is owner-and-client bound and never ends the grant", async () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const digest = "e".repeat(64);
+    db.prepare("INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id) VALUES ('held-grant', 'owner-a', 'client-a')").run();
+    db.prepare("INSERT INTO pdpp_lifecycle_credentials (token_digest, subject_id, client_id, token_kind) VALUES (?, 'owner-a', 'client-a', 'access_token')").run(digest);
+    db.prepare("INSERT INTO pdpp_lifecycle_credential_grants (token_digest, grant_id, subject_id, client_id) VALUES (?, 'held-grant', 'owner-a', 'client-a')").run(digest);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-b", "client-a"), false);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-b"), false);
+    const before = await lookupGrantLifecycleByCredentialDigest(digest);
+    assert.ok(before);
+    assert.equal(before.disabledAt, null);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-a"), true);
+    const after = await lookupGrantLifecycleByCredentialDigest(digest);
+    assert.ok(after?.disabledAt);
+    assert.deepEqual(after.grants, before.grants);
+    assert.equal(await disableCompromisedLifecycleCredential(digest, "owner-a", "client-a"), true);
+    assert.equal((await lookupGrantLifecycleByCredentialDigest(digest))?.disabledAt, after.disabledAt);
+  } finally {
+    closeDb();
+  }
+});
+
+test("digest lookup keeps complete coverage and the retained erasure fact without product rows", async () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const digest = "b".repeat(64);
+    const first = "2026-01-02T00:00:00Z";
+    const later = "2026-01-03T00:00:00Z";
+    db.prepare("INSERT INTO pdpp_lifecycle_credentials (token_digest, subject_id, client_id, token_kind, disabled_at) VALUES (?, 'owner-a', 'client-a', 'refresh_token', ?)").run(digest, later);
+    db.prepare("INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id) VALUES ('b-no-proven-ending', 'owner-a', 'client-a')").run();
+    db.prepare(`INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, ending, ended_at, instruction_id, accepted_at, effective_at)
+      VALUES ('a-retained', 'owner-a', 'client-a', 'revoked', ?, 'instruction-r', ?, ?)`).run(first, first, first);
+    const cover = db.prepare("INSERT INTO pdpp_lifecycle_credential_grants (token_digest, grant_id, subject_id, client_id) VALUES (?, ?, 'owner-a', 'client-a')");
+    cover.run(digest, "b-no-proven-ending");
+    cover.run(digest, "a-retained");
+    assert.equal(await lookupGrantLifecycleByCredentialDigest("not a valid digest"), undefined);
+    assert.equal(await lookupGrantLifecycleByCredentialDigest("c".repeat(64)), undefined);
+    const bound = await lookupGrantLifecycleByCredentialDigest(digest);
+    assert.ok(bound);
+    assert.equal(bound.clientId, "client-a");
+    assert.equal(bound.disabledAt, later);
+    assert.deepEqual(bound.grants.map(({ grantId, readState, endedAt }) => [grantId, readState, endedAt]),
+      [["a-retained", "revoked", first], ["b-no-proven-ending", "unknown", null]]);
+    assert.deepEqual(bound.grants[0]?.instruction, { instructionId: "instruction-r", acceptedAt: first,
+      effectiveAt: first, firstReturnedAt: null, receiptReportedAt: null, completedReportedAt: null });
+  } finally {
+    closeDb();
+  }
+});
