@@ -131,7 +131,7 @@
           "as": "stream",
           "body": {
             "name": "{stream.name}",
-            "semantics": "{stream.semantics?}",
+            "semantics": "mutable_state",
             "schema": {
               "type": "object",
               "properties": "{stream.properties}",
