@@ -6,7 +6,7 @@ import { loadApps } from "../load-apps.ts";
 import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
-import { type AppEnding, grantDeletionLine, grantDeletionReceiptLines, projectAppConnections } from "../app-presentation.ts";
+import { type AppEnding, grantAppEnding, grantDeletionLine, grantDeletionReceiptLines, projectAppConnections } from "../app-presentation.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
 import { personDate, personDateTime } from "../../history/day-cut.ts";
 import { AppPage } from "./app-page.tsx";
@@ -73,13 +73,9 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
           const stage = grantDeletionLine({ lifecycle }, value => personDate(value, zone, language, loaded.now));
           const receipt = grantDeletionReceiptLines({ lifecycle }, value => personDateTime(value, zone, language, loaded.now));
           if (stage || receipt.length) deletionByGrant.set(grantId, [...(stage ? [stage] : []), ...receipt]);
-          if (app.grantIds.includes(grantId) && lifecycle?.ended_at) {
-            endings.push({
-              at: lifecycle.ended_at,
-              cause: lifecycle.read_state === "expired" ? "expired" : lifecycle.ended_by ?? null,
-              deletionAsked: Boolean(lifecycle.erasure) || lifecycle.disposition === "delete",
-              disposition: lifecycle.disposition ?? null,
-            });
+          if (app.grantIds.includes(grantId)) {
+            const ending = grantAppEnding(lifecycle);
+            if (ending) endings.push(ending);
           }
         }
       }

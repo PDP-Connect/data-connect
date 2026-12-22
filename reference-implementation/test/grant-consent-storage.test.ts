@@ -13,7 +13,7 @@ import { scopeFor } from "./helpers/scope-for.ts";
 const at = "2026-12-01T00:00:00.000Z";
 type Write = (sql: string, values: string[]) => Promise<unknown>;
 
-async function exercise(write: Write) {
+async function exercise(write: Write, reopen?: () => Promise<void>) {
   const owner = scopeFor("consent-owner");
   const other = scopeFor("someone-else");
   const source = { kind: "connector", id: "fixture-source" };
@@ -21,9 +21,16 @@ async function exercise(write: Write) {
     subject: { id: "consent-owner" },
     client: { client_id: "fixture-client", client_display: { name: "Original name" } },
   };
+  const display_values = [
+    { id: "display.name", language: null, value: "Declared source" },
+    { id: "streams[notes].display.label", language: "fr", value: "Notes" },
+    { id: "streams[notes].display.fields[date].meaning", language: "fr", value: "Date de création" },
+    { id: "streams[other-notes].display.fields[date].meaning", language: null, value: "Original date" },
+  ];
   const single = {
     ...common, version: "reference.approval-review.v1",
     client_claims: { commitments: ["  Exactly retained  "] },
+    display_values,
     resolved_streams: [{ name: "notes", fields: ["id"] }],
   };
   for (const id of ["single", "batch", "empty"]) {
@@ -51,7 +58,7 @@ async function exercise(write: Write) {
   assert.deepStrictEqual(retained, { kind: "review", value: {
     object: "grant_consent", grant_id: "single", approved_at: at,
     evidence: { review_digest: "review-single-revision", streams: [{ name: "notes", fields: ["id"] }],
-      client_claims: { commitments: ["  Exactly retained  "], attributed_to: "Original name" }, displayed },
+      client_claims: { commitments: ["  Exactly retained  "], attributed_to: "Original name" }, displayed, display_values },
   } });
   assert.deepStrictEqual(await readOwnerGrantConsent("single", other), { kind: "grant_not_found" });
   assert.deepStrictEqual(await readOwnerGrantConsent("absent", other), { kind: "grant_not_found" });
@@ -61,6 +68,11 @@ async function exercise(write: Write) {
     object: "grant_consent", grant_id: "batch", approved_at: at,
     evidence: { review_digest: "review-batch-revision", streams: [{ name: "other-notes", fields: ["id"] }], displayed },
   } });
+  if (reopen) {
+    await reopen();
+    assert.deepStrictEqual(await readOwnerGrantConsent("single", owner), retained);
+    assert.deepStrictEqual(await readOwnerGrantConsent("single", other), { kind: "grant_not_found" });
+  }
 }
 
 test("SQLite owner retained review is person-bound, exact and source-specific after ending", async () => {
@@ -70,7 +82,7 @@ test("SQLite owner retained review is person-bound, exact and source-specific af
   } finally { closeDb(); }
 });
 
-test("Postgres owner retained review is person-bound, exact and source-specific after ending", {
+test("Postgres owner retained review keeps exact approved text and language after reopening storage", {
   skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   await withTemporaryPostgresDatabase({
@@ -81,7 +93,10 @@ test("Postgres owner retained review is person-bound, exact and source-specific 
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     await exercise(async (sql, values) => {
       let bind = 0;
-      return postgresQuery(sql.replaceAll("?", () => `$${++bind}`), values);
+      return postgresQuery(sql.replaceAll("?", () => `${++bind}`), values);
+    }, async () => {
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
     });
   });
 });

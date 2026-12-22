@@ -92,6 +92,33 @@ const SINGLE_PENDING = {
 	},
 } as unknown as PendingGrant;
 
+test("review shows untagged source text and only tags a time meaning when its language is known", async () => {
+	for (const meaningLanguage of ["fr", null]) {
+		const pending = structuredClone(PENDING);
+		assert.ok(pending.review?.version === "reference.approval-review.v1");
+		pending.review.resolved_streams = [{
+			...pending.review.resolved_streams[0]!,
+			time_constraint: { field: "saved_at", since: "2026-01-01" },
+		}];
+		pending.consentDisplay = {
+			sourceName: "Declared & source",
+			sourceNameLanguage: null,
+			streamLabels: {},
+			allStreamsCount: null,
+			timeTerms: { saved_tracks: { meaning: "Ajouté & conservé", meaningLanguage } },
+		};
+		const response = await invoke(mount(async () => "Distinct account", pending), "GET /consent", "html");
+		const html = String(response.body);
+		assert.equal(response.statusCode, 200);
+		assert.match(html, /data-approval-declaration-label data-authorship="manifest">Declared &amp; source<\/bdi>/u);
+		if (meaningLanguage) {
+			assert.match(html, /<bdi lang="fr">Ajouté &amp; conservé<\/bdi>/u);
+		} else {
+			assert.match(html, /Counted by [^<]+: Ajouté &amp; conservé\./u);
+		}
+	}
+});
+
 test("picker marks client field minima without adding a second lock or changing no-minimum fields", () => {
 	const appName = "Example & App";
 	function render(necessity: "required" | "optional", hasMinimum: boolean, schemaRequired = false) {

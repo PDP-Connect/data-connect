@@ -1733,11 +1733,21 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
     const showFieldLimit = fieldLimit || (live && stream.fields?.length);
     const recordLimit = approvalSelectionLimits({ resources: stream.resources ?? null });
     const time = stream.time_constraint ?? stream.time_range ?? null;
-    const dateLimits = approvalTimeLimits(time, { ...display?.timeTerms?.[stream.name], continuous });
+    const timeTerms = display?.timeTerms?.[stream.name];
+    const dateLimits = approvalTimeLimits(time, { ...timeTerms, continuous });
+    const meaning = timeTerms?.meaning?.trim();
+    const meaningLanguage = displayedLanguageAttribute(timeTerms?.meaningLanguage, ui);
+    const renderDateLimit = (line: string, index: number) => {
+      // Only the second line can contain the declaration's wording; the surrounding words are the UI's.
+      const start = index === 1 && meaning && meaningLanguage ? line.lastIndexOf(meaning) : -1;
+      return start >= 0 && meaning
+        ? `${ui.escapeHtml(line.slice(0, start))}<bdi${meaningLanguage}>${ui.escapeHtml(meaning)}</bdi>${ui.escapeHtml(line.slice(start + meaning.length))}`
+        : ui.escapeHtml(line);
+    };
     const limits = [
       showFieldLimit ? `<p class="pdpp-caption" data-approval-field-limit>${ui.escapeHtml(fieldLimit)}</p>` : "",
       recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
-      dateLimits.length ? `<div data-approval-date-limit>${dateLimits.map((line) => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("")}</div>` : "",
+      dateLimits.length ? `<div data-approval-date-limit>${dateLimits.map((line, index) => `<p class="pdpp-caption"><bdi>${renderDateLimit(line, index)}</bdi></p>`).join("")}</div>` : "",
     ].join("");
     return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name data-authorship="manifest"><bdi${displayedLanguageAttribute(display?.streamLabelLanguages?.[stream.name], ui)}>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
   }).join("");
@@ -1756,7 +1766,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     const authoredSource = display?.sourceName;
     const sourceLanguage = displayedLanguageAttribute(display?.sourceNameLanguage, ui);
-    const sourceFact = authoredSource && sourceLanguage && name !== authoredSource
+    const sourceFact = authoredSource && name !== authoredSource
       ? `<span class="pdpp-caption"><bdi data-approval-declaration-label data-authorship="manifest"${sourceLanguage}>${ui.escapeHtml(authoredSource)}</bdi></span>`
       : "";
     const sourceNameAttributes = authoredSource && name === authoredSource
@@ -2030,7 +2040,7 @@ interface ConsentDeclarationDisplay {
   allStreamsCount: number | null;
   fieldCounts?: Readonly<Record<string, number>>;
   requiredFields?: Readonly<Record<string, readonly string[]>>;
-  timeTerms?: Readonly<Record<string, ApprovalTimeTerms>>;
+  timeTerms?: Readonly<Record<string, ApprovalTimeTerms & { meaningLanguage?: string | null }>>;
   requestedMinimums?: readonly { stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }[];
 }
 

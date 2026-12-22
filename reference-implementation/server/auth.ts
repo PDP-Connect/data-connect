@@ -5286,10 +5286,16 @@ function buildConsentDeclarationDisplay(
         stream.name,
         coreSchemaRequiredFields(stream as import("@pdpp/reference-contract/public/source").SourceDeclarationStream),
       ])),
-      timeTerms: Object.fromEntries(declared.flatMap(stream => stream.consent_time_field ? [[stream.name, {
-        contentMayExceed: stream.consent_time_content_may_exceed === true,
-        meaning: shown(`streams[${stream.name}].display.fields[${stream.consent_time_field}].meaning`, stream.display?.fields?.[stream.consent_time_field]?.meaning)?.text.trim() ?? null,
-      }]] : [])),
+      timeTerms: Object.fromEntries(declared.flatMap(stream => {
+        const field = stream.consent_time_field;
+        if (!field) return [];
+        const meaning = shown(`streams[${stream.name}].display.fields[${field}].meaning`, stream.display?.fields?.[field]?.meaning);
+        return [[stream.name, {
+          contentMayExceed: stream.consent_time_content_may_exceed === true,
+          meaning: meaning?.text.trim() ?? null,
+          meaningLanguage: meaning?.languageTag ?? null,
+        }]];
+      })),
       allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
     };
   } catch {

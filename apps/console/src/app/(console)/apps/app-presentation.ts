@@ -1,22 +1,46 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalDeletionReceiptWords, approvalEndingReason, approvalSentenceName } from "@pdpp/display";
+import { approvalDeletionReceiptWords, approvalEndingReason, approvalEndingWords, approvalSentenceName } from "@pdpp/display";
 import { personDate, type PersonZone } from "../history/day-cut.ts";
 import type { AppAccess } from "./app-access.ts";
 import type { GrantSummary } from "../lib/ref-client.ts";
 
 /** One ended permission of an app: when, on whose action, and whether the person already asked for the data to go. */
 export interface AppEnding {
-  readonly at: string;
+  readonly at: string | null;
   readonly cause: "owner" | "client" | "server" | "expired" | null;
   readonly deletionAsked: boolean;
   readonly disposition?: "keep" | "delete" | null;
 }
 
+/** Older persisted answers can outlive the evidence of when access ended. */
+export function grantAppEnding(lifecycle: GrantSummary["lifecycle"]): AppEnding | null {
+  if (!lifecycle) return null;
+  const deletionAsked = Boolean(lifecycle.erasure) || lifecycle.disposition === "delete";
+  if (!lifecycle.ended_at && !lifecycle.disposition && !deletionAsked) return null;
+  return {
+    at: lifecycle.ended_at ?? null,
+    cause: lifecycle.read_state === "expired" ? "expired" : lifecycle.ended_by ?? null,
+    deletionAsked,
+    disposition: lifecycle.disposition ?? null,
+  };
+}
+
+export function unknownAppEndingLines(app: string, endings: readonly AppEnding[]): readonly string[] {
+  const unknown = endings.filter(ending => ending.at === null);
+  if (unknown.length === 0) return [];
+  return [
+    "The time this access ended is not known.",
+    ...(unknown.some(ending => ending.disposition === "keep" && !ending.deletionAsked) ? [approvalEndingWords.kept(app)] : []),
+    ...(unknown.some(ending => ending.deletionAsked) ? [`You asked ${app} to delete the data it already has.`] : []),
+  ];
+}
+
 /** When and why the app's access ended, from its latest ending. "relative" is a phrase such as "3 days ago". */
 export function appEndingLine(app: string, relative: string, endings: readonly AppEnding[]): string {
-  const [latest] = [...endings].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const [latest] = endings.filter((ending): ending is AppEnding & { at: string } => ending.at !== null)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   if (!latest) return `It ended ${relative}.`;
   if (latest.cause === null) return `It ended ${relative}. DataConnect did not record why.`;
   return `${approvalEndingReason(latest.cause, app).slice(0, -1)} ${relative}.`;
