@@ -63,6 +63,7 @@ function introspectFor(bearer: string): Record<string, unknown> {
 async function withRoute(body: (post: (grantId: string, bearer: string) => Promise<{ body: unknown; status: number }>) => Promise<void>) {
 	const store = getDefaultClientEventSubscriptionStore();
 	const app = express();
+	app.use(express.json());
 	const routeApp = {
 		post: (path: string, _contract: unknown, ...handlers: unknown[]) => {
 			(app.post as (...args: unknown[]) => unknown)(path, ...handlers);
