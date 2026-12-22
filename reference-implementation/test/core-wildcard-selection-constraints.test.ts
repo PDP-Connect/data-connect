@@ -39,7 +39,10 @@ type FixtureStream = {
 type FixturePreset = { streams: { name: string }[] };
 
 function retainStreams(
-	decl: { streams: FixtureStream[]; selection_presets?: FixturePreset[] | undefined },
+	decl: {
+		streams: FixtureStream[];
+		selection_presets?: FixturePreset[] | undefined;
+	},
 	predicate: (stream: FixtureStream) => unknown,
 ): void {
 	decl.streams = decl.streams.filter(predicate);
@@ -47,7 +50,9 @@ function retainStreams(
 	decl.selection_presets = decl.selection_presets
 		?.map((preset) => ({
 			...preset,
-			streams: preset.streams.filter((stream) => retainedNames.has(stream.name)),
+			streams: preset.streams.filter((stream) =>
+				retainedNames.has(stream.name),
+			),
 		}))
 		.filter((preset) => preset.streams.length > 0);
 }
@@ -72,7 +77,10 @@ test("wildcard fields keep the projection on every expanded stream", () => {
 
 test("wildcard resources keep the resource constraint on every expanded stream", () => {
 	const decl = declaration();
-	retainStreams(decl, (stream) => stream.selection.resources && stream.primary_key.length === 1);
+	retainStreams(
+		decl,
+		(stream) => stream.selection.resources && stream.primary_key.length === 1,
+	);
 	assert.ok(decl.streams.length > 0);
 	const resolved = resolveCoreSelection(
 		{ streams: [{ fields: ["*"], name: "*", resources: ["only-this"] }] },
@@ -81,6 +89,41 @@ test("wildcard resources keep the resource constraint on every expanded stream",
 	assert.equal(resolved.length, decl.streams.length);
 	for (const stream of resolved) {
 		assert.deepEqual(stream.resources, ["only-this"], stream.name);
+	}
+});
+
+test("compound resource IDs preserve only the canonical nonempty string tuple", () => {
+	const decl = declaration();
+	retainStreams(
+		decl,
+		(stream) => stream.selection.resources && stream.primary_key.length === 1,
+	);
+	assert.ok(decl.streams.length > 0);
+	const stream = decl.streams[0];
+	stream.schema.properties.compound_part = { type: "string" };
+	stream.schema.required = [
+		...new Set([...(stream.schema.required ?? []), "compound_part"]),
+	];
+	stream.primary_key = [...stream.primary_key, "compound_part"];
+	const key = JSON.stringify(["person", "day"]);
+	const request = (id: string) => ({
+		streams: [{ fields: ["*"], name: stream.name, resources: [id] }],
+	});
+	assert.deepEqual(resolveCoreSelection(request(key), decl)[0]?.resources, [
+		key,
+	]);
+	for (const bad of [
+		'["person", "day"]',
+		'["per\\u0073on","day"]',
+		'["person"]',
+		'["person",2]',
+		'["person",""]',
+		"person",
+	]) {
+		assert.throws(
+			() => resolveCoreSelection(request(bad), decl),
+			{ code: "source.authorization_details_invalid", streams: [stream.name] },
+		);
 	}
 });
 
@@ -126,7 +169,9 @@ test("wildcard time_range rejects, naming a stream without consent_time_field", 
 	assert.throws(
 		() =>
 			resolveCoreSelection(
-				{ streams: [{ fields: ["*"], name: "*", time_range: { since: SINCE } }] },
+				{
+					streams: [{ fields: ["*"], name: "*", time_range: { since: SINCE } }],
+				},
 				decl,
 			),
 		(error: any) => {
@@ -154,7 +199,10 @@ test("wildcard view that is not declared on an expanded stream rejects", () => {
 
 test("an explicit all-field wildcard expands exactly as the equivalent concrete requests", () => {
 	const decl = declaration();
-	const resolved = resolveCoreSelection({ streams: [{ fields: ["*"], name: "*" }] }, decl);
+	const resolved = resolveCoreSelection(
+		{ streams: [{ fields: ["*"], name: "*" }] },
+		decl,
+	);
 	const names = decl.streams.map((s: any) => s.name);
 	assert.deepEqual(
 		resolved.map((s) => s.name),
@@ -210,7 +258,9 @@ test("concrete stream constraints are unchanged", () => {
 	assert.ok(resolved[0]?.fields?.includes("id"));
 });
 
-
 test("wildcard with neither fields nor view is refused instead of broadening the request", () => {
-	assert.throws(() => resolveCoreSelection({ streams: [{ name: "*" }] }, declaration()), /requires exactly one of fields or view/u);
+	assert.throws(
+		() => resolveCoreSelection({ streams: [{ name: "*" }] }, declaration()),
+		/requires exactly one of fields or view/u,
+	);
 });

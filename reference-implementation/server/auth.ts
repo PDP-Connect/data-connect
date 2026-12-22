@@ -15659,6 +15659,8 @@ export async function getGrantSubjectId(grantId: string): Promise<string | null>
 interface GrantRevocationContext {
   /** Only the authenticated owner route may supply this for an explicit delete choice. */
   ownerErasureSubjectId?: string;
+  /** The grants the instruction to delete is for, when the owner chose for each grant. Absent means all of them. */
+  ownerErasureGrantIds?: readonly string[];
   /** With the instruction to delete: when the app says it learned of the choice, or null when it did not say. */
   ownerErasureReportedAt?: string | null;
   request_id?: string | null;
@@ -15832,8 +15834,7 @@ async function endAppAccessPostgres(
   requestedGrantIds: readonly string[],
   packageIds: readonly string[],
   revokedAt: string,
-  ownerErasureSubjectId?: string,
-  ownerErasureReportedAt?: string | null
+  { ownerErasureGrantIds, ownerErasureReportedAt, ownerErasureSubjectId }: GrantRevocationContext
 ): Promise<EndedAppAccess> {
   const subjectId = requirePersonScope(scope).personId;
   return await withPostgresTransaction(async (client) => {
@@ -15860,8 +15861,9 @@ async function endAppAccessPostgres(
     }
     if (ownerErasureSubjectId !== undefined) {
       for (const grantId of grantIds) {
-        await endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId);
-        if (ownerErasureReportedAt) {
+        const erased = ownerErasureGrantIds === undefined || ownerErasureGrantIds.includes(grantId);
+        await endGrantInPostgresTransaction(client, grantId, erased ? ownerErasureSubjectId : undefined);
+        if (erased && ownerErasureReportedAt) {
           await client.query(
             `UPDATE pdpp_lifecycle_grants
                 SET receipt_recorded_at = CASE WHEN receipt_reported_at IS NULL THEN $1 ELSE receipt_recorded_at END,
@@ -15918,8 +15920,7 @@ function endAppAccessSqlite(
   requestedGrantIds: readonly string[],
   packageIds: readonly string[],
   revokedAt: string,
-  ownerErasureSubjectId?: string,
-  ownerErasureReportedAt?: string | null
+  { ownerErasureGrantIds, ownerErasureReportedAt, ownerErasureSubjectId }: GrantRevocationContext
 ): EndedAppAccess {
   const subjectId = requirePersonScope(scope).personId;
   return (ownerErasureSubjectId !== undefined ? writeTransaction : transaction)(() => {
@@ -15956,7 +15957,7 @@ function endAppAccessSqlite(
       rows.push(row);
     }
     for (const grantId of grantIds) {
-      if (ownerErasureSubjectId !== undefined) {
+      if (ownerErasureSubjectId !== undefined && (ownerErasureGrantIds === undefined || ownerErasureGrantIds.includes(grantId))) {
         endGrantInSqliteTransaction(grantId, ownerErasureSubjectId);
         if (ownerErasureReportedAt) {
           exec(referenceQueries.authGrantLifecycleRecordReceived, [revokedAt, ownerErasureReportedAt, grantId, subjectId]);
@@ -16012,8 +16013,8 @@ export async function endAppAccess(
   }
   const revokedAt = nowIso();
   const ended = isPostgresStorageBackend()
-    ? await endAppAccessPostgres(scope, requestedGrantIds, packageIds, revokedAt, context.ownerErasureSubjectId, context.ownerErasureReportedAt)
-    : endAppAccessSqlite(scope, requestedGrantIds, packageIds, revokedAt, context.ownerErasureSubjectId, context.ownerErasureReportedAt);
+    ? await endAppAccessPostgres(scope, requestedGrantIds, packageIds, revokedAt, context)
+    : endAppAccessSqlite(scope, requestedGrantIds, packageIds, revokedAt, context);
   const event_failures: unknown[] = [];
   for (const row of ended.rows) {
     if (row.status !== "active") {

@@ -55,4 +55,11 @@ export async function checkEndingDisposition(write: Write, disposition: "keep" |
   const repeated = await readOwnerGrantLifecycles(ids, owner);
   assert.deepEqual(ids.map(id => repeated.get(id)?.erasure?.instruction_id ?? null), instructionIds);
   assert.equal((await readOwnerGrantLifecycles(ids, scopeFor("another-fixture-person"))).size, 0);
+  if (disposition === "keep") {
+    // The owner can still ask for deletion later, and for one permission only.
+    const [chosen] = ids;
+    await endAppAccess(owner, { grantIds: ids, packageIds: [] }, { ownerErasureGrantIds: ids.slice(0, 1), ownerErasureSubjectId: subject });
+    const later = await readOwnerGrantLifecycles(ids, owner);
+    assert.deepEqual(ids.filter(id => later.get(id)?.erasure), [chosen]);
+  }
 }
