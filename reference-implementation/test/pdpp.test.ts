@@ -8321,7 +8321,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const baseline = await fetchJson(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         assert.equal(baseline.status, 200);
@@ -8433,7 +8433,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const rejectedResp = await fetch(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}&filter[popularity]=96`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning&filter[popularity]=96`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         assert.equal(rejectedResp.status, 400);
@@ -8617,7 +8617,7 @@ test("PDPP reference implementation integration", async (t) => {
       });
 
       const baseline = await fetchJson(
-        `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+        `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning`,
         { headers: { Authorization: `Bearer ${approved.token}` } }
       );
 
@@ -8693,6 +8693,17 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(visibleDeltaRecord.id, firstId);
       assert.deepEqual(visibleDeltaRecord.data.genres.at(-1), "touring");
 
+      // A sync token belongs to the fields it was asked with, so each sparse session has its own.
+      const sparseTokens = new Map<string, string>();
+      for (const fields of ["id", "name"]) {
+        const sparseBaseline = await fetchJson(
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning&fields=${fields}`,
+          { headers: { Authorization: `Bearer ${approved.token}` } }
+        );
+        assert.equal(sparseBaseline.status, 200);
+        sparseTokens.set(fields, String(sparseBaseline.body.next_changes_since));
+      }
+
       const deletedId = requireAt(baseline.body.data, 1, "deleted baseline record").id;
       const deleted = await fetch(
         `${rsUrl}/v1/streams/top_artists/records/${encodeURIComponent(deletedId)}?connector_id=${encodeURIComponent(spotifyManifest.connector_id)}`,
@@ -8726,7 +8737,7 @@ test("PDPP reference implementation integration", async (t) => {
       // deleted) or add a data field.
       for (const fields of ["id", "name", "name&limit=1"]) {
         const sparseDelta = await fetchJson(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(visibleDelta.body.next_changes_since)}&fields=${fields}`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(sparseTokens.get(fields.split("&", 1)[0] ?? "") ?? "")}&fields=${fields}`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         const sparseBody = requireJsonRecord(sparseDelta.body.unwrap(), `fields=${fields} tombstone delta`);
@@ -8745,10 +8756,10 @@ test("PDPP reference implementation integration", async (t) => {
         // Sparse and unrestricted reads expose the same tombstone envelope.
         assert.deepEqual(sparseTombstone, unrestrictedTombstone, `fields=${fields}`);
         assert.equal(sparseBody.has_more, false, `fields=${fields}`);
-        assert.equal(sparseDelta.body.next_changes_since, tombstoneDelta.body.next_changes_since);
+        assert.equal(typeof sparseDelta.body.next_changes_since, "string");
       }
       const afterTombstone = await fetchJson(
-        `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(tombstoneDelta.body.next_changes_since)}&fields=id`,
+        `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(tombstoneDelta.body.next_changes_since)}`,
         { headers: { Authorization: `Bearer ${approved.token}` } }
       );
       assert.equal(afterTombstone.status, 200);
@@ -8926,7 +8937,7 @@ test("PDPP reference implementation integration", async (t) => {
           ],
         });
 
-        const cursor = Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64");
+        const cursor = "beginning";
         const resp = await fetch(
           `${rsUrl}/v1/streams/top_artists/records?limit=1&changes_since=${encodeURIComponent(cursor)}`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
@@ -8995,7 +9006,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const baseline = await fetchJson(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
 
@@ -9294,7 +9305,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const baseline = await fetchJson(
-          `${rsUrl}/v1/streams/events/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+          `${rsUrl}/v1/streams/events/records?changes_since=beginning`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         assert.equal(baseline.status, 200);

@@ -15,7 +15,7 @@ import { frozenSortField } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
-import { projectionRequiredFields } from "../operations/read-projection.ts";
+import { changeEligibilityFields, projectionRequiredFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
 import {
@@ -223,6 +223,8 @@ interface PgRow {
 }
 
 interface EffectiveFilter {
+  // Delivery projection in `fields`; `eligibilityFields` decides whether a change is reported.
+  eligibilityFields?: string[] | null;
   fields?: string[] | null;
   resources?: string[] | null;
   timeConstraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | null;
@@ -2456,14 +2458,16 @@ async function visiblePostgresChange({
     return null;
   }
   const fields = effective.fields ?? null;
-  const previousProjection =
+  const eligibilityFields = effective.eligibilityFields === undefined ? fields : effective.eligibilityFields;
+  const previousEligibility =
     previous && previousVisible && passesRequestFilters(previous.data, compiledFilters)
-      ? projectFields(previous.data, fields)
+      ? projectFields(previous.data, eligibilityFields)
       : null;
-  const currentProjection = projectFields(current.data, fields);
-  if (previousProjection && JSON.stringify(previousProjection) === JSON.stringify(currentProjection)) {
+  const currentEligibility = projectFields(current.data, eligibilityFields);
+  if (previousEligibility && JSON.stringify(previousEligibility) === JSON.stringify(currentEligibility)) {
     return null;
   }
+  const currentProjection = projectFields(current.data, fields);
   return responseRecord({
     fields: null,
     identity,
@@ -2900,6 +2904,7 @@ async function preparePostgresRecordRead(
     requiredFieldsFor(manifestStream)
   ) as unknown as EffectiveFilter;
   effective.fields = fields;
+  effective.eligibilityFields = changeEligibilityFields(streamGrant, fields);
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, manifestStream ?? {});
   const { cursorSql, primarySql } = recordOrderExpressions(manifestStream);
 

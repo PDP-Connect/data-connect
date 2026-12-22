@@ -1305,6 +1305,30 @@ function localOperatorProvisioningTrust(declaration: DbRow): RetainedSourceDecla
     resource_authority: { status: "local_operator_provisioned" },
   };
 }
+// Consent and owner readback must choose the same accepted declaration, not
+// independently reconstruct a provider's revision from its fulfillment manifest.
+function declarationForConsent(sourceBinding: SourceBinding, manifest: DbRow, opts: InitiateGrantOptions) {
+  const preparedAccepted = opts.acceptedProviderNativeRevision ?? null;
+  const accepted = preparedAccepted && preparedAccepted.source.id === sourceBinding.id ? preparedAccepted : null;
+  if (accepted && accepted.source.kind !== sourceBinding.kind) {
+    throw bindingError("invalid_request", "Accepted provider-native declaration revision does not match the request");
+  }
+  const retained = accepted
+    ? { declaration: accepted.declaration, declarationVersion: accepted.declaration.declaration_version as string }
+    : retainableSourceDeclaration(sourceBinding, manifest);
+  return { accepted, retained };
+}
+
+// Call only after the owner route has resolved an owner-visible source.
+export async function readSourceDeclarationForOwner(
+  sourceBinding: SourceBinding,
+  manifest: DbRow,
+  opts: InitiateGrantOptions = {}
+): Promise<DbRow> {
+  const prepared = await prepareInitiateGrantOptions(opts);
+  return declarationForConsent(sourceBinding, manifest, prepared).retained.declaration;
+}
+
 
 /**
  * Persistence boundary for the declaration retained with a pending consent.
@@ -1318,14 +1342,7 @@ async function retainSourceDeclarationSnapshot(
   manifest: DbRow,
   opts: InitiateGrantOptions = {}
 ): Promise<SourceDeclarationSnapshot> {
-  const preparedAccepted = opts.acceptedProviderNativeRevision ?? null;
-  const accepted = preparedAccepted && preparedAccepted.source.id === sourceBinding.id ? preparedAccepted : null;
-  if (accepted && accepted.source.kind !== sourceBinding.kind) {
-    throw bindingError("invalid_request", "Accepted provider-native declaration revision does not match the request");
-  }
-  const retained = accepted
-    ? { declaration: accepted.declaration, declarationVersion: accepted.declaration.declaration_version as string }
-    : await retainableSourceDeclaration(sourceBinding, manifest);
+  const { accepted, retained } = declarationForConsent(sourceBinding, manifest, opts);
   const coreSnapshot = createRetainedCoreConsentSnapshot({
     declaration: retained.declaration,
     selection: request.selection as unknown as import("./core-source-authorization.ts").CoreSelection,

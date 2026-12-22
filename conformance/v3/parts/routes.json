@@ -53,6 +53,13 @@
         "reviewDigest": "$.approval_review_revision"
       }
     },
+    "declarationRead": {
+      "method": "GET",
+      "url": "{as}/_ref/source-declaration?source={source}&connector_id={sourceAlias}",
+      "as": "owner",
+      "headers": { "accept": "application/json" },
+      "returns": { "artifact": "$.declaration" }
+    },
     "tokenExchange": {
       "method": "POST",
       "url": "{as}/oauth/token",

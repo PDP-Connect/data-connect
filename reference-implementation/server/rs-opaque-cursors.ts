@@ -34,6 +34,14 @@ export const RS_CURSOR_QUOTA: Readonly<Record<RsCursorKind, number>> = {
 
 const TOKEN_PREFIX = "pdc_";
 
+// Self-teaching error message: when a caller passes something other than the
+// two legal forms (the `beginning` bootstrap sentinel or a `next_changes_since`
+// value returned by a prior changes-feed response), name both forms so the
+// caller can correct the request without reading the spec. Common cold-start
+// mistake: passing an ISO timestamp like `2024-01-01T00:00:00Z`.
+export const CHANGES_SINCE_MALFORMED_MESSAGE =
+  "Malformed changes_since cursor; pass `beginning` to bootstrap or the `next_changes_since` value returned by a prior /v1/streams/{stream}/records response";
+
 type CursorError = Error & { code: string; param: string };
 
 function cursorError(code: string, param: string, message: string): CursorError {

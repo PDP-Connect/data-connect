@@ -552,11 +552,15 @@ export function compileRequestFilters(
  */
 export function rejectFiltersWithChangesFeed(filters: readonly CompiledFilter[]): void {
   if (filters.some((filter) => filter.kind !== "client")) {
-    throw invalidQueryError(
-      "filter is not supported with changes_since: a filtered feed cannot report records that leave the filter. " +
-        "Re-read the filtered set in full, or use changes_since without filter"
-    );
+    throw filteredChangesFeedError();
   }
+}
+
+export function filteredChangesFeedError(): Error {
+  return invalidQueryError(
+    "filter is not supported with changes_since: a filtered feed cannot report records that leave the filter. " +
+      "Re-read the filtered set in full, or use changes_since without filter"
+  );
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.

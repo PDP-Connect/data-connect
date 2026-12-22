@@ -16,6 +16,7 @@ import {
   introspect,
   issueToken,
   parsePendingConsentRequestUri,
+  readSourceDeclarationForOwner,
   registerConnector,
   requireResolvedPersistedGrantState,
 } from "../server/auth.ts";
@@ -160,6 +161,10 @@ test("source declaration snapshot survives same-version replacement and deletion
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get("spotify") as { manifest: string };
     const registeredManifest = JSON.parse(registeredManifestRow.manifest) as Record<string, unknown>;
+    assert.deepEqual(
+      await readSourceDeclarationForOwner({ id: driver.getRegisteredConnectorId(), kind: "connector" }, registeredManifest),
+      retained.source_declaration_snapshot.declaration
+    );
     const projectedDeclarationVersion = retained.source_declaration_snapshot.declaration_version;
     assert.match(projectedDeclarationVersion, PROJECTED_DECLARATION_VERSION_RE);
     assert.equal(retained.source_declaration_snapshot.snapshot_version, "reference.source-declaration-snapshot.v1");
@@ -609,6 +614,12 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
       .prepare("SELECT params_json FROM pending_consents WHERE device_code = ?")
       .get(deviceCode) as { params_json: string };
     const pending = JSON.parse(pendingRow.params_json) as PendingPayload;
+    assert.deepEqual(
+      await readSourceDeclarationForOwner({ id: sourceId, kind: "provider_native" }, nativeManifest, {
+        nativeManifest, nativeManifestMode: "local_operator_provisioning",
+      }),
+      pending.source_declaration_snapshot.declaration
+    );
     assert.equal(pending.source_declaration_snapshot.declaration_version, "reference.native-config.northstar-hr.v1");
     assert.deepEqual(pending.source_declaration_snapshot.declaration.source, {
       id: sourceId,

@@ -239,6 +239,45 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
     const token = await approveClientGrant(asUrl, sourceId);
     const list = (query: string) => fetchJson(`${rsUrl}/v1/streams/${query}`, bearer(token));
 
+    // The public registry emits opaque references even for one ordinary connection.
+    const initial = await list("notes/records?limit=1");
+    assert.equal(initial.status, 200);
+    assert.match(String(initial.body.next_cursor), /^pdc_[A-Za-z0-9_-]{32}$/);
+    const continuation = await list(`notes/records?limit=3&cursor=${encodeURIComponent(String(initial.body.next_cursor))}`);
+    assert.equal(continuation.status, 200, JSON.stringify(continuation.body));
+    assert.ok(continuation.body.data.length > 0);
+    const terminalPage = await list("notes/records?changes_since=beginning&limit=100");
+    assert.equal(terminalPage.status, 200);
+    assert.match(String(terminalPage.body.next_changes_since), /^pdc_[A-Za-z0-9_-]{32}$/);
+    const resumed = await list(`notes/records?limit=2&changes_since=${encodeURIComponent(String(terminalPage.body.next_changes_since))}`);
+    assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+
+    // Core: a token belongs to the grant, stream, fields and filters it was asked with; another use is invalid_cursor.
+    const reused: [string, string][] = [
+      ["cursor", String(initial.body.next_cursor)],
+      ["changes_since", String(terminalPage.body.next_changes_since)],
+    ];
+    const otherGrant = await approveClientGrant(asUrl, sourceId);
+    const otherOwner = await issueOwnerToken(asUrl);
+    for (const [param, held] of reused) {
+      const query = `notes/records?${param}=${encodeURIComponent(held)}`;
+      const attempts = [
+        ["other fields", await list(`${query}&fields=id`)],
+        ["another grant", await fetchJson(`${rsUrl}/v1/streams/${query}`, bearer(otherGrant))],
+        ["the owner", await fetchJson(`${rsUrl}/v1/streams/${query}`, bearer(otherOwner))],
+        ["not a token", await list(`notes/records?${param}=nonsense`)],
+      ] as const;
+      for (const [use, answer] of attempts) {
+        assert.equal(answer.status, 400, `${param} under ${use}: ${JSON.stringify(answer.body)}`);
+        assert.equal(answer.body.error?.code, "invalid_cursor", `${param} under ${use}`);
+      }
+    }
+    // A readable sync token from before tokens were bound is expired, so the app starts again.
+    const unbound = Buffer.from(JSON.stringify({ kind: "changes_since", version: 1 })).toString("base64");
+    const old = await list(`notes/records?changes_since=${encodeURIComponent(unbound)}`);
+    assert.equal(old.status, 410, JSON.stringify(old.body));
+    assert.equal(old.body.error?.code, "cursor_expired");
+
     if (section === "repeat") {
       // The app repeats its changes_since on every page request, as it did on the first.
       const walked = await pageAll(

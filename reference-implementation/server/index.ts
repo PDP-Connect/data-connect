@@ -187,6 +187,7 @@ import {
   normalizeConnectorManifestForStorage,
   registerConnector,
   registerDynamicClient,
+  readSourceDeclarationForOwner,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
   resolveOAuthClient,
@@ -6220,6 +6221,68 @@ export function buildAsApp(opts: ServerOpts = {}) {
       res.json({ object: "collection_profile_support", ...REFERENCE_COLLECTION_PROFILE_SUPPORT });
     }
   );
+  // Owner-only declaration readback: select only a source represented by
+  // this person's real connections, then use the consent declaration selector.
+  app.get(
+    "/_ref/source-declaration",
+    ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    async (req: ReqLike, res: ResLike) => {
+      try {
+        if (req.readAuthority?.access !== "own_data") {
+          return pdppError(res, 403, "permission_error", "Owner session required");
+        }
+        const bearer = req.headers?.authorization;
+        if (bearer !== undefined) {
+          if (typeof bearer !== "string" || !bearer.startsWith("Bearer ")) return pdppError(res, 403, "permission_error", "Owner token required");
+          const identity = await introspect(bearer.slice(7), tokenIntrospectionOptions);
+          if (!identity.active || identity.pdpp_token_kind !== "owner" || identity.subject_id !== getOwnerSubjectId(req)) {
+            return pdppError(res, 403, "permission_error", "Owner token required");
+          }
+        }
+        const sourceId = resolveSingleConnectorIdQueryValue(req.query?.source);
+        const alias = resolveSingleConnectorIdQueryValue(req.query?.connector_id);
+        if (!sourceId || !alias) return pdppError(res, 404, "not_found", "Source not found");
+        const key = canonicalConnectorKey(alias) ?? alias;
+        const native = resolveNativeManifest(opts);
+        const nativeBinding = resolveNativeStorageBinding(opts);
+        const owner = getOwnerSubjectId(req);
+        const isNative = native && nativeBinding?.connector_id === key && configuredNativeSourceId(opts) === sourceId;
+        if (!(await listOwnerVisibleConnectorInstances(owner, key)).length) {
+          return pdppError(res, 404, "not_found", "Source not found");
+        }
+        if (isNative && native) {
+          const accepted = opts.acceptedProviderNativeRevision;
+          if (accepted && accepted.sourceId !== sourceId) return pdppError(res, 404, "not_found", "Source not found");
+          const declaration = await readSourceDeclarationForOwner(
+            { kind: "provider_native", id: sourceId },
+            native,
+            accepted
+              ? {
+                  nativeManifest: native,
+                  nativeManifestMode: "fulfillment_only",
+                  acceptedRevisionReference: accepted.acceptedRevisionReference,
+                  acceptedRevisionStore: accepted.revisionStore,
+                }
+              : { nativeManifest: native, nativeManifestMode: "local_operator_provisioning" }
+          );
+          return res.json({ declaration });
+        }
+        const manifest = await resolveRegisteredConnectorManifest(key);
+        if (!manifest) return pdppError(res, 404, "not_found", "Source not found");
+        const declared = buildSourceDescriptor((manifest.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source ?? null);
+        if (declared ? (declared.kind !== "connector" || declared.id !== sourceId)
+          : (sourceId !== key && sourceId !== manifest.manifest_uri)) {
+          return pdppError(res, 404, "not_found", "Source not found");
+        }
+        const declaration = await readSourceDeclarationForOwner({ kind: "connector", id: sourceId }, manifest);
+        return res.json({ declaration });
+      } catch (error) {
+        return handleError(res, error as Error);
+      }
+    }
+  );
+
   // Owner-only diagnostic read of a run's OBSERVATION record (Collection Profile 0.2.0 Section 5.10).
   mountRefRunObservations(app, {
     createRequestConnectorInstanceStore,

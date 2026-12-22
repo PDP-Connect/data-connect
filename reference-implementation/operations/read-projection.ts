@@ -42,6 +42,32 @@ export function projectionRequiredFields(
 }
 
 /**
+ * Fields whose change makes a record eligible for a changes session, as opposed to the fields delivered.
+ * A client (app) grant freezes its granted fields and `required_fields` at issuance, so a change in any of
+ * them is reported even when the request asked for a subset; delivery still uses the requested projection.
+ * An owner read-grant carries neither frozen set, so eligibility is the effective request projection, as
+ * before. A client grant with no field list is unrestricted: eligibility is null (any field).
+ */
+export function changeEligibilityFields(
+  streamGrant: GrantStreamFloor | null | undefined,
+  deliveryFields: string[] | null
+): string[] | null {
+  if (!(streamGrant && Object.hasOwn(streamGrant, "instance_ids"))) {
+    return deliveryFields;
+  }
+  const granted = (streamGrant as { fields?: unknown }).fields;
+  if (!Array.isArray(granted)) {
+    return null;
+  }
+  return [
+    ...new Set([
+      ...granted.filter((field): field is string => typeof field === "string"),
+      ...projectionRequiredFields(streamGrant, []),
+    ]),
+  ];
+}
+
+/**
  * spec-core §8 `fields`: "Schema-required fields are always included." An owner read consults current serving
  * metadata, so the current schema's required list joins any sparse projection. A client read adds the grant's frozen
  * `required_fields`. A null projection (full read) stays null.

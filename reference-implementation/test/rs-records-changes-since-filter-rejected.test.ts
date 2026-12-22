@@ -290,8 +290,7 @@ async function runScenario(backend: Backend): Promise<void> {
         bearer(ownerToken)
       );
       assert.equal(smuggled.status, 400, JSON.stringify(smuggled.body));
-      assert.equal(smuggled.body.error?.code, "invalid_request");
-      assert.match(smuggled.body.error?.message, /filter.*not supported with changes_since/);
+      assert.equal(smuggled.body.error?.code, "invalid_cursor");
     }
 
     // Filtered plain reads are unchanged.

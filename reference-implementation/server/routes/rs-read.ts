@@ -114,17 +114,19 @@ import { parseSearchHybridParams } from "../../operations/rs-search-hybrid/index
 import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/index.ts";
 import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
 import { parsePageOrder, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
+import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
 import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
-import { rejectUnsupportedClientQuery } from "../record-filters.ts";
+import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
+import { filteredChangesFeedError, rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
   clientFilterBinding,
   compileClientRequestFilters,
   type FilterField,
   parseClientFilterParameters,
 } from "../client-request-filters.ts";
-import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "../rs-opaque-cursors.ts";
+import { CHANGES_SINCE_MALFORMED_MESSAGE, issueRsCursor, type RsCursorKind, resolveRsCursor } from "../rs-opaque-cursors.ts";
 import {
   clientReadableFieldNames,
   ungrantedFieldsError,
@@ -262,16 +264,122 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
   compileClientRequestFilters(params.filter, stream);
 }
 
-function clientCursorContext(tokenInfo: TokenInfo, stream: string, params: Record<string, unknown>) {
+// What a page cursor or changes_since token may be used with again (Core section 8): the grant, or the owner and
+// connections, the stream, the resolved fields, the view, expansions, filters, order and contract version. The page
+// size and the metadata requests (`count`, `window`) are not part of it. Storage cursors never leave the server.
+function recordListCursorContext(
+  tokenInfo: TokenInfo,
+  grant: GrantLike | null,
+  stream: string,
+  params: Record<string, unknown>,
+  bindings: readonly ReadRequestBinding[],
+  manifestStream: ManifestStreamLike | undefined,
+  source: SourceDescriptorLike | null,
+  view: unknown,
+  version: unknown
+) {
   const { filter, ...query } = params;
   delete query.cursor;
   delete query.changes_since;
-  delete query.limit;
-  // Introspection derives this member from bearer expiry, which can vary
-  // between tokens for the same immutable grant.
-  const grant = { ...tokenInfo.grant };
-  delete grant.expires_at;
-  return { filters: clientFilterBinding(filter), grant, query, stream };
+  for (const key of ["limit", "count", "window", "subject_id", "connector_id", "connection_id", "connector_instance_id"]) {
+    delete query[key];
+  }
+  const fields = normalizeProjectionFields(query.fields);
+  if (fields) query.fields = [...fields].sort();
+  else delete query.fields;
+  query.order = query.order ?? "desc";
+  const isOwner = tokenInfo.pdpp_token_kind === "owner";
+  return {
+    version: version ?? "0.1",
+    authority: {
+      token_kind: tokenInfo.pdpp_token_kind ?? null,
+      subject_id: tokenInfo.subject_id ?? null,
+      client_id: isOwner ? null : (tokenInfo.client_id ?? null),
+      grant_id: tokenInfo.grant_id ?? null,
+    },
+    source: source?.id ?? null,
+    bindings: bindings.map((b) => b.connectorInstanceId).sort(),
+    stream,
+    ownerOrder: isOwner ? { cursor_field: manifestStream?.cursor_field, primary_key: manifestStream?.primary_key } : null,
+    granted: grant?.streams?.find((entry) => entry.name === stream) ?? null,
+    view: view ?? null,
+    filters: frozenFilterStream(tokenInfo, stream) ? clientFilterBinding(filter) : (filter ?? null),
+    query,
+  };
+}
+
+type RecordListCursorContext = ReturnType<typeof recordListCursorContext>;
+
+/** A sync token marks a point in time, so the next session may ask for another page order. */
+function contextForKind(context: RecordListCursorContext, kind: RsCursorKind) {
+  return kind === "changes_since" ? { ...context, query: { ...context.query, order: null } } : context;
+}
+
+function invalidPublicCursor(param: string): Error {
+  const message = param === "changes_since" ? CHANGES_SINCE_MALFORMED_MESSAGE : "Cursor does not belong to this query context";
+  return Object.assign(new Error(message), { code: "invalid_cursor", param });
+}
+
+/** A sync token in the readable form handed out before tokens were bound: the app starts again, as for an expired one. */
+function isUnboundSyncToken(token: string): boolean {
+  try {
+    const held = JSON.parse(Buffer.from(token, "base64").toString("utf8")) as { kind?: unknown; v?: unknown } | null;
+    return held !== null && typeof held === "object" && (held.kind === "changes_since" || typeof held.v === "number");
+  } catch {
+    return false;
+  }
+}
+
+async function readBoundRecordsPage(
+  context: RecordListCursorContext,
+  params: Record<string, unknown>,
+  run: (internal: Record<string, unknown>) => Promise<unknown>
+): Promise<unknown> {
+  // A request the changes feed never accepts is refused as such, whatever its token is bound to.
+  if (params.changes_since !== undefined) {
+    rejectExpandWithChangesFeed(params, true);
+    if (context.authority.token_kind === "owner" && params.filter !== undefined) throw filteredChangesFeedError();
+  }
+  const internal = { ...params };
+  let since = typeof params.changes_since === "string" ? params.changes_since : null;
+  let pageKind: RsCursorKind = since ? "changes_page" : "page";
+  for (const param of ["cursor", "changes_since"] as const) {
+    const token = params[param];
+    if (token === undefined || token === null || (param === "changes_since" && token === "beginning")) continue;
+    if (param === "changes_since" && typeof token === "string" && isUnboundSyncToken(token)) {
+      throw Object.assign(new Error("changes_since token is no longer held; start again from beginning"), { code: "cursor_expired", param });
+    }
+    if (typeof token !== "string" || !/^pdc_[A-Za-z0-9_-]{32}$/.test(token)) throw invalidPublicCursor(param);
+    // biome-ignore lint/performance/noAwaitInLoops: cursor and bookmark validation are ordered.
+    const resolved = await resolveRsCursor({
+      token, param, context: contextForKind(context, param === "cursor" ? "page" : "changes_since"),
+      accept: param === "cursor" ? ["page", "changes_page"] : ["changes_since"],
+    });
+    let held: { cursor?: unknown; since?: unknown };
+    try { held = JSON.parse(resolved.internalCursor); }
+    catch { throw invalidPublicCursor(param); }
+    if (!held || typeof held.cursor !== "string") throw invalidPublicCursor(param);
+    internal[param] = held.cursor;
+    if (param === "cursor") {
+      pageKind = resolved.kind;
+      if (since !== null && since !== held.since) throw invalidPublicCursor("cursor");
+      since = typeof held.since === "string" ? held.since : null;
+    }
+  }
+  const result = await run(internal) as Record<string, unknown>;
+  const response = { ...result };
+  for (const key of ["next_cursor", "next_changes_since"] as const) {
+    const cursor = response[key];
+    if (typeof cursor !== "string") continue;
+    const kind = key === "next_cursor" ? pageKind : "changes_since";
+    // biome-ignore lint/performance/noAwaitInLoops: registry writes share per-scope quota accounting.
+    response[key] = await issueRsCursor({
+      context: contextForKind(context, kind), scope: { authority: context.authority, stream: context.stream },
+      kind,
+      internalCursor: JSON.stringify({ cursor, since: key === "next_cursor" ? since : null }),
+    });
+  }
+  return response;
 }
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -2762,6 +2870,8 @@ function buildRecordsListDeps(
     manifest: ManifestLike;
     storageBinding: StorageBindingLike;
     sourceDescriptor: SourceDescriptorLike | null;
+    rawView: unknown;
+    version: unknown;
   }
 ): Record<string, unknown> {
   const { manifest, storageBinding, sourceDescriptor } = refs;
@@ -2779,16 +2889,12 @@ function buildRecordsListDeps(
         storageBinding,
         streamName: stream,
       });
-      return await ctx.queryRecordsAcrossBindings(bindings, stream, grant, params, m, {
-        // Multi-connection continuation tokens are bound to this caller.
-        cursorAuthority: {
-          client_id: tokenInfo.client_id ?? null,
-          grant_id: tokenInfo.grant_id ?? null,
-          subject_id: tokenInfo.subject_id ?? null,
-          token_kind: tokenInfo.pdpp_token_kind ?? null,
-        },
+      const context = recordListCursorContext(tokenInfo, grant, stream, params, bindings,
+        m.streams?.find((entry) => entry.name === stream), sourceDescriptor, refs.rawView, refs.version);
+      return readBoundRecordsPage(context, params, (internal) => ctx.queryRecordsAcrossBindings(bindings, stream, grant, internal, m, {
+        cursorAuthority: context.authority,
         extraWarnings: resolverWarnings || [],
-      });
+      }));
     },
     validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) => {
       const streamGrant =
@@ -2903,34 +3009,6 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         // A selector the app cannot use is refused once the request's own syntax has passed, before anything is read.
         if (unselectedQuery) throw clientReadInvalid;
 
-        // A 0.2.0 grant binds its cursors to the filters that produced them.
-        const bindCursors = Boolean(frozenFilterStream(tokenInfo, req.params.stream as string));
-        const cursorContext = bindCursors
-          ? clientCursorContext(tokenInfo, req.params.stream as string, requestParams)
-          : null;
-        // A page cursor carries its change session inside the held token, and
-        // Core forbids sending changes_since beside it. Binding the context to
-        // changes_since would make the cursor unresumable alone, so issuing and
-        // following use the same context: the grant, stream and query filters.
-        let resumedKind: RsCursorKind | null = null;
-        if (bindCursors) {
-          for (const param of ["cursor", "changes_since"] as const) {
-            const token = requestParams[param];
-            if (typeof token === "string" && token !== "beginning") {
-              // biome-ignore lint/performance/noAwaitInLoops: Preserve cursor-before-checkpoint error precedence.
-              const resolved = await resolveRsCursor({
-                token,
-                param,
-                context: cursorContext,
-                accept: param === "cursor" ? ["page", "changes_page"] : ["changes_since"],
-              });
-              requestParams[param] = resolved.internalCursor;
-              if (param === "cursor") {
-                resumedKind = resolved.kind;
-              }
-            }
-          }
-        }
 
         // Self-export: owner can query without a client grant. `resolveReadScope`
         // sets `queryContext.sourceDescriptor` and returns the resolved trio.
@@ -2962,6 +3040,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           manifest,
           sourceDescriptor,
           storageBinding,
+          rawView,
+          version: req.headers["pdpp-version"],
         });
 
         let result: Awaited<ReturnType<typeof executeRecordsList>>;
@@ -2993,21 +3073,6 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           traceId,
         });
 
-        if (bindCursors) {
-          const pageKind = requestParams.changes_since || resumedKind === "changes_page" ? "changes_page" : "page";
-          for (const key of ["next_cursor", "next_changes_since"] as const) {
-            const internalCursor = result.result[key];
-            if (typeof internalCursor === "string") {
-              // biome-ignore lint/performance/noAwaitInLoops: Registry writes share per-grant quota accounting.
-              result.result[key] = await issueRsCursor({
-                internalCursor,
-                context: cursorContext,
-                scope: tokenInfo.grant_id,
-                kind: key === "next_changes_since" ? "changes_since" : pageKind,
-              });
-            }
-          }
-        }
 
         mergeResolverWarningsIntoBody(result.result, fieldWarnings);
         const moneyMetadata = await recordMoneyMetadata(

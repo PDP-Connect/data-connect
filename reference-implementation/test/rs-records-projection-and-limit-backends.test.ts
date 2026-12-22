@@ -193,7 +193,26 @@ function bearer(token: string): RequestInit {
   return { headers: { Authorization: `Bearer ${token}` } };
 }
 
-async function assertSparseTombstone(rsUrl: string, clientToken: string, cursor: string, label: string) {
+const SPARSE_FIELDS = ["title", "id", "kind,title"];
+
+/** A sync token belongs to the fields it was asked with, so each sparse session has its own. */
+async function sparseSyncTokens(rsUrl: string, clientToken: string): Promise<string[]> {
+  return await Promise.all(
+    SPARSE_FIELDS.map(async (fields) => {
+      const page = await fetchJson(`${rsUrl}/v1/streams/notes/records?changes_since=beginning&fields=${fields}`, bearer(clientToken));
+      assert.equal(page.status, 200, JSON.stringify(page.body));
+      return String(page.body.next_changes_since);
+    })
+  );
+}
+
+async function assertSparseTombstone(
+  rsUrl: string,
+  clientToken: string,
+  cursor: string,
+  sparseCursors: string[],
+  label: string
+) {
   const full = await fetchJson(
     `${rsUrl}/v1/streams/notes/records?changes_since=${encodeURIComponent(cursor)}`,
     bearer(clientToken)
@@ -208,9 +227,9 @@ async function assertSparseTombstone(rsUrl: string, clientToken: string, cursor:
     TOMBSTONE_KEYS
   );
 
-  for (const fields of ["title", "id", "kind,title"]) {
+  for (const [index, fields] of SPARSE_FIELDS.entries()) {
     const sparse = await fetchJson(
-      `${rsUrl}/v1/streams/notes/records?changes_since=${encodeURIComponent(cursor)}&fields=${fields}`,
+      `${rsUrl}/v1/streams/notes/records?changes_since=${encodeURIComponent(sparseCursors[index] ?? "")}&fields=${fields}`,
       bearer(clientToken)
     );
     assert.equal(sparse.status, 200, `${label} fields=${fields}: ${JSON.stringify(sparse.body)}`);
@@ -226,7 +245,7 @@ async function assertSparseTombstone(rsUrl: string, clientToken: string, cursor:
     assert.equal(Object.hasOwn(tombstone, "emitted_at"), false, `${label} fields=${fields}`);
     assert.equal(Object.hasOwn(tombstone, "data"), false);
     assert.equal(sparse.body.has_more, false);
-    assert.equal(sparse.body.next_changes_since, full.body.next_changes_since);
+    assert.equal(typeof sparse.body.next_changes_since, "string");
   }
 }
 
@@ -318,7 +337,7 @@ async function assertLegalReadEncodings(rsUrl: string, token: string, connection
       }
       if (response.body.next_cursor) {
         const next = await fetchJson(
-          `${rsUrl}/v1/streams/notes/records?limit=1&order=asc&cursor=${encodeURIComponent(response.body.next_cursor)}`,
+          `${rsUrl}/v1/streams/notes/records?${query.includes("limit=") ? "" : "limit=1&"}${query}&cursor=${encodeURIComponent(response.body.next_cursor)}`,
           bearer(token)
         );
         assert.equal(next.status, 200, JSON.stringify(next.body));
@@ -421,8 +440,9 @@ async function runScenario(backend: Backend): Promise<void> {
     assert.equal(baseline.body.data.length, 2);
     assert.ok(baseline.body.next_changes_since, "the terminal baseline page must carry next_changes_since");
 
+    const sparseTokens = await sparseSyncTokens(rsUrl, clientToken);
     await deleteRecord(storageTarget, "notes", "n2");
-    await assertSparseTombstone(rsUrl, clientToken, String(baseline.body.next_changes_since), backend.name);
+    await assertSparseTombstone(rsUrl, clientToken, String(baseline.body.next_changes_since), sparseTokens, backend.name);
   } finally {
     await closeServer(server);
     configureNativeManifest(null);

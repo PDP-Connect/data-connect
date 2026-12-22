@@ -1889,6 +1889,8 @@ test("changes_since=beginning starts incremental sync and returns a bookmark", a
   });
 });
 
+const OPAQUE_TOKEN = /^pdc_[A-Za-z0-9_-]{32}$/;
+
 test("changes_since=beginning paginates with next_cursor and returns next_changes_since on the terminal page only", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
@@ -1915,9 +1917,8 @@ test("changes_since=beginning paginates with next_cursor and returns next_change
     // Core: the next session's token is on the terminal page and on no other.
     assert.equal(Object.hasOwn(first.body, "next_changes_since"), false);
 
-    const pageCursor = JSON.parse(Buffer.from(first.body.next_cursor, "base64").toString("utf8"));
-    assert.equal(pageCursor.kind, "page");
-    assert.equal(pageCursor.session, "changes");
+    // Core: the token reveals no position, time or value.
+    assert.match(first.body.next_cursor, OPAQUE_TOKEN);
 
     const second = await fetchJson(
       `${rsUrl}/v1/streams/top_artists/records` +
@@ -2013,7 +2014,7 @@ test("noncanonical range query parameters are rejected loudly", async () => {
   });
 });
 
-test("records are sorted by (cursor_field, primary_key) and cursor tokens are logical", async () => {
+test("records are sorted by (cursor_field, primary_key) and cursor tokens are opaque", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const connectorId = spotifyManifest.connector_id;
@@ -2039,12 +2040,8 @@ test("records are sorted by (cursor_field, primary_key) and cursor tokens are lo
     );
     assert.ok(body.next_cursor, "next_cursor should be present");
 
-    // We don't assert on the cursor's internal shape — clients must treat it as
-    // opaque. We do verify the token is not a bare row-id (no numeric `id`).
-    const decoded = JSON.parse(Buffer.from(body.next_cursor, "base64").toString("utf8"));
-    assert.equal(decoded.kind, "page");
-    assert.equal(decoded.session, "records");
-    assert.ok(!Number.isInteger(decoded.id), "cursor must not encode a raw row id");
+    // Core: the token reveals no position, time or value.
+    assert.match(body.next_cursor, OPAQUE_TOKEN);
 
     // The real correctness check: feeding the cursor back returns the
     // remaining records in the same logical order.

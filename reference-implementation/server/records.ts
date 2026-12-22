@@ -11,6 +11,7 @@ import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
 import { placementSqlFor } from "./explore-timeline-substrate.ts";
+import { changeEligibilityFields } from "../operations/read-projection.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
 import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
@@ -123,7 +124,7 @@ import {
   mergeFanInHeads,
   passOverBehindCursor,
 } from "./records-fan-in-merge.ts";
-import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "./rs-opaque-cursors.ts";
+import { CHANGES_SINCE_MALFORMED_MESSAGE, issueRsCursor, type RsCursorKind, resolveRsCursor } from "./rs-opaque-cursors.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -356,6 +357,8 @@ interface StreamGrant {
   time_constraint?: TimeConstraint | null;
 }
 interface EffectiveReadScope {
+  // Delivery projection (requested fields). `eligibilityFields` decides whether a change is reported.
+  eligibilityFields: string[] | null;
   fields: string[] | null;
   resources: string[] | null;
   timeConstraint: TimeConstraint | null;
@@ -707,10 +710,12 @@ function buildEffectiveReadScope(
   requiredFields: string[] = []
 ): EffectiveReadScope {
   const effective = buildEffectiveFilter(streamGrant, requestParams, requiredFields);
+  const fields = Array.isArray(effective.fields)
+    ? effective.fields.filter((field): field is string => typeof field === "string")
+    : null;
   return {
-    fields: Array.isArray(effective.fields)
-      ? effective.fields.filter((field): field is string => typeof field === "string")
-      : null,
+    eligibilityFields: changeEligibilityFields(streamGrant, fields),
+    fields,
     resources: Array.isArray(effective.resources)
       ? effective.resources.filter((resource): resource is string => typeof resource === "string")
       : null,
@@ -3968,7 +3973,7 @@ function requireBoundKey(bound: string, rounding: "down" | "up"): bigint {
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope,
+  effective: Pick<EffectiveReadScope, "timeConstraint">,
   placeholder: (index: number) => string = () => "?",
 ): void {
   const constraint = effective.timeConstraint;
@@ -3993,7 +3998,7 @@ function appendSqliteGrantTimeConstraint(
 export function appendSqliteGrantVisibilityClauses(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope,
+  effective: Omit<EffectiveReadScope, "eligibilityFields" | "fields">,
   placeholder: (index: number) => string = () => "?",
 ): void {
   appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective, placeholder);
@@ -4801,14 +4806,6 @@ function parseChangesSinceCursor(str: string): ChangesSinceCursor | null {
     : null;
 }
 
-// Self-teaching error message: when a caller passes something other than the
-// two legal forms (the `beginning` bootstrap sentinel or a `next_changes_since`
-// value returned by a prior changes-feed response), name both forms so the
-// caller can correct the request without reading the spec. Common cold-start
-// mistake: passing an ISO timestamp like `2024-01-01T00:00:00Z`.
-const CHANGES_SINCE_MALFORMED_MESSAGE =
-  "Malformed changes_since cursor; pass `beginning` to bootstrap or the `next_changes_since` value returned by a prior /v1/streams/{stream}/records response";
-
 function parsePageCursor(str: string): PaginationCursor | null {
   const decoded = decodeCursor(str);
   if (!decoded) {
@@ -5195,15 +5192,16 @@ function resolveChangeGroupRecord(
     return null;
   }
 
-  const previousProjection =
+  const previousEligibility =
     previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)
-      ? projectFields(previous.data, effective.fields ?? undefined)
+      ? projectFields(previous.data, effective.eligibilityFields ?? undefined)
       : null;
-  const currentProjection = projectFields(current.data, effective.fields ?? undefined);
+  const currentEligibility = projectFields(current.data, effective.eligibilityFields ?? undefined);
 
-  if (previousProjection && JSON.stringify(previousProjection) === JSON.stringify(currentProjection)) {
+  if (previousEligibility && JSON.stringify(previousEligibility) === JSON.stringify(currentEligibility)) {
     return null;
   }
+  const currentProjection = projectFields(current.data, effective.fields ?? undefined);
 
   const changeRecord: ResponseRecord = {
     data: currentProjection,

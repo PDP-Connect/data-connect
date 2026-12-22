@@ -255,12 +255,12 @@ async function runScenario(backend: Backend): Promise<void> {
     assert.equal(undeclared.body.error?.code, "invalid_expand", JSON.stringify(undeclared.body));
     const bare = await get(ownerToken, `${connection}&expand_limit[folders]=1`);
     assert.equal(bare.body.error?.code, "invalid_expand", JSON.stringify(bare.body));
-    // A changes page cursor (SQLite issues one) with expand is refused the same way.
+    // A changes page cursor belongs to the request that produced it, which had no expand.
     const first = await get(ownerToken, `${connection}&changes_since=beginning&limit=2`);
     if (first.body.next_cursor) {
       const paged = await get(ownerToken, `${connection}&limit=2&expand[]=folders&cursor=${encodeURIComponent(String(first.body.next_cursor))}`);
       assert.equal(paged.status, 400, JSON.stringify(paged.body));
-      assert.equal(paged.body.error?.code, "invalid_request");
+      assert.equal(paged.body.error?.code, "invalid_cursor");
     }
   } finally {
     if (server) {
