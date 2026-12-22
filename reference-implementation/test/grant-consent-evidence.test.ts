@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectGrantConsentEvidence } from "../server/grant-consent-evidence.ts";
+import { projectGrantConsentEvidence, REQUEST_TERMS_ID } from "../server/grant-consent-evidence.ts";
 
 const review = {
   version: "reference.approval-review.v1",
@@ -18,6 +18,7 @@ test("consent projection uses retained claims, revision and stream terms only", 
     review_digest: "review-a",
     streams: [{ name: "notes", fields: ["id"], instance_ids: ["instance-a"], required_fields: ["id"], time_window: { type: "date", since: "2026-01-01" } }],
     client_claims: { commitments: ["  Exactly as approved.  ", "Second commitment"], attributed_to: "An app" },
+    displayed: { client: { client_id: "app-a", display: { name: "An app" }, display_name: "An app" } },
   });
   assert.equal(projectGrantConsentEvidence({ ...input, subjectId: "person-b" }), null);
   const noClaims = projectGrantConsentEvidence({ ...input, raw: { ...review, client_claims: null } });
@@ -40,6 +41,7 @@ test("batch evidence contains only the verified approved member", () => {
   assert.deepEqual(projectGrantConsentEvidence({ ...input, raw, sourceIndex: 4 }), {
     review_digest: "review-a",
     client_claims: { commitments: ["Second source"], attributed_to: "An app" },
+    displayed: { client: { client_id: "app-a", display: { name: "An app" }, display_name: "An app" } },
   });
 });
 
@@ -49,4 +51,22 @@ test("the declaration text the owner saw is returned as the review bound it, and
   const shown = projectGrantConsentEvidence({ ...input, raw: { ...review, display_values, earlier_display_values } });
   assert.deepEqual([shown?.display_values, shown?.earlier_display_values], [display_values, earlier_display_values]);
   assert.equal(Object.hasOwn(projectGrantConsentEvidence(input) ?? {}, "display_values"), false);
+});
+
+test("the purpose and retention terms the app asked under are kept with their version", () => {
+  const raw = {
+    ...review,
+    source_declaration: { version: "3" },
+    purpose_code: "https://purposes.example/budget",
+    purpose_description: "Build a budget",
+    retention: { max_duration: "P30D", on_expiry: "delete" },
+  };
+  assert.deepEqual(projectGrantConsentEvidence({ ...input, raw })?.recipient_terms, {
+    id: REQUEST_TERMS_ID,
+    version: "3",
+    purpose_code: raw.purpose_code,
+    purpose_description: raw.purpose_description,
+    retention: raw.retention,
+  });
+  assert.equal(Object.hasOwn(projectGrantConsentEvidence(input) ?? {}, "recipient_terms"), false);
 });

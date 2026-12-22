@@ -3,6 +3,9 @@
 
 type JsonRecord = Record<string, unknown>;
 
+/** Names purpose and retention terms taken from the request itself; this server keeps no standing terms for an app. */
+export const REQUEST_TERMS_ID = "urn:pdpp:recipient-terms:selection-request";
+
 function record(value: unknown): JsonRecord | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const proto = Object.getPrototypeOf(value);
@@ -61,6 +64,26 @@ export function projectGrantConsentEvidence(input: {
   if (Array.isArray(claims?.commitments) && claims.commitments.length > 0 &&
       claims.commitments.every(value => typeof value === "string") && typeof attribution === "string") {
     evidence.client_claims = { commitments: [...claims.commitments], attributed_to: attribution };
+  }
+  // Who asked, as the review presented them.
+  if (client) {
+    evidence.displayed = {
+      client: {
+        ...pick(client, ["client_id"]),
+        ...(display && { display }),
+        ...(typeof display?.name === "string" && { display_name: display.name }),
+      },
+    };
+  }
+  // The recipient accepted these terms by sending the request, so the request is what names them (Core 1274). The
+  // declaration revision is their version: the same request is read against exactly one revision.
+  const declaration = record(selected.source_declaration);
+  if (typeof declaration?.version === "string") {
+    evidence.recipient_terms = {
+      id: REQUEST_TERMS_ID,
+      version: declaration.version,
+      ...pick(selected, ["purpose_code", "purpose_description", "retention"]),
+    };
   }
   // The declaration text the owner saw, exactly as the review bound it. A review saved before the server recorded it
   // has none; do not backfill it from a current declaration or registration.
