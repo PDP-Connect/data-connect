@@ -108,7 +108,6 @@ const validateResolvedGrantSchema = ajv.compile(ResolvedGrantSchema);
 const validateSelectionRequestSchema = ajv.compile(SelectionRequestSchema);
 
 export class CoreSourceAuthorizationError extends Error {
-  readonly code = "source.authorization_details_invalid";
   /**
    * Stream names implicated by this error, in structured form. Populated so
    * a client can act on the failure programmatically instead of parsing
@@ -117,9 +116,15 @@ export class CoreSourceAuthorizationError extends Error {
    * resolvable.
    */
   readonly streams?: readonly string[];
+  readonly code: "source.authorization_details_invalid" | "access_denied";
 
-  constructor(message: string, streams?: readonly string[]) {
+  constructor(
+    message: string,
+    streams?: readonly string[],
+    code: "source.authorization_details_invalid" | "access_denied" = "source.authorization_details_invalid"
+  ) {
     super(message);
+    this.code = code;
     if (streams) {
       this.streams = streams;
     }
@@ -668,9 +673,11 @@ const ZERO_ELIGIBLE_INSTANCES = Symbol("zero_eligible_instances");
 export function resolveCoreEligibleInstanceIds({
   eligibleInstanceIdsByStream,
   streams,
+  requireAllStreams = false,
 }: {
   eligibleInstanceIdsByStream: Readonly<Record<string, readonly string[]>>;
   streams: CoreStreamSelection[];
+  requireAllStreams?: boolean;
 }): CoreStreamSelection[] {
   const droppedStreamNames: string[] = [];
   const resolved = streams.map((stream) => {
@@ -695,18 +702,24 @@ export function resolveCoreEligibleInstanceIds({
       return projectResolvedStream({ ...stream, instance_ids: [...eligible] }, true);
     }
     const unauthorized = requested.filter((instanceId) => !eligible.has(instanceId));
+    if (unauthorized.length === requested.length) {
+      droppedStreamNames.push(stream.name);
+      return ZERO_ELIGIBLE_INSTANCES;
+    }
     if (unauthorized.length > 0) {
       fail(`Stream '${stream.name}' requested an ineligible instance handle`, [stream.name]);
     }
     return projectResolvedStream(stream, true);
   });
   const kept = resolved.filter((entry): entry is CoreStreamSelection => entry !== ZERO_ELIGIBLE_INSTANCES);
-  if (kept.length === 0 && droppedStreamNames.length > 0) {
-    // Every requested stream dropped — an empty scope is still an error, but
-    // now an actionable one naming exactly which streams had no eligible
-    // instance, instead of a generic "found 0" for whichever stream happened
-    // to be scanned first.
-    fail(`No eligible instance for any requested stream: ${droppedStreamNames.join(", ")}`, droppedStreamNames);
+  if (droppedStreamNames.length > 0 && (kept.length === 0 || requireAllStreams)) {
+    throw new CoreSourceAuthorizationError(
+      requireAllStreams
+        ? "A reviewed data type has no eligible account. Review the request again."
+        : `No eligible instance for any requested stream: ${droppedStreamNames.join(", ")}`,
+      droppedStreamNames,
+      "access_denied"
+    );
   }
   return kept;
 }

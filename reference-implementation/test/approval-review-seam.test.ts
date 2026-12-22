@@ -557,7 +557,7 @@ test("transaction-time instance revocation after review rejects without partial 
         approval_review_revision: review?.reviewRevision,
         approvedSourceIndexes: [0, 1],
       }),
-    /no longer eligible|review/i
+    /no longer eligible|No eligible instance|review/i
   );
   assert.deepEqual(await pendingStatus(deviceCode), { review: review?.reviewRevision ?? null, status: "pending" });
   assert.equal(await countRows("grant_packages"), 0);
@@ -1080,7 +1080,7 @@ test("PostgreSQL batch review/approval and transaction-time instance stale rejec
             approval_review_revision: staleReview?.reviewRevision,
             approvedSourceIndexes: [0, 1],
           }),
-        /no longer eligible|review/i
+        /no longer eligible|No eligible instance|review/i
       );
       assert.deepEqual(await pendingStatus(staleDeviceCode), {
         review: staleReview?.reviewRevision ?? null,
