@@ -72,6 +72,15 @@ test("revoke reviews exactly the named grants and refuses unknown or empty selec
   await assert.rejects(reviewOwnerEnding({ action: "revoke", grant_ids: [] }, deps), hasCode("invalid_request"));
 });
 
+test("deleting says how long the app may use the data if this server never answers again", async () => {
+  const limited = grant("limited", { retention: { max_duration: "P7D", on_expiry: "delete" } });
+  const { deps } = fixture([limited, grant("open")]);
+  const [first, second] = await reviewOwnerEnding({ action: "revoke", grant_ids: ["limited", "open"] }, deps);
+  const outage = (row: typeof first) => row?.options.delete.statements.filter((line) => /never answers again/.test(line));
+  assert.deepEqual(outage(first), ["If this server never answers again, Fixture app may keep and use the data for the approved purpose until its retention limit: 7 days after it first received each record."]);
+  assert.deepEqual(outage(second), ["If this server never answers again, Fixture app may keep and use the data for the approved purpose with no time limit, because it stated none."]);
+});
+
 test("disconnect includes one app's active and ended grants, except completed erasure", async () => {
   const { deps } = fixture([grant("active"), expired, revoked, unknown, done, grant("other", { client_id: "other" })]);
   const review = await reviewOwnerEnding(disconnect, deps);
