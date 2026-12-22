@@ -135,7 +135,7 @@ async function introspectToken(token: string) {
 const AUTHORIZATION_CODE_PROOF = "an authorization code, its access token and its refresh token reach only the person who approved it";
 const DEVICE_CODE_PROOF = "a device code polled for one person is answered with that person's token and no other's";
 const INTROSPECT_PROOF = "introspection answers about the token it is given and names no other person's grant";
-const LIFECYCLE_PROOF = "a question about how access ended is answered for the credential it is asked with, and for no other person's grant";
+const LIFECYCLE_PROOF = "AS POST /oauth/grant-lifecycle";
 const AUTHORIZE_PROOF = "a consent challenge or authorization request made for one person cannot be read or decided by the other";
 
 test(LIFECYCLE_PROOF, async () => {

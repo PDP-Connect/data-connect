@@ -116,6 +116,7 @@ const FAMILIES = [
   "/_ref/collection-profile",
   "/_ref/deployment",
   "/_ref/server-address",
+  "/_ref/source-declaration",
   "/_ref/fleet-health",
   "/_ref/dev",
   "/oauth",
@@ -464,6 +465,10 @@ function request(
     query.set("connector_id", p.connectorId);
     query.set("connector_instance_id", select(p.connectionId));
     query.set("stream", "messages");
+  }
+  if (template === "/_ref/source-declaration") {
+    query.set("connector_id", p.connectorId);
+    query.set("source", gmailManifest().source.id);
   }
   if (template === "/_ref/records/timeline") {
     query.set("connector_id", p.connectorId);

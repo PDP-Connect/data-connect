@@ -4751,13 +4751,13 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the app credential presented, looked up by hash; the answer names only the grants that credential was issued for. Proof: test/people-protocol-credentials.test.ts \"a question about how access ended is answered for the credential it is asked with, and for no other person's grant\".",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the app credential presented, looked up by hash; the answer names only the grants that credential was issued for. Proof: test/people-protocol-credentials.test.ts \"AS POST /oauth/grant-lifecycle\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the app credential presented, looked up by hash; the answer names only the grants that credential was issued for",
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a question about how access ended is answered for the credential it is asked with, and for no other person's grant",
+					"name": "AS POST /oauth/grant-lifecycle",
 					"asserts": [
 						"others.body.grants"
 					]

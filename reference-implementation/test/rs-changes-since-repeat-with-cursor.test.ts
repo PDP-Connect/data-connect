@@ -292,24 +292,19 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
         const terminal = index === walked.pages.length - 1;
         assert.equal(Object.hasOwn(page, "next_changes_since"), terminal, `${backend.name} page ${index}`);
       }
-      if (backend.name === "postgres") {
-        // PostgreSQL answers the whole window in one page and holds no change cursor to repeat against.
-        assert.equal(walked.pages.length, 1);
-      }
-      if (backend.name === "sqlite") {
-        // The cursor-only continuation the server's own links.next uses is unchanged.
-        const first = await list("notes/records?changes_since=beginning&limit=2");
-        const cursorOnly = await list(`notes/records?limit=2&cursor=${encodeURIComponent(String(first.body.next_cursor))}`);
-        assert.equal(cursorOnly.status, 200, JSON.stringify(cursorOnly.body));
-        // A cursor issued for the beginning bookmark is not valid for a later one.
-        const finished = await list("notes/records?changes_since=beginning&limit=100");
-        const later = encodeURIComponent(String(finished.body.next_changes_since));
-        const mismatch = await list(
-          `notes/records?changes_since=${later}&limit=2&cursor=${encodeURIComponent(String(first.body.next_cursor))}`
-        );
-        assert.equal(mismatch.status, 400, JSON.stringify(mismatch.body));
-        assert.equal(mismatch.body.error?.code, "invalid_cursor");
-      }
+      assert.equal(walked.pages.length, 3);
+      // The cursor-only continuation the server's own links.next uses is unchanged.
+      const first = await list("notes/records?changes_since=beginning&limit=2");
+      const cursorOnly = await list(`notes/records?limit=2&cursor=${encodeURIComponent(String(first.body.next_cursor))}`);
+      assert.equal(cursorOnly.status, 200, JSON.stringify(cursorOnly.body));
+      // A cursor issued for the beginning bookmark is not valid for a later one.
+      const finished = await list("notes/records?changes_since=beginning&limit=100");
+      const later = encodeURIComponent(String(finished.body.next_changes_since));
+      const mismatch = await list(
+        `notes/records?changes_since=${later}&limit=2&cursor=${encodeURIComponent(String(first.body.next_cursor))}`
+      );
+      assert.equal(mismatch.status, 400, JSON.stringify(mismatch.body));
+      assert.equal(mismatch.body.error?.code, "invalid_cursor");
     }
 
     if (section === "foreign") {

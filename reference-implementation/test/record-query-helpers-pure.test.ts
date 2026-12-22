@@ -160,8 +160,10 @@ test("rejectListOnlyParamsForChangesFeed: no list-only params is a no-op", () =>
   assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ changes_since: "x" }));
 });
 
-test("rejectListOnlyParamsForChangesFeed: any of sort/count/order/window is invalid_request", () => {
-  for (const key of ["sort", "count", "order", "window"]) {
+test("rejectListOnlyParamsForChangesFeed: any of sort/count/window is invalid_request; order is allowed", () => {
+  // Core: `order` picks the direction of the key order that changes_since pages run in.
+  assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ order: "desc" }));
+  for (const key of ["sort", "count", "window"]) {
     assert.throws(
       () => rejectListOnlyParamsForChangesFeed({ [key]: "v" }),
       (err: unknown) => {

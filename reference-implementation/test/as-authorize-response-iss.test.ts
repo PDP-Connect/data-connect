@@ -579,6 +579,17 @@ test("an app cannot tell a request this server can't meet from one the owner dec
 			assert.equal(page.status, 200, `${name}: ${authorize.headers.get("location")}`);
 			assert.match(html, /action="\/consent\/deny"/, name);
 			assert.equal(/action="\/consent\/(review|approve)"/.test(html), name === "declined", name);
+			if (name !== "declined") {
+				const approve = await fetch(`${asUrl}/consent/approve`, {
+					body: JSON.stringify({ approval_review_revision: "0".repeat(64), confirm_reviewed_decision: "1", request_uri: requestUri }),
+					headers: { Accept: "application/json", "Content-Type": "application/json" },
+					method: "POST",
+					redirect: "manual",
+				});
+				const refusal = await approve.text();
+				assert.equal(approve.status, 400, `${name}: ${refusal}`);
+				assert.doesNotMatch(refusal, /Unsupported pending request fields/, name);
+			}
 			const deny = await fetch(`${asUrl}/consent/deny`, {
 				body: new URLSearchParams({ request_uri: requestUri }),
 				method: "POST",

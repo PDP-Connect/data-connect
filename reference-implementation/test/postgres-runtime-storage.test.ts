@@ -2262,13 +2262,12 @@ if (POSTGRES_URL) {
         "Postgres path must reject count values outside the canonical vocabulary"
       );
 
-      // changes_since is a version-ordered change feed. List-only ordering
-      // and count parameters must be rejected instead of accepted and ignored.
+      // Pages of changes_since run in key order. Sort and count belong to lists
+      // and must be rejected instead of accepted and ignored.
       await Promise.all(
         [
           { changes_since: "beginning", sort: "-created_at" },
           { changes_since: "beginning", count: "exact" },
-          { changes_since: "beginning", order: "asc" },
         ].map((params) =>
           assert.rejects(
             () => queryRecords(connectorId, stream, grant, params, manifest),
@@ -2277,7 +2276,7 @@ if (POSTGRES_URL) {
               assert.match((err as { message?: string }).message ?? "", RE_CHANGES_SINCE_UNSUPPORTED);
               return true;
             },
-            "Postgres changes_since must reject list-only sort/count/order params"
+            "Postgres changes_since must reject list-only sort and count params"
           )
         )
       );

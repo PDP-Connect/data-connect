@@ -53,6 +53,7 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	manual_import_sets: "written by a manual import (manual-import-set-store.ts); the world imports nothing by hand",
 	oauth_authorization_codes: "written by the authorization-code flow (auth.ts); the world approves grants without a browser round trip",
 	oauth_refresh_tokens: "written when an app exchanges a code for a refresh token (auth.ts)",
+	pdpp_lifecycle_recovery_codes: "written when a person approves an app's request to end access it lost track of (stores/lifecycle-recovery.ts); no app in the world asks",
 	pdpp_lifecycle_retained_reports: "written when an app reports what it still holds after its access ended (routes/as-grant-lifecycle.ts); no app in the world reports",
 	people_oidc_identities: "written when a person signs in through an external identity provider and links it (stores/people-oidc-store.ts); the world signs people in by password",
 	people_oidc_last_groups: "written when a person signs in through the sign-in service and it sends groups (stores/people-admission-store.ts recordLastGroups); the world signs people in by password",

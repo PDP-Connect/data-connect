@@ -72,9 +72,9 @@ test("public selection grammar refuses equal or reversed same-type bounds before
     type: "https://pdpp.dev/data-access",
   });
   assert.doesNotThrow(() => validate("2026-03-01", "2026-03-03"));
-  assert.throws(() => validate("2026-03-03", "2026-03-03"), /time_range\.since must be before/);
-  assert.throws(() => validate("2026-03-04", "2026-03-03"), /time_range\.since must be before/);
-  assert.throws(() => validate("2026-03-03T00:00:00Z", "2026-03-03T01:00:00\u002b01:00"), /time_range\.since must be before/);
+  assert.throws(() => validate("2026-03-03", "2026-03-03"), /since must be before until/);
+  assert.throws(() => validate("2026-03-04", "2026-03-03"), /since must be before until/);
+  assert.throws(() => validate("2026-03-03T00:00:00Z", "2026-03-03T01:00:00\u002b01:00"), /since must be before until/);
 });
 
 test("a full-date time_range on a date field is accepted and kept as sent", () => {

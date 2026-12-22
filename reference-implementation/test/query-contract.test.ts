@@ -1911,7 +1911,7 @@ test("changes_since=beginning paginates with next_cursor and returns next_change
     assert.equal(first.body.has_more, true);
     assert.deepEqual(
       first.body.data.map((r: JsonObject) => r.id),
-      ["page_a", "page_b"]
+      ["page_c", "page_b"]
     );
     assert.ok(typeof first.body.next_cursor === "string" && first.body.next_cursor.length > 0);
     // Core: the next session's token is on the terminal page and on no other.
@@ -1930,7 +1930,7 @@ test("changes_since=beginning paginates with next_cursor and returns next_change
     assert.equal(second.body.has_more, false);
     assert.deepEqual(
       second.body.data.map((r: JsonObject) => r.id),
-      ["page_c"]
+      ["page_a"]
     );
     assert.ok(typeof second.body.next_changes_since === "string" && second.body.next_changes_since.length > 0);
     assert.ok(!second.body.next_cursor);

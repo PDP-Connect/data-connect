@@ -2364,6 +2364,10 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   if (!isRecord(request)) {
     throw bindingError("invalid_request", "pending request must be an object");
   }
+  // A request this server can't meet can only be declined: approving it answers with the reason the review shows.
+  if (isUnmetRequest(request)) {
+    throw bindingError(request.unmet.code, request.unmet.message);
+  }
   const unsupportedRequestFields = Object.keys(request).filter(
     (field) => !SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS.has(field)
   );
