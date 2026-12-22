@@ -72,6 +72,7 @@ import {
   ensureCollectionProfileInstalled,
   installedCollectionProfile,
 } from "../src/managed/collection-profiles.ts";
+import { backupQueue, QUEUE_BACKUPS_KEPT } from "../src/queue-backup.ts";
 import {
   type BundledConnectorEntry,
   type BundledConnectorRegistry,
@@ -526,6 +527,9 @@ Advanced / low-level:
           [--apply]                Dry-run by default; --apply rebuilds after a DB backup.
           [--force]                Apply is refused while unsent (waiting/started/failed) uploads
                                    exist; --force compacts anyway (VACUUM is lossless either way).
+
+Each DB backup is a compressed file next to the queue (<queue>.pre-<command>-<time>.bak.gz).
+Only the ${QUEUE_BACKUPS_KEPT} newest backups of a queue are kept. Restore one with gunzip.
 
 Public connectors: ${BUNDLED_CONNECTOR_IDS.join(", ")}. Connector ids are case-insensitive
 and underscores normalize to hyphens (claude_code == claude-code).
@@ -2306,7 +2310,7 @@ export function retryLocalOutboxDeadLetters(options: CliOptions): RetryDeadLette
       options.sourceInstanceId ? { sourceInstanceId: options.sourceInstanceId } : {}
     );
     const dryRun = !options.apply;
-    const backupPath = dryRun ? null : backupSqliteDb(outbox, dbPath, "retry-dead-letters");
+    const backupPath = dryRun ? null : backupQueue(outbox, dbPath, "retry-dead-letters");
     const result = outbox.requeueDeadLetters({
       dryRun,
       ...(options.deadLetterKind ? { kind: options.deadLetterKind } : {}),
@@ -3458,7 +3462,7 @@ export function pruneSentOutboxRows(options: CliOptions): PruneSentOutput {
 
     // For dry-run, preview the match count without acquiring a write lock.
     // For apply, back up first then delete.
-    const backupPath = dryRun ? null : backupSqliteDb(outbox, dbPath, "prune-sent");
+    const backupPath = dryRun ? null : backupQueue(outbox, dbPath, "prune-sent");
     const result = outbox.pruneSent(pruneInput);
     const statusAfter = summaryCounts(
       outbox.summary(options.sourceInstanceId ? { sourceInstanceId: options.sourceInstanceId } : {})
@@ -3627,7 +3631,7 @@ export function compactOutbox(options: CliOptions): CompactOutput {
       };
     }
 
-    const backupPath = backupSqliteDb(outbox, dbPath, "compact");
+    const backupPath = backupQueue(outbox, dbPath, "compact");
     const result = outbox.compact();
     return {
       backup_path: backupPath,
@@ -3673,13 +3677,6 @@ function compactAppliedNote(result: LocalDeviceOutboxCompactResult, nonSucceeded
     `(${result.before.pageCount} → ${result.after.pageCount} pages).${forcedNote} ` +
     "Run `pdpp-local-collector status` to confirm the new outbox size."
   );
-}
-
-function backupSqliteDb(outbox: Pick<LocalDeviceOutbox, "backupTo">, dbPath: string, label: string): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupPath = `${dbPath}.pre-${label}-${stamp}.bak`;
-  outbox.backupTo(backupPath);
-  return backupPath;
 }
 
 /**
