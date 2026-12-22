@@ -9764,9 +9764,6 @@ async function getReviewedPendingConsentProjection(
     }
     return getPendingConsentBatch(request, row, opts);
   }
-  if (opts.ownerExpiresAt !== undefined && persisted.artifact.expires_at !== opts.ownerExpiresAt) {
-    throw bindingError("invalid_request", "This request is already reviewed with a different end. Start again to change it.");
-  }
   const artifactStreams = Array.isArray(persisted.artifact.resolved_streams)
     ? (persisted.artifact.resolved_streams as StreamSelection[])
     : [];
@@ -9847,6 +9844,15 @@ export async function getPendingConsent(
   }
 }
 
+/**
+ * True when a review call carries the owner's own choice: what to leave out, or when the access ends. Such a call
+ * replaces an earlier review of the same request. The approval still has to name the revision it read, so an
+ * approval of the earlier review is refused after that.
+ */
+function statesOwnerChoice(opts: PendingConsentDisplayOptions): boolean {
+  return opts.finalizeReview === true && (opts.sourceNarrowing !== undefined || opts.ownerExpiresAt !== undefined);
+}
+
 async function displayPendingConsent(
   deviceCode: string,
   row: PendingConsentRow,
@@ -9860,7 +9866,7 @@ async function displayPendingConsent(
   if (isLifecycleRecoveryRequest(request)) {
     throw lifecycleRecoveryHasItsOwnPage();
   }
-  if (hasPersistedApprovalReview(row)) {
+  if (hasPersistedApprovalReview(row) && (isStagedBatchRequest(request) || !statesOwnerChoice(opts))) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
   }
   if (isStagedBatchRequest(request)) {

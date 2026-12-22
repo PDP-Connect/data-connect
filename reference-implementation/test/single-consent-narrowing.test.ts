@@ -100,6 +100,30 @@ test("the page for a request from one source lets the owner share less", async (
     assert.equal(inputs(after, "narrow_streams_0").length, 0, "a reviewed request offers no choices");
   });
 
+  await t.test("a later review with a smaller choice replaces the earlier review", async () => {
+    const requestUri = await staged([{ name: "top_artists", view: "full" }, { name: "saved_tracks", necessity: "optional", view: "full" }]);
+    const whole = await post(`${as}/consent/review`, { request_uri: requestUri });
+    assert.deepEqual(reviewed(whole.body).map((stream) => stream.name), ["top_artists", "saved_tracks"]);
+    const less = await post(`${as}/consent/review`, {
+      request_uri: requestUri,
+      source_narrowing: { 0: { declined_streams: ["saved_tracks"], fields: { top_artists: ["id", "name"] } } },
+    });
+    assert.equal(less.status, 200, JSON.stringify(less.body));
+    assert.deepEqual(reviewed(less.body).map((stream) => stream.name), ["top_artists"]);
+    assert.notEqual(less.body.approval_review_revision, whole.body.approval_review_revision);
+
+    const again = await post(`${as}/consent/review`, { request_uri: requestUri });
+    assert.equal(again.body.approval_review_revision, less.body.approval_review_revision, "a call with no choice reads the review as it stands");
+
+    const approve = (revision: unknown) =>
+      post(`${as}/consent/approve`, { approval_review_revision: revision, confirm_reviewed_decision: "true", request_uri: requestUri });
+    const stale = await approve(whole.body.approval_review_revision);
+    assert.ok(stale.status >= 400, "the review the owner replaced cannot be approved");
+    const approved = await approve(less.body.approval_review_revision);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.deepEqual((approved.body.grant as { streams: { name: string }[] }).streams.map((stream) => stream.name), ["top_artists"]);
+  });
+
   await t.test("nothing ticked is refused, never read as everything asked for", async () => {
     const requestUri = await staged([
       { name: "top_artists", necessity: "optional", view: "full" },

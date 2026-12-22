@@ -103,12 +103,18 @@ test("the owner's end is on the review, the grant and nothing later", async (t) 
 
   await t.test("a continuous grant ends when the owner said", async () => {
     const request = await staged("continuous");
+    const first = await post(`${as}/consent/review`, { ...request, expires_at: inHours(72) });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
     const end = inHours(48);
     const review = await post(`${as}/consent/review`, { ...request, expires_at: end });
     assert.equal(review.status, 200, JSON.stringify(review.body));
     assert.equal(reviewedEnd(review.body), end);
-    const changed = await post(`${as}/consent/review`, { ...request, expires_at: inHours(72) });
-    assert.equal(changed.status, 400, "a reviewed end cannot change");
+    const stale = await post(`${as}/consent/approve`, {
+      approval_review_revision: first.body.approval_review_revision,
+      confirm_reviewed_decision: "1",
+      request_uri: request.request_uri,
+    });
+    assert.ok(stale.status >= 400, "the review the owner replaced cannot be approved");
     const approved = await post(`${as}/consent/approve`, {
       approval_review_revision: review.body.approval_review_revision,
       confirm_reviewed_decision: "1",
