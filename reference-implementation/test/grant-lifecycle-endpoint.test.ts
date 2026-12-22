@@ -208,6 +208,10 @@ async function lifecycleOfTwoGrants(storage: { databaseUrl?: string; storageBack
     assert.deepEqual(wrong.entry, { error: "invalid_instruction", grant_id: kept.grantId });
     const ended = await ask({ grant_id: kept.grantId, pdpp_disposition: "delete", token: kept.token });
     assert.deepEqual([ended.entry.read_state, ended.entry.held_data], ["revoked", "erase"], JSON.stringify(ended.body));
+    assert.ok(
+      Date.parse(String(ended.entry.assessed_at)) >= Date.parse(String(ended.entry.ended_at)),
+      "the answer that ends a grant is assessed no earlier than that ending"
+    );
     const afterwards = await ask({ grant_id: kept.grantId, token: kept.token });
     assert.deepEqual([afterwards.entry.ended_at, afterwards.entry.erasure], [ended.entry.ended_at, ended.entry.erasure]);
   } finally {
