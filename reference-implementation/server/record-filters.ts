@@ -606,9 +606,10 @@ export function passesRequestFilters(
       continue;
     }
 
+    // Compare to the last digit. A stored value in an older loose form (no zone, a space for the T) has no exact
+    // reading, so it keeps the comparison below, the same one the SQL paths make.
     const format = filter.fieldSchema?.format;
-    if (filter.typedOperators && (format === "date" || format === "date-time")) {
-      if (typeof value !== "string") return false;
+    if (filter.typedOperators && typeof value === "string" && (format === "date" || format === "date-time") && compareRecordBounds(value, value, format) !== null) {
       for (const [operator, bound] of Object.entries(filter.typedOperators)) {
         const comparison = compareRecordBounds(value, bound, format);
         if (comparison === null ||
