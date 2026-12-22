@@ -175,6 +175,29 @@ test("a record key is decoded once in the path: each key reads, windows and dele
       }
     }
 
+    // Round trip: every id a list returns is the key the detail route takes after one encoding.
+    const list = await fetchJson(base, client);
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const listedIds = (list.body.data as JsonObject[]).map((record) => String(record.id ?? (record.data as JsonObject).id));
+    assert.deepEqual([...listedIds].sort(), [...KEYS].sort());
+    for (const listedId of listedIds) {
+      const roundTrip = await fetchJson(`${base}/${encodeURIComponent(listedId)}`, client);
+      assert.equal(roundTrip.status, 200, `list id ${JSON.stringify(listedId)} reads back: ${JSON.stringify(roundTrip.body)}`);
+      assert.equal((roundTrip.body.data as JsonObject).id, listedId);
+    }
+
+    // The request is checked before the lookup: a bad field, or a view (which a single read does not take), is 400 even
+    // when the row does not exist; a valid request for a missing row is 404.
+    const missingPath = `${base}/${encodeURIComponent("no/such %key é")}?${ownerScope}`;
+    const badField = await fetchJson(`${missingPath}&fields=id,nope_field`, owner);
+    assert.equal(badField.status, 400, JSON.stringify(badField.body));
+    assert.equal((badField.body.error as JsonObject).code, "unknown_field");
+    const badView = await fetchJson(`${missingPath}&view=nope_view`, owner);
+    assert.equal(badView.status, 400, JSON.stringify(badView.body));
+    assert.equal((badView.body.error as JsonObject).code, "invalid_request");
+    const validMissing = await fetchJson(`${missingPath}&fields=id,name`, owner);
+    assert.equal(validMissing.status, 404, JSON.stringify(validMissing.body));
+
     // A key that is written as the literal text of another key's encoding is a different record: asking for it
     // never answers the other one, and an encoded text that no record holds is not found.
     const missing = await fetchJson(`${base}/${encodeURIComponent("never%2Fstored")}`, client);
@@ -199,3 +222,48 @@ async function loadGithubManifest(): Promise<JsonObject> {
   const path = new URL("../fixtures/seed-manifests/github.json", import.meta.url);
   return JSON.parse(await readFile(path, "utf8")) as JsonObject;
 }
+
+test("a compound primary key round-trips from list id to detail read", async () => {
+  const server = await startServer({
+    ownerAuthSubjectId: OWNER_SUBJECT,
+    asPort: 0,
+    dbPath: ":memory:",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const manifest = await loadGithubManifest();
+    const stream = (manifest.streams as JsonObject[]).find((entry) => entry.name === STREAM) as JsonObject;
+    stream.primary_key = ["id", "name"];
+    const regResp = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(regResp.status, 201, "register compound-key connector");
+    const ownerToken = await issueOwnerToken(asUrl, OWNER_SUBJECT);
+    await seedDefaultGrantInstance(CONNECTOR_ID, OWNER_SUBJECT);
+    await ingestNdjson(rsUrl, ownerToken, [
+      { data: { id: "a/b", name: "x% é" }, emitted_at: "2026-01-01T00:00:00Z", key: ["a/b", "x% é"] },
+    ]);
+    const owner = { headers: { Authorization: `Bearer ${ownerToken}` } };
+    const base = `${rsUrl}/v1/streams/${STREAM}/records`;
+    const ownerScope = `connector_id=${encodeURIComponent(CONNECTOR_ID)}`;
+    const list = await fetchJson(`${base}?${ownerScope}`, owner);
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const listed = (list.body.data as JsonObject[])[0];
+    assert.ok(listed);
+    const listedId = String(listed.id ?? (listed.data as JsonObject).id);
+    assert.equal(listedId, JSON.stringify(["a/b", "x% é"]));
+    const detail = await fetchJson(`${base}/${encodeURIComponent(listedId)}?${ownerScope}`, owner);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.equal((detail.body.data as JsonObject).id, "a/b");
+    assert.equal((detail.body.data as JsonObject).name, "x% é");
+  } finally {
+    await closeTestServer(server);
+  }
+});

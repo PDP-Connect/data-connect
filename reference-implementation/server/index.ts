@@ -2155,7 +2155,7 @@ function validateRequestedQueryFieldParams(
   const allowedFields = new Set(Object.keys(manifestStream?.schema?.properties || {}));
   const warnings = grantFields ? omitUnavailableGrantedFields(requestParams, allowedFields, grantFields) : [];
 
-  if (allowedFields.size && Array.isArray(requestParams.fields)) {
+  if (manifestStream && Array.isArray(requestParams.fields)) {
     const unknownFields = (requestParams.fields as string[]).filter(
       (field: string) => !allowedFields.has(field) && !grantFields?.includes(field)
     );
