@@ -1591,12 +1591,12 @@ export function renderLifecycleRecoveryHtml(
   });
 }
 
-function renderConsentPolicyLinks(clientDisplay: ConsentClientDisplay | null, ui: ConsentUiRenderer): string {
-  if (!clientDisplay || clientDisplay.policyLinks.length === 0) return "";
-  return `<p class="hosted-ui-client-policy-links">${clientDisplay.policyLinks
+function renderConsentPolicyLinks(links: readonly ClientPolicyLink[] | undefined, ui: ConsentUiRenderer): string {
+  if (!links?.length) return "";
+  return `<p class="hosted-ui-client-policy-links" data-approval-client-policy-links>${links
     .map(
       (link) =>
-        `<a href="${ui.escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer" data-approval-app-link="${link.kind}"><bdi>${ui.escapeHtml(link.label)}</bdi></a>`
+        `<a href="${ui.escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer nofollow" data-approval-app-link="${link.kind}"><bdi>${ui.escapeHtml(link.label)}</bdi></a>`
     )
     .join(" · ")}</p>`;
 }
@@ -1659,7 +1659,7 @@ function headlineName(client: ConsentTrustFacts): string | null {
 }
 
 export function renderSingleConsentIdentity(
-  client: ConsentTrustFacts,
+  client: ConsentTrustFacts & Partial<Pick<ConsentClientDisplay, "policyLinks">>,
   ui: ConsentUiRenderer,
   claims: string,
   returnHost?: string | null,
@@ -1671,8 +1671,9 @@ export function renderSingleConsentIdentity(
   const factsLine = identity.address ? `<p class="hosted-ui-client-trust" data-approval-address><bdi>${ui.escapeHtml(identity.address)}</bdi></p>` : "";
   const warning = identity.warning ? `<p class="hosted-ui-approval-attention" data-approval-warning>${identity.warning}</p>` : "";
   // How far this server checked the app, for a reader of the page that is not a person.
+  const authored = [claims, renderConsentPolicyLinks(client.policyLinks, ui)].join("");
   const trust = client.isUnverified ? "unverified" : client.verifiedDomain ? "domain" : "operator";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><div data-approval-identity data-approval-app-trust="${trust}"><p data-approval-claim><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</div></section>`;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><div data-approval-identity data-approval-app-trust="${trust}"><p data-approval-claim><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${authored ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${authored}</div>` : ""}</div></section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
@@ -1749,7 +1750,7 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
       recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
       dateLimits.length ? `<div data-approval-date-limit>${dateLimits.map((line, index) => `<p class="pdpp-caption"><bdi>${renderDateLimit(line, index)}</bdi></p>`).join("")}</div>` : "",
     ].join("");
-    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name data-authorship="manifest"><bdi${displayedLanguageAttribute(display?.streamLabelLanguages?.[stream.name], ui)}>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
+    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name="${ui.escapeHtml(stream.name)}" data-authorship="manifest"><bdi${displayedLanguageAttribute(display?.streamLabelLanguages?.[stream.name], ui)}>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
   }).join("");
 }
 
@@ -1956,6 +1957,7 @@ interface ApprovalReviewStream {
   fields: string[];
   instance_ids: string[];
   name: string;
+  required_fields?: string[];
   resources?: string[];
   time_constraint?: { field: string; since?: string; until?: string };
 }
@@ -2337,13 +2339,16 @@ interface ClientPolicyLink {
 function buildClientPolicyLinks(
   clientDisplay: PendingGrantRequestClientDisplay | null | undefined
 ): ClientPolicyLink[] {
+  const localLink = (value: unknown): string | null => {
+    if (typeof value !== "string" || !URL.canParse(value)) return null;
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  };
+  const policy = localLink(clientDisplay?.policy_uri);
+  const terms = localLink(clientDisplay?.tos_uri);
   const links: ClientPolicyLink[] = [];
-  if (clientDisplay?.policy_uri) {
-    links.push({ href: clientDisplay.policy_uri, kind: "policy", label: "Privacy policy" });
-  }
-  if (clientDisplay?.tos_uri) {
-    links.push({ href: clientDisplay.tos_uri, kind: "terms", label: "Terms of service" });
-  }
+  if (policy) links.push({ href: policy, kind: "policy", label: "Privacy policy" });
+  if (terms) links.push({ href: terms, kind: "terms", label: "Terms of service" });
   return links;
 }
 
@@ -2482,9 +2487,46 @@ function buildReviewedClientFacts(client: ApprovalReviewClient): Array<{ label: 
   ];
 }
 
+function reviewedRequiredFields(stream: ApprovalReviewStream): string | undefined {
+  return Array.isArray(stream.required_fields) ? displayList(stream.required_fields) : undefined;
+}
+
+/** The same exact reviewed facts can be opened in-place without leaving or submitting this review. */
+export function renderReviewedScopeFacts(
+  stream: ApprovalReviewStream,
+  ui: Pick<ConsentUiRenderer, "escapeHtml">,
+  label = consentStreamLabel(stream.name),
+): string {
+  const floor = reviewedRequiredFields(stream);
+  return `<section data-approval-stream-facts="${ui.escapeHtml(stream.name)}">
+    <h4 class="pdpp-title"><bdi>${ui.escapeHtml(label)}</bdi></h4>
+    <p data-approval-exact-fields>Fields: <bdi>${ui.escapeHtml(displayList(stream.fields))}</bdi></p>
+    <p data-approval-exact-instances>Instance IDs: <bdi>${ui.escapeHtml(displayList(stream.instance_ids))}</bdi></p>
+    ${floor === undefined ? "" : `<p data-approval-exact-floor>Always included fields: <bdi>${ui.escapeHtml(floor)}</bdi></p>`}
+  </section>`;
+}
+
+function renderFinalReviewFacts(
+  client: ApprovalReviewClient,
+  selections: readonly (SingleApprovalReviewArtifact | ApprovalReviewSourceEntry)[],
+  ui: ConsentUiRenderer,
+  displays: readonly (ConsentDeclarationDisplay | undefined)[],
+): string {
+  return `<details class="hosted-ui-details" data-approval-final-facts>
+    <summary>Exact approval facts</summary>
+    <p>Client ID: <bdi data-approval-client-id>${ui.escapeHtml(client.client_id)}</bdi></p>
+    ${selections.map((selection, index) => `<section>
+      ${selections.length > 1 ? `<h3 class="pdpp-heading">Data source ${index + 1}</h3>` : ""}
+      <p>Purpose code: <bdi data-approval-purpose-code>${ui.escapeHtml(selection.purpose_code)}</bdi></p>
+      ${selection.resolved_streams.map((stream) => renderReviewedScopeFacts(stream, ui, consentStreamLabel(stream.name, displays[index]))).join("")}
+    </section>`).join("")}
+  </details>`;
+}
+
 function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRenderer, display?: ConsentDeclarationDisplay): string {
   return streams
     .map((stream) => {
+      const floor = reviewedRequiredFields(stream);
       const timeFacts = stream.time_constraint
         ? [
             { label: "Time field", value: stream.time_constraint.field },
@@ -2497,6 +2539,7 @@ function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRen
         children: `<h4 class="pdpp-title"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></h4>${ui.renderKeyValueList([
           { label: "Instance IDs", value: displayList(stream.instance_ids) },
           { label: "Fields", value: displayList(stream.fields) },
+          ...(floor === undefined ? [] : [{ label: "Always included fields", value: floor }]),
           { label: "Resources", value: displayList(stream.resources) },
           ...timeFacts,
         ])}`,
@@ -2787,7 +2830,7 @@ function buildSourceNarrowingControls(
       const locked = requiredStreams.has(stream.name);
       const streamToggle = `<label class="hosted-ui-narrow-stream"><input type="checkbox" data-narrow-key="${encoded}" name="narrow_streams_${index}" value="${ui.escapeHtml(
         stream.name
-      )}" checked${locked ? " disabled" : ""}${formAttribute} /> <span class="hosted-ui-stream-name"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, card.consentDisplay))}</bdi></span>${locked ? ' <span class="pdpp-caption">Required by the app</span>' : ""}</label>${locked ? `<input type="hidden" name="narrow_streams_${index}" value="${ui.escapeHtml(stream.name)}"${formAttribute} />` : ""}`;
+      )}" checked${locked ? " disabled" : ""}${formAttribute} /> <span class="hosted-ui-stream-name"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, card.consentDisplay))}</bdi></span> <span class="pdpp-caption" data-approval-necessity>${locked ? "Required by the app" : "Optional"}</span></label>${locked ? `<input type="hidden" name="narrow_streams_${index}" value="${ui.escapeHtml(stream.name)}"${formAttribute} />` : ""}`;
 
       const fields = Array.isArray(stream.fields) ? stream.fields : null;
       const required = new Set(card.consentDisplay?.requiredFields?.[stream.name]);
@@ -2990,10 +3033,11 @@ function renderBatchCopies(
   sources: ConsentSummarySource[],
   ui: ConsentUiRenderer,
   live = false,
+  markRetention = false,
 ): string {
   const statements = cards.map(card => approvalRetention(app, card.retention));
   if (new Set(statements).size <= 1) {
-    return renderApprovalCopies(app, ui, statements);
+    return renderApprovalCopies(app, ui, statements, undefined, markRetention);
   }
   return renderApprovalCopies(app, ui) + statements.map((statement, index) => {
     if (!statement) {
@@ -3001,7 +3045,7 @@ function renderBatchCopies(
     }
     const card = cards[index];
     const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
-    return `<p class="pdpp-body"${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · <bdi>${ui.escapeHtml(statement)}</bdi></p>`;
+    return `<p class="pdpp-body"${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · <bdi${markRetention ? " data-approval-retention-promise" : ""}>${ui.escapeHtml(statement)}</bdi></p>`;
   }).join("");
 }
 
@@ -3095,15 +3139,14 @@ function renderReviewedBatchConsentHtml(
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderBatchDuration(cards, review.expires_at, sources, ui),
-      after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
+      after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui, false, true), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(sources, ui) + renderUnavailableStreamNotice(pending),
     }),
-    renderConsentPolicyLinks(clientDisplay, ui),
     renderApprovalFoot({
       actions,
       formId: REVIEWED_ALLOW_FORM_ID,
       summary: batchSummaryLine(cards, review.expires_at),
-      technical: renderConsentDetails(ui.renderSurface({
+      technical: renderFinalReviewFacts(review.client, review.sources, ui, cards.map(({ consentDisplay }) => consentDisplay)) + renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
         ...buildReviewedClientFacts(review.client),
@@ -3240,7 +3283,6 @@ function renderBatchConsentHtml(
       after: renderAfterYouAllow(copies, renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: [sourceSelection, sourceFormId ? "" : renderConsentKinds(sources, ui)].join("\n"),
     }),
-    renderConsentPolicyLinks(clientDisplay, ui),
     renderApprovalFoot({
       actions: actions.filter(Boolean).join("\n"),
       formId: sourceFormId ?? REVIEWED_ALLOW_FORM_ID,
@@ -3317,9 +3359,11 @@ ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${
   });
 }
 
-function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: string[] = [], keep = approvalCopies(app)): string {
+function renderApprovalCopies(
+  app: string, ui: ConsentUiRenderer, retention: string[] = [], keep = approvalCopies(app), markRetention = false,
+): string {
   return [keep, ...new Set(retention.filter(Boolean))]
-    .map(sentence => `<p class="pdpp-body"><bdi>${ui.escapeHtml(sentence)}</bdi></p>`).join("");
+    .map((sentence, index) => `<p class="pdpp-body"><bdi${markRetention && index > 0 ? " data-approval-retention-promise" : ""}>${ui.escapeHtml(sentence)}</bdi></p>`).join("");
 }
 
 export function renderHostedMcpDecisionReview(
@@ -3442,10 +3486,9 @@ function renderReviewedSingleConsentHtml(
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui, review.access_mode),
-      after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
+      after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)], undefined, true), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui) + renderUnavailableStreamNotice(pending),
     }),
-    renderConsentPolicyLinks(clientDisplay, ui),
     buildSingleConsentFoot({
       csrfFieldName,
       csrfToken,
@@ -3453,7 +3496,7 @@ function renderReviewedSingleConsentHtml(
       requestUri,
       summary: approvalSummaryLine(groups.length, duration),
       ui,
-      technical: renderSingleConsentTechnical(ui.renderSurface({
+      technical: renderFinalReviewFacts(review.client, [review], ui, [pending.consentDisplay]) + renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
       children: [
         renderAuthorshipBlock(
@@ -3611,7 +3654,6 @@ export function renderPendingGrantConsentHtml(
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing + renderUnavailableStreamNotice(pending),
     }),
-    renderConsentPolicyLinks(clientDisplay, ui),
     buildSingleConsentFoot({
       csrfFieldName,
       csrfToken,
@@ -5224,7 +5266,8 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     : options;
   const introduction = clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui);
   const identity = renderSingleConsentIdentity(
-    clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, nameNotice: "This app did not provide a name." },
+    // The app's links end this page, under the sources.
+    clientDisplay ? { ...clientDisplay, policyLinks: [] } : { displayName: clientName, isUnverified: true, verifiedDomain: null, nameNotice: "This app did not provide a name." },
     ui,
     "",
     knownRedirectHost([redirectUri])
@@ -5245,7 +5288,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 
   // With sources to choose from, the page scrolls above a pinned decision bar, so what follows the
   // list scrolls with it; nothing sits under the bar to take screen from the terms above it.
-  const policyLinks = renderConsentPolicyLinks(clientDisplay, ui);
+  const policyLinks = renderConsentPolicyLinks(clientDisplay?.policyLinks, ui);
   const pickerSections = rows.length
     ? `<div class="hosted-ui-picker-scroll">${introduction}<div data-approval-terms>${pickerIdentity}<div data-approval-groups>${pickerChoices.join("")}</div></div>${policyLinks}${requestDetails}</div>`
     : [pickerIdentity, ...pickerChoices].join("");

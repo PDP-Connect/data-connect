@@ -93,7 +93,7 @@ test("Postgres owner retained review keeps exact approved text and language afte
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     await exercise(async (sql, values) => {
       let bind = 0;
-      return postgresQuery(sql.replaceAll("?", () => `${++bind}`), values);
+      return postgresQuery(sql.replaceAll("?", () => `$${++bind}`), values);
     }, async () => {
       await closePostgresStorage();
       await initPostgresStorage({ backend: "postgres", databaseUrl });
