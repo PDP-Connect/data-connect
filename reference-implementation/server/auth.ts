@@ -5485,15 +5485,6 @@ function coerceAiTrainingConsent(value: unknown): boolean | null {
   throw err;
 }
 
-function rejectWithdrawnTrainingPurpose(selection: GrantSelection): void {
-  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training") {
-    const err: AuthError = new Error("AI training is not supported by this server");
-    err.code = "invalid_request";
-    err.param = "purpose_code";
-    throw err;
-  }
-}
-
 function requireSqliteReviewedInstancesActive(checks: ReviewedInstanceCheck[]): void {
   for (const check of checks) {
     const row = getOne(referenceQueries.authConnectorInstancesGetReviewedActive, [
@@ -9038,16 +9029,6 @@ async function rejectStagedBatchApproval(
 }
 
 function requireBatchEntryPolicy(approvedEntries: BatchEntry[]): void {
-  for (const entry of approvedEntries) {
-    if (entry.selection.purpose_code === "https://pdpp.dev/purpose/ai_training") {
-      const err: AuthError = new Error(
-        "Staged batch consent does not cover ai_training; request it as a single-entry grant"
-      );
-      err.code = "invalid_request";
-      err.param = "purpose_code";
-      throw err;
-    }
-  }
   const approvedAccessModes = new Set(approvedEntries.map((entry) => entry.selection.access_mode || null));
   if (approvedAccessModes.size > 1) {
     const err: AuthError = new Error(
@@ -9883,7 +9864,6 @@ async function displayPendingConsent(
       : null;
     if (opts.finalizeReview && opts.subjectId) {
       const aiTrainingConsented = coerceAiTrainingConsent(opts.ai_training_consented);
-      rejectWithdrawnTrainingPurpose(request.selection);
       const artifact = buildApprovalReviewArtifact({
         aiTrainingConsented,
         client: request.client,
@@ -10009,12 +9989,6 @@ export async function approveGrant(
   }
 
   const { selection } = request;
-
-  // The AS MUST obtain explicit affirmative consent before issuing ai_training grants.
-  // A missing affirmation is a consent-policy rejection, not an internal failure;
-  // surface it as a typed PDPP error envelope (status 400, code `invalid_request`)
-  // so callers do not see it as a generic 500.
-  rejectWithdrawnTrainingPurpose(selection);
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
@@ -11323,14 +11297,6 @@ function prepareChildGrantForPackage({
   reviewDigest?: string | null;
 }): { grant: GrantEnvelope; expiresAt: string | null; grantIssuedEvent: AuthSpineEventInput } {
   const { selection } = request;
-
-  // Hosted MCP packages never carry ai_training; reject if a client tries.
-  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training") {
-    const err: AuthError = new Error("Hosted MCP package consent does not cover ai_training");
-    err.code = "invalid_request";
-    err.param = "purpose_code";
-    throw err;
-  }
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();

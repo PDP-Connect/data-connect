@@ -223,6 +223,10 @@ const purposePhrases = new Map([
   ["assist.summarize", "to summarize your data"],
 ]);
 
+/** The withdrawn code names training but carries no permission for it (Core section 6), so the page says so. */
+const TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
+const noTrainingPermission = " Allowing this does not give it permission to train AI models on your data.";
+
 /**
  * The app's stated purpose, as its own claim. Its own words are quoted exactly as they came, punctuation included:
  * every page that shows the quote gets it from here and changes no word of it. A known purpose code is told in
@@ -230,13 +234,14 @@ const purposePhrases = new Map([
  */
 export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
   const quoted = description?.trim() || "";
+  const limit = [quoted, code?.trim()].includes(TRAINING_PURPOSE) ? noTrainingPermission : "";
   const text = quoted.replace(/[.!?]$/u, "");
   const known = purposePhrases.get(text);
   if (!known && text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)) {
-    return `${app} says: “${quoted}”`;
+    return `${app} says: “${quoted}”${limit && text === quoted ? "." : ""}${limit}`;
   }
   const phrase = known ?? purposePhrases.get(code?.trim() || text);
-  return phrase ? `${app} says it wants your data ${phrase}.` : "";
+  return phrase ? `${app} says it wants your data ${phrase}.${limit}` : "";
 }
 
 export const recordIdentifierDisclosure =
