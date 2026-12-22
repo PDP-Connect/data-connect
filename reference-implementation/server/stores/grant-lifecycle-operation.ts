@@ -39,9 +39,9 @@ type Step =
   | { readonly kind: "all"; readonly query: ReadManyQuery; readonly key: string }
   | { readonly kind: "adopt"; readonly credential: Parameters<typeof recordSqliteLifecycleCredential>[0] }
   | { readonly kind: "erase"; readonly grantId: string; readonly subjectId: string };
-type Work<Result> = Generator<Step, Result, unknown>;
+export type Work<Result> = Generator<Step, Result, unknown>;
 
-interface CoverageRow extends Record<string, unknown> {
+export interface CoverageRow extends Record<string, unknown> {
   client_id: string;
   current_status: string | null;
   disabled_at: string | null;
@@ -62,7 +62,7 @@ interface GrantRow {
   subject_id: string;
   window_ends_at: string | null;
 }
-interface TokenRow {
+export interface TokenRow {
   client_id: string;
   ended: number;
   expires_at: string | null;
@@ -83,10 +83,10 @@ const numbered = (sql: string): string => {
   return sql.replaceAll("?", () => `$${++index}`);
 };
 
-function* one<Row>(query: ReadOneQuery, params: readonly Value[]): Work<Row | null> {
+export function* one<Row>(query: ReadOneQuery, params: readonly Value[]): Work<Row | null> {
   return ((yield { kind: "one", query, params }) as Row | null) ?? null;
 }
-function* run(query: MutationQuery, params: readonly Value[]): Work<void> {
+export function* run(query: MutationQuery, params: readonly Value[]): Work<void> {
   yield { kind: "run", query, params };
 }
 function* coverageOf(token: string): Work<readonly CoverageRow[]> {
@@ -129,7 +129,7 @@ async function postgresStep(client: PostgresTransactionClient, step: Step): Prom
   }
 }
 
-function inOneTransaction<Result>(work: () => Work<Result>): Promise<Result> {
+export function inOneTransaction<Result>(work: () => Work<Result>): Promise<Result> {
   if (isPostgresStorageBackend()) {
     return withPostgresTransaction(async (client) => {
       const steps = work();
@@ -150,7 +150,7 @@ function inOneTransaction<Result>(work: () => Work<Result>): Promise<Result> {
 }
 
 /** The grants a token this server issued covers. A token issued before lifecycle records existed is recorded here. */
-function* identifyToken(token: string): Work<readonly CoverageRow[]> {
+export function* identifyToken(token: string): Work<readonly CoverageRow[]> {
   const known = yield* coverageOf(token);
   if (known.length > 0) return known;
   const access = yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [token]);
@@ -175,7 +175,7 @@ function* identifyToken(token: string): Work<readonly CoverageRow[]> {
 }
 
 /** Active access token, current refresh token, or recovery token. A retired token identifies a query and nothing more. */
-function* authenticatesWrite(token: string, coverage: readonly CoverageRow[], now: number): Work<boolean> {
+export function* authenticatesWrite(token: string, coverage: readonly CoverageRow[], now: number): Work<boolean> {
   const kind = coverage[0]?.token_kind;
   if (kind === undefined || coverage[0]?.disabled_at != null) return false;
   if (kind === "recovery_token") return true;

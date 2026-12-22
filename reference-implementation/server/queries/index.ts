@@ -186,6 +186,9 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantLifecycleReadGrant: ReadOneQuery;
   readonly authGrantLifecycleReadAccessToken: ReadOneQuery;
   readonly authGrantLifecycleReadRefreshToken: ReadOneQuery;
+  readonly authGrantLifecycleReadOwnerToken: ReadOneQuery;
+  readonly authGrantLifecycleFindCoveringRefreshFamily: ReadOneQuery;
+  readonly authGrantLifecycleEndAccessToken: MutationQuery;
   readonly authGrantLifecycleReadPackageGrants: ReadManyQuery;
   readonly authGrantLifecycleDisableClientGrantCredentials: MutationQuery;
   readonly authGrantLifecycleDisableCompromisedCredential: MutationQuery;
@@ -930,6 +933,9 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authGrantLifecycleReadGrant",
     "authGrantLifecycleReadAccessToken",
     "authGrantLifecycleReadRefreshToken",
+    "authGrantLifecycleReadOwnerToken",
+    "authGrantLifecycleFindCoveringRefreshFamily",
+    "authGrantLifecycleEndAccessToken",
     "authGrantLifecycleReadPackageGrants",
     "authGrantLifecycleDisableClientGrantCredentials",
     "authGrantLifecycleDisableCompromisedCredential",

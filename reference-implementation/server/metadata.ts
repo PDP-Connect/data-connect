@@ -1362,6 +1362,7 @@ export interface AuthorizationServerMetadataInput {
   codeChallengeMethodsSupported?: readonly string[] | null;
   deviceAuthorizationEndpoint?: string | null;
   deviceAuthorizationProfilesSupported?: readonly Record<string, unknown>[] | null;
+  revocationEndpoint?: string;
   grantLifecycleEndpoint?: string;
   grantTypesSupported?: readonly string[] | null;
   introspectionEndpoint: string;
@@ -1399,6 +1400,9 @@ export interface AuthorizationServerMetadata {
   pdpp_authorization_details_types_supported?: readonly string[];
   pdpp_device_authorization_profiles_supported?: readonly Record<string, unknown>[];
   /** Where an app asks what became of its grants and reports what it did with the data. */
+  revocation_endpoint?: string;
+  revocation_endpoint_auth_methods_supported?: readonly string[];
+  revocation_endpoint_auth_signing_alg_values_supported?: readonly string[];
   pdpp_grant_lifecycle_endpoint?: string;
   pdpp_pre_registered_public_clients?: readonly AuthorizationServerPublicClient[];
   pdpp_provider_connect_capabilities: Record<string, unknown>;
@@ -1430,6 +1434,7 @@ export function buildAuthorizationServerMetadata({
   deviceAuthorizationProfilesSupported,
   agentConnectEndpoint,
   grantLifecycleEndpoint,
+  revocationEndpoint,
   grantTypesSupported,
   responseTypesSupported,
 }: AuthorizationServerMetadataInput): AuthorizationServerMetadata {
@@ -1490,6 +1495,16 @@ export function buildAuthorizationServerMetadata({
   }
   if (deviceAuthorizationProfilesSupported?.length) {
     metadata.pdpp_device_authorization_profiles_supported = deviceAuthorizationProfilesSupported;
+  }
+  if (revocationEndpoint) {
+    // An app identifies itself here as it does at the token endpoint. RFC 8414 defaults to a client password otherwise.
+    metadata.revocation_endpoint = revocationEndpoint;
+    if (tokenEndpointAuthMethodsSupported?.length) {
+      metadata.revocation_endpoint_auth_methods_supported = tokenEndpointAuthMethodsSupported;
+    }
+    if (tokenEndpointAuthSigningAlgValuesSupported?.length) {
+      metadata.revocation_endpoint_auth_signing_alg_values_supported = tokenEndpointAuthSigningAlgValuesSupported;
+    }
   }
   if (grantLifecycleEndpoint) {
     metadata.pdpp_grant_lifecycle_endpoint = grantLifecycleEndpoint;
