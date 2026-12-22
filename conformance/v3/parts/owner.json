@@ -117,6 +117,11 @@
         "grants": "$.data[*]"
       }
     },
+    "grantConsent": {
+      "method": "GET",
+      "url": "{as}/_ref/grants/{grantId}/consent",
+      "as": "owner"
+    },
     "grantErase": {
       "method": "POST",
       "url": "{as}/grants/{grantId}/revoke",
