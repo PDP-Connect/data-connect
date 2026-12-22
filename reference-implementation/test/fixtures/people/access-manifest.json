@@ -115,6 +115,13 @@
 			"result": "not_applicable",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session."
 		},
+		"AS GET /_ref/access-endings/review": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/access-history-durability": {
 			"class": "public",
 			"evidence": "read",
@@ -930,6 +937,13 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS PATCH /oauth/register/:clientId": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/access-endings": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",

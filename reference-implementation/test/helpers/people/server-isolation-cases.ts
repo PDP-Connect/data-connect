@@ -85,6 +85,7 @@ export interface IsolationRow {
 
 /** A family owns fixture selection, not a copy of the manifest's route list. */
 const FAMILIES = [
+  "/_ref/access-endings",
   "/_ref/access-history-durability",
   "/_ref/app-access",
   "/_ref/app-history",
@@ -496,6 +497,10 @@ function request(
   if (template.startsWith("/_ref/clients")) {
     query.set("owner", "true");
   }
+  if (template === "/_ref/access-endings/review") {
+    query.set("action", "disconnect_client");
+    query.set("client_id", value("appClientId"));
+  }
   if (template === "/_ref/app-access/connect-questions") {
     query.set("client_id", value("appClientId"));
   }
@@ -534,6 +539,9 @@ function request(
   }
   if (template.includes("/state") && method === "PUT") {
     body = { state: { cursor: "isolation" } };
+  }
+  if (template === "/_ref/access-endings") {
+    body = { action: "disconnect_client", client_id: value("appClientId"), dispositions: {} };
   }
   if (template === "/_ref/app-access/remove") {
     body = {
@@ -632,6 +640,7 @@ type OwnControlProof =
   | "counted-own-records"
   | "approved-own-request"
   | "denied-own-request"
+  | "recognized-own-ending-choice"
   | "recognized-own-terminal-run"
   | "named-own-self";
 
@@ -642,6 +651,7 @@ const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
   "shared-setup-plan": "the owner bearer received the shared setup plan, which contains no person's connection or enrollment data",
   "approved-own-request": "the caller approved their own pending request",
   "denied-own-request": "the caller's pending request was durably denied",
+  "recognized-own-ending-choice": "the caller’s own grant needs an explicit disposition; an absent app is refused",
   "recognized-own-terminal-run": "the caller's terminal run reports its terminal state",
   "bodyless-selected-id": "A's seeded id succeeded where an unknown id failed",
   "counted-own-records": "A's selected connection returned records where an unknown connection returned none",
@@ -728,6 +738,11 @@ async function proveOwnControl(
       mine.status === 409 &&
       (mine.body as { error?: { code?: string } } | null)?.error?.code === "run_already_terminal") {
     return "recognized-own-terminal-run";
+  }
+  if (key === "AS POST /_ref/access-endings" && mine.status === 400 && absent?.status === 404 &&
+      (mine.body as { error?: { code?: string } } | null)?.error?.code === "invalid_request" &&
+      own.ids.grantId && containsTarget(mine.text, own.ids.grantId)) {
+    return "recognized-own-ending-choice";
   }
   if (mine.status < 200 || mine.status >= 300) {
     return null;
