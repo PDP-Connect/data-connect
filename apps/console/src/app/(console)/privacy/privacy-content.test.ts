@@ -11,9 +11,16 @@ import { PrivacyContent } from "./privacy-content.tsx";
 
 Object.assign(globalThis, { React });
 
-function render(builtInDesktopServer = false, durabilityStatements?: readonly string[]) {
-  return new JSDOM(renderToStaticMarkup(createElement(PrivacyContent, { builtInDesktopServer, durabilityStatements }))).window.document;
+function render(builtInDesktopServer = false, durabilityStatements?: readonly string[], durabilityUnavailable = false) {
+  return new JSDOM(renderToStaticMarkup(createElement(PrivacyContent, { builtInDesktopServer, durabilityStatements, durabilityUnavailable }))).window.document;
 }
+
+test("Privacy distinguishes unavailable backup information from an empty successful answer", () => {
+  assert.equal(render().querySelector("#restore-backup"), null);
+  const alert = render(false, undefined, true).querySelector('#restore-backup [role="alert"]');
+  assert.match(alert?.textContent ?? "", /Couldn’t read what a restored backup does to ended access/);
+  assert.equal(alert?.querySelector("button")?.textContent, "Try again");
+});
 
 test("Privacy opens with the approved overview and one closed keyboard disclosure", () => {
   const document = render();

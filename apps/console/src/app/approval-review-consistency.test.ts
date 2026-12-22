@@ -126,6 +126,7 @@ async function revoke(packageIds: string[]): Promise<string> {
   const form = new FormData();
   for (const id of packageIds) form.append("package_id", id);
   form.append("confirm_revoke", "yes");
+  form.append("pdpp_disposition", "keep");
   form.append("return_to", "/apps/pkg");
   try {
     await revokeGrantAccessAction(form);

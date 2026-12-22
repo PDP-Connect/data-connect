@@ -41,6 +41,34 @@ test("consent projection uses retained claims, revision and stream terms only", 
   assert.equal(Object.hasOwn(noClaims, "client_claims"), false);
 });
 
+test("an old review without a floor or declaration binding stays readable", () => {
+  const [stream] = review.resolved_streams;
+  assert.ok(stream);
+  const { required_fields: _omitted, ...legacy } = stream;
+  const evidence = projectGrantConsentEvidence({ ...input, raw: { ...review, resolved_streams: [legacy] } });
+  assert.ok(evidence);
+  assert.equal(evidence.review_digest, input.revision);
+  assert.equal(Object.hasOwn((evidence.streams as JsonRecord[])[0] ?? {}, "required_fields"), false);
+  assert.equal(Object.hasOwn(evidence, "declaration"), false);
+});
+
+type JsonRecord = Record<string, unknown>;
+
+test("two approved sources project only their own declaration and schema floor", () => {
+  const sources = [
+    { index: 0, source: { id: "source-a" }, source_declaration: { version: "1", digest: "sha256:fixture-a" },
+      resolved_streams: [{ name: "notes", fields: ["id"], required_fields: ["id"] }] },
+    { index: 1, source: { id: "source-b" }, source_declaration: { version: "2", digest: "sha256:fixture-b" },
+      resolved_streams: [{ name: "notes", fields: ["label"], required_fields: [] }] },
+  ];
+  const raw = { ...review, version: "reference.batch-approval-review.v1", approved_source_indexes: [0, 1], sources };
+  for (const entry of sources) {
+    const evidence = projectGrantConsentEvidence({ ...input, raw, sourceIndex: entry.index });
+    assert.deepEqual(evidence?.declaration, { source_id: entry.source.id, ...entry.source_declaration });
+    assert.deepEqual(evidence?.streams, entry.resolved_streams);
+  }
+});
+
 test("batch evidence contains only the verified approved member", () => {
   const raw = {
     ...review,

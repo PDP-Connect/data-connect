@@ -16,7 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { escapeHtml } from "../hosted-ui.ts";
-import { displayDefaultLanguage, displayInLanguage, lookupDisplayText, parseUiLocales, type DeclaredStreamDisplay, type ShownStreamDisplay } from "../language-lookup.ts";
+import { displayDefaultLanguage, displayInLanguage, isValidLanguageTag, lookupDisplayText, parseUiLocales, type DeclaredStreamDisplay, type ShownStreamDisplay } from "../language-lookup.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { type LifecycleRecoveryReview, renderLifecycleRecoveryDisclosure } from "../stores/lifecycle-recovery-review.ts";
@@ -1723,6 +1723,10 @@ function renderConsentSourceMark(icon: ConnectorIconLike | null | undefined, nam
   return `<span class="hosted-ui-consent-source-mark hosted-ui-consent-source-letter pdpp-connector-icon--letter" aria-hidden="true" data-approval-source-letter${style}>${escapeHtml(approvalSourceMarkLetter(name))}</span>`;
 }
 
+function displayedLanguageAttribute(value: unknown, ui: ConsentUiRenderer): string {
+  return isValidLanguageTag(value) ? ` lang="${ui.escapeHtml(value)}"` : "";
+}
+
 function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean, continuous: boolean): string {
   return streams.map(stream => {
     const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
@@ -1735,7 +1739,7 @@ function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclaratio
       recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
       dateLimits.length ? `<div data-approval-date-limit>${dateLimits.map((line) => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("")}</div>` : "",
     ].join("");
-    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
+    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><svg class="hosted-ui-reviewed-check" data-approval-reviewed-tick aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div data-approval-type-content><div data-approval-reviewed-type-name data-authorship="manifest"><bdi${displayedLanguageAttribute(display?.streamLabelLanguages?.[stream.name], ui)}>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
   }).join("");
 }
 
@@ -1750,7 +1754,15 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const mark = renderConsentSourceMark(icon, service || name);
     const types = renderConsentTypeRows(streams, display, ui, live, continuous);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
-    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source" data-approval-reviewed-source${evidence ?? ""}><span data-approval-reviewed-mark>${mark}</span><div><bdi data-approval-reviewed-source-name>${ui.escapeHtml(name)}</bdi>${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
+    const authoredSource = display?.sourceName;
+    const sourceLanguage = displayedLanguageAttribute(display?.sourceNameLanguage, ui);
+    const sourceFact = authoredSource && sourceLanguage && name !== authoredSource
+      ? `<span class="pdpp-caption"><bdi data-approval-declaration-label data-authorship="manifest"${sourceLanguage}>${ui.escapeHtml(authoredSource)}</bdi></span>`
+      : "";
+    const sourceNameAttributes = authoredSource && name === authoredSource
+      ? ` data-approval-declaration-label data-authorship="manifest"${sourceLanguage}`
+      : "";
+    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source" data-approval-reviewed-source${evidence ?? ""}><span data-approval-reviewed-mark>${mark}</span><div><bdi data-approval-reviewed-source-name${sourceNameAttributes}>${ui.escapeHtml(name)}</bdi>${sourceFact}${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
   return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-approval-read data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}<div data-approval-reviewed-sources>${groups}</div>${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
@@ -2012,6 +2024,8 @@ type ApprovalReviewArtifact = SingleApprovalReviewArtifact | BatchApprovalReview
 
 interface ConsentDeclarationDisplay {
   sourceName: string | null;
+  sourceNameLanguage?: string | null;
+  streamLabelLanguages?: Readonly<Record<string, string | null>>;
   streamLabels: Record<string, string | null>;
   allStreamsCount: number | null;
   fieldCounts?: Readonly<Record<string, number>>;

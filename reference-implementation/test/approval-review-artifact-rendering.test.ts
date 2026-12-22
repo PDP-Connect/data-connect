@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { parseHTML } from "linkedom";
@@ -55,6 +56,7 @@ interface ReviewStream {
   fields: string[];
   instance_ids: string[];
   name: string;
+  required_fields?: string[];
   resources?: string[];
   time_constraint?: { field: string; since?: string; until?: string };
 }
@@ -135,7 +137,7 @@ function sourceManifest() {
   };
 }
 
-async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
+async function startFixtureServer(dbPath: string): Promise<TestServerHandle> {
   // The consent page names a source that is not registered under its declared ID by
   // asking the signed registry catalog. An empty offline catalog keeps the test off the
   // network: the real client retries for about a minute per page when it is unreachable.
@@ -143,7 +145,11 @@ async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
     ...installedConnectorManifestRegistration,
     catalogLoader: async () => [],
   });
-  const server = (await startServer({ asPort: 0, connectorInstallService, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  return (await startServer({ asPort: 0, connectorInstallService, dbPath, quiet: true, rsPort: 0 })) as TestServerHandle;
+}
+
+async function setup(dbPath = ":memory:"): Promise<{ asUrl: string; server: TestServerHandle }> {
+  const server = await startFixtureServer(dbPath);
   const asUrl = `http://localhost:${server.asPort}`;
   const manifest = { ...loadSpotifyManifest(), source_declaration: sourceManifest().source_declaration };
   const registered = await fetch(`${asUrl}/connectors`, {
@@ -801,27 +807,32 @@ test("owner review omits an unavailable optional account and refuses required or
       body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
     });
 
-    const refusalMessages: string[] = [];
     for (const id of ["cin_approval_artifact_unavailable", pausedId]) {
       const uri = await stage(asUrl, [{ ...detail, streams: [retained, extra([id])] }]);
       const page = parseHTML(await defaultPage(asUrl, uri)).document;
       assert.match(page.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "", /accounts could not be used/);
       const { artifact, revision } = await finalizeJsonReview(asUrl, uri);
       assert.deepEqual(artifact.resolved_streams?.map(({ name }) => name), ["top_artists"]);
+      const reopened = parseHTML(await defaultPage(asUrl, uri)).document;
+      const note = reopened.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "";
+      assert.match(note, /accounts could not be used/);
+      assert.ok(!note.includes(id), "the reopened note does not identify an unavailable account");
+      assert.equal(Object.hasOwn(artifact, "approval_review_omissions_revision"), false);
       const { grant } = await approveJson(asUrl, uri, revision) as { grant: { streams: ReviewStream[] } };
       assert.deepEqual(grant.streams.map(({ name }) => name), ["top_artists"]);
 
       const requiredUri = await stage(asUrl, [{ ...detail, streams: [retained, extra([id], "required")] }]);
       const refused = await reviewRequest(requiredUri);
-      assert.equal(refused.status, 403);
       const refusedBody = await refused.text();
-      assert.match(refusedBody, /access_denied/);
       assert.ok(!refusedBody.includes(id));
-      const { error } = JSON.parse(refusedBody) as { error: { code: string; message: string } };
-      assert.equal(error.code, "access_denied");
-      refusalMessages.push(error.message);
+      if (id === pausedId) {
+        assert.equal(refused.status, 403, "the person's own account, which cannot be used now");
+        assert.equal((JSON.parse(refusedBody) as { error: { code: string } }).error.code, "access_denied");
+      } else {
+        // Nobody's account answers as somebody else's does: the link is not this person's to open.
+        assert.equal(refused.status, 404);
+      }
     }
-    assert.equal(refusalMessages[0], refusalMessages[1]);
 
     const partial = await stage(asUrl, [{ ...detail, streams: [retained, extra([INSTANCE_ID, pausedId])] }]);
     const partialReview = await reviewRequest(partial);
@@ -841,6 +852,8 @@ test("owner review omits an unavailable optional account and refuses required or
     assert.deepEqual(batch.artifact.sources?.map(({ resolved_streams }) => resolved_streams.map(({ name }) => name)), [
       ["top_artists"], ["top_artists"],
     ]);
+    const reopenedBatch = parseHTML(await defaultPage(asUrl, batchUri)).document;
+    assert.match(reopenedBatch.querySelector("[data-approval-omitted-unavailable]")?.textContent ?? "", /accounts could not be used/);
     const batchResult = await approveJson(asUrl, batchUri, batch.revision);
     assert.equal((batchResult.grant as { child_grants: unknown[] }).child_grants.length, 2);
 
@@ -848,6 +861,8 @@ test("owner review omits an unavailable optional account and refuses required or
     const staleUri = await stage(asUrl, [{ ...detail, streams: [retained, extra([pausedId])] }]);
     const stale = await finalizeJsonReview(asUrl, staleUri);
     assert.equal(stale.artifact.resolved_streams?.length, 2);
+    const noOmission = parseHTML(await defaultPage(asUrl, staleUri)).document;
+    assert.ok(!noOmission.querySelector("[data-approval-omitted-unavailable]"));
     await store.updateStatus(pausedId, { status: "paused", updatedAt: new Date().toISOString() });
     const grantCount = () => getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()?.count;
     const before = grantCount();
@@ -1066,6 +1081,7 @@ test("the owner sees the requested minimum and issuance keeps the fields and bou
       source_narrowing: { 0: { since: { top_artists: chosenSince } } },
     });
     assert.equal(Object.hasOwn(artifact, "requested_minimums"), false);
+    assert.deepEqual([...(artifact.resolved_streams?.[0]?.required_fields ?? [])].sort(), ["id", "name"]);
     const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
     const { document } = parseHTML(await technical.text());
     assert.equal(technical.status, 200);
@@ -1082,6 +1098,65 @@ test("the owner sees the requested minimum and issuance keeps the fields and bou
     assert.equal(Object.hasOwn(stream, "minimum"), false);
   } finally {
     await closeServer(server);
+  }
+});
+
+test("review freezes an equal or empty schema floor, not the requested minimum", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const floor of [["id", "name"], []]) {
+      if (floor.length === 0) {
+        const manifest = sourceManifest();
+        const [stream] = manifest.source_declaration.streams;
+        assert.ok(stream);
+        await registerConnector({ ...manifest, source_declaration: {
+          ...manifest.source_declaration,
+          declaration_version: "approval-artifact-empty-floor",
+          streams: [{ ...stream, schema: { ...stream.schema, required: [] } }],
+        } });
+      }
+      const detail = selection("Compare against the schema floor");
+      const [requested] = detail.streams as Record<string, unknown>[];
+      const uri = await stage(asUrl, [{ ...detail, streams: [{ ...requested, minimum: { fields: ["id", "name"] } }] }]);
+      const { artifact, revision } = await finalizeJsonReview(asUrl, uri);
+      const seen = artifact.resolved_streams?.[0]?.required_fields;
+      assert.ok(seen);
+      assert.deepEqual([...seen].sort(), floor);
+      const { grant } = await approveJson(asUrl, uri, revision) as { grant: { streams: ReviewStream[] } };
+      assert.deepEqual(grant.streams[0]?.required_fields, seen);
+    }
+  } finally { await closeServer(server); }
+});
+
+test("owner reads the same declaration and required fields after restarting the same database", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "approval-floor-"));
+  const dbPath = join(dir, "approval.db");
+  let server: TestServerHandle | undefined;
+  try {
+    const fixture = await setup(dbPath);
+    server = fixture.server;
+    const uri = await stage(fixture.asUrl, [selectionWithRetainedMinimum()]);
+    const { artifact, revision } = await finalizeJsonReview(fixture.asUrl, uri);
+    const { grant } = await approveJson(fixture.asUrl, uri, revision) as { grant: { grant_id: string } };
+    const read = async (asUrl: string) => {
+      const response = await fetch(`${asUrl}/_ref/grants/${grant.grant_id}/consent`);
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      return JSON.parse(body).evidence;
+    };
+    const before = await read(fixture.asUrl);
+    assert.equal(before.review_digest, revision);
+    assert.deepEqual(before.streams[0].required_fields, artifact.resolved_streams?.[0]?.required_fields);
+    assert.deepEqual(before.declaration, { source_id: SOURCE_ID, ...artifact.source_declaration });
+    await closeServer(server);
+    server = undefined;
+    closeDb();
+    server = await startFixtureServer(dbPath);
+    assert.deepEqual(await read(`http://localhost:${server.asPort}`), before);
+  } finally {
+    if (server) await closeServer(server);
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
   }
 });
 
@@ -1206,7 +1281,14 @@ for (const { ui_locales, name, label, language } of [
       ];
       assert.deepEqual((artifact as ReviewArtifact & { display_values?: unknown }).display_values, shown);
       const page = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, { headers: { "Accept-Language": "de" } });
-      const text = parseHTML(await page.text()).document.body.textContent ?? "";
+      const document = parseHTML(await page.text()).document;
+      const sourceLabel = document.querySelector("[data-approval-declaration-label]");
+      const streamLabel = document.querySelector('[data-approval-type="top_artists"] [data-approval-reviewed-type-name] bdi');
+      assert.equal(sourceLabel?.textContent, name);
+      assert.equal(sourceLabel?.getAttribute("lang"), language);
+      assert.equal(streamLabel?.textContent, label);
+      assert.equal(streamLabel?.getAttribute("lang"), language);
+      const text = document.body.textContent ?? "";
       for (const sentence of [
         name,
         label,
@@ -1221,6 +1303,7 @@ for (const { ui_locales, name, label, language } of [
       const evidence = await retained.text();
       assert.equal(retained.status, 200, evidence);
       assert.deepEqual(findMember(JSON.parse(evidence), "display_values"), shown);
+      assert.equal(findMember(JSON.parse(evidence), "review_digest"), revision);
     } finally {
       await closeServer(server);
     }
@@ -1255,6 +1338,10 @@ test("retained batch consent follows the indexed child and legacy account identi
     const approved = await approveJson(asUrl, uri, revision);
     assert.equal(findMember(artifact, "review_member_index"), undefined);
     assert.equal(findMember(approved, "review_member_index"), undefined);
+    assert.equal(artifact.sources?.length, 2);
+    for (const source of artifact.sources ?? []) {
+      assert.deepEqual([...(source.resolved_streams[0]?.required_fields ?? [])].sort(), ["id", "name"]);
+    }
 
     const packageGrant = approved.grant as { child_grants: Array<{ grant_id: string }> };
     const children = packageGrant.child_grants;

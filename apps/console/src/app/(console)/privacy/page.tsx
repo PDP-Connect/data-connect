@@ -16,15 +16,13 @@ export const metadata: Metadata = {
 };
 
 export default async function PrivacyPage() {
-  const durability = await getAccessHistoryDurability().catch(() => ({
-    statement: ["Couldn't read what a restored backup does to ended access. Reload to try again."],
-  }));
-  const statements = Array.isArray(durability?.statement) && durability.statement.every(line => typeof line === "string")
-    ? durability.statement : undefined;
+  const durability = await getAccessHistoryDurability().then(value => ({ value, unavailable: false }), () => ({ value: null, unavailable: true }));
+  const statements = Array.isArray(durability.value?.statement) && durability.value.statement.every(line => typeof line === "string")
+    ? durability.value.statement : undefined;
   return (
     <RecordroomShellWithPalette>
       <DocumentPage title="Privacy" trail={settingsTrail("Privacy")}>
-        <PrivacyContent builtInDesktopServer={isManagedDesktopHost(null)} durabilityStatements={statements} />
+        <PrivacyContent builtInDesktopServer={isManagedDesktopHost(null)} durabilityStatements={statements} durabilityUnavailable={durability.unavailable} />
       </DocumentPage>
     </RecordroomShellWithPalette>
   );
