@@ -92,8 +92,8 @@
       "source": "repo:reference-implementation/server/pairwise-rs-list.ts#L66"
     },
     "owner-narrowing": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L813"
+      "answer": true,
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#L353-L379"
     },
     "declaration-retrieval": {
       "answer": false,
@@ -118,20 +118,12 @@
       "reason": "The consent page has no owner language choice."
     },
     {
-      "action": "owner-review.narrow",
-      "reason": "Ordinary single-source approval rejects batch-only choices and provides no per-stream narrowing control (reference-implementation/server/routes/as-consent.ts:830–859)."
-    },
-    {
       "action": "identities.grantor",
       "reason": "The grant approval flow does not provision a separately authenticated representative (reference-implementation/server/routes/as-consent.ts:815–829)."
     },
     {
       "action": "declare.eligibility",
       "reason": "The available connection controls revoke or reactivate the connection rather than changing only fixture eligibility (reference-implementation/server/index.ts:8603–8648)."
-    },
-    {
-      "action": "lifecycle.disable-token",
-      "reason": "The grant ending route revokes the grant; the token routes do not offer a lifecycle-only disable action (reference-implementation/server/routes/as-grant-revoke.ts:207–209 and reference-implementation/server/routes/as-oauth.ts:384–454)."
     }
   ]
 }
