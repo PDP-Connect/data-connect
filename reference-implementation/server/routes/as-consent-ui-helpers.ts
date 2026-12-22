@@ -2724,7 +2724,7 @@ function buildSingleSourceNarrowing(pending: PendingGrant, streams: StreamItem[]
   const required = new Set(
     everythingRequired
       ? streams.map(stream => stream.name)
-      : asked.filter(stream => stream.name !== "*" && stream.necessity !== "optional").map(stream => stream.name)
+      : asked.filter(stream => stream.name !== "*" && stream.necessity === "required").map(stream => stream.name)
   );
   const canNarrow = streams.some(stream => {
     const fixed = new Set(pending.consentDisplay?.requiredFields?.[stream.name]);

@@ -72,15 +72,17 @@ test("app removal rejects forged owner scope and malformed inputs before a write
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
   for (const body of [
-    { client_ids: [] },
-    { client_ids: ["other_owners_registration"] },
-    { client_ids: ["app"], source: { id: "mail" } },
+    { client_ids: [], pdpp_disposition: "keep" },
+    { client_ids: ["other_owners_registration"], pdpp_disposition: "keep" },
+    { client_ids: ["app"], pdpp_disposition: "keep", source: { id: "mail" } },
+    { client_ids: ["app"] },
   ]) {
     await handler({ headers: {}, body }, { json: () => undefined });
   }
   assert.deepEqual(errors, [
     { status: 400, code: "invalid_request" },
     { status: 403, code: "permission_error" },
+    { status: 400, code: "invalid_request" },
     { status: 400, code: "invalid_request" },
   ]);
   assert.equal(writes, 0);
@@ -122,7 +124,7 @@ test("removing a web-address app ends all selected ids and no neighbouring produ
     return Promise.resolve({ ended_grant_ids: ids.grantIds });
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
-  await handler({ body: { client_ids: ids }, headers: {} }, { json: () => undefined });
+  await handler({ body: { client_ids: ids, pdpp_disposition: "keep" }, headers: {} }, { json: () => undefined });
   assert.deepEqual(ended.sort(), ["chat1", "chat2"]);
 });
 
@@ -199,7 +201,7 @@ test("removing an app that holds a package looks the package up as the signed-in
     return { ended_grant_ids: ids.grantIds };
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
-  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined });
+  await handler({ body: { client_ids: ["app"], pdpp_disposition: "keep" }, headers: {} }, { json: () => undefined });
   assert.deepEqual(lookedUpAs, ["owner"]);
   assert.deepEqual(revoked, ["gpkg_1"]);
 });
@@ -227,7 +229,7 @@ test("a package that cannot be looked up stops app removal before any write", as
     return { ended_grant_ids: [] };
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
-  await assert.rejects(handler({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined }), /package lookup failed/);
+  await assert.rejects(handler({ body: { client_ids: ["app"], pdpp_disposition: "keep" }, headers: {} }, { json: () => undefined }), /package lookup failed/);
   assert.equal(writes, 0);
 });
 
@@ -250,7 +252,7 @@ test("a failed removal reports the failure and an audit-write failure after the 
     throw new Error("transaction rolled back");
   };
   await assert.rejects(
-    handler(failing.routes)({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined }),
+    handler(failing.routes)({ body: { client_ids: ["app"], pdpp_disposition: "keep" }, headers: {} }, { json: () => undefined }),
     /transaction rolled back/,
   );
   const ended = mount([app]);
@@ -258,7 +260,7 @@ test("a failed removal reports the failure and an audit-write failure after the 
   ended.ctx.warn = (_error, message) => warned.push(message);
   ended.ctx.endAccess = async () => ({ ended_grant_ids: ["g"], event_failures: [new Error("spine down")] });
   let answer: unknown;
-  await handler(ended.routes)({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  await handler(ended.routes)({ body: { client_ids: ["app"], pdpp_disposition: "keep" }, headers: {} }, { json: (body) => (answer = body) });
   assert.equal((answer as { failed_count: number }).failed_count, 0);
   assert.equal((answer as { ended_count: number }).ended_count, 1);
   assert.equal(warned.length, 1);
@@ -288,7 +290,7 @@ test("the removal receipt lists what the store ended, including a grant that joi
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
   let answer: unknown;
-  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  await handler({ body: { client_ids: ["app"], pdpp_disposition: "keep" }, headers: {} }, { json: (body) => (answer = body) });
   assert.deepEqual((answer as { ended_grant_ids: string[] }).ended_grant_ids, ["early", "late"]);
   assert.equal((answer as { ended_count: number }).ended_count, 2);
   assert.deepEqual(hooked, ["early", "late"], "the revoke hook runs for the late grant too");
@@ -316,7 +318,7 @@ test("a failing revoke hook is logged by grant id and error class and does not c
   };
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
   let answer: unknown;
-  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  await handler({ body: { client_ids: ["app"], pdpp_disposition: "keep" }, headers: {} }, { json: (body) => (answer = body) });
   assert.equal((answer as { ended_count: number }).ended_count, 1);
   assert.deepEqual((answer as { ended_grant_ids: string[] }).ended_grant_ids, ["g"]);
   assert.equal(warned.length, 1);
