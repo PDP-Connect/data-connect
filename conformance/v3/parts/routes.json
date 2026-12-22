@@ -37,7 +37,9 @@
         "code_challenge": "{codeChallenge}",
         "code_challenge_method": "{codeChallengeMethod}",
         "response_type": "{responseType}",
-        "authorization_details": "{authorizationDetails}"
+        "authorization_details": "{authorizationDetails}",
+        "ui_locales": "{uiLocales?}",
+        "client_display": "{request.client_display?}"
       }
     },
     "reviewRead": {
@@ -70,7 +72,8 @@
         "clientDisplay": "$.approval_review.client.client_display",
         "clientId": "$.approval_review.client.client_id",
         "requesterLabel": "$.approval_review.client.client_display.name",
-        "clientClaims": "$.approval_review.client_claims.commitments"
+        "clientClaims": "$.approval_review.client_claims.commitments",
+        "displayValues": "$.approval_review.display_values"
       }
     },
     "reviewDecision": {
@@ -255,6 +258,66 @@
         "grant_id": "{grantId}",
         "client_id": "{client.id}"
       }
+    },
+    "declarationDocumentSubmit": {
+      "method": "POST",
+      "url": "{as}/connectors",
+      "as": "owner",
+      "body": {
+        "protocol_version": "0.1.0",
+        "connector_id": "{sourceAlias}",
+        "source": {
+          "id": "{document.source.id}"
+        },
+        "manifest_uri": "{document.source.id}",
+        "version": "{document.declaration_version}",
+        "display_name": "Conformance source",
+        "runtime_requirements": {
+          "bindings": {
+            "network": {
+              "required": false
+            }
+          }
+        },
+        "capabilities": {},
+        "streams": "{document.streams?}",
+        "source_declaration": "{document}"
+      }
+    },
+    "ownerRevoke": {
+      "method": "POST",
+      "url": "{as}/grants/{grantId}/revoke",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "pdpp_disposition": "{disposition}"
+      }
+    },
+    "ownerRevokeNoChoice": {
+      "method": "POST",
+      "url": "{as}/grants/{grantId}/revoke",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {}
     }
+  },
+  "localResourceResolution": {
+    "source": "repo:reference-implementation/server/index.ts#L2543-L2555; the resource server resolves each token in process, through the co-located authorization server. POST /introspect serves separate resource servers."
+  },
+  "recipientTerms": {
+    "id": "urn:pdpp:recipient-terms:selection-request",
+    "source": "The server keeps no standing recipient terms, so Core 1274 resolves purpose and retention from the request; reference-implementation/server/grant-consent-evidence.ts names them with REQUEST_TERMS_ID."
+  },
+  "revocationEndpoint": {
+    "url": "{as}/oauth/revoke",
+    "source": "repo:reference-implementation/server/routes/as-token-revocation.ts; the authorization server metadata names it as revocation_endpoint"
+  },
+  "revocationExtension": {
+    "disposition": "pdpp_disposition",
+    "reportedAt": "reported_at"
   }
 }

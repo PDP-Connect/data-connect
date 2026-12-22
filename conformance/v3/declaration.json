@@ -28,7 +28,7 @@
       "source": "repo:reference-implementation/server/polyfill-manifest-reconcile.ts#L716"
     },
     "localized-review": {
-      "answer": false,
+      "answer": true,
       "source": "discovery:authorization-server#/ui_locales_supported"
     },
     "processing-permissions": {
@@ -48,7 +48,7 @@
       "source": "discovery:authorization-server#/grant_types_supported"
     },
     "token-revocation": {
-      "answer": false,
+      "answer": true,
       "source": "discovery:authorization-server#/revocation_endpoint"
     },
     "extension-profiles": {
