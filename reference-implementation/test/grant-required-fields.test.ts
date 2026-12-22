@@ -3,8 +3,7 @@
 
 /**
  * Core Sections 5-7 and "Effective projection": the AS freezes each stream's schema-required set into the issued
- * StreamGrant as `required_fields`, and a client read always serves it. A grant stored before the member existed
- * reads exactly as it did.
+ * StreamGrant as `required_fields`, and the RS refuses a damaged stored floor before a record read.
  */
 
 import assert from "node:assert/strict";
@@ -12,6 +11,7 @@ import test from "node:test";
 
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { getDb } from "../server/db.ts";
+import { clientBlobUrl } from "./helpers/client-blob-url.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { fetchJson, type JsonObject, narrowGithubRequiredFields, startReadFixture } from "./helpers/read-route-fixture.ts";
 
@@ -101,35 +101,96 @@ test("changing the declaration after issuance does not change what a grant's rea
   }
 });
 
-// A grant stored before `required_fields` existed keeps reading as today (Departure for approval, option (c)).
-test("a stored grant without required_fields reads as before: a sparse read returns only what was asked", async () => {
+type TestRoute = "list" | "detail" | "blob";
+
+const malformedFloors: Array<{
+  route: TestRoute;
+  title: string;
+  alter(streams: JsonObject[]): void;
+}> = [
+  {
+    route: "list",
+    title: "missing floor on one of two streams",
+    alter(streams) {
+      const second = { ...streams[0], name: "fixture_second" } as JsonObject;
+      delete second.required_fields;
+      streams.push(second);
+    },
+  },
+  {
+    route: "detail",
+    title: "non-array floor",
+    alter(streams) { streams[0]!.required_fields = "id"; },
+  },
+  {
+    route: "blob",
+    title: "duplicate floor field",
+    alter(streams) { streams[0]!.required_fields = ["id", "id"]; },
+  },
+  {
+    route: "list",
+    title: "floor field outside the granted fields",
+    alter(streams) { streams[0]!.required_fields = ["fixture_ungranted"]; },
+  },
+];
+
+for (const { route, title, alter } of malformedFloors) {
+  test(`a synthetic grant with ${title} is refused on the ${route} route`, async () => {
+    const fx = await startReadFixture({ grantedFields: ["description"], records: RECORDS });
+    try {
+      let url = `${fx.base}?limit=5`;
+      if (route === "detail") url = `${fx.base}/repo-1`;
+      if (route === "blob") {
+        url = await clientBlobUrl(fx.rsUrl, fx.token, `blob_sha256_${"0".repeat(64)}`);
+      }
+      await updateSyntheticGrant(fx.grantId, (grant) => alter(grant.streams as JsonObject[]));
+      const response = await fetch(url, fx.client);
+      const body = await response.json() as JsonObject;
+      assert.equal(response.status, 403);
+      assert.equal(response.headers.get("WWW-Authenticate"), null);
+      assert.equal(body.data, undefined);
+      const error = body.error as JsonObject;
+      assert.equal(error.code, "grant_invalid");
+      assert.equal(error.type, "permission_error");
+      assert.equal(error.message, "Grant is malformed or no longer valid");
+      assert.equal(error.param, undefined);
+    } finally {
+      await fx.close();
+    }
+  });
+}
+
+test("a v0.1.0 grant with no stream floors still requires fresh consent", async () => {
   const fx = await startReadFixture({ grantedFields: ["description"], records: RECORDS });
   try {
-    await stripRequiredFieldsFromStoredGrant(fx.grantId);
-    const list = await fetchJson(`${fx.base}?limit=5&fields=description`, fx.client);
-    assert.equal(list.status, 200, JSON.stringify(list.body));
-    for (const data of dataOf(list.body)) {
-      assert.deepEqual(Object.keys(data), ["description"]);
-    }
+    await updateSyntheticGrant(fx.grantId, (grant) => {
+      grant.version = "0.1.0";
+      for (const stream of grant.streams as JsonObject[]) delete stream.required_fields;
+    });
+    const list = await fetchJson(`${fx.base}?limit=5`, fx.client);
+    assert.equal(list.status, 401);
+    assert.equal((list.body.error as JsonObject).code, "authorization_state.unsupported_legacy_shape");
+    assert.equal(list.body.data, undefined);
   } finally {
     await fx.close();
   }
 });
 
-async function stripRequiredFieldsFromStoredGrant(grantId: string): Promise<void> {
+async function updateSyntheticGrant(grantId: string, alter: (grant: JsonObject) => void): Promise<void> {
   if (isPostgresStorageBackend()) {
-    await postgresQuery(
-      `UPDATE grants SET grant_json = jsonb_set(grant_json, '{streams}',
-         (SELECT jsonb_agg(stream - 'required_fields') FROM jsonb_array_elements(grant_json->'streams') AS stream))
-       WHERE grant_id = $1`,
+    const result = await postgresQuery(
+      "SELECT grant_json::text AS grant_json FROM grants WHERE grant_id = $1",
       [grantId]
     );
+    const saved = result.rows[0]?.grant_json;
+    assert.equal(typeof saved, "string");
+    const grant = JSON.parse(String(saved)) as JsonObject;
+    alter(grant);
+    await postgresQuery("UPDATE grants SET grant_json = $1::jsonb WHERE grant_id = $2", [JSON.stringify(grant), grantId]);
     return;
   }
   const row = getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(grantId) as { grant_json: string };
   const grant = JSON.parse(row.grant_json) as JsonObject;
-  for (const stream of grant.streams as JsonObject[]) {
-    delete stream.required_fields;
-  }
+  alter(grant);
   getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
 }
