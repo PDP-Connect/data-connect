@@ -137,11 +137,40 @@ function parseGrantedContext(info: JsonObject, pdpp: JsonObject, detail: JsonObj
   }
 }
 
+function bindingKey(stream: unknown, handle: unknown): string {
+  return JSON.stringify([stream, handle]);
+}
+
+/**
+ * The approved streams with each instance named by its stored id. The wire names instances by the app's own handles
+ * (Core 2001), and `pdpp_instance_bindings` is the only map from a handle to a stored instance. A name without a
+ * binding stays as it is: `pairwiseClientReadMap` then refuses the grant, because the bindings do not cover it.
+ */
+function streamsByStoredInstance(info: JsonObject, streams: unknown): unknown {
+  const bindings = info.pdpp_instance_bindings;
+  if (!(Array.isArray(bindings) && Array.isArray(streams))) {
+    return streams;
+  }
+  const storedIds = new Map<string, unknown>();
+  for (const binding of bindings as (JsonObject | null)[]) {
+    storedIds.set(bindingKey(binding?.stream, binding?.instance_id), binding?.rs_instance);
+  }
+  return (streams as (JsonObject | null)[]).map((stream) =>
+    Array.isArray(stream?.instance_ids)
+      ? {
+          ...stream,
+          instance_ids: stream.instance_ids.map((id: unknown) => storedIds.get(bindingKey(stream.name, id)) ?? id),
+        }
+      : stream
+  );
+}
+
 /** Resolve complete client context from one authenticated introspection response. */
 export function resolveSourceIntrospectionContext(value: unknown): JsonObject {
   const info = requireObject(value, "context.rights_missing", "Introspection response");
   const pdpp = requireBindingContext(info);
-  const detail = requireSingleDetail(info);
+  const wireDetail = requireSingleDetail(info);
+  const detail = { ...wireDetail, streams: streamsByStoredInstance(info, wireDetail.streams) };
   const source = requireMatchingSource(detail, pdpp);
   const grant = parseGrantedContext(info, pdpp, detail, source);
   return { ...info, grant };
@@ -189,10 +218,15 @@ export function projectSourceIntrospectionWireContext(value: unknown): JsonObjec
   } = info;
   return {
     ...bindingAndLifecycle,
-    // Core 2001: one `{ type, grant }` element, the same grant the app got with its token. The flat members beside
-    // it name stored instances and are what this server's own resource side enforces from.
+    // Core 2001: the same element the app got with its token. This server's own resource side turns the handles
+    // back into stored instances through `pdpp_instance_bindings` (`resolveSourceIntrospectionContext`).
     authorization_details: [
-      { ...buildGrantedAuthorizationDetail(grant), ...(clientVisibleGrant ? { grant: clientVisibleGrant } : {}) },
+      clientVisibleGrant
+        ? {
+            ...buildGrantedAuthorizationDetail(clientVisibleGrant as Parameters<typeof buildGrantedAuthorizationDetail>[0]),
+            grant: clientVisibleGrant,
+          }
+        : buildGrantedAuthorizationDetail(grant),
     ],
     pdpp: {
       client_id: info.client_id,
