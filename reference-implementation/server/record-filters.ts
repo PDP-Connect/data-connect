@@ -490,6 +490,11 @@ function compileRangeFilter(
     if (!declaredOperatorSet.has(operator)) {
       throw invalidQueryError(`Range operator '${operator}' is not declared for '${field}'`);
     }
+    // Core 8: a bound has the field's own form. A date field takes a full date, a date-time field takes a date-time.
+    const isFullDate = typeof operand === "string" && FULL_DATE_ONLY.test(operand);
+    if ((fieldSchema.format === "date" && !isFullDate) || (fieldSchema.format === "date-time" && isFullDate)) {
+      throw invalidQueryError(`Invalid range value for '${field}': a ${fieldSchema.format} field takes a ${fieldSchema.format}`);
+    }
     const comparable = coerceComparableValue(operand, fieldSchema, { strict: true });
     if (comparable === null) {
       throw invalidQueryError(`Invalid range value for '${field}'`);

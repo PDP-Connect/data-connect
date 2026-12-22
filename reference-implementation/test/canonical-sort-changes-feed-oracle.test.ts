@@ -56,6 +56,7 @@ test("validateCanonicalSort rejects a non-cursor field, a missing cursor field, 
 
 test("rejectListOnlyParamsForChangesFeed passes a bare changes feed and rejects list-only params", () => {
   assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ changes_since: "x" }));
+  assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ changes_since: "x", order: "desc" }));
   assert.throws(
     () => rejectListOnlyParamsForChangesFeed({ count: "exact", sort: "a" }),
     (err: unknown) => {

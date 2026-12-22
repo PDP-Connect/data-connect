@@ -8,6 +8,7 @@ import {
 	CLIENT_A,
 	CLIENT_B,
 	INTERNAL_A,
+	OWNER_A,
 	INTERNAL_B,
 	INTERNAL_C,
 	INTERNAL_FOREIGN,
@@ -105,7 +106,7 @@ test("a change feed names instances by handle and its next link carries no store
 });
 
 // The console and the command-line tool read as the owner, by stored id. Owner reads are a separate map and stay as they were.
-test("owner list reads are unchanged: rows keep the stored members and the stored-id selector works", async (t) => {
+test("owner list rows carry the owner's handle beside the stored connection id, and the stored-id selector works", async (t) => {
 	const fx = await makeFixture(t);
 	const owner = "connector_id=pairwise-detail-fixture";
 	const reply = await fx.owner(`/v1/streams/top_artists/records?${owner}&connection_id=${INTERNAL_A}`);
@@ -114,7 +115,7 @@ test("owner list reads are unchanged: rows keep the stored members and the store
 	for (const row of rows) {
 		assert.equal(row.connection_id, INTERNAL_A);
 		assert.equal(row.connector_instance_id, INTERNAL_A);
-		assert.equal(row.instance_id, INTERNAL_A);
+		assert.equal(row.instance_id, OWNER_A);
 	}
 	assert.match(String((reply.body.links as Record<string, unknown>).self), new RegExp(`connection_id=${INTERNAL_A}`));
 });

@@ -113,7 +113,7 @@ import { validateReadQueryKeys } from "../read-query-params.ts";
 import { parseSearchHybridParams } from "../../operations/rs-search-hybrid/index.ts";
 import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/index.ts";
 import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
-import { parsePageOrder, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
+import { parsePageOrder, rejectListOnlyParamsForChangesFeed, validateCountKind, validateWindowKind } from "../record-query-helpers.ts";
 import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
@@ -133,6 +133,7 @@ import {
   readableFieldNames,
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
+import { projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
@@ -337,6 +338,7 @@ async function readBoundRecordsPage(
 ): Promise<unknown> {
   // A request the changes feed never accepts is refused as such, whatever its token is bound to.
   if (params.changes_since !== undefined) {
+    rejectListOnlyParamsForChangesFeed(params);
     rejectExpandWithChangesFeed(params, true);
     if (context.authority.token_kind === "owner" && params.filter !== undefined) throw filteredChangesFeedError();
   }
@@ -366,6 +368,7 @@ async function readBoundRecordsPage(
       since = typeof held.since === "string" ? held.since : null;
     }
   }
+  if (pageKind === "changes_page") rejectListOnlyParamsForChangesFeed(params);
   const result = await run(internal) as Record<string, unknown>;
   const response = { ...result };
   for (const key of ["next_cursor", "next_changes_since"] as const) {
@@ -2965,6 +2968,14 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
             selectorInvalid = invalid;
             req = withoutSentSelector(incoming, res);
           }
+        } else if (incoming.tokenInfo.pdpp_token_kind === "owner" && incoming.tokenInfo.pdpp_instance_bindings !== undefined) {
+          // The owner may name a connection by the handle that rows carry. Any other selector is left as sent: an ended
+          // connection has no handle, and the owner's read-scope checks below decide it.
+          const ownerMap = pairwiseOwnerReadMap(incoming.tokenInfo);
+          const sent = incoming.query.connection_id ?? incoming.query.instance_id;
+          if (typeof sent === "string" && ownerMap.byHandle.has(sent)) {
+            req = withClientSelector(incoming, res, ownerMap, { acceptStoredIds: true });
+          }
         }
         const { tokenInfo } = req;
         const queryId = ctx.ensureRequestId(res);
@@ -3097,7 +3108,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           throw clientReadInvalid;
         }
         return res.json(
-          clientRead ? projectClientListEnvelope(envelope, clientRead.readMap, clientRead.storedIds) : envelope
+          clientRead ? projectClientListEnvelope(envelope, clientRead.readMap, clientRead.storedIds)
+            : tokenInfo.pdpp_token_kind === "owner" ? projectOwnerListHandles(envelope, tokenInfo) : envelope
         );
       } catch (rawErr) {
         const err = clientRead || clientReadInvalid ? safeClientListError(rawErr, storedIdsOf(incoming.tokenInfo as never), clientHandleMap(incoming.tokenInfo)) : rawErr;

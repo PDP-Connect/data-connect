@@ -123,6 +123,7 @@ test("rejectListOnlyParamsForChangesFeed: flags list-only params, singular/plura
   assert.equal(rejectListOnlyParamsForChangesFeed({}), undefined);
   assert.equal(rejectListOnlyParamsForChangesFeed({ count: null, sort: "" }), undefined);
   assert.equal(rejectListOnlyParamsForChangesFeed({ changes_since: "x" }), undefined);
+  assert.equal(rejectListOnlyParamsForChangesFeed({ changes_since: "x", order: "desc" }), undefined);
 
   // Single offending param -> "is not supported" and code invalid_request.
   const single = assertThrowsWith(() => rejectListOnlyParamsForChangesFeed({ sort: "-emitted_at" }), {

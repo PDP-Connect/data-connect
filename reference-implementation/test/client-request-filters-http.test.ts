@@ -266,7 +266,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.deepEqual(cliRead.body.data.map((record) => record.id).sort(), ["b", "c"]);
       const metadata = await request(base, modern.token);
       assert.equal(metadata.status, 200, JSON.stringify(metadata.body));
-      assert.deepEqual(metadata.body.filter_fields, modern.grant.streams[0]?.filter_fields);
+      // The answer holds the grant's own facts only (Core 8, "Get stream metadata"); /v1/schema names the filters.
+      assert.equal(metadata.body.field_capabilities, undefined);
       const { server: mcpServer } = createPdppMcpServer({ accessToken: modern.token, providerUrl: rsUrl });
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
       const mcpClient = new Client({ name: "filter-fixture", version: "0.0.0" });
@@ -335,8 +336,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(addedOperator.status, 400, JSON.stringify(addedOperator.body));
       assert.equal(addedOperator.body.error.param, "filter[time][gt]");
       const afterMetadata = await request(base, modern.token);
-      assert.deepEqual(afterMetadata.body.filter_fields, metadata.body.filter_fields);
-      assert.deepEqual(afterMetadata.body.field_capabilities, metadata.body.field_capabilities);
+      assert.deepEqual(afterMetadata.body, metadata.body);
       // Seed raw numeric JSON so both backends must avoid rounding during reads.
       const raw = '{"id":"precise","status":"active","amount":0.100000000000000001,"time":"2026-02-01T00:00:00Z"}';
       await write("precise", "active", 0.1);

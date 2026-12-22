@@ -97,21 +97,8 @@ export function validateWindowKind(value: unknown): void {
   }
 }
 
-export function rejectListOnlyParamsForChangesFeed(requestParams: Record<string, unknown>): void {
-  const unsupported: string[] = [];
-  for (const key of ["sort", "count", "order", "window"]) {
-    if (requestParams[key] !== null && requestParams[key] !== undefined && requestParams[key] !== "") {
-      unsupported.push(key);
-    }
-  }
-  if (!unsupported.length) {
-    return;
-  }
-  throw invalidQueryError(
-    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
-    "invalid_request"
-  );
-}
+// Keep one definition shared by single-connection and multi-connection readers.
+export { rejectListOnlyParamsForChangesFeed } from "./record-expand-helpers.ts";
 
 /**
  * Validate the canonical `sort` parameter against the manifest stream's

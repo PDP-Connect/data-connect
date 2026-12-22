@@ -50,7 +50,18 @@
         "artifact": "$.approval_review",
         "streams": "$.approval_review.resolved_streams",
         "source": "$.approval_review.source.id",
-        "reviewDigest": "$.approval_review_revision"
+        "reviewDigest": "$.approval_review_revision",
+        "sourceKind": "$.approval_review.source.kind",
+        "declarationVersion": "$.approval_review.source_declaration.version",
+        "accessMode": "$.approval_review.access_mode",
+        "purposeCode": "$.approval_review.purpose_code",
+        "purposeDescription": "$.approval_review.purpose_description",
+        "retention": "$.approval_review.retention",
+        "expiresAt": "$.approval_review.expires_at",
+        "clientDisplay": "$.approval_review.client.client_display",
+        "clientId": "$.approval_review.client.client_id",
+        "requesterLabel": "$.approval_review.client.client_display.name",
+        "clientClaims": "$.approval_review.client_claims.commitments"
       }
     },
     "reviewDecision": {
