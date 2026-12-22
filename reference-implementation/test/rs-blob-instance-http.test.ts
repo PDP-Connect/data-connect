@@ -107,6 +107,22 @@ test("an owner's record names the instance by the stored id, and the link works"
 	assert.equal(file.text, BYTES.toString());
 });
 
+test("an owner may name the file's instance by the handle the owner's rows carry", async (t) => {
+	const fx = await oneInstanceFixture(t);
+	const rows = (await fx.owner(`/v1/streams/attachments/records?${OWNER}`)).body.data as { instance_id: string }[];
+	const handle = rows[0]?.instance_id as string;
+	assert.notEqual(handle, INTERNAL_A, "the row carries the owner's handle");
+	for (const key of ["instance_id", "connection_id"]) {
+		const file = await fx.owner(`/v1/blobs/${BLOB_ID}?${key}=${handle}&${OWNER}`);
+		assert.equal(file.status, 200, `${key}: ${file.text}`);
+		assert.equal(file.text, BYTES.toString());
+	}
+	for (const path of ["/v1/streams", "/v1/streams/attachments", "/v1/streams/attachments/records"]) {
+		const reply = await fx.owner(`${path}?connection_id=${handle}&${OWNER}`);
+		assert.equal(reply.status, 200, `${path}: ${reply.text}`);
+	}
+});
+
 test("an instance the app does not read, another app's handle and a made-up one are one answer: the answer for an unknown blob", async (t) => {
 	const fx = await oneInstanceFixture(t);
 	const instanceOfBNotHolding = await fx.client(`/v1/blobs/${BLOB_ID}?instance_id=${CLIENT_B}`);

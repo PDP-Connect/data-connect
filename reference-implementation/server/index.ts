@@ -6271,7 +6271,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         if (bearer !== undefined) {
           if (typeof bearer !== "string" || !bearer.startsWith("Bearer ")) return pdppError(res, 403, "permission_error", "Owner token required");
           const identity = await introspect(bearer.slice(7), tokenIntrospectionOptions);
-          if (!identity.active || identity.pdpp_token_kind !== "owner" || identity.subject_id !== getOwnerSubjectId(req)) {
+          if (!identity.active || identity.pdpp_token_kind !== "owner" || identity.subject_id !== ownDataOwner(req)) {
             return pdppError(res, 403, "permission_error", "Owner token required");
           }
         }
@@ -6281,7 +6281,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         const key = canonicalConnectorKey(alias) ?? alias;
         const native = resolveNativeManifest(opts);
         const nativeBinding = resolveNativeStorageBinding(opts);
-        const owner = getOwnerSubjectId(req);
+        const owner = ownDataOwner(req);
         const isNative = native && nativeBinding?.connector_id === key && configuredNativeSourceId(opts) === sourceId;
         if (!(await listOwnerVisibleConnectorInstances(owner, key)).length) {
           return pdppError(res, 404, "not_found", "Source not found");

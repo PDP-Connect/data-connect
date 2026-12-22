@@ -530,6 +530,15 @@ export function validateCoreSelectionRequest(value: unknown): CoreSelectionReque
     fail(`Selection request is invalid: ${details}`);
   }
   const request = candidate as SelectionRequest;
+  // Bound ordering is request grammar, independent of the source declaration.
+  // Keep declaration-specific format checks in resolveTimeConstraint.
+  for (const stream of request.streams ?? []) {
+    const { since, until } = stream.time_range ?? {};
+    if (since && until) {
+      const comparison = compareRecordBounds(since, until, "date") ?? compareRecordBounds(since, until, "date-time");
+      if (comparison !== null && comparison !== -1) fail("time_range.since must be before time_range.until");
+    }
+  }
   const semantic = validateSelectionRequestSemantics(request);
   if (!semantic.ok) {
     fail(`Selection request semantics are invalid: ${semantic.failures.map((item) => item.code).join(", ")}`);

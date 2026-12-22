@@ -356,6 +356,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/owner-show-on-today-app-read.test.ts",
   // Fences issuance writers while the cutover migration snapshots source tables.
   "test/issuance-cutover.test.ts",
+  // Closes and bootstraps the database again to prove that lifecycle history and credentials survive a restart.
+  "test/grant-lifecycle-storage-postgres.test.ts",
   // Two migration cases need cold schemas: legacy-column rebootstrap and the collection-revision upgrade.
   "test/local-device-coverage-revision-atomicity.test.ts",
   // Drops the wrong_attempts column and re-bootstraps to prove a database from before the column gains it.

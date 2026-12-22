@@ -4875,7 +4875,11 @@ function approvalReviewMinimumsDigest(request: Partial<PendingRequest> | StagedB
 // The review contract is closed and has no sort_field. It is derived from the reviewed declaration and fields,
 // so issuance adds it to the grant and the review leaves it out.
 function reviewedStreams(streams: ResolvedGrantStream[] | StreamSelection[]): Record<string, unknown>[] {
-  return streams.map(({ sort_field: _derived, ...reviewed }) => reviewed);
+  return streams.map((stream) => {
+    const reviewed: Record<string, unknown> = { ...stream };
+    delete reviewed.sort_field;
+    return reviewed;
+  });
 }
 
 function buildApprovalReviewArtifact(input: {

@@ -854,6 +854,17 @@ function listSelectorPrelude(ctx: MountRsReadContext): MiddlewareHandler {
   };
 }
 
+/**
+ * An owner may name a connection by the handle that rows and introspection carry; the storage layer reads the stored
+ * id. Any other selector stays as sent: an ended connection has no handle, and the owner's read-scope checks decide it.
+ */
+function ownerSelectorQuery(query: Readonly<Record<string, unknown>>, tokenInfo: TokenInfo): Readonly<Record<string, unknown>> {
+  const sent = query.connection_id ?? query.instance_id;
+  if (typeof sent !== "string" || tokenInfo.pdpp_instance_bindings === undefined) return query;
+  const ownerMap = pairwiseOwnerReadMap(tokenInfo);
+  return ownerMap.byHandle.has(sent) ? translateClientSelector(query, ownerMap) : query;
+}
+
 /** After the token check: an owner read gets its own request back; an app's parked selector refusal is sent. */
 function settleListSelector(ctx: MountRsReadContext): MiddlewareHandler {
   const reject = rejectParkedPairwiseSelector(ctx);
@@ -862,9 +873,11 @@ function settleListSelector(ctx: MountRsReadContext): MiddlewareHandler {
     const res = args[1] as RouteResponse;
     const next = args[2];
     if (req.tokenInfo?.pdpp_token_kind === "owner") {
-      const original = res.locals?.[ORIGINAL_QUERY_LOCAL];
-      if (original) {
-        (req as RouteRequest & { query: Readonly<Record<string, unknown>> }).query = original as Readonly<Record<string, unknown>>;
+      const original = (res.locals?.[ORIGINAL_QUERY_LOCAL] ?? req.query ?? {}) as Readonly<Record<string, unknown>>;
+      try {
+        (req as RouteRequest & { query: Readonly<Record<string, unknown>> }).query = ownerSelectorQuery(original, req.tokenInfo);
+      } catch (error) {
+        return ctx.handleError(res, error);
       }
       if (res.locals) {
         delete res.locals[PAIRWISE_SELECTOR_REFUSAL_LOCAL];
@@ -2967,14 +2980,6 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
             // is findable in the activity trace like every other rejection.
             selectorInvalid = invalid;
             req = withoutSentSelector(incoming, res);
-          }
-        } else if (incoming.tokenInfo.pdpp_token_kind === "owner" && incoming.tokenInfo.pdpp_instance_bindings !== undefined) {
-          // The owner may name a connection by the handle that rows carry. Any other selector is left as sent: an ended
-          // connection has no handle, and the owner's read-scope checks below decide it.
-          const ownerMap = pairwiseOwnerReadMap(incoming.tokenInfo);
-          const sent = incoming.query.connection_id ?? incoming.query.instance_id;
-          if (typeof sent === "string" && ownerMap.byHandle.has(sent)) {
-            req = withClientSelector(incoming, res, ownerMap, { acceptStoredIds: true });
           }
         }
         const { tokenInfo } = req;

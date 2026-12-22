@@ -62,6 +62,21 @@ function resolve(decl: TimeDeclaration, streamName: string, time_range: { since:
 	return resolveCoreSelection(request, decl as never);
 }
 
+test("public selection grammar refuses equal or reversed same-type bounds before resolution", () => {
+  const { decl, stream } = declarationWithTimeFieldFormat("date");
+  const validate = (since: string, until: string) => validateCoreSelectionRequest({
+    access_mode: "single_use",
+    purpose_code: "https://pdpp.dev/purpose/personalization",
+    source: decl.source,
+    streams: [{ fields: ["id"], name: stream.name, time_range: { since, until } }],
+    type: "https://pdpp.dev/data-access",
+  });
+  assert.doesNotThrow(() => validate("2026-03-01", "2026-03-03"));
+  assert.throws(() => validate("2026-03-03", "2026-03-03"), /time_range\.since must be before/);
+  assert.throws(() => validate("2026-03-04", "2026-03-03"), /time_range\.since must be before/);
+  assert.throws(() => validate("2026-03-03T00:00:00Z", "2026-03-03T01:00:00\u002b01:00"), /time_range\.since must be before/);
+});
+
 test("a full-date time_range on a date field is accepted and kept as sent", () => {
 	const { decl, stream } = declarationWithTimeFieldFormat("date");
 	const [resolved] = resolve(decl, stream.name, rangeOf("2026-03-01", "2026-03-03"));
