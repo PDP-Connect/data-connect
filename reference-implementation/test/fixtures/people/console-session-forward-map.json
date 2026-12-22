@@ -830,6 +830,7 @@
 			"AS POST /owner/logout"
 		],
 		"console page /apps/grant-packages/:packageId": [
+			"AS GET /_ref/app-access",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/grant-packages/:id",

@@ -1,0 +1,9 @@
+{
+  "routes": {
+    "grantConsent": {
+      "method": "GET",
+      "url": "{as}/_ref/grants/{grantId}/consent",
+      "as": "owner"
+    }
+  }
+}
