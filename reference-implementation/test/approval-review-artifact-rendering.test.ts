@@ -1144,3 +1144,68 @@ function findMember(value: unknown, member: string): unknown {
   }
   return Object.values(value).map((entry) => findMember(entry, member)).find((entry) => entry !== undefined);
 }
+
+test("retained batch consent follows the indexed child and legacy account identity", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const store = createSqliteConnectorInstanceStore();
+    const original = await store.get(INSTANCE_ID);
+    assert.ok(original);
+    const secondId = "cin_approval_evidence_second";
+    await store.upsert({ ...original, connectorInstanceId: secondId, displayName: "Second account", sourceBindingKey: secondId });
+    const second = selection("Second account approval");
+    const secondStream = (second.streams as Array<Record<string, unknown>>)[0];
+    assert.ok(secondStream);
+    secondStream.instance_ids = [secondId];
+
+    const uri = await stage(asUrl, [selection("First account approval"), second]);
+    const { artifact, revision } = await finalizeJsonReview(asUrl, uri, { approved_source_indexes: [1, 0] });
+    const approved = await approveJson(asUrl, uri, revision);
+    assert.equal(findMember(artifact, "review_member_index"), undefined);
+    assert.equal(findMember(approved, "review_member_index"), undefined);
+
+    const packageGrant = approved.grant as { child_grants: Array<{ grant_id: string }> };
+    const children = packageGrant.child_grants;
+    assert.equal(children.length, 2);
+    const members = getDb().prepare("SELECT source_json FROM grant_package_members WHERE grant_id = ?");
+    const writeMember = getDb().prepare("UPDATE grant_package_members SET source_json = ? WHERE grant_id = ?");
+    const readEvidence = async (id: string, accountId: string, purpose: string) => {
+      const response = await fetch(`${asUrl}/_ref/grants/${id}/consent`);
+      const text = await response.text();
+      assert.equal(response.status, 200, text);
+      const evidence = JSON.parse(text).evidence;
+      assert.equal(evidence.review_digest, revision);
+      assert.equal(evidence.recipient_terms.purpose_description, purpose);
+      assert.deepEqual(evidence.streams[0].instance_ids, [accountId]);
+      assert.equal(findMember(evidence, "review_member_index"), undefined);
+    };
+
+    for (const [position, child] of children.entries()) {
+      const row = members.get<{ source_json: string }>(child.grant_id);
+      assert.ok(row);
+      const member = JSON.parse(row.source_json) as Record<string, unknown>;
+      assert.equal(member.review_member_index, position);
+      assert.equal(member.id, SOURCE_ID);
+      const expected = member.connection_id === INSTANCE_ID
+        ? [INSTANCE_ID, "First account approval"] as const
+        : [secondId, "Second account approval"] as const;
+      assert.equal(member.connection_id, expected[0]);
+      await readEvidence(child.grant_id, expected[0], expected[1]);
+
+      // A pre-index member is still attributable by its retained connection.
+      const legacy = { ...member };
+      delete legacy.review_member_index;
+      writeMember.run(JSON.stringify(legacy), child.grant_id);
+      await readEvidence(child.grant_id, expected[0], expected[1]);
+
+      // The other member has the same source id but a different account.
+      writeMember.run(JSON.stringify({ ...member, review_member_index: 1 - position }), child.grant_id);
+      const invalid = await fetch(`${asUrl}/_ref/grants/${child.grant_id}/consent`);
+      assert.equal(invalid.status, 404);
+      assert.match(await invalid.text(), /consent_review_not_found/);
+      writeMember.run(row.source_json, child.grant_id);
+    }
+  } finally {
+    await closeServer(server);
+  }
+});

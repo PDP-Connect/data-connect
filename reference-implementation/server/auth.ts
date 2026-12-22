@@ -9661,7 +9661,7 @@ async function persistApprovedBatchRowsAtomically(input: {
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
            ) VALUES($1, $2, $3, $4::jsonb, 'active', $5, NULL)`,
-          [input.packageId, child.grant.grant_id, tokenId, JSON.stringify(child.source), input.createdAt]
+          [input.packageId, child.grant.grant_id, tokenId, serializeReviewedMemberSource(child.source, index), input.createdAt]
         );
         await postgresEmitSpineEventInTransaction(
           client,
@@ -9808,7 +9808,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         input.packageId,
         child.grant.grant_id,
         tokenId,
-        JSON.stringify(child.source),
+        serializeReviewedMemberSource(child.source, index),
         input.createdAt,
       ]);
       emitRawSpineEvent(
@@ -11410,6 +11410,19 @@ function isRawConnectionDisplayName(source: Record<string, unknown> | null | und
   return isNonEmptyString(source?.connection_id) && source?.display_name === source?.connection_id;
 }
 
+function serializeReviewedMemberSource(source: Record<string, unknown> | null, index: number): string {
+  return JSON.stringify(source && { ...source, review_member_index: index });
+}
+
+/** The review membership position is private bookkeeping, not part of the app's source. */
+function parsePackageMemberSource(raw: unknown): Record<string, unknown> | null {
+  const source = parsePackageJson(raw);
+  if (source && Object.hasOwn(source, "review_member_index")) {
+    delete source.review_member_index;
+  }
+  return source;
+}
+
 async function normalizePersistedPackageMemberSource(
   source: Record<string, unknown> | null,
   { ownerSubjectId = null }: { ownerSubjectId?: string | null } = {}
@@ -11963,7 +11976,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
       return;
     }
     const persistedSource = await normalizePersistedPackageMemberSource(
-      parsePackageJson(row.source_json) || describeGrantSource(grantState.grant),
+      parsePackageMemberSource(row.source_json) || describeGrantSource(grantState.grant),
       { ownerSubjectId: grantPackage.subject_id }
     );
     activeMembers.push({
@@ -12279,7 +12292,7 @@ export async function getGrantPackageForOwner(packageId: unknown, scope: PersonS
       grant_status: deriveGrantLifecycle(row.grant_status, row.grant_expires_at, nowMs),
       member_status: row.member_status,
       revoked_at: row.member_revoked_at || null,
-      source: await normalizePersistedPackageMemberSource(parsePackageJson(row.source_json) || null, {
+      source: await normalizePersistedPackageMemberSource(parsePackageMemberSource(row.source_json) || null, {
         ownerSubjectId: grantPackage.subject_id,
       }),
     }))
@@ -14137,7 +14150,7 @@ function buildConsentPackageGrant(
   return {
     child_grants: memberRows.map((row) => ({
       grant_id: row.grant_id,
-      source: parsePackageJson(row.source_json),
+      source: parsePackageMemberSource(row.source_json),
     })),
     grant_id: packageId,
     package: true,
