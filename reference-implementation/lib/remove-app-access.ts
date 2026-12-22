@@ -5,8 +5,11 @@ import { type AppAccess, type AppAccessSourceIdentity, sameAppAccessSource } fro
 
 export interface RemoveAppAccessInput {
   client_ids: string[];
+  pdpp_disposition: "keep" | "delete";
   source?: AppAccessSourceIdentity;
 }
+
+export const ENDING_DISPOSITION_REQUIRED = "Say whether the app may keep the data or must delete it: pdpp_disposition is keep or delete.";
 
 export interface RemoveAppAccessResult {
   object: "app_access_remove_result";
@@ -41,6 +44,9 @@ export async function removeAppAccess(
   input: RemoveAppAccessInput,
   deps: RemovalDependencies,
 ): Promise<RemoveAppAccessResult> {
+  if (input.pdpp_disposition !== "keep" && input.pdpp_disposition !== "delete") {
+    throw new AppAccessRemovalError(ENDING_DISPOSITION_REQUIRED);
+  }
   const apps = await deps.list();
   const selected = [...new Set(input.client_ids)].map((id) => {
     const app = apps.find((entry) => entry.client_id === id);

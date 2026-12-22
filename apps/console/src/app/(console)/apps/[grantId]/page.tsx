@@ -7,7 +7,7 @@ import { DayCut } from "../../history/day-cut-client.tsx";
 import { loadRecentReading } from "./load-recent-reading.ts";
 import { readPersonDateSettings } from "../../history/server-day.ts";
 import { grantDeletionLine, projectAppConnections } from "../app-presentation.ts";
-import { listGrants } from "../../lib/ref-client.ts";
+import { listAppAccess } from "../../lib/ref-client.ts";
 import { personDate } from "../../history/day-cut.ts";
 import { AppPage } from "./app-page.tsx";
 import { FullAccessControls } from "../full-access-controls.tsx";
@@ -58,15 +58,17 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const recent = await loadRecentReading(app,demo,"readingHistory" in loaded ? loaded.readingHistory : undefined);
   const deletionByGrant = new Map<string, string>();
   if (!demo) {
-    const ids = [...new Set(related.flatMap(item => item.grantIds))];
-    for (let i = 0; i < ids.length; i += 8) {
-      await Promise.all(ids.slice(i, i + 8).map(async (grantId) => {
-        const page = await listGrants({ limit: 5, q: grantId }).catch(() => null);
-        const row = page?.data.find(item => item.grant_id === grantId);
-        if (!row) return;
-        const words = grantDeletionLine(row, value => personDate(value, zone, language, loaded.now));
-        if (words) deletionByGrant.set(grantId, words);
-      }));
+    const ids = new Set(related.flatMap(item => item.grantIds));
+    const clients = [...new Set(related.flatMap(item => item.clientIds))];
+    if (ids.size && clients.length) {
+      const page = await listAppAccess(undefined, { include: "endings", client_id: clients }).catch(() => null);
+      for (const item of page?.data ?? []) {
+        for (const [grantId, lifecycle] of Object.entries(item.lifecycle_by_grant ?? {})) {
+          if (!ids.has(grantId)) continue;
+          const words = grantDeletionLine({ lifecycle }, value => personDate(value, zone, language, loaded.now));
+          if (words) deletionByGrant.set(grantId, words);
+        }
+      }
     }
   }
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now, deletionByGrant });

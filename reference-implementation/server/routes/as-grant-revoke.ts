@@ -191,6 +191,10 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
         return;
       }
       const owner = req.tokenInfo as IntrospectInfo | undefined;
+      if (owner?.pdpp_token_kind === "owner" && disposition === undefined) {
+        ctx.pdppError(res, 400, "invalid_request", "Say whether the app may keep the data or must delete it: pdpp_disposition is keep or delete.");
+        return;
+      }
       if (disposition === "delete" && (owner?.pdpp_token_kind !== "owner" || !owner.subject_id)) {
         ctx.pdppError(res, 403, "permission_error", "Only the owner may request erasure on this route");
         return;

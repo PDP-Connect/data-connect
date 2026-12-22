@@ -54,3 +54,11 @@ test("the approval controls name the app and still remove only the selected regi
   assert.match(approvals, /removal\.remove\(key, undefined, \[connection\.clientId\]\)/);
   assert.doesNotMatch(approvals, /Remove this connection/);
 });
+
+test("the detail page batches lifecycle reads by related registrations", () => {
+  const source = read("./page.tsx");
+  assert.doesNotMatch(source, /\blistGrants\(/);
+  assert.equal((source.match(/\blistAppAccess\(/g) ?? []).length, 1);
+  assert.match(source, /listAppAccess\(undefined, \{ include: "endings", client_id: clients \}\)/);
+  assert.match(source, /if \(!ids.has\(grantId\)\) continue/);
+});

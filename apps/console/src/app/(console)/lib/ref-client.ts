@@ -1863,8 +1863,14 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
   )) as ListResponse<GrantSummary>;
 }
 
-export async function listAppAccess(signal?: AbortSignal): Promise<ListResponse<AppAccess>> {
-  return (await refFetch("/_ref/app-access", undefined, { signal })) as ListResponse<AppAccess>;
+export type AppAccessWithEndings = AppAccess & {
+  lifecycle_by_grant?: Record<string, GrantSummary["lifecycle"]>;
+};
+export async function listAppAccess(
+  signal?: AbortSignal,
+  options?: { include: "endings"; client_id: readonly string[] }
+): Promise<ListResponse<AppAccessWithEndings>> {
+  return (await refFetch("/_ref/app-access", options, { signal })) as ListResponse<AppAccessWithEndings>;
 }
 
 export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {

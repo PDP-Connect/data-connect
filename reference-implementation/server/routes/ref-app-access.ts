@@ -4,11 +4,13 @@
 import { type AppAccess, type AppAccessSourceIdentity, appAccessConnectorKey, connectorDisplayNamesFromManifests, jsonObject } from "../../lib/app-access.ts";
 import {
   AppAccessRemovalError,
+  ENDING_DISPOSITION_REQUIRED,
   removeAppAccess,
   type RemoveAppAccessInput,
 } from "../../lib/remove-app-access.ts";
 import { listConnectQuestionSources } from "../connect-question-sources.ts";
 import type { PersonScope } from "../person-scope.ts";
+import { readOwnerGrantLifecycles } from "../stores/grant-lifecycle-storage.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface Request {
@@ -36,7 +38,7 @@ export interface AppAccessRouteContext {
   endAccess: (
     scope: PersonScope,
     ids: { grantIds: string[]; packageIds: string[] },
-    context: { request_id?: string },
+    context: { request_id?: string; ownerErasureSubjectId?: string },
   ) => Promise<{ ended_grant_ids: string[]; event_failures?: unknown[] }>;
   getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
@@ -46,6 +48,9 @@ export interface AppAccessRouteContext {
 
 function parseInput(raw: unknown): RemoveAppAccessInput {
   const body = jsonObject(raw);
+  if (body.pdpp_disposition !== "keep" && body.pdpp_disposition !== "delete") {
+    throw new AppAccessRemovalError(ENDING_DISPOSITION_REQUIRED);
+  }
   if (
     !Array.isArray(body.client_ids) ||
     !body.client_ids.length ||
@@ -55,6 +60,7 @@ function parseInput(raw: unknown): RemoveAppAccessInput {
   }
   const input: RemoveAppAccessInput = {
     client_ids: body.client_ids as string[],
+    pdpp_disposition: body.pdpp_disposition,
   };
   if (body.source !== undefined) {
     const source = jsonObject(body.source);
@@ -103,6 +109,25 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
           }
         }
       }
+      // Opt-in owner-only evidence for exactly the registrations named.
+      const rawClients = req.query?.client_id;
+      const clients = new Set((Array.isArray(rawClients) ? rawClients : [rawClients]).filter((value): value is string => typeof value === "string" && value.length > 0));
+      if (req.query?.include === "endings" && clients.size > 0) {
+        const selected = apps.filter(entry => clients.has(entry.client_id));
+        const grantIds = [...new Set(selected.flatMap(entry => entry.sources.flatMap(source => source.grant_ids)))];
+        const lifecycles = await readOwnerGrantLifecycles(grantIds, ctx.ownerScope(req));
+        return res.json({
+          object: "list",
+          data: apps.map(entry => clients.has(entry.client_id) ? {
+            ...entry,
+            lifecycle_by_grant: Object.fromEntries([...new Set(entry.sources.flatMap(source => source.grant_ids))].flatMap(id => {
+              const lifecycle = lifecycles.get(id);
+              return lifecycle === undefined ? [] : [[id, lifecycle] as const];
+            })),
+          } : entry),
+          has_more: false,
+        });
+      }
       return res.json({
         object: "list",
         data: apps,
@@ -140,7 +165,10 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
             }
           },
           endAccess: async (ids) => {
-            const ended = await ctx.endAccess(personScope, ids, context);
+            const ended = await ctx.endAccess(personScope, ids, {
+              ...context,
+              ...(input.pdpp_disposition === "delete" ? { ownerErasureSubjectId: subjectId } : {}),
+            });
             // The access has ended; a failed audit write or hook is logged, never reported as a failed removal.
             for (const failure of ended.event_failures ?? []) {
               ctx.warn(failure, "app removal ended access but an audit event was not written");

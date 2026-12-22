@@ -15677,7 +15677,8 @@ async function endAppAccessPostgres(
   scope: PersonScope,
   requestedGrantIds: readonly string[],
   packageIds: readonly string[],
-  revokedAt: string
+  revokedAt: string,
+  ownerErasureSubjectId?: string
 ): Promise<EndedAppAccess> {
   const subjectId = requirePersonScope(scope).personId;
   return await withPostgresTransaction(async (client) => {
@@ -15702,19 +15703,25 @@ async function endAppAccessPostgres(
     if (granted.rowCount !== grantIds.length) {
       throw appAccessNotYoursError("Grant");
     }
-    await client.query(
-      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
-      [revokedAt, grantIds, subjectId]
-    );
-    crashPoint("grant-revoke:in-cascade");
-    await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
-      grantIds,
-      subjectId,
-    ]);
-    await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
-      grantIds,
-      subjectId,
-    ]);
+    if (ownerErasureSubjectId !== undefined) {
+      for (const grantId of grantIds) {
+        await endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId);
+      }
+    } else {
+      await client.query(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+        [revokedAt, grantIds, subjectId]
+      );
+      crashPoint("grant-revoke:in-cascade");
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+        grantIds,
+        subjectId,
+      ]);
+      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+        grantIds,
+        subjectId,
+      ]);
+    }
     crashPoint("app-removal:after-grants-revoked");
     await client.query(
       "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
@@ -15746,10 +15753,11 @@ function endAppAccessSqlite(
   scope: PersonScope,
   requestedGrantIds: readonly string[],
   packageIds: readonly string[],
-  revokedAt: string
+  revokedAt: string,
+  ownerErasureSubjectId?: string
 ): EndedAppAccess {
   const subjectId = requirePersonScope(scope).personId;
-  return transaction(() => {
+  return (ownerErasureSubjectId !== undefined ? writeTransaction : transaction)(() => {
     const db = getDb();
     const endedPackageIds: string[] = [];
     for (const packageId of packageIds) {
@@ -15783,6 +15791,10 @@ function endAppAccessSqlite(
       rows.push(row);
     }
     for (const grantId of grantIds) {
+      if (ownerErasureSubjectId !== undefined) {
+        endGrantInSqliteTransaction(grantId, ownerErasureSubjectId);
+        continue;
+      }
       db.prepare(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE grant_id = ? AND subject_id = ? AND status = 'active'"
       ).run(revokedAt, grantId, subjectId);
@@ -15827,10 +15839,13 @@ export async function endAppAccess(
 ): Promise<{ ended_grant_ids: string[]; ended_package_ids: string[]; event_failures: unknown[] }> {
   const packageIds = [...new Set(input.packageIds)];
   const requestedGrantIds = [...new Set(input.grantIds)];
+  if (context.ownerErasureSubjectId !== undefined && context.ownerErasureSubjectId !== requirePersonScope(scope).personId) {
+    throw appAccessNotYoursError("Grant");
+  }
   const revokedAt = nowIso();
   const ended = isPostgresStorageBackend()
-    ? await endAppAccessPostgres(scope, requestedGrantIds, packageIds, revokedAt)
-    : endAppAccessSqlite(scope, requestedGrantIds, packageIds, revokedAt);
+    ? await endAppAccessPostgres(scope, requestedGrantIds, packageIds, revokedAt, context.ownerErasureSubjectId)
+    : endAppAccessSqlite(scope, requestedGrantIds, packageIds, revokedAt, context.ownerErasureSubjectId);
   const event_failures: unknown[] = [];
   for (const row of ended.rows) {
     if (row.status !== "active") {
