@@ -25,6 +25,14 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Lifecycle authorization covers only the grants originally bound to the credential.",
   },
+  pdpp_lifecycle_recovery_codes: {
+    classification: "backup_required",
+    reason: "A used recovery code must stay used after a restore.",
+  },
+  pdpp_lifecycle_client_assertions: {
+    classification: "backup_required",
+    reason: "A used client assertion must be refused as a replay after a restore.",
+  },
   acquisition_batches: {
     classification: "backup_required",
     reason: "Manual/import acquisition history and artifact linkage are owner state.",

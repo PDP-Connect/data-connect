@@ -181,7 +181,7 @@ export interface LifecycleDependencies<Credential extends LifecycleCredential> {
    * For public credentials it must accept known retired tokens for query identity, without granting write authority.
    * Reject ignored supplied credentials and wrong client binding; never persist or log form credentials.
    */
-  authenticate: (request: LifecycleRequest) => Promise<{ readonly credential: Credential } | AuthFailure | Unavailable>;
+  authenticate: (request: LifecycleRequest) => Promise<{ readonly credential: Credential } | InvalidRequest | AuthFailure | Unavailable>;
   /**
    * The store owns a single ordered transaction for this request. Recheck currentness, grant coverage,
    * disablement and write authority inside it. Build every entry before committing any first-return record;

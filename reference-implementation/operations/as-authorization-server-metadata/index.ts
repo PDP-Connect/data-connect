@@ -42,6 +42,7 @@ export interface AsAuthorizationServerMetadataBuilderInput {
   readonly codeChallengeMethodsSupported: readonly string[];
   readonly deviceAuthorizationEndpoint: string;
   readonly deviceAuthorizationProfilesSupported: readonly Record<string, unknown>[];
+  readonly grantLifecycleEndpoint: string;
   readonly grantTypesSupported: readonly string[];
   readonly introspectionEndpoint: string;
   readonly issuer: string;
@@ -94,6 +95,7 @@ export function executeAsAuthorizationServerMetadata(
         profile: "trusted_owner_agent",
       },
     ],
+    grantLifecycleEndpoint: `${issuer}/oauth/grant-lifecycle`,
     grantTypesSupported: ["urn:ietf:params:oauth:grant-type:device_code", "authorization_code", "refresh_token"],
     introspectionEndpoint: `${issuer}/introspect`,
     issuer,

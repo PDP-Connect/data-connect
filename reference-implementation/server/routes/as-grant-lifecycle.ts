@@ -40,7 +40,7 @@ export interface MountAsGrantLifecycleContext<Credential extends LifecycleCreden
   readonly dependenciesFor: (headers: {
     readonly authorization: string | undefined;
     readonly dpop: string | undefined;
-  }) => LifecycleDependencies<Credential>;
+  }, req: unknown) => LifecycleDependencies<Credential>;
 }
 
 function strictForm(body: unknown): URLSearchParams | undefined {
@@ -81,7 +81,7 @@ export function mountAsGrantLifecycle<Credential extends LifecycleCredential>(
     }
     let result: LifecycleResult;
     try {
-      const deps = ctx.dependenciesFor({ authorization: req.get("Authorization"), dpop: req.get("DPoP") });
+      const deps = ctx.dependenciesFor({ authorization: req.get("Authorization"), dpop: req.get("DPoP") }, req);
       result = await executeAsGrantLifecycle(form, now, {
         ...deps,
         authenticate: (request) => form.has("client_secret")

@@ -156,7 +156,9 @@ import {
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
+  announceGrantRevoked,
   authenticateOAuthTokenClient,
+  oauthClientMustAuthenticate,
   createCimdDocument,
   createConsentExchangeCode,
   createHostedMcpGrantPackage,
@@ -468,6 +470,8 @@ import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
 import { mountAsDeviceUi } from "./routes/as-device-ui.ts";
+import { grantLifecycleDependencies } from "./grant-lifecycle-operation.ts";
+import { mountAsGrantLifecycle } from "./routes/as-grant-lifecycle.ts";
 import { buildApplyGrantRevokeSideEffects, mountAsGrantRevoke } from "./routes/as-grant-revoke.ts";
 import { mountAsDeviceAuthorization, mountAsIntrospect, mountAsToken } from "./routes/as-oauth.ts";
 import { mountAsPar } from "./routes/as-par.ts";
@@ -5813,6 +5817,37 @@ export function buildAsApp(opts: ServerOpts = {}) {
     setReferenceTraceId,
   };
   mountAsToken(app, asTokenContext as unknown as Parameters<typeof mountAsToken>[1]);
+
+  const applyLifecycleEndingSideEffects = buildApplyGrantRevokeSideEffects({
+    getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
+    getStore: getDefaultClientEventSubscriptionStore,
+  });
+  mountAsGrantLifecycle(app, {
+    dependenciesFor: (_headers, req) => {
+      const issuer = resolveAsIssuer(req);
+      const clientOptions = {
+        baseUrl: issuer,
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+      };
+      return grantLifecycleDependencies({
+        // Core: an assertion for this operation names the AS issuer, and nothing else, as its audience.
+        authenticateConfidentialClient: ({ clientAssertion, clientAssertionType, clientId }) =>
+          authenticateOAuthTokenClient({
+            ...clientOptions,
+            audiences: [issuer],
+            clientAssertion,
+            clientAssertionType,
+            clientId,
+            lifecycleIssuer: issuer,
+          }),
+        clientMustAuthenticate: (clientId) => oauthClientMustAuthenticate(clientId, clientOptions),
+        onGrantEnded: async (grantId) => {
+          await announceGrantRevoked(grantId);
+          await applyLifecycleEndingSideEffects(grantId);
+        },
+      });
+    },
+  });
 
   // GET /device, POST /device/approve, POST /device/deny extracted to
   // `server/routes/as-device-ui.ts` per OpenSpec change

@@ -1362,6 +1362,7 @@ export interface AuthorizationServerMetadataInput {
   codeChallengeMethodsSupported?: readonly string[] | null;
   deviceAuthorizationEndpoint?: string | null;
   deviceAuthorizationProfilesSupported?: readonly Record<string, unknown>[] | null;
+  grantLifecycleEndpoint?: string;
   grantTypesSupported?: readonly string[] | null;
   introspectionEndpoint: string;
   issuer: string;
@@ -1397,6 +1398,8 @@ export interface AuthorizationServerMetadata {
   /** The same list under the name earlier first-party readers use; kept for them. */
   pdpp_authorization_details_types_supported?: readonly string[];
   pdpp_device_authorization_profiles_supported?: readonly Record<string, unknown>[];
+  /** Where an app asks what became of its grants and reports what it did with the data. */
+  pdpp_grant_lifecycle_endpoint?: string;
   pdpp_pre_registered_public_clients?: readonly AuthorizationServerPublicClient[];
   pdpp_provider_connect_capabilities: Record<string, unknown>;
   pdpp_registration_modes_supported?: readonly string[];
@@ -1426,6 +1429,7 @@ export function buildAuthorizationServerMetadata({
   deviceAuthorizationEndpoint,
   deviceAuthorizationProfilesSupported,
   agentConnectEndpoint,
+  grantLifecycleEndpoint,
   grantTypesSupported,
   responseTypesSupported,
 }: AuthorizationServerMetadataInput): AuthorizationServerMetadata {
@@ -1486,6 +1490,9 @@ export function buildAuthorizationServerMetadata({
   }
   if (deviceAuthorizationProfilesSupported?.length) {
     metadata.pdpp_device_authorization_profiles_supported = deviceAuthorizationProfilesSupported;
+  }
+  if (grantLifecycleEndpoint) {
+    metadata.pdpp_grant_lifecycle_endpoint = grantLifecycleEndpoint;
   }
   if (agentConnectEndpoint) {
     metadata.agent_connect_endpoint = agentConnectEndpoint;

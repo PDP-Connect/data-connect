@@ -178,6 +178,15 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authConsentExchangeCodesInsert: MutationQuery;
   readonly authConsentExchangeCodesMarkRedeemed: MutationQuery;
   readonly authGrantLifecycleClaimAssertionJti: MutationQuery;
+  readonly authGrantLifecycleAdoptGrant: MutationQuery;
+  readonly authGrantLifecycleMarkReturned: MutationQuery;
+  readonly authGrantLifecycleRecordReceived: MutationQuery;
+  readonly authGrantLifecycleRecordCompleted: MutationQuery;
+  readonly authGrantLifecycleInsertRetainedReport: MutationQuery;
+  readonly authGrantLifecycleReadGrant: ReadOneQuery;
+  readonly authGrantLifecycleReadAccessToken: ReadOneQuery;
+  readonly authGrantLifecycleReadRefreshToken: ReadOneQuery;
+  readonly authGrantLifecycleReadPackageGrants: ReadManyQuery;
   readonly authGrantLifecycleDisableCompromisedCredential: MutationQuery;
   readonly authGrantLifecycleInsertRecoveryCode: MutationQuery;
   readonly authGrantLifecycleConsumeRecoveryCode: MutationReturningOneQuery;
@@ -908,6 +917,15 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Auth — grant_packages
     "authGrantPackagesListAll",
     "authGrantLifecycleClaimAssertionJti",
+    "authGrantLifecycleAdoptGrant",
+    "authGrantLifecycleMarkReturned",
+    "authGrantLifecycleRecordReceived",
+    "authGrantLifecycleRecordCompleted",
+    "authGrantLifecycleInsertRetainedReport",
+    "authGrantLifecycleReadGrant",
+    "authGrantLifecycleReadAccessToken",
+    "authGrantLifecycleReadRefreshToken",
+    "authGrantLifecycleReadPackageGrants",
     "authGrantLifecycleDisableCompromisedCredential",
     "authGrantLifecycleInsertRecoveryCode",
     "authGrantLifecycleConsumeRecoveryCode",

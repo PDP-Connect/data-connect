@@ -960,7 +960,7 @@ interface TokenStore {
   revokeByTokenId: (tokenId: string, clientId: string) => MaybePromise<StoreWriteResult>;
 }
 
-function generateId(prefix = "id"): string {
+export function generateId(prefix = "id"): string {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
 }
 
@@ -7809,6 +7809,18 @@ export async function authenticateOAuthTokenClient({
     throw clientAuthenticationFailed("assertion_not_expected");
   }
   return resolvedClientId;
+}
+
+/** True when the app registered a key it signs with, so a token alone does not say who is asking. Throws when its registration cannot be read. */
+export async function oauthClientMustAuthenticate(
+  clientId: string,
+  opts: { baseUrl: string; cimdFetchDependencies?: CimdFetchDependencies }
+): Promise<boolean> {
+  const { isCimdClientId } = await import("./cimd.ts");
+  if (!isCimdClientId(clientId)) return false;
+  const client = await resolveOAuthClient(clientId, opts);
+  if (!client) throw clientAuthenticationFailed("client_unresolved");
+  return client.token_endpoint_auth_method === "private_key_jwt";
 }
 
 function requiresStagedGrantBatch(input: Record<string, unknown>): boolean {
@@ -15072,60 +15084,71 @@ interface GrantRevocationContext {
   trace_id?: string | null;
 }
 
-async function revokeGrantStorage(grantId: string, ownerErasureSubjectId?: string): Promise<void> {
-  // One transaction: a kill between statements rolls back the whole cascade.
+/**
+ * End one grant inside the caller's transaction. `ownerErasureSubjectId` also records the instruction to delete what the
+ * app holds, for that person's grant only.
+ */
+export async function endGrantInPostgresTransaction(
+  client: PostgresTransactionClient,
+  grantId: string,
+  ownerErasureSubjectId?: string
+): Promise<void> {
   // The person's key, the grant's key, then the rows in the order above (`lockAccessRows`).
-  if (isPostgresStorageBackend()) {
-    await withPostgresTransaction(async (client) => {
-      const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [
-        grantId,
-      ]);
-      if (ownerErasureSubjectId !== undefined && owner.rows[0]?.subject_id !== ownerErasureSubjectId) {
-        throw bindingError("access_denied", "Not permitted to revoke this grant");
-      }
-      if (!owner.rows[0]) {
-        return;
-      }
-      const subject = owner.rows[0].subject_id;
-      await lockAccessRows(client, { grantIds: [grantId], personKey: subject });
-      await client.query(
-        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
-        [nowIso(), grantId, subject]
-      );
-      crashPoint("grant-revoke:in-cascade");
-      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
-      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
-      if (ownerErasureSubjectId !== undefined) {
-        const acceptedAt = nowIso();
-        const written = await client.query(
-          `UPDATE pdpp_lifecycle_grants SET
-             instruction_id = COALESCE(instruction_id, $1),
-             accepted_at = COALESCE(accepted_at, $2),
-             effective_at = COALESCE(effective_at, CASE WHEN instruction_id IS NULL THEN $2 ELSE ended_at END)
-           WHERE grant_id = $3 AND subject_id = $4 AND ending IS NOT NULL AND ended_at IS NOT NULL`,
-          [generateId("ers"), acceptedAt, grantId, subject],
-        );
-        if (written.rowCount !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
-      }
-    });
+  const owner = await client.query<{ subject_id: string }>("SELECT subject_id FROM grants WHERE grant_id = $1", [grantId]);
+  if (ownerErasureSubjectId !== undefined && owner.rows[0]?.subject_id !== ownerErasureSubjectId) {
+    throw bindingError("access_denied", "Not permitted to revoke this grant");
+  }
+  if (!owner.rows[0]) {
     return;
   }
-  const ending = () => {
-    if (ownerErasureSubjectId !== undefined) {
-      const owner = getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
-      if (owner?.subject_id !== ownerErasureSubjectId) throw bindingError("access_denied", "Not permitted to revoke this grant");
-    }
-    exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
-    crashPoint("grant-revoke:in-cascade");
-    exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
-    exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
-    if (ownerErasureSubjectId !== undefined) {
-      const acceptedAt = nowIso();
-      const written = exec(referenceQueries.authGrantLifecycleRecordOwnerInstruction,
-        [generateId("ers"), acceptedAt, acceptedAt, grantId, ownerErasureSubjectId]);
-      if (written.changes !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
-    }
-  };
+  const subject = owner.rows[0].subject_id;
+  await lockAccessRows(client, { grantIds: [grantId], personKey: subject });
+  await client.query(
+    "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
+    [nowIso(), grantId, subject]
+  );
+  crashPoint("grant-revoke:in-cascade");
+  await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
+  await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [grantId, subject]);
+  if (ownerErasureSubjectId !== undefined) {
+    const acceptedAt = nowIso();
+    const written = await client.query(
+      `UPDATE pdpp_lifecycle_grants SET
+         instruction_id = COALESCE(instruction_id, $1),
+         accepted_at = COALESCE(accepted_at, $2),
+         effective_at = COALESCE(effective_at, CASE WHEN instruction_id IS NULL THEN $2 ELSE ended_at END)
+       WHERE grant_id = $3 AND subject_id = $4 AND ending IS NOT NULL AND ended_at IS NOT NULL`,
+      [generateId("ers"), acceptedAt, grantId, subject]
+    );
+    if (written.rowCount !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
+  }
+}
+
+/** The same ending for SQLite, inside the caller's transaction. */
+export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubjectId?: string): void {
+  if (ownerErasureSubjectId !== undefined) {
+    const owner = getOne<{ subject_id: string }>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+    if (owner?.subject_id !== ownerErasureSubjectId) throw bindingError("access_denied", "Not permitted to revoke this grant");
+  }
+  exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
+  crashPoint("grant-revoke:in-cascade");
+  exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
+  exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
+  if (ownerErasureSubjectId !== undefined) {
+    const acceptedAt = nowIso();
+    const written = exec(referenceQueries.authGrantLifecycleRecordOwnerInstruction,
+      [generateId("ers"), acceptedAt, acceptedAt, grantId, ownerErasureSubjectId]);
+    if (written.changes !== 1) throw bindingError("grant_lifecycle_history_unavailable", "Grant lifecycle history is unavailable");
+  }
+}
+
+async function revokeGrantStorage(grantId: string, ownerErasureSubjectId?: string): Promise<void> {
+  // One transaction: a kill between statements rolls back the whole cascade.
+  if (isPostgresStorageBackend()) {
+    await withPostgresTransaction((client) => endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId));
+    return;
+  }
+  const ending = () => endGrantInSqliteTransaction(grantId, ownerErasureSubjectId);
   if (ownerErasureSubjectId !== undefined) writeTransaction(ending);
   else transaction(ending);
 }
@@ -15156,12 +15179,9 @@ async function emitGrantRevoked(
   });
 }
 
-export async function revokeGrant(
-  grantId: string,
-  context: GrantRevocationContext = {}
-): Promise<{ request_id: string | null; trace_id: string | null }> {
-  const row0 = isPostgresStorageBackend()
-    ? await pgOne<GrantRevocationRow>(
+function readGrantForRevocation(grantId: string): Promise<GrantRevocationRow | null | undefined> {
+  return isPostgresStorageBackend()
+    ? pgOne<GrantRevocationRow>(
         `SELECT client_id, subject_id, trace_id, scenario_id,
                 grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
                 client_id AS grant_client_id, access_mode AS grant_access_mode,
@@ -15173,7 +15193,20 @@ export async function revokeGrant(
          WHERE grant_id = $1`,
         [grantId]
       )
-    : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+    : Promise.resolve(getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]));
+}
+
+/** Record that a grant ended, for an ending another module committed. */
+export async function announceGrantRevoked(grantId: string, context: GrantRevocationContext = {}): Promise<void> {
+  const row = await readGrantForRevocation(grantId);
+  if (row) await emitGrantRevoked(row, describePersistedGrantSource(row), grantId, context);
+}
+
+export async function revokeGrant(
+  grantId: string,
+  context: GrantRevocationContext = {}
+): Promise<{ request_id: string | null; trace_id: string | null }> {
+  const row0 = await readGrantForRevocation(grantId);
 
   await revokeGrantStorage(grantId, context.ownerErasureSubjectId);
   if (row0) {
