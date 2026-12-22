@@ -525,7 +525,6 @@ test("GET /oauth/authorize sends a refused request back to the app once its clie
     };
     for (const [changes, error] of [
       [{ authorization_details: JSON.stringify([{ type: "https://pdpp.dev/data-access", source: { id: "x" }, streams: "all" }]) }, null],
-      [{ connector_id: "no-such-connector" }, "invalid_request"],
       [{ code_challenge_method: "plain" }, "invalid_request"],
       [{ code_challenge: "" }, "invalid_request"],
       [{ response_type: "token" }, "unsupported_response_type"],

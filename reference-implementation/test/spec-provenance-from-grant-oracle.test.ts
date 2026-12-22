@@ -231,8 +231,11 @@ test("provenance oracle: an unresolvable source id is refused rather than defaul
       "https://pdpp.dev/purpose/personalization",
       "top_artists"
     );
-    assert.equal(par.status, 400, `an undeclared source must not yield a grant: ${JSON.stringify(par.body)}`);
-    const error = par.body.error as { message?: string } | undefined;
+    // The app gets the usual receipt; the owner's review names the unresolvable source and cannot approve it.
+    assert.equal(par.status, 201, JSON.stringify(par.body));
+    const review = await jsonPost(`${asUrl}/consent/review`, { request_uri: par.body.request_uri });
+    assert.equal(review.status, 400, `an undeclared source must not yield a grant: ${JSON.stringify(review.body)}`);
+    const error = review.body.error as { message?: string } | undefined;
     assert.match(String(error?.message ?? ""), UNKNOWN_SOURCE_RE, "the refusal names the unresolvable source");
   } finally {
     await closeTestServer(server);

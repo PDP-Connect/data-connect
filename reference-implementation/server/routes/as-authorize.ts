@@ -748,10 +748,6 @@ function issuedStreamNamesForSource(
 
 // ─── PAR-redirect helper (extracted to reduce GET handler complexity) ─────────
 
-function authorizeRequestError(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
-
 /** RFC 6749 4.1.2.1 allows printable ASCII without the double quote and the backslash in error_description. */
 function errorDescriptionText(message: string): string {
   return message.replaceAll('"', "'").replaceAll(/[^\x20-\x7e]|\\/gu, " ");
@@ -777,13 +773,11 @@ async function initiateGrantAndRedirect(
   if (!details) {
     const connectorId = selectedConnectorId as string;
     const manifest = await ctx.consentPickerCaps.getConnectorManifest(connectorId).catch(() => null);
-    if (!manifest) {
-      throw authorizeRequestError("invalid_request", `Unknown connector: ${connectorId}`);
-    }
-    const source = resolveHostedMcpSourceDescriptor(manifest);
-    if (!source) {
-      throw authorizeRequestError("invalid_request", `Connector ${connectorId} has no valid public source identity`);
-    }
+    // What this server holds is for the owner to know: an unknown connector goes to review like any other request.
+    const source = (manifest && resolveHostedMcpSourceDescriptor(manifest)) ?? {
+      id: `urn:pdpp:connector:${encodeURIComponent(connectorId)}`,
+      kind: "connector",
+    };
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));

@@ -8404,7 +8404,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   // blob-read route (`GET /v1/blobs/:blob_id`) mounts after `POST /v1/blobs`
   // below, preserving the original registration order.
   const rsReadContext = {
-    clientEventTokenKey: () => instanceIdentity().clientEventTokenKey(),
     AmbiguousConnectionError,
     aggregateRecordsAcrossBindings,
     buildClientSourceDescriptor,
@@ -8417,6 +8416,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     buildSourceDescriptor,
     buildStreamMetadataEntry,
     canonicalConnectorKey,
+    clientEventTokenKey: () => instanceIdentity().clientEventTokenKey(),
     countSearchIndexDirtyScopes: countDirtySearchIndexScopes,
     createBlobStore,
     decorateRecordBlobRefs,

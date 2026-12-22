@@ -32,7 +32,7 @@ import { executeAsConsentDecision } from "../../operations/as-consent-decision/i
 import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
-import { isDamagedPendingRequestError, type PendingConsentAccessOptions } from "../auth.ts";
+import { isDamagedPendingRequestError, isOwnerOnlyRefusal, type PendingConsentAccessOptions } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
@@ -43,6 +43,7 @@ import {
   consentDisplayAccounts,
   HOSTED_DENIAL_COPY,
   renderPendingConsentNotFoundHtml,
+  renderUnmetRequestHtml,
   renderPendingGrantConsentHtml,
   resolvePendingSourceNames,
 } from "./as-consent-ui-helpers.ts";
@@ -805,6 +806,23 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           )
         );
       } catch (err) {
+        const requestUri =
+          isOwnerOnlyRefusal(err) && req.accepts(["json", "html"]) === "html"
+            ? await resolveConsentReviewRequestUri(req).catch(() => null)
+            : null;
+        if (requestUri) {
+          res.send(
+            renderUnmetRequestHtml(
+              (err as Error).message,
+              requestUri,
+              ctx.ownerAuth.ensureCsrfToken(req, res),
+              ctx.ownerAuth.csrfFieldName,
+              ctx.providerName,
+              ctx.consentUi
+            )
+          );
+          return;
+        }
         ctx.handleError(res, err);
       }
     }

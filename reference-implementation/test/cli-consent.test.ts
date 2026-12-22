@@ -1170,7 +1170,7 @@ describe("PDPP CLI smoke", () => {
     });
   });
 
-  test("grant start rejects the wrong Source kind without falling back to connector storage", async () => {
+  test("a request with the wrong Source kind reaches review and cannot be approved from connector storage", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-cli-bad-grant-"));
       const requestPath = join(tmpDir, "request.json");
@@ -1196,14 +1196,20 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCli(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
-      assert.notEqual(result.code, 0);
-      assert.match(result.stderr, TOP_LEVEL_REGEX_50);
+      // The app gets the usual receipt. The owner's review names the problem and can't approve it.
+      const review = await fetchJson(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: JSON.parse(result.stdout).request_uri }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(review.status, 400);
+      assert.match(JSON.stringify(review.body), TOP_LEVEL_REGEX_50);
     });
   });
 
-  test("grant start fails honestly when a native provider request names an unknown provider_id", async () => {
+  test("a native provider request that names an unknown provider_id reaches review and cannot be approved", async () => {
     await withNativeHarness(async ({ asUrl }) => {
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-cli-native-provider-id-mismatch-"));
       const requestPath = join(tmpDir, "request.json");
@@ -1229,10 +1235,16 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCli(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
-      assert.notEqual(result.code, 0);
-      assert.match(result.stderr, TOP_LEVEL_REGEX_51);
+      // The app gets the usual receipt. The owner's review names the problem and can't approve it.
+      const review = await fetchJson(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: JSON.parse(result.stdout).request_uri }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(review.status, 400);
+      assert.match(JSON.stringify(review.body), TOP_LEVEL_REGEX_51);
     });
   });
 

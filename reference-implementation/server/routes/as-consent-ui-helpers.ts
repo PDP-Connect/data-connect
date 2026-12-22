@@ -1447,6 +1447,45 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
   });
 }
 
+/** The review of a request this server cannot meet: the owner learns why, and the app only that nothing was shared. */
+export function renderUnmetRequestHtml(
+  reason: string,
+  requestUri: string,
+  csrfToken: string | null,
+  csrfFieldName: string,
+  providerName: string,
+  ui: ConsentUiRenderer
+): string {
+  return ui.renderHostedDocument({
+    body: [
+      ui.renderPageIntro({ eyebrow: "Data access request", title: UNMET_REQUEST_COPY.title }),
+      ui.renderSurface({
+        ariaLabel: UNMET_REQUEST_COPY.title,
+        children: [
+          ui.renderResultState({ body: UNMET_REQUEST_COPY.body, title: UNMET_REQUEST_COPY.result, tone: "neutral" }),
+          renderAuthorshipBlock("protocol", "Reason", ui.renderKeyValueList([{ label: "Reason", value: reason }]), ui),
+        ].join("\n"),
+        surface: "human",
+      }),
+      ui.renderActionRow([
+        {
+          action: "/consent/deny",
+          hidden: [
+            ...(csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : []),
+            { name: "request_uri", value: requestUri },
+          ],
+          label: UNMET_REQUEST_COPY.action,
+          method: "POST",
+          variant: "primary",
+        },
+      ]),
+    ].join("\n"),
+    consoleStyle: true,
+    providerName,
+    title: UNMET_REQUEST_COPY.title,
+  });
+}
+
 function renderConsentPolicyLinks(clientDisplay: ConsentClientDisplay | null, ui: ConsentUiRenderer): string {
   if (!clientDisplay || clientDisplay.policyLinks.length === 0) return "";
   return `<p class="hosted-ui-client-policy-links">${clientDisplay.policyLinks
@@ -5065,6 +5104,13 @@ const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = 
  * dress it as one. The page title states the result; the body says what
  * happened to the owner's data and where to go next.
  */
+const UNMET_REQUEST_COPY = {
+  action: "Go back to the app",
+  body: "The app asked for data this server can't share as asked. The app isn't told why, only that nothing was shared.",
+  result: "Nothing was shared",
+  title: "This request can't be allowed",
+} as const;
+
 export const HOSTED_DENIAL_COPY = {
   body: "The app didn't get any of your data. You can close this page and go back to the app.",
   title: "You didn't share anything",

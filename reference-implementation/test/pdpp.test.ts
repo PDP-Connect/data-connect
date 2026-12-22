@@ -1230,6 +1230,15 @@ async function startGrantRequest(
   return { ...response, body: parseParSuccessResponse(response.body) };
 }
 
+/** The app gets the usual receipt; the reason waits for the owner on the review page. */
+async function assertRefusalOnlyOwnerSees(asUrl: string, receipt: { body: unknown; status: number }, reason: RegExp) {
+  assert.equal(receipt.status, 201);
+  const { request_uri: requestUri } = parseParSuccessResponse(receipt.body);
+  const review = await fetchJson(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+  assert.equal(review.status, 400);
+  assert.match(parseErrorResponse(review.body).error.message, reason);
+}
+
 async function startGrantRequestRejection(
   asUrl: string,
   params: GrantRequestParams
@@ -2277,10 +2286,11 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(unknownStreamResp.status, 400);
-      const unknownStreamBody = parseErrorResponse(await unknownStreamResp.json());
-      assert.equal(unknownStreamBody.error.code, "invalid_authorization_details");
-      assert.match(unknownStreamBody.error.message, REGEXP_21);
+      await assertRefusalOnlyOwnerSees(
+        asUrl,
+        { body: await unknownStreamResp.json(), status: unknownStreamResp.status },
+        REGEXP_21
+      );
 
       const unknownViewResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
@@ -2298,10 +2308,11 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(unknownViewResp.status, 400);
-      const unknownViewBody = parseErrorResponse(await unknownViewResp.json());
-      assert.equal(unknownViewBody.error.code, "invalid_authorization_details");
-      assert.match(unknownViewBody.error.message, REGEXP_22);
+      await assertRefusalOnlyOwnerSees(
+        asUrl,
+        { body: await unknownViewResp.json(), status: unknownViewResp.status },
+        REGEXP_22
+      );
 
       const contradictorySelectionResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
@@ -2340,10 +2351,11 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(unknownFieldsResp.status, 400);
-      const unknownFieldsBody = parseErrorResponse(await unknownFieldsResp.json());
-      assert.equal(unknownFieldsBody.error.code, "invalid_authorization_details");
-      assert.match(unknownFieldsBody.error.message, REGEXP_24);
+      await assertRefusalOnlyOwnerSees(
+        asUrl,
+        { body: await unknownFieldsResp.json(), status: unknownFieldsResp.status },
+        REGEXP_24
+      );
 
       const malformedFieldsResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
@@ -3671,7 +3683,7 @@ test("PDPP reference implementation integration", async (t) => {
       });
       assert.equal(registerResp.status, 201);
 
-      const initiate = await startGrantRequestRejection(asUrl, {
+      const initiate = await startGrantRequestRaw(asUrl, {
         access_mode: "continuous",
         client_id: "longview",
         connector_id: manifest.connector_id,
@@ -3680,9 +3692,7 @@ test("PDPP reference implementation integration", async (t) => {
         streams: [{ fields: ["*"], name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }],
       });
 
-      assert.equal(initiate.status, 400);
-      assert.equal(initiate.body.error.code, "invalid_authorization_details");
-      assert.match(initiate.body.error.message, REGEXP_62);
+      await assertRefusalOnlyOwnerSees(asUrl, initiate, REGEXP_62);
     } finally {
       await closeServer(server);
     }

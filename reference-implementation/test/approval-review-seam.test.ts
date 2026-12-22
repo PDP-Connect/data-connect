@@ -1204,22 +1204,22 @@ test("same pending row concurrent re-review invalidates the first revision", asy
 
 test("request-time connector source ID must have explicit fulfillment", async () => {
   await setup();
-  await assert.rejects(
-    () =>
-      initiateGrant({
-        authorization_details: [
-          {
-            access_mode: "continuous",
-            purpose_code: "https://pdpp.dev/purpose/personalization",
-            source: { id: "https://registry.pdpp.dev/connectors/unregistered-source", kind: "connector" },
-            streams: [{ name: "top_artists", view: "basic" }],
-            type: "https://pdpp.dev/data-access",
-          },
-        ],
-        client_id: CLIENT_ID,
-      }),
-    /Unknown source/
-  );
+  const initiated = await initiateGrant({
+    authorization_details: [
+      {
+        access_mode: "continuous",
+        purpose_code: "https://pdpp.dev/purpose/personalization",
+        source: { id: "https://registry.pdpp.dev/connectors/unregistered-source", kind: "connector" },
+        streams: [{ name: "top_artists", view: "basic" }],
+        type: "https://pdpp.dev/data-access",
+      },
+    ],
+    client_id: CLIENT_ID,
+  });
+  const deviceCode = parsePendingConsentRequestUri(initiated.request_uri);
+  assert.ok(deviceCode);
+  await assert.rejects(() => getPendingConsent(deviceCode, { subjectId: "owner_local" }), /Unknown source/);
+  await assert.rejects(() => approveGrant(deviceCode, "owner_local", {}));
 });
 
 test("request source kind may be omitted and is derived from retained declaration", async () => {

@@ -149,6 +149,8 @@ interface AuthError extends Error {
   code?: string;
   /** Set when the stored pending request cannot be read; the request can be denied but never approved. */
   pending_request_damaged?: true;
+  /** Set when a well-formed request cannot be met by what this server holds. Only the owner may learn that. */
+  owner_only_refusal?: true;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -245,6 +247,15 @@ interface PendingRequest {
   source_declaration_snapshot?: SourceDeclarationSnapshot | undefined;
   storage_binding?: StorageBinding | null | undefined;
   trace_context?: TraceContext | undefined;
+}
+
+/** A well-formed request that this server cannot meet. The owner can only decline it. */
+interface UnmetRequest {
+  client: PendingRequestClient;
+  request_kind: "pdpp_unmet_request";
+  request_version: string;
+  trace_context: TraceContext;
+  unmet: { code: string; message: string; source_ids: string[] };
 }
 
 interface BatchEntry {
@@ -1162,6 +1173,28 @@ function bindingError(code: string, message: string): AuthError {
   return err;
 }
 
+const REFUSAL_CODES = new Set(["access_denied", "invalid_request", "source.authorization_details_invalid"]);
+
+/**
+ * Runs a check whose result depends on the sources, accounts and declarations this server holds. PDPP Core keeps that
+ * from the app: it learns only what it would learn if the owner declined, and only after the owner has answered.
+ */
+async function forOwnerOnly<T>(check: () => Promise<T> | T): Promise<T> {
+  try {
+    return await check();
+  } catch (err) {
+    if (isAuthError(err) && REFUSAL_CODES.has(err.code ?? "") && !err.pending_request_damaged) {
+      err.owner_only_refusal = true;
+    }
+    throw err;
+  }
+}
+
+/** True when the review page should tell the owner that the request cannot be met, and let them send the app back. */
+export function isOwnerOnlyRefusal(err: unknown): boolean {
+  return err instanceof Error && (err as AuthError).owner_only_refusal === true;
+}
+
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -1978,9 +2011,11 @@ async function resolveAuthorizationDetailBindings(
   } else if (selectsConfiguredSource) {
     rawSourceConnectorId = configuredNativeStorageConnectorId;
   } else {
-    const registered = explicitKind
-      ? { sourceBinding, storageConnectorId: await resolveRegisteredSourceStorageConnectorId(sourceBinding) }
-      : await resolveRegisteredSourceBindingById(sourceId);
+    const registered = await forOwnerOnly(async () =>
+      explicitKind
+        ? { sourceBinding, storageConnectorId: await resolveRegisteredSourceStorageConnectorId(sourceBinding) }
+        : await resolveRegisteredSourceBindingById(sourceId)
+    );
     if (registered?.sourceBinding) {
       ({ sourceBinding } = registered);
     }
@@ -1988,7 +2023,9 @@ async function resolveAuthorizationDetailBindings(
   }
   const resolvedConnectorId = rawSourceConnectorId;
   if (!resolvedConnectorId) {
-    throw bindingError("invalid_request", `Unknown source: { id: '${sourceId}' }`);
+    return await forOwnerOnly(() => {
+      throw bindingError("invalid_request", `Unknown source: { id: '${sourceId}' }`);
+    });
   }
 
   return { sourceBinding, storageBinding: { connector_id: resolvedConnectorId } };
@@ -2167,12 +2204,16 @@ export function isDamagedPendingRequestError(err: unknown): boolean {
   return err instanceof Error && (err as AuthError).pending_request_damaged === true;
 }
 
+function isUnmetRequest(request: unknown): request is UnmetRequest {
+  return isRecord(request) && request.request_kind === "pdpp_unmet_request" && isRecord(request.unmet);
+}
+
 function isStagedBatchRequest(request: unknown): request is StagedBatchRequest {
   return isRecord(request) && request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries);
 }
 
 function getRequestTraceContext(
-  request: Partial<PendingRequest | StagedBatchRequest>,
+  request: Partial<PendingRequest | StagedBatchRequest | UnmetRequest>,
   scenarioId?: string | null
 ): TraceContext {
   if (request?.trace_context?.trace_id && request?.trace_context?.request_id) {
@@ -4514,7 +4555,10 @@ async function getPendingConsentRow(deviceCode: string): Promise<PendingConsentR
   return await getPendingConsentStore().getByDeviceCode(deviceCode);
 }
 
-function serializePendingConsentParams(params: PendingRequest | StagedBatchRequest): string {
+function serializePendingConsentParams(params: PendingRequest | StagedBatchRequest | UnmetRequest): string {
+  if (isUnmetRequest(params)) {
+    return JSON.stringify(params);
+  }
   if (isStagedBatchRequest(params)) {
     for (const entry of params.entries) {
       readRetainedSourceDeclarationSnapshot(asSingleEntryRequestSlice(params, entry));
@@ -4528,7 +4572,7 @@ function serializePendingConsentParams(params: PendingRequest | StagedBatchReque
 /** Stage a pending consent under a fresh user code and return that code. Also drops long-expired requests. */
 async function createPendingConsent(
   deviceCode: string,
-  params: PendingRequest | StagedBatchRequest,
+  params: PendingRequest | StagedBatchRequest | UnmetRequest,
   expiresAt: string
 ): Promise<string> {
   const createdAt = nowIso();
@@ -7867,7 +7911,7 @@ function requiresStagedGrantBatch(input: Record<string, unknown>): boolean {
 }
 
 async function requireInitiationRegisteredClient(
-  request: PendingRequest,
+  request: { client: PendingRequestClient },
   opts: InitiateGrantOptions,
   traceContext: TraceContext
 ): Promise<RegisteredClient> {
@@ -7893,14 +7937,88 @@ export async function initiateGrant(
   opts: InitiateGrantOptions = {}
 ): Promise<Record<string, unknown>> {
   const preparedOpts = await prepareInitiateGrantOptions(opts);
-  if (requiresStagedGrantBatch(input)) {
-    return initiateStagedGrantBatch(input, preparedOpts);
+  try {
+    return requiresStagedGrantBatch(input)
+      ? await initiateStagedGrantBatch(input, preparedOpts)
+      : await initiateSingleGrant(input, preparedOpts);
+  } catch (err) {
+    if (isAuthError(err) && isOwnerOnlyRefusal(err)) {
+      return await stageUnmetRequest(input, preparedOpts, err);
+    }
+    throw err;
   }
+}
+
+/** Answers a request this server cannot meet exactly like one it can; the owner finds out on the review page. */
+async function stageUnmetRequest(
+  input: Record<string, unknown>,
+  opts: InitiateGrantOptions,
+  refusal: AuthError
+): Promise<Record<string, unknown>> {
+  const envelope = requireStagedRequestEnvelope(input);
+  const recorded = isNonEmptyString(refusal.trace_id) && isNonEmptyString(refusal.request_id);
+  const traceContext: TraceContext = recorded
+    ? {
+        request_id: refusal.request_id as string,
+        trace_id: refusal.trace_id as string,
+        ...(refusal.scenario_id ? { scenario_id: refusal.scenario_id } : {}),
+      }
+    : getRequestTraceContext({}, opts.scenarioId || (isNonEmptyString(input.scenario_id) ? input.scenario_id : null));
+  const request: UnmetRequest = {
+    client: { client_display: normalizeClientDisplay(input.client_display), client_id: envelope.client_id },
+    request_kind: "pdpp_unmet_request",
+    request_version: "reference.v1",
+    trace_context: traceContext,
+    unmet: {
+      code: refusal.code ?? "invalid_request",
+      message: refusal.message,
+      source_ids: envelope.authorization_details.flatMap((detail) =>
+        isRecord(detail) && isRecord(detail.source) && isNonEmptyString(detail.source.id) ? [detail.source.id] : []
+      ),
+    },
+  };
+  applyRegisteredClientToPendingRequestClient(
+    request,
+    await requireInitiationRegisteredClient(request, opts, traceContext)
+  );
+  const deviceCode = generateId("dc");
+  const userCode = await createPendingConsent(deviceCode, request, expiresInIso(300));
+  if (!recorded) {
+    await emitSpineEvent({
+      actor_id: request.client.client_id,
+      actor_type: "client",
+      client_id: request.client.client_id,
+      data: { error: { code: request.unmet.code, message: request.unmet.message }, source_ids: request.unmet.source_ids },
+      event_type: "request.rejected",
+      object_id: traceContext.request_id,
+      object_type: "request",
+      request_id: traceContext.request_id,
+      scenario_id: traceContext.scenario_id,
+      status: "rejected",
+      trace_id: traceContext.trace_id,
+    });
+  }
+  const requestUri = buildPendingConsentRequestUri(deviceCode);
+  return {
+    authorization_url: buildPendingConsentAuthorizationUrl(requestUri, {
+      baseUrl: opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl(),
+    }),
+    expires_in: 300,
+    request_uri: requestUri,
+    trace_context: traceContext,
+    user_code: userCode,
+  };
+}
+
+async function initiateSingleGrant(
+  input: Record<string, unknown>,
+  preparedOpts: InitiateGrantOptions
+): Promise<Record<string, unknown>> {
   const normalized = await normalizePendingGrantRequest(input, preparedOpts);
   requireStructuredPendingRequestShape(normalized);
   const traceContext = getRequestTraceContext(
     normalized,
-    opts.scenarioId || (isNonEmptyString(input.scenario_id) ? input.scenario_id : null)
+    preparedOpts.scenarioId || (isNonEmptyString(input.scenario_id) ? input.scenario_id : null)
   );
   normalized.trace_context = traceContext;
   const sourceBinding = getRequestSourceBinding(normalized);
@@ -7910,12 +8028,14 @@ export async function initiateGrant(
     applyRegisteredClientToPendingRequestClient(normalized, registeredClient);
     const { sourceBinding: validatedSourceBinding, storageBinding } =
       requireStructuredPendingRequestBindings(normalized);
-    const manifest = await requireGrantManifestForBindings(validatedSourceBinding, storageBinding, preparedOpts);
-    await retainSourceDeclarationSnapshot(normalized, validatedSourceBinding, storageBinding, manifest, preparedOpts);
-    resolvePendingRequestAgainstSnapshot(normalized);
+    await forOwnerOnly(async () => {
+      const manifest = await requireGrantManifestForBindings(validatedSourceBinding, storageBinding, preparedOpts);
+      await retainSourceDeclarationSnapshot(normalized, validatedSourceBinding, storageBinding, manifest, preparedOpts);
+      resolvePendingRequestAgainstSnapshot(normalized);
+    });
 
     const deviceCode = generateId("dc");
-    const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
+    const verificationBaseUrl = preparedOpts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
     if (preparedOpts.deviceAuthorization === true) {
@@ -8041,9 +8161,11 @@ async function initiateStagedGrantBatch(
       const { sourceBinding, storageBinding } = requireStructuredPendingRequestBindings(slice);
       entry.source_binding = describeSourceBinding(sourceBinding);
       entry.storage_binding = normalizeStorageBinding(storageBinding);
-      const manifest = await requireGrantManifestForBindings(sourceBinding, storageBinding, opts);
-      await retainSourceDeclarationSnapshot(slice, sourceBinding, storageBinding, manifest, opts);
-      resolvePendingRequestAgainstSnapshot(slice);
+      await forOwnerOnly(async () => {
+        const manifest = await requireGrantManifestForBindings(sourceBinding, storageBinding, opts);
+        await retainSourceDeclarationSnapshot(slice, sourceBinding, storageBinding, manifest, opts);
+        resolvePendingRequestAgainstSnapshot(slice);
+      });
       entry.source_declaration_snapshot = slice.source_declaration_snapshot;
       entry.manifest_version = slice.manifest_version;
     });
@@ -9457,7 +9579,7 @@ export async function getPendingConsent(
     return null;
   }
   try {
-    return await displayPendingConsent(deviceCode, row, opts);
+    return await forOwnerOnly(() => displayPendingConsent(deviceCode, row, opts));
   } catch (err) {
     // Whatever refuses display, a request that fails the damaged check can still be denied.
     if (err instanceof Error && readPendingConsentRequest(row.params_json) === null) {
@@ -9474,6 +9596,9 @@ async function displayPendingConsent(
 ): Promise<Record<string, unknown> | null> {
   const request = parsePendingConsentRequest(row.params_json);
   request.trace_context = requirePersistedPendingTraceContext(row);
+  if (isUnmetRequest(request)) {
+    throw bindingError(request.unmet.code, request.unmet.message);
+  }
   if (hasPersistedApprovalReview(row)) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
   }
@@ -13972,6 +14097,9 @@ function describeBatchRequest(request: StagedBatchRequest): { clientId: string; 
 function describeStoredPendingRequest(request: unknown): { clientId: string; data: Record<string, unknown> } {
   if (isStagedBatchRequest(request)) {
     return describeBatchRequest(request);
+  }
+  if (isUnmetRequest(request)) {
+    return { clientId: request.client.client_id, data: { source_ids: request.unmet.source_ids } };
   }
   requireStructuredPendingRequestShape(request);
   return {
