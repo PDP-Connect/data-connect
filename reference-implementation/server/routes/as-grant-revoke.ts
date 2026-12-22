@@ -33,6 +33,8 @@ import { ENDING_DISPOSITION_REQUIRED } from "../../lib/remove-app-access.ts";
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
+import { personScopeFromOwnerToken } from "../person-scope.ts";
+import { readOwnerGrantLifecycles } from "../stores/grant-lifecycle-storage.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
@@ -74,6 +76,7 @@ export interface MountAsGrantRevokeContext {
   introspect: (token: string) => Promise<IntrospectInfo>;
   logger?: { warn?: (obj: Record<string, unknown>, msg: string) => void };
   pdppError: PdppErrorFn;
+  readSavedAnswers?: typeof readOwnerGrantLifecycles;
   /** Revokes the grant row, returns trace_id for header propagation. */
   revokeGrant: (
     grantId: string,
@@ -207,7 +210,23 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       const ownerErasureSubjectId = disposition === "delete" ? owner?.subject_id ?? undefined : undefined;
       const output: AsGrantRevokeOutput = await executeAsGrantRevoke(
         { grantId, requestId, endedBy: owner?.pdpp_token_kind === "owner" ? "owner" : "client", ...(ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId }) },
-        { revokeGrant: ctx.revokeGrant }
+        {
+          revokeGrant: ctx.revokeGrant,
+          readCommittedInstruction: async (id, ownerSubjectId) => {
+            const scope = personScopeFromOwnerToken({ tokenInfo: { subject_id: ownerSubjectId } });
+            const answers = await (ctx.readSavedAnswers ?? readOwnerGrantLifecycles)([id], scope);
+            const erasure = answers.get(id)?.erasure;
+            return erasure ? {
+              instruction_id: erasure.instruction_id,
+              accepted_at: erasure.requested_at,
+              effective_at: erasure.effective_at,
+            } : undefined;
+          },
+          onReceiptReadFailed: error => ctx.logger?.warn?.(
+            { error_class: error instanceof Error ? error.name : typeof error },
+            "access ended but the deletion receipt could not be read"
+          ),
+        }
       );
       if (output.traceId) {
         ctx.setReferenceTraceId(res, output.traceId);
