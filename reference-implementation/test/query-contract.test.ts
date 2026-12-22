@@ -34,6 +34,8 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -140,6 +142,7 @@ async function withHarness(
   };
   options.mutateManifest?.(spotifyManifest);
   const server = await startServer({
+    ...TEST_INTROSPECTION_SERVER_OPTS,
     ...(options.ownerSubjectId ? { ownerAuthSubjectId: options.ownerSubjectId } : {}),
     asPort: 0,
     // A native source has no per-connection rebinding of the owner's storage binding.
@@ -1224,7 +1227,7 @@ test("schema discovery and stream list derive current freshness from connector r
       const listEntries = freshnessEntries(listStream);
       assert.deepEqual(
         listEntries.map((entry: JsonObject) => [entry.instance_id, entry.last_success_at, entry.last_failure_at]),
-        [["cin_query_contract_spotify", runAt, null]]
+        [[await instanceHandle(asUrl, ownerToken, "cin_query_contract_spotify"), runAt, null]]
       );
     },
     { mutateManifest: addTestRefreshPolicy }
@@ -1363,6 +1366,8 @@ test("an owner list narrowed to one connection still lists every instance, each 
           headers: { Authorization: `Bearer ${ownerToken}` },
         });
 
+      const handleA = await instanceHandle(asUrl, ownerToken, connectionA);
+      const handleB = await instanceHandle(asUrl, ownerToken, connectionB);
       const narrowed = await list(`&connection_id=${connectionB}`);
       assert.equal(narrowed.status, 200);
       const narrowedStream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
@@ -1372,7 +1377,7 @@ test("an owner list narrowed to one connection still lists every instance, each 
         Object.fromEntries(
           freshnessEntries(narrowedStream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
         ),
-        { [connectionA]: aAt, [connectionB]: bAt }
+        { [handleA]: aAt, [handleB]: bAt }
       );
 
       // Without narrowing the owner list names every instance, each with its own last success (never a sibling's).
@@ -1384,7 +1389,7 @@ test("an owner list narrowed to one connection still lists every instance, each 
         const byInstance = Object.fromEntries(
           freshnessEntries(row).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
         );
-        assert.deepEqual(byInstance, { [connectionA]: aAt, [connectionB]: bAt });
+        assert.deepEqual(byInstance, { [handleA]: aAt, [handleB]: bAt });
       }
     },
     { mutateManifest: addTestRefreshPolicy }
@@ -1420,6 +1425,8 @@ test("a native source's owner list narrowed to one connection still lists every 
         runId: "run_native_scope_a",
         status: "succeeded",
       });
+      const handleA = await instanceHandle(asUrl, ownerToken, connectionA);
+      const handleB = await instanceHandle(asUrl, ownerToken, connectionB);
       const narrowed = await fetchJson(`${rsUrl}/v1/streams?connection_id=${connectionB}`, {
         headers: { Authorization: `Bearer ${ownerToken}` },
       });
@@ -1430,7 +1437,7 @@ test("a native source's owner list narrowed to one connection still lists every 
         Object.fromEntries(
           freshnessEntries(stream).map((entry: JsonObject) => [entry.instance_id, entry.last_success_at])
         ),
-        { [connectionA]: aAt, [connectionB]: bAt }
+        { [handleA]: aAt, [handleB]: bAt }
       );
     },
     { mutateManifest: addTestRefreshPolicy, native: true }
@@ -1466,7 +1473,7 @@ test("stream metadata gives an owner each instance's last success and last failu
       );
       assert.equal(status, 200);
       assert.deepEqual(freshnessEntries(body), [
-        { instance_id: "cin_query_contract_spotify", last_failure_at: failedAt, last_success_at: successAt },
+        { instance_id: await instanceHandle(asUrl, ownerToken, "cin_query_contract_spotify"), last_failure_at: failedAt, last_success_at: successAt },
       ]);
     },
     { mutateManifest: addTestRefreshPolicy }

@@ -24,16 +24,14 @@ test("owner date-time ranges compare all fraction digits and offset-equivalent i
   }
 });
 
-test("invalid stored dates never match typed owner ranges", () => {
-  const dates = compiled("date", "gte", "2023-01-01");
-  for (const observed of [null, "2023-02-30", "2024-01-01T00:00:00Z"]) {
-    assert.equal(passesRequestFilters({ observed }, dates), false);
-  }
+test("a stored value with no exact reading keeps the comparison the SQL paths make", () => {
   const times = compiled("date-time", "gte", "2023-01-01T00:00:00Z");
-  for (const observed of [null, "2023-02-30T00:00:00Z", "2024-01-01", "2024-01-01T00:00:00"]) {
-    assert.equal(passesRequestFilters({ observed }, times), false);
-  }
+  assert.equal(passesRequestFilters({ observed: null }, times), false);
   assert.equal(passesRequestFilters({}, times), false);
+  assert.equal(passesRequestFilters({ observed: "not a time" }, times), false);
+  // Stored without a zone, or as a day alone: read as UTC, like the SQL paths.
+  assert.equal(passesRequestFilters({ observed: "2024-01-01T00:00:00" }, times), true);
+  assert.equal(passesRequestFilters({ observed: "2024-01-01" }, times), true);
   assert.throws(() => compiled("date", "gte", "2023-02-30"), { code: "invalid_request" });
   assert.throws(() => compiled("date-time", "gte", "2024-01-01T00:00:00"), { code: "invalid_request" });
 });

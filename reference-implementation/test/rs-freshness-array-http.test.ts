@@ -15,6 +15,8 @@ import {
 	INTERNAL_C,
 	INTERNAL_FOREIGN,
 	makeFixture,
+	OWNER_A,
+	OWNER_B,
 	OWNER_SUBJECT,
 	type Reply,
 } from "./helpers/pairwise-rs-read-fixture.ts";
@@ -108,7 +110,7 @@ test("an app naming one instance still sees the whole grant's instances in the a
 	}
 });
 
-test("the owner gets an array too: stored instance ids, exact times, and a failure time", async (t) => {
+test("the owner gets an array too: the owner's handles, as on records, exact times, and a failure time", async (t) => {
 	const fx = await makeFixture(t);
 	await addFixtureOwner();
 	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
@@ -120,10 +122,10 @@ test("the owner gets an array too: stored instance ids, exact times, and a failu
 			? reply.body
 			: rowsOf(reply).find((row) => row.name === "top_artists" && row.connection_id === INTERNAL_A) as Record<string, unknown>;
 		const seen = byHandle(entriesOf(holder));
-		assert.deepEqual([...seen.keys()].sort(), [INTERNAL_A, INTERNAL_B], path);
-		assert.deepEqual(seen.get(INTERNAL_A), { instance_id: INTERNAL_A, last_failure_at: null, last_success_at: OLD_SUCCESS });
-		assert.deepEqual(seen.get(INTERNAL_B), {
-			instance_id: INTERNAL_B,
+		assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B], path);
+		assert.deepEqual(seen.get(OWNER_A), { instance_id: OWNER_A, last_failure_at: null, last_success_at: OLD_SUCCESS });
+		assert.deepEqual(seen.get(OWNER_B), {
+			instance_id: OWNER_B,
 			last_failure_at: "2026-03-01T11:45:30.000Z",
 			last_success_at: null,
 		});
@@ -186,9 +188,9 @@ test("an owner list narrowed by a connection selector still lists every instance
 	const rows = rowsOf(narrowed).filter((row) => row.name === "top_artists");
 	assert.equal(rows.length, 1, "the selector narrows the page to one instance");
 	const seen = byHandle(entriesOf(rows[0] as Record<string, unknown>));
-	assert.deepEqual([...seen.keys()].sort(), [INTERNAL_A, INTERNAL_B]);
-	assert.deepEqual(seen.get(INTERNAL_B), { instance_id: INTERNAL_B, last_failure_at: null, last_success_at: null });
-	assert.equal(seen.get(INTERNAL_A)?.last_success_at, OLD_SUCCESS);
+	assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B]);
+	assert.deepEqual(seen.get(OWNER_B), { instance_id: OWNER_B, last_failure_at: null, last_success_at: null });
+	assert.equal(seen.get(OWNER_A)?.last_success_at, OLD_SUCCESS);
 });
 
 test("an owner failure time is the newest run that ended without success: failed, cancelled or abandoned", async (t) => {
@@ -199,8 +201,8 @@ test("an owner failure time is the newest run that ended without success: failed
 	await runEnded("run_b_failed", INTERNAL_B, "2026-03-01T08:00:00.000Z", "failed");
 	await runEnded("run_b_abandoned", INTERNAL_B, "2026-03-01T07:00:00.000Z", "abandoned");
 	const seen = byHandle(entriesOf((await fx.owner(`/v1/streams/top_artists?${OWNER_SCOPE}`)).body));
-	assert.equal(seen.get(INTERNAL_A)?.last_failure_at, "2026-03-01T09:00:00.000Z");
-	assert.equal(seen.get(INTERNAL_B)?.last_failure_at, "2026-03-01T08:00:00.000Z");
+	assert.equal(seen.get(OWNER_A)?.last_failure_at, "2026-03-01T09:00:00.000Z");
+	assert.equal(seen.get(OWNER_B)?.last_failure_at, "2026-03-01T08:00:00.000Z");
 });
 
 test("a client token that carries no instance handles gets no freshness array, and nothing of a stored id", () => {

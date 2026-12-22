@@ -455,6 +455,7 @@ Environment variables:
 
 - `PDPP_OWNER_PASSWORD` - if set, the current owner/operator browser surfaces below require a valid owner session. If unset, the server keeps its current open local-dev behavior.
 - `PDPP_OWNER_SUBJECT_ID` - optional. Defaults to `owner_local`. When placeholder auth is enabled, this value is the owner subject id used for every approved grant and device authorization; any `subject_id` submitted from a form or JSON body is ignored.
+- `PDPP_ACCESS_TOKEN_LIFETIME_SECONDS` - separate from owner authentication; sets the lifetime of refresh-family-linked OAuth access tokens to a whole number between 5 and 600 seconds (default 600 when unset or empty). Invalid values prevent server startup. Existing grant-bound tokens without a refresh family and owner sessions are unaffected.
 
 Routes gated by the placeholder (when enabled):
 

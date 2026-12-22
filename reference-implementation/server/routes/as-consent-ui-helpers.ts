@@ -1419,6 +1419,11 @@ export async function listHostedMcpPickerRows(
 
 // Consent page renderers.
 
+// Stable public categories only; never pass the diagnostic or owner record into markup.
+function consentRefusalAttributes(kind: "unavailable" | "unmet", status: 404 | 200): string {
+  return `data-consent-refusal="${escapeHtml(kind)}" data-http-status="${escapeHtml(String(status))}"`;
+}
+
 /**
  * Renders the "consent request expired / not found" page for GET /consent
  * when the request_uri no longer maps to a live pending-consent row.
@@ -1432,11 +1437,11 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
       }),
       ui.renderSurface({
         ariaLabel: "Consent request expired",
-        children: ui.renderResultState({
+        children: `<div ${consentRefusalAttributes("unavailable", 404)}>${ui.renderResultState({
           body: approvalLabels.reconnectFromApp,
           title: "Nothing was shared",
           tone: "neutral",
-        }),
+        })}</div>`,
         surface: "human",
       }),
       // A way on from a request that can no longer be answered; the header's mark links to the same Home.
@@ -1463,7 +1468,7 @@ export function renderUnmetRequestHtml(
       ui.renderSurface({
         ariaLabel: UNMET_REQUEST_COPY.title,
         children: [
-          ui.renderResultState({ body: UNMET_REQUEST_COPY.body, title: UNMET_REQUEST_COPY.result, tone: "neutral" }),
+          `<div ${consentRefusalAttributes("unmet", 200)}>${ui.renderResultState({ body: UNMET_REQUEST_COPY.body, title: UNMET_REQUEST_COPY.result, tone: "neutral" })}</div>`,
           renderAuthorshipBlock("protocol", "Reason", ui.renderKeyValueList([{ label: "Reason", value: reason }]), ui),
         ].join("\n"),
         surface: "human",

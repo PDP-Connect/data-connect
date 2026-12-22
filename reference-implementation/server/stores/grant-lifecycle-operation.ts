@@ -206,7 +206,9 @@ function answerFrom(grantId: string, row: GrantRow, now: number): Extract<Lifecy
       state = { read_state: consumed && !open ? "window_closed" : "active" };
     }
   }
-  const assessed = { assessed_at: new Date(now).toISOString(), grant_id: grantId, ...state };
+  // The app's own deletion report ends the grant after this request began, so the answer is assessed at that ending.
+  const assessedAt = Math.max(now, "ended_at" in state ? Date.parse(state.ended_at) : now);
+  const assessed = { assessed_at: new Date(assessedAt).toISOString(), grant_id: grantId, ...state };
   // An instruction the owner gave in advance takes effect when the grant ends.
   const effectiveAt = row.effective_at ?? ("ended_at" in state ? state.ended_at : null);
   if (row.instruction_id === null || row.accepted_at === null || effectiveAt === null) {
