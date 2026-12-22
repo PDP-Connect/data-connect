@@ -1539,3 +1539,66 @@ test("query_records with connection_id routes to one source only (G1 source-targ
     await closeServer(server);
   }
 });
+
+for (const scenario of [
+  { name: "all damaged", damaged: 2, revoked: 0, usable: 0, status: 403 },
+  { name: "damaged and usable", damaged: 1, revoked: 0, usable: 1, status: 200 },
+  { name: "all revoked", damaged: 0, revoked: 2, usable: 0, status: 401 },
+  { name: "revoked and damaged", damaged: 1, revoked: 1, usable: 0, status: 403 },
+] as const) {
+  test(`hosted package classifies live damage without disclosure: ${scenario.name}`, async () => {
+    const server = await startOpenTestServer();
+    const asUrl = `http://localhost:${server.asPort}`;
+    const rsUrl = `http://localhost:${server.rsPort}`;
+    try {
+      const spotify = await registerAuthorizedSpotify(asUrl);
+      const github = await registerAuthorizedGithub(asUrl);
+      const client = await registerAuthCodeClient(asUrl);
+      const { packageId, accessToken } = await completeMultiSourcePackageFlow({
+        asUrl, client, connectorIds: [spotify.connector_id, github.connector_id],
+      });
+      const original = await getGrantPackageAccess(packageId);
+      assert.ok(original);
+      const members = original.members as Array<{ grant_id: string; token: string }>;
+      assert.equal(members.length, 2);
+      const field = "synthetic_damage_field";
+      const value = "synthetic_damage_value";
+      // Use only grants created by this in-memory fixture. A closed-grant
+      // validation error is distinct from a supported legacy-shape refusal.
+      for (const member of members.slice(0, scenario.damaged)) {
+        const row = getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?")
+          .get(member.grant_id) as { grant_json: string };
+        const grant = JSON.parse(row.grant_json) as Record<string, unknown>;
+        getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+          .run(JSON.stringify({ ...grant, [field]: value }), member.grant_id);
+      }
+      for (const member of members.slice(scenario.damaged, scenario.damaged + scenario.revoked)) {
+        await revokeGrant(member.grant_id);
+      }
+      const access = await getGrantPackageAccess(packageId);
+      assert.ok(access);
+      assert.equal(access.damaged_live_member_count, scenario.damaged);
+      assert.equal((access.members as unknown[]).length, scenario.usable);
+      const response = await postMcpJson(rsUrl, accessToken, {
+        id: 1, jsonrpc: "2.0", method: "tools/call", params: { arguments: {}, name: "schema" },
+      });
+      assert.equal(response.status, scenario.status);
+      const output = JSON.stringify(response.body);
+      for (const secret of [field, value, accessToken, ...members.map((member) => member.token)]) {
+        assert.ok(!output.includes(secret), "hosted response must not disclose stored fields, values or tokens");
+      }
+      if (scenario.status === 403) {
+        assert.equal(errorOf(response).code, "grant_invalid");
+        assert.equal(errorOf(response).message, "Grant is malformed or no longer valid");
+        assert.equal(response.resp.headers.get("www-authenticate"), null);
+      } else if (scenario.status === 401) {
+        assert.equal(errorOf(response).code, "authentication_error");
+        assert.match(response.resp.headers.get("www-authenticate") ?? "", /invalid_token/);
+      } else {
+        assert.equal(schemaPackageMetadata(structuredContentData(resultOf(response)))?.member_count, 1);
+      }
+    } finally {
+      await closeServer(server);
+    }
+  });
+}

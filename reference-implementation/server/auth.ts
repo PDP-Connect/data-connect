@@ -11997,6 +11997,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
   const memberRows = await store.listActiveMembers(packageId);
 
   const activeMembers: Record<string, unknown>[] = [];
+  let damagedLiveMemberCount = 0;
   await forEachSequential(memberRows, async (row) => {
     if (!isGrantLive(row.grant_status, row.grant_expires_at, Date.now()) || row.token_revoked) {
       return;
@@ -12004,21 +12005,27 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
     if (row.token_expires_at && new Date(row.token_expires_at).getTime() <= Date.now()) {
       return;
     }
+    // Classify damage only after the stored row is bound to this package's owner and client.
+    if (
+      row.grant_subject_id !== grantPackage.subject_id ||
+      row.grant_client_id !== grantPackage.client_id ||
+      row.token_subject_id !== grantPackage.subject_id ||
+      row.token_client_id !== grantPackage.client_id
+    ) {
+      return;
+    }
     let grantState: ReturnType<typeof requirePersistedGrantState>;
     try {
       grantState = requirePersistedGrantState(row);
-    } catch {
+    } catch (error) {
+      if (isAuthError(error) && error.code === "grant_invalid") damagedLiveMemberCount++;
       return;
     }
     const grantSubjectId = isRecord(grantState.grant.subject) ? grantState.grant.subject.id : null;
     const grantClientId = isRecord(grantState.grant.client) ? grantState.grant.client.client_id : null;
     if (
       grantSubjectId !== grantPackage.subject_id ||
-      grantClientId !== grantPackage.client_id ||
-      row.grant_subject_id !== grantPackage.subject_id ||
-      row.grant_client_id !== grantPackage.client_id ||
-      row.token_subject_id !== grantPackage.subject_id ||
-      row.token_client_id !== grantPackage.client_id
+      grantClientId !== grantPackage.client_id
     ) {
       return;
     }
@@ -12038,6 +12045,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
   });
 
   return {
+    damaged_live_member_count: damagedLiveMemberCount,
     members: activeMembers,
     package: grantPackage,
   };
