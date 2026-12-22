@@ -322,6 +322,9 @@
           "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
         ],
         [
+          "final-review"
+        ],
+        [
           "click",
           "css",
           "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"

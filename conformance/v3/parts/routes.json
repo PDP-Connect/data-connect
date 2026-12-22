@@ -156,6 +156,9 @@
             "views": "{stream.views?}"
           }
         }
+      },
+      "returns": {
+        "declarationVersion": "$.accepted_declaration.version"
       }
     },
     "ingest": {
@@ -282,6 +285,10 @@
         "capabilities": {},
         "streams": "{document.streams?}",
         "source_declaration": "{document}"
+      },
+      "returns": {
+        "declarationVersion": "$.accepted_declaration.version",
+        "retainedDigest": "$.accepted_declaration.digest"
       }
     },
     "ownerRevoke": {

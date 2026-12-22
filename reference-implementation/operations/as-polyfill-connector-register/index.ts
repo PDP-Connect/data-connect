@@ -50,7 +50,12 @@ export interface AsPolyfillConnectorRegisterDependencies {
 }
 
 export interface AsPolyfillConnectorRegisterSuccessOutcome {
-  readonly envelope: { readonly connector_id: string; readonly connector_key: string };
+  readonly envelope: {
+    /** The declaration revision the server now holds under this key: its version and the digest of the content first accepted. */
+    readonly accepted_declaration?: { readonly digest: string; readonly version: string };
+    readonly connector_id: string;
+    readonly connector_key: string;
+  };
   readonly outcome: "success";
   readonly status: 201;
 }
@@ -84,6 +89,12 @@ async function acceptedManifestFor(
   }
 }
 
+function declaresProviderNativeSource(manifest: Record<string, unknown>): boolean {
+  const declaration = manifest.source_declaration as { source?: { kind?: unknown } } | null | undefined;
+  const source = manifest.source as { kind?: unknown } | null | undefined;
+  return declaration?.source?.kind === "provider_native" || source?.kind === "provider_native";
+}
+
 export async function executeAsPolyfillConnectorRegister(
   input: AsPolyfillConnectorRegisterInput,
   deps: AsPolyfillConnectorRegisterDependencies
@@ -106,6 +117,16 @@ export async function executeAsPolyfillConnectorRegister(
   // equivocation and the previously accepted content is retained. Same
   // content is an idempotent re-registration; a new version is a new key.
   deps.validateManifest(manifest as Record<string, unknown>);
+  // PDPP Core §5: a provider_native source.id must be the protected resource this server already accepted. That is the
+  // server's own configuration; registering a connector never establishes it.
+  if (declaresProviderNativeSource(manifest as Record<string, unknown>)) {
+    return {
+      errorCode: "invalid_request",
+      errorMessage: "A provider_native source is this server's own protected resource and cannot be registered as a connector",
+      outcome: "failure",
+      status: 400,
+    };
+  }
   // The candidate is projected under the identity the stored row already holds, exactly as registerConnector
   // does. Without it, a manifest that names no source would be refused on the fresh path.
   const retained = await acceptedManifestFor(deps, connectorKey);
@@ -138,8 +159,13 @@ export async function executeAsPolyfillConnectorRegister(
   }
   const registered = await deps.registerConnector(manifest as Record<string, unknown>);
   const registeredKey = typeof registered === "string" && registered ? registered : connectorKey;
+  const retainedDigest = typeof version === "string" && version ? await deps.getAcceptedDeclarationDigest(registeredKey, version) : null;
   return {
-    envelope: { connector_id: registeredKey, connector_key: registeredKey },
+    envelope: {
+      connector_id: registeredKey,
+      connector_key: registeredKey,
+      ...(retainedDigest === null ? {} : { accepted_declaration: { digest: retainedDigest, version: version as string } }),
+    },
     outcome: "success",
     status: 201,
   };
