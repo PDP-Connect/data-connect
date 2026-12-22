@@ -326,12 +326,12 @@
     },
     "instanceDisconnect": {
       "method": "POST",
-      "url": "{rs}/v1/owner/connections/{instanceId}/revoke",
+      "url": "{rs}/v1/owner/connections/{instance}/revoke",
       "as": "owner"
     },
     "instanceRegister": {
       "method": "POST",
-      "url": "{rs}/v1/owner/connections/{instanceId}/reactivate",
+      "url": "{rs}/v1/owner/connections/{instance}/reactivate",
       "as": "owner"
     }
   },
