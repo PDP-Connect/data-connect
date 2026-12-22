@@ -212,8 +212,8 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
         { grantId, requestId, endedBy: owner?.pdpp_token_kind === "owner" ? "owner" : "client", ...(ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId }) },
         {
           revokeGrant: ctx.revokeGrant,
-          readCommittedInstruction: async (id, ownerSubjectId) => {
-            const scope = personScopeFromOwnerToken({ tokenInfo: { subject_id: ownerSubjectId } });
+          readCommittedInstruction: async (id) => {
+            const scope = personScopeFromOwnerToken({ tokenInfo: owner ?? null });
             const answers = await (ctx.readSavedAnswers ?? readOwnerGrantLifecycles)([id], scope);
             const erasure = answers.get(id)?.erasure;
             return erasure ? {

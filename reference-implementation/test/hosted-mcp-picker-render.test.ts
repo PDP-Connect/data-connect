@@ -50,6 +50,7 @@ import {
   renderResultState,
   renderSurface,
 } from "../server/hosted-ui.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 import {
   ActiveBindingLookupError,
   buildConsentClientDisplay,
@@ -214,24 +215,24 @@ test("picker snapshot binds the exact offered detail and its chosen language, om
     listRegisteredConnectorIds: () => Promise.resolve([connector]),
   });
   const caps = capsFor({ en: " A shown line. ", fr: "Une ligne affichée." });
-  const french = await resolveHostedMcpPickerSnapshot(caps, "owner_local", null, "fr");
-  const english = await resolveHostedMcpPickerSnapshot(caps, "owner_local", null, "en");
+  const french = await resolveHostedMcpPickerSnapshot(caps, scopeFor("owner_local"), null, "fr");
+  const english = await resolveHostedMcpPickerSnapshot(caps, scopeFor("owner_local"), null, "en");
   const exactId = `sources[${hostedMcpSourceKey({ connectorId: connector, connectionId: "cin_detail" })}].streams[saved_tracks].display.detail`;
   assert.deepEqual(french.displayValues, [{ id: exactId, language: "fr", value: "Une ligne affichée." }]);
   assert.deepEqual(english.displayValues, [{ id: exactId, language: "en", value: "A shown line." }]);
   assert.notEqual(english.digest, french.digest);
   const sameText = capsFor({ en: "Same line", fr: "Same line" });
   assert.notEqual(
-    (await resolveHostedMcpPickerSnapshot(sameText, "owner_local", null, "en")).digest,
-    (await resolveHostedMcpPickerSnapshot(sameText, "owner_local", null, "fr")).digest,
+    (await resolveHostedMcpPickerSnapshot(sameText, scopeFor("owner_local"), null, "en")).digest,
+    (await resolveHostedMcpPickerSnapshot(sameText, scopeFor("owner_local"), null, "fr")).digest,
   );
   const rendered = await renderHostedMcpSourceSelection(
     "owner_local", { ...AUTHORIZE_QUERY, ui_locales: "fr" }, "csrf-token", "PDPP", caps, ui,
   );
   assert.match(rendered, /data-approval-stream-description[^>]*>Une ligne affichée\./u);
   assert.ok(rendered.includes(`name="review_digest" value="${french.digest}"`));
-  const none = await resolveHostedMcpPickerSnapshot(capsFor(), "owner_local", null);
-  const blank = await resolveHostedMcpPickerSnapshot(capsFor(" "), "owner_local", null);
+  const none = await resolveHostedMcpPickerSnapshot(capsFor(), scopeFor("owner_local"), null);
+  const blank = await resolveHostedMcpPickerSnapshot(capsFor(" "), scopeFor("owner_local"), null);
   assert.deepEqual(none.displayValues, []);
   assert.equal(none.digest, blank.digest);
 });

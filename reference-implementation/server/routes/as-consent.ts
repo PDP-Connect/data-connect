@@ -145,6 +145,7 @@ interface DeniedOAuthResponse {
 export interface MountAsConsentContext {
   agentConnectAttemptStore: AgentConnectAttemptStore;
   buildPendingConsentRequestUri: (deviceCode: string) => string;
+  canDeclinePendingConsent: (deviceCode: string, scope: PersonScope) => Promise<boolean>;
   canReadPendingConsent: (deviceCode: string, scope: PersonScope, opts: PendingConsentAccessOptions) => Promise<boolean>;
   getPersonalPendingConsent: (selector: { approvalId: string } | { deviceCode: string }, scope: PersonScope, opts: PendingConsentAccessOptions) => Promise<AsConsentDecisionPendingRow | null>;
   consentStore: ConsentStore;
@@ -192,6 +193,9 @@ export interface MountAsConsentContext {
   resolveIssuer: (req: RouteRequest) => string;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
 }
+
+/** The same words whether the named account is another person's or nobody's. */
+const ACCOUNT_NOT_YOURS_REASON = "It asks for data from an account you don't have here.";
 
 /** Said for every request that names a permission this owner did not give this app; never says which one. */
 const RECOVERY_UNMET_REASON =
@@ -865,11 +869,26 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           );
           return;
         }
+        const scope = ownPersonScope(req);
         const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, {
           baseUrl: resolveBaseUrlForRequest(req),
-          scope: ownPersonScope(req),
+          scope,
         });
         if (!pending) {
+          // Core "Authorization privacy boundary": the app is answered as if the person declined, once they have seen this.
+          if (deviceCode && !isClientCall(req) && (await ctx.canDeclinePendingConsent(deviceCode, scope))) {
+            res.send(
+              renderUnmetRequestHtml(
+                ACCOUNT_NOT_YOURS_REASON,
+                requestUri,
+                ctx.ownerAuth.ensureCsrfToken(req, res),
+                ctx.ownerAuth.csrfFieldName,
+                ctx.providerName,
+                ctx.consentUi
+              )
+            );
+            return;
+          }
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }

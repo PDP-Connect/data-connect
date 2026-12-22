@@ -152,6 +152,7 @@ import {
   getPersonalOwnerDeviceAuthorization,
   adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
+  canDeclinePendingConsent,
   canReadPendingConsent,
   readPendingConsentForRegistration,
   configureNativeManifest,
@@ -7797,6 +7798,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsConsent(app, {
     agentConnectAttemptStore,
     buildPendingConsentRequestUri,
+    canDeclinePendingConsent,
     canReadPendingConsent,
     consentStore,
     consentUi,

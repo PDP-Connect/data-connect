@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import type { PersonScope } from "../person-scope.ts";
 import { escapeHtml } from "../hosted-ui.ts";
 import { displayDefaultLanguage, displayInLanguage, isValidLanguageTag, lookupDisplayText, parseUiLocales, type DeclaredStreamDisplay, type ShownStreamDisplay } from "../language-lookup.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
@@ -816,22 +817,13 @@ function computeHostedMcpPickerSnapshotDigest(
  */
 export async function resolveHostedMcpPickerSnapshot(
   caps: ConsentPickerCapabilities,
-  ownerSubjectId: string,
+  owner: PersonScope,
   client: HostedMcpPickerSnapshotClientFacts | null,
   uiLocales?: unknown
 ): Promise<{ digest: string; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
-  const rows = await listHostedMcpPickerRows(caps, ownerSubjectId, uiLocales);
+  const rows = await listHostedMcpPickerRows(caps, owner.personId, uiLocales);
   const displayValues = hostedMcpPickerDisplayValues(rows);
   return { digest: computeHostedMcpPickerSnapshotDigest(rows, client, displayValues), displayValues };
-}
-
-export async function resolveHostedMcpPickerSnapshotDigest(
-  caps: ConsentPickerCapabilities,
-  ownerSubjectId: string,
-  client: HostedMcpPickerSnapshotClientFacts | null,
-  uiLocales?: unknown
-): Promise<string> {
-  return (await resolveHostedMcpPickerSnapshot(caps, ownerSubjectId, client, uiLocales)).digest;
 }
 
 /**
@@ -3987,7 +3979,7 @@ export async function renderHostedMcpSourceSelection(
   const pickerTitle = approvalHeadline(clientDisplay ? headlineName(clientDisplay) : null, rows.map(row => row.connectorTypeLabel));
   // Stale-review-revision rejection (AS-conformance #15): bind exactly what
   // this render offered as choosable into a digest the POST must reproduce
-  // fresh before minting — see `resolveHostedMcpPickerSnapshotDigest`.
+  // fresh before minting — see `resolveHostedMcpPickerSnapshot`.
   const reviewSnapshotDigest = computeHostedMcpPickerSnapshotDigest(rows, clientDisplay);
 
   const requestedRedirectUri = typeof query?.redirect_uri === "string" ? query.redirect_uri.trim() : "";

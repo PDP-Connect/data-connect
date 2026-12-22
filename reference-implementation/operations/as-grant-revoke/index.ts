@@ -45,7 +45,7 @@ export interface AsGrantRevokeDependencies {
     grantId: string,
     context: { request_id: string; endedBy: "owner" | "client"; ownerErasureSubjectId?: string }
   ) => Promise<AsGrantRevokeRevokeResult> | AsGrantRevokeRevokeResult;
-  readCommittedInstruction?: (grantId: string, ownerSubjectId: string) => Promise<GrantDeletionInstruction | undefined>;
+  readCommittedInstruction?: (grantId: string) => Promise<GrantDeletionInstruction | undefined>;
   onReceiptReadFailed?: (error: unknown) => void;
 }
 
@@ -66,7 +66,7 @@ export async function executeAsGrantRevoke(
   let instruction: GrantDeletionInstruction | undefined;
   if (input.endedBy === "owner" && input.ownerErasureSubjectId !== undefined && deps.readCommittedInstruction) {
     try {
-      instruction = await deps.readCommittedInstruction(input.grantId, input.ownerErasureSubjectId);
+      instruction = await deps.readCommittedInstruction(input.grantId);
     } catch (error) {
       deps.onReceiptReadFailed?.(error);
     }

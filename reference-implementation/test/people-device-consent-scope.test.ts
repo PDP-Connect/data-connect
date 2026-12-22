@@ -4,7 +4,8 @@
 /**
  * With two people on one install, a pending device authorization or consent
  * request that names one person is invisible to the other: not shown, not
- * approvable, not deniable, not listed. A forged scope is refused.
+ * approvable, not listed. A device authorization is not deniable either; a
+ * consent request is not once its person has reviewed it. A forged scope is refused.
  */
 
 import assert from "node:assert/strict";
@@ -44,7 +45,6 @@ test("a device authorization or consent request for one person is invisible and 
     assert.equal(await canReadPendingConsent(deviceCode, B, both), false);
     assert.equal(await getPersonalPendingConsent({ deviceCode }, B, both), null);
     assert.equal(await getPendingConsent(deviceCode, { personalScope: { allowUnbound: true, scope: B } }), null);
-    assert.equal(await denyGrant(deviceCode, { scope: B }), false, "B denied A's request");
     assert.equal(await canReadPendingConsent(deviceCode, A, both), true);
 
     const approvalId = (await getPersonalPendingConsent({ deviceCode }, A, both))?.approval_id;
@@ -57,6 +57,9 @@ test("a device authorization or consent request for one person is invisible and 
     const listedForA = await listPendingApprovals(A, both.allowUnbound);
     assert.equal(listedForA.some((approval) => approval.approval_id === approvalId), false);
     assert.equal(await getPendingApprovalDetail(approvalId, A, both.allowUnbound), null);
+
+    assert.ok(await getPendingConsent(deviceCode, { finalizeReview: true, personalScope: { allowUnbound: true, scope: A }, subjectId: A.personId }));
+    assert.equal(await denyGrant(deviceCode, { scope: B }), false, "B denied the request A reviewed");
   } finally {
     await world.close();
   }
