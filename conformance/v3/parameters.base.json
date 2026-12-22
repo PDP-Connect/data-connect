@@ -91,5 +91,11 @@
   "sourceAliases": {
     "https://fixture.invalid/source": "pdpp-conformance-fixture",
     "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
-  }
+  },
+  "refusalNotice": "[data-consent-refusal]",
+  "refusalStatusAttribute": "data-http-status",
+  "requesterWords": [
+    "the app",
+    "this app"
+  ]
 }

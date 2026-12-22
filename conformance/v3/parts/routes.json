@@ -1,7 +1,7 @@
 {
   "declarationAcceptance": {
-    "scope": "public",
-    "source": "repo:reference-implementation/server/auth.ts#L7682"
+    "scope": "owner",
+    "source": "repo:reference-implementation/server/core-source-authorization.ts#L585"
   },
   "routes": {
     "clientRegister": {
