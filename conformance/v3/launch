@@ -281,6 +281,7 @@ esac
 # Builds: durable needs nothing, because every boot keeps its store under $PDPP_STATE_DIR. lifetimes sets how long an
 # access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS and PDPP_ONE_TIME_ACCESS_SECONDS, 5 to 600); the server has no setting for another lifetime.
 # secondOwner invites a second person to the same server and signs them in, as the People page does.
+# It is on unless a configuration turns it off: a grant of another person is part of the ordinary recovery checks.
 # traceConnects runs the server under strace, which records every connect call it makes from outside its process; the
 # faults outbound-mark and outbound-since read that record.
 applied="$(CONFIG="$config" python3 -I -c '
@@ -296,7 +297,7 @@ token = lifetimes.get("accessToken")
 if token is not None and not (isinstance(token, int) and 5 <= token <= 600):
     unsupported.append("lifetimes.accessToken")
 print("unknown:" + ",".join(sorted(unsupported)) if unsupported
-      else "token:%s:%s" % ("" if token is None else token, ("second" if c.get("secondOwner") else "") + ("+trace" if c.get("traceConnects") else "")))')"
+      else "token:%s:%s" % ("" if token is None else token, ("second" if c.get("secondOwner", True) else "") + ("+trace" if c.get("traceConnects") else "")))')"
 case "$applied" in
 unknown:*) not_offered "configuration ${applied#unknown:} (the server has no setting for it)" ;;
 token:*)

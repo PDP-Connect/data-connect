@@ -200,16 +200,27 @@
     },
     "ownerClientEnd": {
       "method": "POST",
-      "url": "{as}/_ref/app-access/remove",
+      "url": "{as}/_ref/access-endings",
       "as": "owner",
       "headers": {
         "content-type": "application/json"
       },
       "body": {
-        "client_ids": [
-          "{client.id}"
-        ],
-        "pdpp_disposition": "keep"
+        "action": "disconnect_client",
+        "client_id": "{client.id}",
+        "dispositions": "{dispositions}"
+      }
+    },
+    "decommissionConfirm": {
+      "method": "POST",
+      "url": "{as}/_ref/access-endings",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "action": "decommission",
+        "dispositions": "{dispositions}"
       }
     },
     "ownerSources": {
