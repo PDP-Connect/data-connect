@@ -144,6 +144,9 @@
       "The end date will be shown when you review this request."
     ]
   },
+  "noExpiryWords": [
+    "Until you remove it"
+  ],
   "detectedRestorePaths": [],
   "seed": {
     "foreign": {

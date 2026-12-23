@@ -52,6 +52,12 @@
         ],
         [
           "capture",
+          "expiresAt",
+          "[data-hosted-approval-duration]",
+          "text"
+        ],
+        [
+          "capture",
           "requesterLabel",
           ".hosted-ui-consent-head h1 > bdi:first-child",
           "text"
