@@ -254,20 +254,21 @@ backendTest(
 );
 
 backendTest(
-	"a delete brings the notice back at any later time, and a start-up alone does not",
+	"the notice has no end date, before and after a delete",
 	async (harness) => {
 		const app = await ownerClient(harness);
 		await app.sync([line("r1"), line("r2")]);
 		await UPDATES[1]?.[1](harness, 1);
+		const endDates = () =>
+			harness.sql(
+				"SELECT expires_at FROM connector_attention_records WHERE reason_code = ?",
+				["records_renamed"],
+			);
+		assert.deepEqual(await endDates(), [{ expires_at: null }]);
 		assert.equal(await notice(harness), 0, "said with nothing deleted");
-		await harness.sql(
-			"UPDATE connector_attention_records SET expires_at = ? WHERE reason_code = ?",
-			["2000-01-01T00:00:00.000Z", "records_renamed"],
-		);
-		await restart(harness);
-		assert.equal(await notice(harness), undefined);
-
 		assert.deepEqual(await remove(harness, "r1"), WARNS);
+		await restart(harness);
+		assert.deepEqual(await endDates(), [{ expires_at: null }]);
 		assert.equal(await notice(harness), 1);
 	},
 );

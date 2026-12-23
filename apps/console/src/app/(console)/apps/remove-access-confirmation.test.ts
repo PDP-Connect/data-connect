@@ -356,6 +356,7 @@ test("one access asks the usual question, and several ask for one answer for all
       end: async () => assert.fail("nothing is answered yet"),
     }, async (doc) => {
       assert.equal(doc.querySelector("fieldset > legend")?.textContent, legend);
+      assert.equal([...doc.querySelectorAll("button")].some((button) => button.textContent === "Choose for each one"), sources.length > 1);
     });
   }
 });

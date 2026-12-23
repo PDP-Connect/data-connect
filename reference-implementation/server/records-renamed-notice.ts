@@ -26,8 +26,6 @@ import {
 } from "./stores/records-renamed-store.ts";
 
 const REASON_CODE = "records_renamed";
-/** How long the connection's page shows it, from the rename or the last delete of an earlier record. */
-const SHOWN_FOR_MS = 90 * 24 * 60 * 60 * 1000;
 
 // A connector update renames the records of every connection it has, whoever owns it.
 const SCOPE = systemScope("date the records a connector update renamed");
@@ -75,17 +73,16 @@ async function writeNotice(
 	connectorKey: string,
 	connection: RenamedConnection,
 	deletedRecords: number,
-	expiresAt?: string,
 ): Promise<void> {
 	const { connectorInstanceId, generation } = connection;
-	const now = new Date();
 	const record = createAttention({
 		connection_id: connectorInstanceId,
 		dedupe_key: `${connectorKey}:${connectorInstanceId}:${REASON_CODE}:${generation}`,
-		expires_at: expiresAt ?? new Date(now.getTime() + SHOWN_FOR_MS).toISOString(),
+		// No end date: uploads by hand can be many months apart, and it stays true until the connection is removed.
+		expires_at: null,
 		id: noticeId(connection),
 		metadata: { deleted_record_count: deletedRecords },
-		now: now.toISOString(),
+		now: new Date().toISOString(),
 		owner_action: "none",
 		// `running` with no action is refused as not being attention; neither value here asks anything of the owner.
 		progress_posture: "waiting_retry",
@@ -99,7 +96,7 @@ async function writeNotice(
 	});
 }
 
-/** Write the notice a renamed connection lacks, or set right its count. Its end date stays as it was. */
+/** Write the notice a renamed connection lacks, or set right its count. */
 async function bringNotice(connectorKey: string, connection: RenamedConnection): Promise<void> {
 	const stored = await getDefaultConnectorAttentionStore().getAttentionById(noticeId(connection));
 	if (!(stored || (await hasEarlierRecord(SCOPE, connection)))) {
@@ -109,7 +106,7 @@ async function bringNotice(connectorKey: string, connection: RenamedConnection):
 	if (stored?.metadata.deleted_record_count === deletedRecords) {
 		return;
 	}
-	await writeNotice(connectorKey, connection, deletedRecords, stored?.expires_at ?? undefined);
+	await writeNotice(connectorKey, connection, deletedRecords);
 }
 
 /**

@@ -345,7 +345,7 @@ export function ReviewAppRemoval({
       <fieldset disabled={busy} className="rr-g-stack">
         {required.length > 0 ? <>
           <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend={required.length > 1 ? "Use one answer for all" : approvalEndingWords.question(app)} retention={[]} statements={terms} onChange={chooseAll} value={all} />
-          <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button>
+          {required.length > 1 ? <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button> : null}
         </> : null}
         {(["end", "record"] as const).map((effect) => {
           const rows = grants.filter((grant) => grant.effect === effect);
