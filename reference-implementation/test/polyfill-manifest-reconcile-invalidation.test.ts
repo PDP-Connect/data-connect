@@ -31,10 +31,18 @@ import {
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
+import { markAllRenamedRecords } from "../server/records-renamed-notice.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installCollectionProfiles, readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
+
+/** Reconcile, then date renamed records, in the order startServer does them. */
+async function reconcileAtStartUp(options: Parameters<typeof reconcilePolyfillManifests>[0]) {
+  const summary = await reconcilePolyfillManifests(options);
+  await markAllRenamedRecords();
+  return summary;
+}
 
 const REGEXP_1 = /seed-flip/;
 const REGEXP_2 = /2 record/;
@@ -275,7 +283,7 @@ test(
     // 3. Run reconciliation. Persisted matches the reference-fixture
     //    fingerprint → narrow transition → invalidate.
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -322,7 +330,7 @@ test(
       "seed-flip.json": referenceFixtureManifest(),
     });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -362,7 +370,7 @@ test(
       "seed-flip.json": referenceFixtureManifest(),
     });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -396,7 +404,7 @@ test(
       "seed-flip.json": referenceFixtureManifest(),
     });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -428,7 +436,7 @@ test(
     // Empty reference-fixtures dir (mimics a polyfill-only connector).
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -560,7 +568,7 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -598,7 +606,7 @@ test(
     const manifestsDirV2 = writeManifestsDir(dir, "polyfill-v2", {
       "generation-fixture.json": generationManifestV2(),
     });
-    await reconcilePolyfillManifests({
+    await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -637,7 +645,7 @@ test(
     // touched again either.
     const evolved = generationManifestV2({ display_name: "Generation fixture connector (v2, copy revised)" });
     const manifestsDirV3 = writeManifestsDir(dir, "polyfill-v3", { "generation-fixture.json": evolved });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -701,7 +709,7 @@ test(
     });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -736,7 +744,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {
       "seed-flip.json": referenceFixtureManifest(),
     });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -778,7 +786,7 @@ test(
     });
     const lines: string[] = [];
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -835,7 +843,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {
       "seed-flip.json": referenceFixtureManifest(),
     });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -878,7 +886,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -913,7 +921,7 @@ test(
     });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       includeUnlisted: true,
       manifestsDir,
@@ -934,7 +942,7 @@ test(
         capabilities: { public_listing: { tier: "development" } },
       }),
     });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       includeUnlisted: true,
       manifestsDir,
@@ -966,7 +974,7 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "seed-flip.json": hiddenManifest });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -989,7 +997,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: false,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -1018,7 +1026,7 @@ test(
     // biome-ignore lint/suspicious/noImplicitAnyLet: Fixture accumulator is intentionally inferred from runtime test data.
     let summary;
     try {
-      summary = await reconcilePolyfillManifests({
+      summary = await reconcileAtStartUp({
         enabled: true,
         log: (line) => lines.push(line),
         manifestsDir,
@@ -1048,7 +1056,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -1070,7 +1078,7 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "seed-flip.json": shippedPolyfillManifest() });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -1091,7 +1099,7 @@ test(
     const { store } = await installCollectionProfiles(join(dir, "installs"), [installed as Record<string, unknown>]);
     await registerConnector({ ...installed, display_name: "Stale persisted name" });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       installStore: store,
       log: () => {
@@ -1115,7 +1123,7 @@ test(
     writeFileSync(join(records[0]?.root ?? "", "dist", "collection-profile.mjs"), "tampered\n");
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       installStore: store,
       log: (line) => lines.push(line),
@@ -1143,7 +1151,7 @@ test(
     writeFileSync(join(manifestsDir, "seed-flip.json"), text);
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,

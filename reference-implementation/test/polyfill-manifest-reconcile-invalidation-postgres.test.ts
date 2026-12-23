@@ -29,11 +29,19 @@ import test from "node:test";
 import { registerConnector as registerConnectorUntyped } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
+import { markAllRenamedRecords } from "../server/records-renamed-notice.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+/** Reconcile, then date renamed records, in the order startServer does them. */
+async function reconcileAtStartUp(options: Parameters<typeof reconcilePolyfillManifests>[0]) {
+  const summary = await reconcilePolyfillManifests(options);
+  await markAllRenamedRecords();
+  return summary;
+}
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const DEFAULT_VALUE_ZERO_RE = /0/;
@@ -269,7 +277,7 @@ if (POSTGRES_URL) {
       const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture-pg.json": generationManifestV2() });
       const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-      const summary = await reconcilePolyfillManifests({
+      const summary = await reconcileAtStartUp({
         enabled: true,
         log: () => {
           /* intentionally empty */
@@ -301,7 +309,7 @@ if (POSTGRES_URL) {
       const manifestsDirV2 = writeManifestsDir(dir, "polyfill-v2", {
         "generation-fixture-pg.json": generationManifestV2(),
       });
-      await reconcilePolyfillManifests({
+      await reconcileAtStartUp({
         enabled: true,
         log: () => {
           /* intentionally empty */
@@ -332,7 +340,7 @@ if (POSTGRES_URL) {
       // must find zero instances behind generation 1.
       const evolved = generationManifestV2({ display_name: "Generation fixture connector (Postgres, copy revised)" });
       const manifestsDirV3 = writeManifestsDir(dir, "polyfill-v3", { "generation-fixture-pg.json": evolved });
-      const summary = await reconcilePolyfillManifests({
+      const summary = await reconcileAtStartUp({
         enabled: true,
         log: () => {
           /* intentionally empty */
@@ -389,7 +397,7 @@ if (POSTGRES_URL) {
       const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture-pg.json": generationManifestV2() });
       const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-      const first = await reconcilePolyfillManifests({
+      const first = await reconcileAtStartUp({
         enabled: true,
         log: () => {
           /* intentionally empty */
@@ -403,7 +411,7 @@ if (POSTGRES_URL) {
       // Re-run reconciliation with the SAME shipped manifest content the
       // connector is already registered under -- an ordinary repeat
       // startup, not a further manifest change.
-      const second = await reconcilePolyfillManifests({
+      const second = await reconcileAtStartUp({
         enabled: true,
         log: () => {
           /* intentionally empty */

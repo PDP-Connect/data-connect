@@ -53,7 +53,6 @@ import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 // scoped to the reconciliation flip path; see the design notes under
 // openspec/changes/reconcile-invalidates-stale-records/.
 import { deleteAllRecordsForConnector } from "./records.ts";
-import { markAllRenamedRecords } from "./records-renamed-notice.ts";
 
 // Auth.js wires these as untyped JS functions; until that file
 // migrates, we re-declare the narrow shape this module relies on so
@@ -668,7 +667,6 @@ export async function reconcilePolyfillManifests(opts: ReconcileOptions = {}): P
     ? await directoryManifestSources(manifestsDir, log)
     : await installedManifestSources(installStore ?? createConnectorInstallStore(), log);
   if ("disabled_reason" in sources) {
-    await markAllRenamedRecords(log);
     return { ...EMPTY_SUMMARY, disabled_reason: sources.disabled_reason };
   }
 
@@ -681,7 +679,5 @@ export async function reconcilePolyfillManifests(opts: ReconcileOptions = {}): P
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
     applyDelta(summary, await reconcileEntry(source, ctx));
   }
-  // After the manifests are in place, for every connector: an update may have been registered and not yet marked.
-  await markAllRenamedRecords(log);
   return summary;
 }

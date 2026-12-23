@@ -12,6 +12,7 @@ import { registerConnector } from "../server/auth.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { REGISTRY_CONNECTOR_PREFIX } from "../server/connector-key.ts";
 import { ingestRecord } from "../server/records.ts";
+import { markRenamedRecords } from "../server/records-renamed-notice.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
@@ -385,5 +386,159 @@ backendTest(
 		);
 		assert.ok(reset.ok, await reset.text());
 		assert.deepEqual(await firstCopies(), new Map([["r1", copied.get("r1")]]));
+	},
+);
+
+/** The connection's numbering columns. */
+async function numbering(harness: Harness, instance = harness.instanceId) {
+	const [row] = await harness.sql<{
+		record_identity_generation: number | string;
+		records_renamed_at: string | null;
+	}>(
+		"SELECT record_identity_generation, records_renamed_at FROM connector_instances WHERE connector_instance_id = ?",
+		[instance],
+	);
+	return {
+		dated: row?.records_renamed_at != null,
+		generation: Number(row?.record_identity_generation),
+	};
+}
+
+async function install(harness: Harness, generation: number, release: number): Promise<void> {
+	await installedConnectorManifestRegistration.registerManifest(
+		await renaming(harness, generation, `${release}.0.0`),
+	);
+}
+
+async function clearStream(harness: Harness): Promise<void> {
+	const response = await fetch(
+		`${harness.rsUrl}/v1/streams/${STREAM}/records?connector_id=${encodeURIComponent(harness.connectorId)}&connector_instance_id=${harness.instanceId}`,
+		{
+			headers: { Authorization: `Bearer ${await harness.ownerToken()}` },
+			method: "DELETE",
+		},
+	);
+	assert.ok(response.ok, await response.text());
+}
+
+backendTest(
+	"a rollback and the next update each date the records again",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1"), line("r2")]);
+		await install(harness, 1, 91);
+		await app.sync([line("n1"), line("n2")]);
+		assert.deepEqual(await remove(harness, "n1"), SILENT);
+
+		// Back to the first numbering: what was saved since the update now has the other names.
+		await install(harness, 0, 92);
+		assert.deepEqual(await numbering(harness), { dated: true, generation: 0 });
+		assert.equal(await notice(harness), 1, "n1 is now an earlier deleted record");
+		assert.deepEqual(await remove(harness, "n2"), WARNS);
+		await app.sync([line("m1"), line("m2")]);
+		assert.deepEqual(await remove(harness, "m1"), SILENT);
+
+		await install(harness, 1, 93);
+		assert.deepEqual(await remove(harness, "m2"), WARNS);
+		assert.equal(await notice(harness), 4);
+		assert.equal(await storedNotices(harness), 1);
+	},
+);
+
+backendTest("a manifest that cannot be read changes nothing", async (harness) => {
+	const app = await ownerClient(harness);
+	await app.sync([line("r1")]);
+	await install(harness, 1, 91);
+	const before = await harness.sql("SELECT record_identity_generation, records_renamed_at FROM connector_instances");
+	const logged: string[] = [];
+	await harness.sql("ALTER TABLE connectors RENAME TO connectors_away");
+	try {
+		await markRenamedRecords(harness.connectorId, (message) => logged.push(message));
+	} finally {
+		await harness.sql("ALTER TABLE connectors_away RENAME TO connectors");
+	}
+	assert.equal(logged.length, 1, logged.join("\n"));
+	assert.deepEqual(
+		await harness.sql("SELECT record_identity_generation, records_renamed_at FROM connector_instances"),
+		before,
+	);
+});
+
+backendTest("a connection with no record gets no date", async (harness) => {
+	const app = await ownerClient(harness);
+	await app.sync([line("r1")]);
+	const empty = await connect(harness, "empty", []);
+
+	await install(harness, 1, 91);
+
+	assert.deepEqual(await numbering(harness), { dated: true, generation: 1 });
+	assert.deepEqual(await numbering(harness, empty), { dated: false, generation: 1 });
+});
+
+backendTest(
+	"a delete after a stopped install dates only the record's connection",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1")]);
+		const second = await connect(harness, "second", ["s1"]);
+		await registerConnector(await renaming(harness, 1, "91.0.0"));
+
+		assert.deepEqual(await remove(harness, "r1"), WARNS);
+
+		assert.deepEqual(await numbering(harness), { dated: true, generation: 1 });
+		assert.deepEqual(await numbering(harness, second), { dated: false, generation: 0 });
+	},
+);
+
+backendTest(
+	"the notice ends when a cleared stream leaves no earlier record, and a later update brings it back",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1"), line("r2")]);
+		await install(harness, 1, 91);
+		assert.equal(await notice(harness), 0);
+
+		await clearStream(harness);
+
+		assert.equal(await notice(harness), undefined);
+		assert.deepEqual(await numbering(harness), { dated: false, generation: 1 });
+		await app.sync([line("n1"), line("n2")]);
+		assert.deepEqual(await remove(harness, "n1"), SILENT);
+		await restart(harness);
+		assert.equal(await notice(harness), undefined);
+
+		await install(harness, 2, 92);
+		assert.equal(await notice(harness), 1);
+	},
+);
+
+backendTest(
+	"a record the owner deleted keeps the notice through a cleared stream",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1"), line("r2")]);
+		await install(harness, 1, 91);
+		assert.deepEqual(await remove(harness, "r1"), WARNS);
+
+		await clearStream(harness);
+		await restart(harness);
+
+		assert.equal(await notice(harness), 1);
+	},
+);
+
+backendTest(
+	"a record first copied in the same millisecond as the change counts as earlier",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1")]);
+		await install(harness, 1, 91);
+		await harness.sql(
+			`UPDATE connector_instances SET records_renamed_at =
+         (SELECT first_copied_at FROM records WHERE record_key = ?) WHERE connector_instance_id = ?`,
+			["r1", harness.instanceId],
+		);
+
+		assert.deepEqual(await remove(harness, "r1"), WARNS);
 	},
 );

@@ -23,6 +23,7 @@ import {
 	drainConnectorInstanceIndexWork,
 	ingestRecord,
 } from "../../server/records.ts";
+import { markAllRenamedRecords } from "../../server/records-renamed-notice.ts";
 import { createRequestConnectorInstanceStore } from "../../server/request-store-factories.ts";
 import { makeStubBackend } from "../../server/search-semantic.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../fixtures/demo-clients.ts";
@@ -503,6 +504,8 @@ export async function startUp(shipped: Manifest, fixture: Manifest | null = null
 			referenceFixturesDir: directory("fixture-", fixture),
 		});
 		assert.equal(summary.errors, 0, logged.join("\n"));
+		// What startServer does next.
+		await markAllRenamedRecords((message) => logged.push(message));
 		return summary.updated;
 	} finally {
 		rmSync(root, { force: true, recursive: true });
