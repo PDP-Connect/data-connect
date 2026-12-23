@@ -10,11 +10,11 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
-import { parseAccessTokenLifetimeSeconds } from "./access-token-lifetime.ts";
+import { parseAccessTokenLifetimeSeconds, parseOneTimeAccessSeconds } from "./access-token-lifetime.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { displayDefaultLanguage, displayInLanguage, lookupDisplayText, parseUiLocales } from "./language-lookup.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
-import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { approvalTypeLabel } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import type { GrantEndedBy } from "./stores/grant-lifecycle-storage.ts";
@@ -1067,6 +1067,7 @@ async function insertWithFreshUserCode(insert: (userCode: string) => unknown): P
   throw lastCollision;
 }
 
+const ONE_TIME_ACCESS_MS = parseOneTimeAccessSeconds(process.env.PDPP_ONE_TIME_ACCESS_SECONDS) * 1000;
 const OAUTH_REFRESH_ACCESS_TOKEN_LIFETIME_SECONDS = parseAccessTokenLifetimeSeconds(process.env.PDPP_ACCESS_TOKEN_LIFETIME_SECONDS);
 
 function refreshAccessTokenExpiresAt(issuedAt: string, refreshFamilyExpiresAt: string | null): string {
@@ -9290,7 +9291,7 @@ function reviewedGrantEnd(accessMode: unknown, ownerExpiresAt: string | undefine
   if (accessMode !== "single_use") {
     return ownerExpiresAt ?? null;
   }
-  const latest = new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString();
+  const latest = new Date(Date.now() + ONE_TIME_ACCESS_MS).toISOString();
   return ownerExpiresAt !== undefined && ownerExpiresAt < latest ? ownerExpiresAt : latest;
 }
 
@@ -9664,7 +9665,7 @@ async function buildReviewedBatchApprovalState(
   }
   const expiresAt =
     firstResolvedEntry.entry.selection.access_mode === "single_use"
-      ? (opts.reviewExpiresAt ?? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString())
+      ? (opts.reviewExpiresAt ?? new Date(Date.now() + ONE_TIME_ACCESS_MS).toISOString())
       : null;
   const review = buildBatchApprovalReviewArtifact({
     approvedIndexes,
@@ -11782,7 +11783,7 @@ function prepareChildGrantForPackage({
    * expiry, which is the pre-existing behavior for `continuous`.
    *
    * Only consulted for `continuous`: a `single_use` grant ends 24 hours after
-   * approval (HOSTED_SINGLE_USE_TTL_MS), whatever the owner chose.
+   * approval (or the shorter PDPP_ONE_TIME_ACCESS_SECONDS), whatever the owner chose.
    */
   grantExpiresAt?: string | null;
   /**
@@ -11808,7 +11809,7 @@ function prepareChildGrantForPackage({
   // control existed.
   const expiresAt =
     selection.access_mode === "single_use"
-      ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
+      ? new Date(Date.now() + ONE_TIME_ACCESS_MS).toISOString()
       : grantExpiresAt;
 
   const snapshot = readRetainedSourceDeclarationSnapshot(request);
