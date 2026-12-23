@@ -96,8 +96,8 @@
       "source": "repo:reference-implementation/server/routes/as-consent.ts#L391-L403"
     },
     "declaration-retrieval": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts#L95-L113"
+      "answer": true,
+      "source": "repo:reference-implementation/server/connector-install/index.ts#L927-L939"
     },
     "freshness-metadata": {
       "answer": true,
