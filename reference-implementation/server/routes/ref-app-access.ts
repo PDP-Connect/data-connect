@@ -90,5 +90,4 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
       return ctx.handleError(res, err);
     }
   });
-
 }

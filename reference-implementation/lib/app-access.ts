@@ -4,7 +4,6 @@
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { isThisDeviceHost } from "../server/this-device-host.ts";
 
-
 export interface AppAccessSourceIdentity {
   kind: "connector" | "provider_native";
   id: string;
