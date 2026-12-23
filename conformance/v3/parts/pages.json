@@ -143,7 +143,7 @@
         [
           "capture",
           "timeExplanation",
-          "[data-approval-reviewed-sources] > .hosted-ui-consent-account-group:only-child > [data-approval-type]:not([data-approval-type] ~ [data-approval-type]):not(:has(~ [data-approval-type])) [data-approval-date-limit]",
+          "[data-approval-reviewed-sources] > .hosted-ui-consent-account-group:only-child:not(:has(> [data-approval-type] ~ [data-approval-type] [data-approval-date-limit])) > [data-approval-type] [data-approval-date-limit]",
           "text"
         ],
         [
