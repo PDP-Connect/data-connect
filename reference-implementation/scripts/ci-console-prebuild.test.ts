@@ -24,7 +24,8 @@ const REFERENCE_DEPENDENCY_ACTION_PATH = join(REPO_ROOT, ".github/actions/refere
 const CONSOLE_BUILD_HELPER = "test/helpers/console-build.ts";
 const CONSOLE_BUILD_STRUCTURE_TEST = "scripts/ci-console-prebuild.test.ts";
 const CONSOLE_BUILD_SEGMENT = "." + "next";
-const CONSOLE_BUILD_HELPER_EXPORT = ["requireConsole", "Build"].join("");
+const CONSOLE_BUILD_HELPER_EXPORT = ["ensureConsole", "Build"].join("");
+const CONSOLE_BUILD_LOOKUP_EXPORT = ["requireConsole", "Build"].join("");
 const CONSOLE_BUILD_PATH_MARKERS = [
   `/${CONSOLE_BUILD_SEGMENT}/`,
   `/${CONSOLE_BUILD_SEGMENT}"`,
@@ -155,14 +156,14 @@ test("console build paths have one helper and every reader uses it", async () =>
     const source = sources.get(reader) ?? "";
     const startServer = source.indexOf("async function startWebServer");
     assert.notEqual(startServer, -1, `${reader} must keep console startup in startWebServer`);
-    assert.doesNotMatch(source.slice(0, startServer), /requireConsoleBuild\s*\(/);
-    assert.match(source.slice(startServer), /requireConsoleBuild\s*\(/);
+    assert.doesNotMatch(source.slice(0, startServer), /ensureConsoleBuild\s*\(/);
+    assert.match(source.slice(startServer), /ensureConsoleBuild\s*\(/);
   }
   const helper = sources.get(CONSOLE_BUILD_HELPER) ?? "";
   assert.deepEqual(
     [...helper.matchAll(/^export function ([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]),
-    [CONSOLE_BUILD_HELPER_EXPORT],
-    "console build lookup must have one exported function"
+    [CONSOLE_BUILD_LOOKUP_EXPORT, CONSOLE_BUILD_HELPER_EXPORT],
+    "console build lookup must have one exported function, and test files one way to get a build"
   );
   assert.match(helper, /Console build output is missing/);
   assert.match(helper, /pnpm --dir apps\/console run build/);
