@@ -32,6 +32,7 @@ import {
 	skipUnavailable,
 	withOwnerDeleteHarness,
 } from "./helpers/owner-delete-harness.ts";
+import { refusedLineKeys } from "../server/record-erasure.ts";
 
 const TIME = "2026-03-01T00:00:00Z";
 
@@ -97,6 +98,13 @@ async function marked(harness: Harness, id: string): Promise<boolean> {
 	);
 	return typeof row?.mark === "string";
 }
+
+test("a refused line's large whole number is read digit for digit", () => {
+	assert.deepEqual(
+		refusedLineKeys('{"data":{"id":12345678901234567}}', ["id"]),
+		["12345678901234567"],
+	);
+});
 
 for (const backend of BACKENDS) {
 	const options = { skip: skipUnavailable(backend) };
@@ -192,7 +200,7 @@ for (const backend of BACKENDS) {
 	);
 
 	test(
-		`a refused line that names no record is judged by the primary key in its data (${backend})`,
+		`a refused line is a copy of the record in its data, whatever key it names (${backend})`,
 		options,
 		async () => {
 			await withOwnerDeleteHarness(backend, async (harness) => {
@@ -205,10 +213,11 @@ for (const backend of BACKENDS) {
 				const lines = (stage: string) => [
 					refused("r4", `kl4qxv${stage}nokey`),
 					refused("r4", `kl4qxv${stage}badkey`, 17),
+					refused("r4", `kl4qxv${stage}otherkey`, "r5"),
 					refused("r9", `ot6qxv${stage}marker`),
 				];
 				await app.sync([line("r4", "kl4qxvrow")]);
-				assert.equal((await app.sync(lines("before"))).rejected, 3);
+				assert.equal((await app.sync(lines("before"))).rejected, 4);
 				assert.equal(await app.delete("r4"), 204);
 				await harness.drain();
 				assert.deepEqual(

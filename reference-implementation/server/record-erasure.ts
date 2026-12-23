@@ -168,25 +168,22 @@ function refusedLine(payload: unknown): RefusedLine | null {
 	try {
 		return JSON.parse(
 			Buffer.isBuffer(payload) ? payload.toString("utf8") : String(payload),
+			// A whole number too large for a JavaScript number would read as its neighbour, which is another record.
+			(_key, value: unknown, context?: { source?: string }) =>
+				Number.isInteger(value) && !Number.isSafeInteger(value)
+					? context?.source
+					: value,
 		);
 	} catch {
 		return null;
 	}
 }
 
-/** A key as the identity rule takes it: one non-empty string for each primary-key field. */
-function isWellFormedKey(key: unknown, fields: number): boolean {
-	const parts = Array.isArray(key) ? key : [key];
-	return (
-		parts.length === Math.max(fields, 1) &&
-		parts.every((part) => typeof part === "string" && part.length > 0)
-	);
-}
-
 /**
- * The records a refused NDJSON line is a copy of: the one whose key it names and, when it names none or a malformed one,
- * the one whose primary key its data carries. None when the line is not readable JSON. The one answer for the check
- * that keeps such a line from being stored and for the erasure of those already stored.
+ * The records a refused NDJSON line is a copy of: the one whose key it names and the one whose primary key its data
+ * carries. They differ in a line that was refused because they differ, and its content is then a copy of both. None
+ * when the line is not readable JSON. The one answer for the check that keeps such a line from being stored and for the
+ * erasure of those already stored.
  */
 export function refusedLineKeys(
 	payload: unknown,
@@ -198,14 +195,12 @@ export function refusedLineKeys(
 	if (named !== undefined && named !== null) {
 		keys.add(encodeKey(named));
 	}
-	if (!isWellFormedKey(named, primaryKey.length)) {
-		const values = primaryKey.map((field) => line?.data?.[field]);
-		if (
-			values.length > 0 &&
-			values.every((value) => value !== undefined && value !== null)
-		) {
-			keys.add(encodeKey(values.length === 1 ? values[0] : values.map(String)));
-		}
+	const values = primaryKey.map((field) => line?.data?.[field]);
+	if (
+		values.length > 0 &&
+		values.every((value) => value !== undefined && value !== null)
+	) {
+		keys.add(encodeKey(values.length === 1 ? values[0] : values.map(String)));
 	}
 	return [...keys];
 }
