@@ -22,7 +22,8 @@ import type { CachedGrant } from "../cli/lib/cache.ts";
 
 const DENIED_POLL_SECRET_PATTERN = /Bearer|owner_local|access_token/;
 const EXPIRED_POLL_SECRET_PATTERN = /access_token|polling_code/;
-const COMPLETION_SEAM_CRASH_PATTERN = /completion seam crash/;
+// The crash is thrown inside the server, so the caller sees only that the request failed.
+const COMPLETION_SEAM_CRASH_PATTERN = /could not complete the request/;
 const INVALID_TOKEN_PATTERN = /not-a-real-token/;
 const ACCESS_TOKEN_PATTERN = /access_token/;
 

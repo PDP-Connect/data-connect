@@ -94,6 +94,7 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
+import { reportInvalidRecordTime } from "./invalid-record-time.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
   firstCopiedAtNow,
@@ -2271,6 +2272,13 @@ export async function postgresIngestRecord(
     manifestStream = attemptStreamFacts
       ? manifestStreamFromFacts(attemptStreamFacts)
       : await getCachedPostgresManifestStream(resolvedConnectorId, stream);
+    reportInvalidRecordTime({
+      connectorId: resolvedConnectorId,
+      data,
+      field: manifestStream?.consent_time_field,
+      recordKey,
+      stream,
+    });
   }
   const storedCursorValue = op === "delete" ? null : cursorValue(data ?? null, manifestStream);
   const storedPrimaryKeyText = op === "delete" ? recordKey : primaryKeyText(data ?? null, recordKey, manifestStream);

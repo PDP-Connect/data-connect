@@ -113,6 +113,7 @@ if (POSTGRES_URL) {
           const resp = await fetch(streamsUrl, { headers });
           assert.equal(resp.status, 200);
           assert.equal(resp.headers.get("PDPP-Version"), CORE_VERSION);
+          assert.equal(resp.headers.get("Cache-Control"), "private, no-store", "a cache must not keep a person's data");
           await resp.json();
         });
       }
