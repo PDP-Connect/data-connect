@@ -392,21 +392,24 @@ function identityWords(title: string, address = "", warning = "") {
 /**
  * Who is asking, from the facts one pending request carries. Every field says where it came from:
  * - `checked: false` means this request's own details could not be read, so nothing is claimed about it.
- * - `name` is only a name the app gave; none shows "An app that gave no name".
+ * - `name` is only a name the app gave; none shows "An app that gave no name" and `clientId`, the ID the app signs in with (Core §6).
  * - `verifiedHost` is only the address of the identity document DataConnect fetched and checked.
  * - `returnHost` is only the address this request's own callback names, so it is never taken from the verified address.
  */
-export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost, checked = true }: {
+export function approvalIdentity({ name, clientId, verifiedHost, setUpOnServer, returnHost, checked = true }: {
   name?: string | null;
+  clientId?: string | null;
   verifiedHost?: string | null;
   setUpOnServer?: boolean;
   returnHost?: string | null;
   checked?: boolean;
 }) {
-  const label = approvalAppName(name, unknownAppName);
+  const unnamed = clientId ? `${unknownAppName}, with the ID ${clientId}` : unknownAppName;
+  const label = name?.trim() ? approvalAppName(name, unknownAppName) : unnamed;
+  const claim = label === unnamed ? `${unnamed}.` : saysItIs(name);
   // Nothing was read for this request, so no address is claimed; the name is only what the request said.
   if (!checked) {
-    return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
+    return identityWords(claim, returnAddressUnreadable, unverifiedAppWarning);
   }
   // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
   const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
@@ -417,7 +420,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return identityWords(saysItIs(name), address, unverifiedAppWarning);
+  return identityWords(claim, address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {
@@ -837,6 +840,8 @@ export function approvalEndingTerms(
   return {
     keep: [
       `${clientName} may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.`,
+      // Core §7, narrowing: the copy stays under the ended permission's own terms, whatever a later one covers.
+      `This covers everything it received under this access, also data that a new, narrower access leaves out.`,
       summary[1],
       ...retentionSentences,
     ],

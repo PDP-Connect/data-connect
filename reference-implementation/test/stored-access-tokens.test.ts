@@ -213,6 +213,24 @@ scenario("an app that ends its second token ends the first one too", async () =>
   assert.equal(await isActive(again), false);
 });
 
+scenario("an app that ends its access and passes on the owner's answer to keep the data has that answer saved for every permission", async (spec) => {
+  const pkg = await packageWithRefreshToken(spec);
+  const result = await revokePresentedToken(
+    { clientId: OAUTH_CLIENT_ID, disposition: { kind: "keep" }, token: pkg.refreshToken },
+    Date.now(),
+    {
+      authenticateConfidentialClient: () => Promise.resolve(null),
+      clientMustAuthenticate: () => Promise.resolve(false),
+      onGrantEnded: () => Promise.resolve(),
+      warn: () => undefined,
+    },
+  );
+  assert.equal(result.status, 200);
+  const saved = await rows<{ grant_id: string; owner_kept_at: string | null }>(spec, "SELECT grant_id, owner_kept_at FROM pdpp_lifecycle_grants");
+  assert.equal(saved.length, 3);
+  assert.ok(saved.every((row) => row.owner_kept_at !== null));
+});
+
 const TOKEN_COLUMNS = [
   ["tokens", "token_id"],
   ["consent_exchange_codes", "token_id"],

@@ -47,16 +47,35 @@ export async function introspectOncePerScope<T extends ScopedTokenInfo>(
 ): Promise<T> {
   const scope = scopeStorage.getStore();
   if (!scope) {
-    return introspect(token);
+    return introspectWithinLifetime(token, introspect, nowMs);
   }
   let entry = scope.get(token) as { fetchedAtMs: number; info: Promise<T> } | undefined;
   // A revocation reaches a running assistant request within 60 seconds, as the spec allows; the next request always re-checks.
   if (!entry || isStale(entry.fetchedAtMs, await entry.info, nowMs())) {
-    entry = { fetchedAtMs: nowMs(), info: introspect(token) };
+    entry = { fetchedAtMs: nowMs(), info: introspectWithinLifetime(token, introspect, nowMs) };
     scope.set(token, entry);
   }
   // Each caller mutates its own copy (`active`, `inactive_reason`).
   return structuredClone(await entry.info);
+}
+
+/**
+ * An answer that took so long that its lifetime ended on the way is never used (Core §10, delayed responses). The token
+ * is asked about once more; if that answer comes too late as well, the token counts as inactive.
+ */
+async function introspectWithinLifetime<T extends ScopedTokenInfo>(
+  token: string,
+  introspect: (token: string) => Promise<T>,
+  nowMs: () => number
+): Promise<T> {
+  const ask = async () => {
+    const askedAtMs = nowMs();
+    const info = await introspect(token);
+    return { info, late: info.active === true && isStale(askedAtMs, info, nowMs()) };
+  };
+  const first = await ask();
+  const { info, late } = first.late ? await ask() : first;
+  return late ? { ...info, active: false } : info;
 }
 
 // `exp` and `cache_expires_at` are seconds, as `createRemoteIntrospector` reads them.

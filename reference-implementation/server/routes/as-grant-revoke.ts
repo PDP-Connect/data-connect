@@ -209,7 +209,7 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       }
       const ownerErasureSubjectId = disposition === "delete" ? owner?.subject_id ?? undefined : undefined;
       const output: AsGrantRevokeOutput = await executeAsGrantRevoke(
-        { grantId, requestId, endedBy: owner?.pdpp_token_kind === "owner" ? "owner" : "client", ...(ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId }) },
+        { grantId, requestId, endedBy: owner?.pdpp_token_kind === "owner" ? "owner" : "client", ...(ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId }), ownerKeeps: disposition === "keep" && owner?.pdpp_token_kind === "owner" },
         {
           revokeGrant: ctx.revokeGrant,
           readCommittedInstruction: async (id) => {

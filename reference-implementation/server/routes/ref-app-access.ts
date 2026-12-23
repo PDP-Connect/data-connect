@@ -168,7 +168,7 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
             const ended = await ctx.endAccess(personScope, ids, {
               ...context,
               endedBy: "owner",
-              ...(input.pdpp_disposition === "delete" ? { ownerErasureSubjectId: subjectId } : {}),
+              ...(input.pdpp_disposition === "delete" ? { ownerErasureSubjectId: subjectId } : { ownerKeepGrantIds: "all" as const }),
             });
             // The access has ended; a failed audit write or hook is logged, never reported as a failed removal.
             for (const failure of ended.event_failures ?? []) {

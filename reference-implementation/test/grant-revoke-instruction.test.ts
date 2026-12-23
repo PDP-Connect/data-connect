@@ -40,6 +40,13 @@ eachBackend("owner delete returns the saved instruction, unchanged on replay", a
   assert.deepEqual((await post()).envelope, first);
 });
 
+eachBackend("an owner who lets the app keep the data has that answer saved with the ending", async () => {
+  await seed();
+  await executeAsGrantRevoke({ grantId, requestId, endedBy: "owner", ownerKeeps: true }, { revokeGrant });
+  const stored = await read(grantId, owner);
+  assert.deepEqual([stored?.read_state, stored?.disposition, stored?.erasure], ["revoked", "keep", null]);
+});
+
 for (const endedBy of ["owner", "client"] as const) {
   eachBackend(`${endedBy} revoke without deletion retains the original envelope`, async () => {
     await seed();
@@ -52,6 +59,7 @@ for (const endedBy of ["owner", "client"] as const) {
     assert.equal(reads, 0);
     assert.equal((await read(grantId, owner))?.read_state, "revoked");
     assert.equal((await read(grantId, owner))?.erasure, null);
+    assert.equal((await read(grantId, owner))?.disposition, null, "nobody gave an answer, so none is recorded");
   });
 }
 

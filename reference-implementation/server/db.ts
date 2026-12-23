@@ -22,7 +22,7 @@
  */
 
 import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
-import { parseRecordInstantKeyBigInt } from "./record-filters.ts";
+import { parseRecordInstantKeyBigInt, subMillisecondDigits } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
@@ -8020,6 +8020,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       const int64Min = BigInt("-9223372036854775808");
       return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
     });
+    // What decides between two values with one key: the digits of a second below the millisecond.
+    raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
     // The order of a stream sorted by a date or date-time: the instant the value names, not its text.
     raw.function("pdpp_sort_instant", { deterministic: true }, (at) => sortInstant(at) ?? null);
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>

@@ -26,6 +26,8 @@ export interface AsGrantRevokeInput {
   /** Whose credential asked for it. */
   readonly endedBy: "owner" | "client";
   readonly ownerErasureSubjectId?: string;
+  /** The owner answered that the app may keep the data. */
+  readonly ownerKeeps?: boolean;
 }
 
 export interface AsGrantRevokeRevokeResult {
@@ -43,7 +45,7 @@ export interface GrantDeletionInstruction {
 export interface AsGrantRevokeDependencies {
   revokeGrant: (
     grantId: string,
-    context: { request_id: string; endedBy: "owner" | "client"; ownerErasureSubjectId?: string }
+    context: { request_id: string; endedBy: "owner" | "client"; ownerErasureSubjectId?: string; ownerKeepGrantIds?: "all" }
   ) => Promise<AsGrantRevokeRevokeResult> | AsGrantRevokeRevokeResult;
   readCommittedInstruction?: (grantId: string) => Promise<GrantDeletionInstruction | undefined>;
   onReceiptReadFailed?: (error: unknown) => void;
@@ -62,6 +64,7 @@ export async function executeAsGrantRevoke(
     request_id: input.requestId,
     endedBy: input.endedBy,
     ...(input.ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId: input.ownerErasureSubjectId }),
+    ...(input.ownerKeeps && { ownerKeepGrantIds: "all" as const }),
   });
   let instruction: GrantDeletionInstruction | undefined;
   if (input.endedBy === "owner" && input.ownerErasureSubjectId !== undefined && deps.readCommittedInstruction) {
