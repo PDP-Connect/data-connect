@@ -755,8 +755,8 @@ test("grant approval requires an existing unambiguous instance while staging clo
     const asked = (await getPendingConsent(multipleInstancesDeviceCode, {
       finalizeReview: true,
       subjectId: "owner_local",
-    })) as { accountChoice?: { instanceIds: string[] }; reviewRevision?: string | null } | null;
-    assert.deepEqual([...(asked?.accountChoice?.instanceIds ?? [])].sort(), ["cin_spotify_a", "cin_spotify_b"]);
+    })) as { accountChoice?: { questions: { instanceIds: string[] }[] }; reviewRevision?: string | null } | null;
+    assert.deepEqual([...(asked?.accountChoice?.questions[0]?.instanceIds ?? [])].sort(), ["cin_spotify_a", "cin_spotify_b"]);
     assert.equal(asked?.reviewRevision, null);
     await assert.rejects(() => approveGrant(multipleInstancesDeviceCode, "owner_local", {}));
 

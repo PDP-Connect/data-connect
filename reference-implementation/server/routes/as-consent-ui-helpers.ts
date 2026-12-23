@@ -1927,6 +1927,8 @@ export interface PendingGrantRequestClientDisplay {
 
 export interface PendingGrantRequest {
   device_authorization?: string;
+  /** The sources of a several-source request. */
+  entries?: Array<{ selection?: PendingGrantRequest["selection"] }>;
   client?: {
     client_display?: PendingGrantRequestClientDisplay | null;
     client_id?: string | null;
@@ -2052,9 +2054,18 @@ interface ConsentDeclarationDisplay {
   requestedMinimums?: readonly { stream: string; fields?: readonly string[]; time_range?: { since: string; until: string } }[];
 }
 
+/** One source for which the owner has to say which account to share. */
+interface AccountQuestion {
+  chosenAccountGone: boolean;
+  consentDisplay: ConsentDeclarationDisplay;
+  index: number;
+  instanceIds: string[];
+  sourceBinding?: { id?: string | null; kind?: string | null } | null | undefined;
+}
+
 export interface PendingGrant {
   /** Set when the owner has to say which account to share before there is anything to review. */
-  accountChoice?: { instanceIds: string[]; chosenAccountGone: boolean } | undefined;
+  accountChoice?: { questions: AccountQuestion[] } | undefined;
   omittedUnavailableStreams?: boolean;
   consentDisplay?: ConsentDeclarationDisplay | undefined;
   approveAllGate?: { approve_all_suppressed: boolean; suppression_reasons: string[] } | null;
@@ -2159,11 +2170,12 @@ export async function resolvePendingSourceNames(
     }
     return [await resolveSource(review.source, review.resolved_streams, true, false, pending.consentDisplay, true)];
   }
+  if (pending.accountChoice) {
+    // In the order the questions list their accounts.
+    return Promise.all(pending.accountChoice.questions.flatMap(question => question.instanceIds.map(id => resolveSource(question.sourceBinding, [{ instance_ids: [id] }], true, true, question.consentDisplay))));
+  }
   if (pending.batch) {
     return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams, true, true, card.consentDisplay)));
-  }
-  if (pending.accountChoice) {
-    return Promise.all(pending.accountChoice.instanceIds.map(id => resolveSource(pending.request.source_binding, [{ instance_ids: [id] }], true, true, pending.consentDisplay)));
   }
   const streams = pending.resolvedStreams ?? pending.request.selection?.streams;
   const ids = [...new Set((streams ?? []).flatMap(stream => stream.instance_ids ?? []))];
@@ -3573,8 +3585,8 @@ function renderReviewedSingleConsentHtml(
 const ACCOUNT_CHOICE_FORM_ID = "hosted-ui-account-choice";
 
 /**
- * The question asked before the review when the app named no account and there are several: which one to share. No
- * account is preselected, and nothing is allowed here. The usual review of the chosen account follows.
+ * The questions asked before the review when the app named no account and there are several: which one to share, once
+ * for each source that needs it. No account is preselected, and nothing is allowed here. The usual review follows.
  */
 function renderAccountChoiceHtml(
   pending: PendingGrant,
@@ -3588,29 +3600,41 @@ function renderAccountChoiceHtml(
 ): string {
   const { request } = pending;
   const clientDisplay = buildConsentClientDisplay(request.client || {}, ui);
-  const sourceId = request.source_binding?.id || "this source";
-  const service = pending.consentDisplay?.sourceName || (URL.canParse(sourceId) ? sourceId : humanizeStreamLabel(sourceId));
-  const title = approvalHeadline(headlineName(clientDisplay), [service]);
+  const serviceName = (question: AccountQuestion) => {
+    const sourceId = question.sourceBinding?.id || "this source";
+    return question.consentDisplay.sourceName || (URL.canParse(sourceId) ? sourceId : humanizeStreamLabel(sourceId));
+  };
+  const several = pending.batch === true;
+  const title = approvalHeadline(headlineName(clientDisplay), accountChoice.questions.map(serviceName));
   const hidden = [...(csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : []), { name: "request_uri", value: requestUri }];
-  const options = accountChoice.instanceIds
-    .map((id, index) => `<label class="hosted-ui-option"><input type="radio" name="account" value="${ui.escapeHtml(id)}" required />
-<span class="hosted-ui-option-body"><span class="hosted-ui-option-title"><bdi>${ui.escapeHtml(reviewSourceName(sourceNames, index, `${service} account ${index + 1}`))}</bdi></span></span></label>`)
-    .join("\n");
-  const lost = accountChoice.chosenAccountGone
-    ? `<p class="hosted-ui-approval-attention" role="alert">The account you chose is no longer available.</p>`
-    : "";
+  let named = 0;
+  const questions = accountChoice.questions.map((question) => {
+    const service = serviceName(question);
+    const options = question.instanceIds
+      .map((id, position) => `<label class="hosted-ui-option"><input type="radio" name="account_${question.index}" value="${ui.escapeHtml(id)}" required />
+<span class="hosted-ui-option-body"><span class="hosted-ui-option-title"><bdi>${ui.escapeHtml(reviewSourceName(sourceNames, named++, `${service} account ${position + 1}`))}</bdi></span></span></label>`)
+      .join("\n");
+    const heading = several ? `Which ${ui.escapeHtml(service)} account do you want to share?` : "Which account do you want to share?";
+    const lost = question.chosenAccountGone
+      ? `<p class="hosted-ui-approval-attention" role="alert">The account you chose is no longer available.</p>`
+      : "";
+    const id = `${ACCOUNT_CHOICE_FORM_ID}-question-${question.index}`;
+    return `<section class="hosted-ui-surface">
+<h2 class="pdpp-title" id="${id}">${heading}</h2>
+${lost}<div class="hosted-ui-option-group" role="radiogroup" aria-labelledby="${id}">
+${options}
+</div>
+</section>`;
+  });
+  const slices = request.entries ?? [request];
+  const purposes = slices.map((slice) => ({ ...slice.selection, declared: true }));
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...request.selection, declared: true }], ui), pending.returnHost),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, purposes, ui), pending.returnHost),
     renderConsentCode(pending, clientDisplay, ui),
     `<form id="${ACCOUNT_CHOICE_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/account">
 ${hiddenInputs(hidden, ui)}
-<section class="hosted-ui-surface">
-<h2 class="pdpp-title" id="${ACCOUNT_CHOICE_FORM_ID}-question">Which account do you want to share?</h2>
-${lost}<div class="hosted-ui-option-group" role="radiogroup" aria-labelledby="${ACCOUNT_CHOICE_FORM_ID}-question">
-${options}
-</div>
-</section>
+${questions.join("\n")}
 </form>`,
     `<div class="hosted-ui-actions"><button type="submit" form="${ACCOUNT_CHOICE_FORM_ID}" class="hosted-ui-button" data-variant="primary">Continue</button>
 <form class="hosted-ui-form" method="POST" action="/consent/deny">${hiddenInputs(hidden, ui)}<button type="submit" class="hosted-ui-button" data-variant="ghost">${approvalLabels.deny}</button></form></div>`,
@@ -3633,11 +3657,11 @@ export function renderPendingGrantConsentHtml(
   sourceNames?: ConsentSourceName[],
   technical = false
 ): string {
-  if (pending.batch) {
-    return renderBatchConsentHtml(pending, requestUri, csrfToken, csrfFieldName, providerName, ui, sourceNames);
-  }
   if (pending.accountChoice) {
     return renderAccountChoiceHtml(pending, pending.accountChoice, requestUri, csrfToken, csrfFieldName, providerName, ui, sourceNames);
+  }
+  if (pending.batch) {
+    return renderBatchConsentHtml(pending, requestUri, csrfToken, csrfFieldName, providerName, ui, sourceNames);
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     return renderReviewedSingleConsentHtml(

@@ -22,6 +22,7 @@ import { endGrantInPostgresTransaction, endGrantInSqliteTransaction, generateId 
 import { classifyGrantDeadline, isGrantLive } from "../grant-lifecycle.ts";
 import {
   lifecycleCredentialDigest,
+  lifecycleRefreshDigest,
   recordPostgresLifecycleCredential,
   recordSqliteLifecycleCredential,
 } from "./grant-lifecycle-credentials.ts";
@@ -177,22 +178,50 @@ export function* identifyToken(token: string): Work<readonly CoverageRow[]> {
   const access = yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [tokenId]);
   const issued = access ?? (yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadRefreshToken, [hashOAuthRefreshToken(token)]));
   if (!issued) return [];
+  const kind = access ? "access_token" : "refresh_token";
+  if (!(yield* adopt(issued, kind, digestOfAccessTokenId(tokenId)))) return [];
+  return yield* coverageOf(token);
+}
+
+/** Records a token issued before lifecycle records existed. False when it names no grant. */
+function* adopt(
+  issued: Pick<TokenRow, "client_id" | "grant_id" | "package_id" | "subject_id">,
+  kind: "access_token" | "refresh_token",
+  tokenDigest: string
+): Work<boolean> {
   const grantIds = issued.package_id === null
     ? [issued.grant_id].filter((id) => id !== null)
     : ((yield { key: issued.package_id, kind: "all", query: referenceQueries.authGrantLifecycleReadPackageGrants }) as readonly { grant_id: string }[])
         .map((member) => member.grant_id);
-  if (grantIds.length === 0) return [];
+  if (grantIds.length === 0) return false;
   yield {
     kind: "adopt",
-    credential: {
-      clientId: issued.client_id,
-      grantIds,
-      kind: access ? "access_token" : "refresh_token",
-      subjectId: issued.subject_id,
-      tokenDigest: digestOfAccessTokenId(tokenId),
-    },
+    credential: { clientId: issued.client_id, grantIds, kind, subjectId: issued.subject_id, tokenDigest },
   };
-  return yield* coverageOf(token);
+  return true;
+}
+
+/**
+ * Records every token of one person that has no record yet, as `identifyToken` does when an app first asks. The purge
+ * calls it before it deletes the tokens, so an app that asks only afterwards is still recognised.
+ */
+export function* recordPersonTokens(subjectId: string): Work<void> {
+  const sources = [
+    // A stored token id and a refresh-token hash carry the same digest the record is looked up by.
+    { digest: digestOfAccessTokenId, kind: "access_token", query: referenceQueries.authGrantLifecycleReadNextSubjectAccessToken },
+    { digest: lifecycleRefreshDigest, kind: "refresh_token", query: referenceQueries.authGrantLifecycleReadNextSubjectRefreshToken },
+  ] as const;
+  for (const { digest, kind, query } of sources) {
+    let after = "";
+    for (;;) {
+      const row = yield* one<TokenRow & { stored_id: string }>(query, [subjectId, after]);
+      if (!row) break;
+      after = row.stored_id;
+      const tokenDigest = digest(row.stored_id);
+      const recorded = (yield { key: tokenDigest, kind: "all", query: LOOKUP }) as readonly unknown[];
+      if (recorded.length === 0) yield* adopt(row, kind, tokenDigest);
+    }
+  }
 }
 
 /** Active access token, current refresh token, or recovery token. A retired token identifies a query and nothing more. */

@@ -20,6 +20,8 @@ export interface OwnerEndingInput {
   readonly action: OwnerEndingAction;
   readonly grant_ids?: readonly string[];
   readonly client_id?: string;
+  /** Every id of one app that has several, set by the server when it removes the app. None of them may hold anything. */
+  readonly client_ids?: readonly string[];
 }
 
 /** One grant of the owner, whatever its state. The host reads them all: a missing one would be a hidden ending. */
@@ -118,6 +120,10 @@ function affected(input: OwnerEndingInput, all: readonly OwnerGrantRecord[]): re
   const mayHoldData = (grant: OwnerGrantRecord) => mayStillRead(grant) || !grant.erasure?.completion_reported_at;
   if (input.action === "decommission") return all.filter(mayHoldData);
   if (input.action === "disconnect_client") {
+    if (input.client_ids) {
+      const ids = new Set(input.client_ids);
+      return all.filter((grant) => ids.has(grant.client_id) && mayHoldData(grant));
+    }
     if (!input.client_id) throw new OwnerEndingError("invalid_request", "client_id names the app to disconnect");
     const ofClient = all.filter((grant) => grant.client_id === input.client_id);
     if (ofClient.length === 0) throw new OwnerEndingError("not_found", "App not found");

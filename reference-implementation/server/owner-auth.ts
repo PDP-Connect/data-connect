@@ -77,7 +77,7 @@ import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { continueWithService } from "./sign-in-service-words.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { adminName, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
-import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { attachPeopleRoutes, type EndLeaverAccess, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { signInHelpDeviceCookie } from "./people-sign-in-help.ts";
 import { openInstanceSession, readOpenPersonRole as readOpenPersonRoleOf, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
@@ -200,6 +200,8 @@ export interface OwnerAuthPlaceholderOptions {
   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
   onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
   onSessionSignedOut?: (subjectId: string, sessionIdHash: string) => Promise<void>;
+  /** Ends a leaver's permissions before they are removed; without it nobody can leave. */
+  endLeaverAccess?: EndLeaverAccess;
   /**
    * When owner auth is DISABLED (no password), this controls whether
    * `requireOwnerSession` falls through to the open local-dev behavior
@@ -1583,6 +1585,8 @@ export function createOwnerAuthPlaceholder({
   onPersonAccessChanged,
   onPersonAdminAccessLost,
   onSessionSignedOut = revokeWebPushForSignedOutSession,
+  // Without the server's own, nobody can leave: their permissions could not be ended first.
+  endLeaverAccess = async () => ({ code: "temporarily_unavailable", message: "Leaving is not available here", question: null, status: 503 }),
 }: OwnerAuthPlaceholderOptions): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
@@ -2209,6 +2213,7 @@ export function createOwnerAuthPlaceholder({
     });
 
     attachPeopleRoutes(app, {
+      endLeaverAccess,
       credentialSourceFor,
       passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
       csrfAuthorized: (req, res) => isCsrfAuthorized(req, res, context),

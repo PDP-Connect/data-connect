@@ -118,8 +118,12 @@
 			"AS GET /owner/session",
 			"AS POST /_ref/cimd-client-documents"
 		],
-		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
+		"console action (console)/connect/actions.ts#removeCimdIdentityAction": [
 			"AS DELETE /_ref/cimd-client-documents/:documentId",
+			"AS GET /owner/session"
+		],
+		"console action (console)/connect/actions.ts#reviewCimdRemovalAction": [
+			"AS GET /_ref/access-endings/review",
 			"AS GET /owner/session"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
@@ -897,6 +901,7 @@
 		],
 		"console page /connect-an-app/technical": [
 			"AS DELETE /_ref/cimd-client-documents/:documentId",
+			"AS GET /_ref/access-endings/review",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/cimd-client-documents",
 			"AS GET /_ref/connectors",
@@ -1886,7 +1891,10 @@
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
-		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
+		"console action (console)/connect/actions.ts#removeCimdIdentityAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console action (console)/connect/actions.ts#reviewCimdRemovalAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": [
@@ -2294,7 +2302,8 @@
 		],
 		"console page /connect-an-app/technical": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/connect-an-app/technical/page.tsx#ClientIdentityList)"
 		],
 		"console page /connect/browser-session/:connectorId": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
@@ -2682,7 +2691,11 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
-		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": [
+		"console action (console)/connect/actions.ts#removeCimdIdentityAction": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
+		],
+		"console action (console)/connect/actions.ts#reviewCimdRemovalAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],

@@ -44,6 +44,7 @@ function mount() {
   const writes: Parameters<AccessEndingsRouteContext["endAccess"]>[] = [];
   const warns: { error: unknown; message: string }[] = [];
   const ctx: AccessEndingsRouteContext = {
+    documentClientIds: async () => [],
     requireOwnerSession: gate,
     requireReadAuthority: authority,
     ownerScope: () => {
