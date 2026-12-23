@@ -2152,7 +2152,7 @@ CREATE TABLE IF NOT EXISTS records (
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
   -- Set only by an owner's delete of one record: the JSON array of fields record_json kept (record-erasure.ts).
-  owner_erased_kept_fields TEXT,
+  erased_kept_fields TEXT,
   UNIQUE(connector_instance_id, stream, record_key)
 );
 
@@ -2182,7 +2182,7 @@ CREATE TABLE IF NOT EXISTS record_changes (
   emitted_at    TEXT NOT NULL,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
-  owner_erased_kept_fields TEXT,
+  erased_kept_fields TEXT,
   PRIMARY KEY(connector_instance_id, stream, version)
 );
 
@@ -7642,8 +7642,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // Deliberately nullable: existing writes do not prove when a record was first copied.
   addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
   // NULL for every row an owner's delete has not erased, so existing rows need no value.
-  addColumnIfMissing(raw, "records", "owner_erased_kept_fields", "TEXT");
-  addColumnIfMissing(raw, "record_changes", "owner_erased_kept_fields", "TEXT");
+  addColumnIfMissing(raw, "records", "erased_kept_fields", "TEXT");
+  addColumnIfMissing(raw, "record_changes", "erased_kept_fields", "TEXT");
   // NULL on a cursor issued before this: a delete then drops it on its record key alone.
   addColumnIfMissing(raw, "rs_opaque_cursors", "connector_instance_ids", "TEXT");
   addColumnIfMissing(raw, "rs_opaque_cursors", "stream", "TEXT");

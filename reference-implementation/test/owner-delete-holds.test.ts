@@ -93,7 +93,7 @@ async function indexedRows(harness: Harness, id: string): Promise<string[]> {
 
 async function marked(harness: Harness, id: string): Promise<boolean> {
 	const [row] = await harness.sql<{ mark: string | null }>(
-		"SELECT owner_erased_kept_fields AS mark FROM records WHERE connector_instance_id = ? AND record_key = ?",
+		"SELECT erased_kept_fields AS mark FROM records WHERE connector_instance_id = ? AND record_key = ?",
 		[harness.instanceId, id],
 	);
 	return typeof row?.mark === "string";

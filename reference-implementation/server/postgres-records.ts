@@ -195,7 +195,7 @@ interface PgRow {
   __fk?: string | null;
   __rn?: number;
   binding_inserted?: boolean;
-  owner_erased_kept_fields?: string | null;
+  erased_kept_fields?: string | null;
   blob_inserted?: boolean;
   retained_size_applied?: boolean;
   blob_bytes?: number | string;
@@ -1429,7 +1429,7 @@ async function getPostgresSnapshotAtVersion(
     return null;
   }
   const result = await client.query(
-    `SELECT version, record_json::text AS record_json, emitted_at, deleted, deleted_at, owner_erased_kept_fields
+    `SELECT version, record_json::text AS record_json, emitted_at, deleted, deleted_at, erased_kept_fields
        FROM record_changes
       WHERE connector_instance_id = $1
         AND stream = $2
@@ -1448,7 +1448,7 @@ async function getPostgresSnapshotAtVersion(
     deleted: row.deleted === true,
     deleted_at: row.deleted_at ?? null,
     emitted_at: row.emitted_at,
-    erasedKept: erasedKeptFields(row.owner_erased_kept_fields),
+    erasedKept: erasedKeptFields(row.erased_kept_fields),
     record_key: recordKey,
     version: Number(row.version),
   };
@@ -2344,7 +2344,7 @@ export async function postgresIngestRecord(
         `SELECT record_json,
               deleted,
               version,
-              owner_erased_kept_fields,
+              erased_kept_fields,
               primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
               ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical

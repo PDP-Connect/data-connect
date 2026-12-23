@@ -65,9 +65,7 @@ test("moving a database from SQLite to PostgreSQL carries the erased mark", () =
 	for (const name of ["records", "record_changes"]) {
 		const table = loadSchemaFromSource().find((entry) => entry.name === name);
 		assert.ok(
-			table?.columns.some(
-				(column) => column.name === "owner_erased_kept_fields",
-			),
+			table?.columns.some((column) => column.name === "erased_kept_fields"),
 			name,
 		);
 	}
@@ -218,7 +216,7 @@ for (const backend of BACKENDS) {
 				await harness.write("gone", record("rare"));
 				await deleteRecord(harness.target, STREAM, "gone");
 				const [row] = await harness.sql<{ kept: string }>(
-					"SELECT owner_erased_kept_fields AS kept FROM records WHERE connector_instance_id = ? AND record_key = 'gone'",
+					"SELECT erased_kept_fields AS kept FROM records WHERE connector_instance_id = ? AND record_key = 'gone'",
 					[harness.instanceId],
 				);
 				assert.equal(row?.kept, JSON.stringify(["sortkey", "time"]));

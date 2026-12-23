@@ -4805,7 +4805,7 @@ async function persistContentAddressedBlobWithinFence({
     // in-transaction call.
     assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
     // A file for a record the owner deleted is not stored; the upload is answered as if it were, so the sync goes on.
-    const held = getOne<{ deleted: number; owner_erased_kept_fields: string | null }>(
+    const held = getOne<{ deleted: number; erased_kept_fields: string | null }>(
       referenceQueries.recordsIngestGetCurrentRecordState,
       [connectorInstanceId, stream, recordKey]
     );

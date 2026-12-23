@@ -309,7 +309,7 @@ interface RecordIngestOptions {
 interface CurrentRecordRow {
   deleted: boolean | number;
   emitted_at: string | null;
-  owner_erased_kept_fields?: string | null;
+  erased_kept_fields?: string | null;
   record_json: string | null;
   version: number;
 }
@@ -476,7 +476,7 @@ interface SnapshotRow {
   deleted: boolean | number;
   deleted_at: string | null;
   emitted_at: string;
-  owner_erased_kept_fields?: string | null;
+  erased_kept_fields?: string | null;
   record_json: string | null;
   version: number;
 }
@@ -4955,7 +4955,7 @@ function getSnapshotAtVersion(
     deleted: !!row.deleted,
     deleted_at: row.deleted_at,
     emitted_at: row.emitted_at,
-    erasedKept: erasedKeptFields(row.owner_erased_kept_fields),
+    erasedKept: erasedKeptFields(row.erased_kept_fields),
     record_key: recordKey,
     version: row.version,
   };

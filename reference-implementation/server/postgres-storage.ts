@@ -4057,7 +4057,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         deleted_at TEXT,
         cursor_value TEXT,
         primary_key_text TEXT NOT NULL,
-        owner_erased_kept_fields TEXT,
+        erased_kept_fields TEXT,
         UNIQUE(connector_instance_id, stream, record_key)
       );
       CREATE TABLE IF NOT EXISTS record_changes (
@@ -4070,7 +4070,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         emitted_at TEXT NOT NULL,
         deleted BOOLEAN NOT NULL DEFAULT FALSE,
         deleted_at TEXT,
-        owner_erased_kept_fields TEXT,
+        erased_kept_fields TEXT,
         PRIMARY KEY(connector_instance_id, stream, version)
       );
       CREATE TABLE IF NOT EXISTS version_counter (
@@ -7835,7 +7835,7 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
  * later read and write on `records` behind it, so with a long transaction on `records` an unbounded wait keeps the
  * service from starting. So the ALTER runs only when the column is missing, and then under the bounded lock wait and
  * retry of the run_history repairs: a contended `records` stops boot with a typed, resumable error. Ingest and the
- * placement reads need the columns, so boot does not serve without them. `owner_erased_kept_fields` on `records` and
+ * placement reads need the columns, so boot does not serve without them. `erased_kept_fields` on `records` and
  * `record_changes` (nullable, so existing rows stay NULL: never erased) and the two position columns of
  * `rs_opaque_cursors` are added the same way.
  */
@@ -7847,12 +7847,12 @@ async function ensurePostgresRecordColumns(
     { column: "semantic_time", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''" },
     { column: "first_copied_at", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS first_copied_at TEXT" },
     {
-      column: "owner_erased_kept_fields",
-      ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS owner_erased_kept_fields TEXT",
+      column: "erased_kept_fields",
+      ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS erased_kept_fields TEXT",
     },
     {
-      column: "owner_erased_kept_fields",
-      ddl: "ALTER TABLE record_changes ADD COLUMN IF NOT EXISTS owner_erased_kept_fields TEXT",
+      column: "erased_kept_fields",
+      ddl: "ALTER TABLE record_changes ADD COLUMN IF NOT EXISTS erased_kept_fields TEXT",
       table: "record_changes",
     },
     {

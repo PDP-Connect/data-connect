@@ -6,7 +6,7 @@
  *
  * The record's row and every version of it keep the record ID, version, times, the deleted mark and the date fields a
  * reader still has to test. Everything else is removed. A row or version emptied this way carries
- * `owner_erased_kept_fields`, the JSON array of the fields it kept; NULL means it was never erased. Every reader that
+ * `erased_kept_fields`, the JSON array of the fields it kept; NULL means it was never erased. Every reader that
  * would test, compare or rewrite content asks this column, never the shape of what is left. A source's delete erases
  * nothing. This module does no I/O.
  */
@@ -34,13 +34,12 @@ export function erasedKeptFields(column: unknown): ReadonlySet<string> | null {
  */
 export function ownerDeleteHoldsKey(
 	current:
-		| { deleted?: unknown; owner_erased_kept_fields?: unknown }
+		| { deleted?: unknown; erased_kept_fields?: unknown }
 		| null
 		| undefined,
 ): boolean {
 	return (
-		Boolean(current?.deleted) &&
-		typeof current?.owner_erased_kept_fields === "string"
+		Boolean(current?.deleted) && typeof current?.erased_kept_fields === "string"
 	);
 }
 
@@ -50,7 +49,7 @@ export function ownerDeleteHoldsKey(
  * delete. `queries/records/delete/delete-records-by-stream.sql` states the same condition.
  */
 export const OWNER_HELD_ROW_SQL =
-	"(deleted AND owner_erased_kept_fields IS NOT NULL)";
+	"(deleted AND erased_kept_fields IS NOT NULL)";
 
 interface GrantRow {
 	expires_at?: unknown;

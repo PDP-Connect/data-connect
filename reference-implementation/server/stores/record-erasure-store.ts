@@ -168,7 +168,7 @@ export function eraseSqliteRecordContent(
 		record,
 	)) {
 		execDynamicSqlAcknowledged(
-			`UPDATE record_changes SET record_json = ?, owner_erased_kept_fields = ?
+			`UPDATE record_changes SET record_json = ?, erased_kept_fields = ?
         WHERE connector_instance_id = ? AND stream = ? AND version = ?`,
 			[
 				row.record_json === null ? null : keepFields(row.record_json, kept),
@@ -184,7 +184,7 @@ export function eraseSqliteRecordContent(
 		record,
 	)) {
 		execDynamicSqlAcknowledged(
-			`UPDATE records SET record_json = ?, semantic_time = '', owner_erased_kept_fields = ?
+			`UPDATE records SET record_json = ?, semantic_time = '', erased_kept_fields = ?
         WHERE connector_instance_id = ? AND stream = ? AND record_key = ?`,
 			[keepFields(row.record_json, kept), mark, ...record],
 		);
@@ -291,7 +291,7 @@ export async function erasePostgresRecordContent(
 		record,
 	);
 	await client.query(
-		`UPDATE record_changes AS c SET record_json = v.record_json::jsonb, owner_erased_kept_fields = $3
+		`UPDATE record_changes AS c SET record_json = v.record_json::jsonb, erased_kept_fields = $3
        FROM unnest($4::bigint[], $5::text[]) AS v(version, record_json)
       WHERE c.connector_instance_id = $1 AND c.stream = $2 AND c.version = v.version`,
 		[
@@ -311,7 +311,7 @@ export async function erasePostgresRecordContent(
 		await client.query(
 			`UPDATE records
           SET record_json = $4::jsonb, cursor_value = NULL, primary_key_text = record_key, semantic_time = '',
-              owner_erased_kept_fields = $5
+              erased_kept_fields = $5
         WHERE ${here}`,
 			[...record, keepFields(row.record_json, kept), mark],
 		);
@@ -401,9 +401,9 @@ export async function postgresOwnerDeleteHolds(
 ): Promise<boolean> {
 	const held = await client.query<{
 		deleted: boolean;
-		owner_erased_kept_fields: string | null;
+		erased_kept_fields: string | null;
 	}>(
-		`SELECT deleted, owner_erased_kept_fields FROM records
+		`SELECT deleted, erased_kept_fields FROM records
       WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
       FOR UPDATE`,
 		[connectorInstanceId, stream, recordKey],

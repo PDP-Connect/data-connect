@@ -112,11 +112,11 @@ async function asDeletedBeforeErasure(
 	const here = "connector_instance_id = ? AND stream = ? AND record_key = ?";
 	const scope = [harness.instanceId, STREAM, key];
 	await harness.sql(
-		`UPDATE records SET record_json = ?, owner_erased_kept_fields = NULL WHERE ${here}`,
+		`UPDATE records SET record_json = ?, erased_kept_fields = NULL WHERE ${here}`,
 		[before.record?.record_json, ...scope],
 	);
 	await harness.sql(
-		`UPDATE record_changes SET owner_erased_kept_fields = NULL WHERE ${here}`,
+		`UPDATE record_changes SET erased_kept_fields = NULL WHERE ${here}`,
 		scope,
 	);
 	for (const change of before.changes) {

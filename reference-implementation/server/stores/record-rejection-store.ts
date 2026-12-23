@@ -615,7 +615,7 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   const declared = getOneOn<{ manifest: string }>(db, referenceQueries.authConnectorsGetManifestById, [input.connectorId]);
   const held = refusedLineKeys(input.rawLine, declaredPrimaryKey(declared?.manifest ?? null, input.stream)).some((key) =>
     ownerDeleteHoldsKey(
-      getOneOn<{ deleted: number; owner_erased_kept_fields: string | null }>(
+      getOneOn<{ deleted: number; erased_kept_fields: string | null }>(
         db,
         referenceQueries.recordsIngestGetCurrentRecordState,
         [input.connectorInstanceId, input.stream, key]

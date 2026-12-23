@@ -196,7 +196,7 @@ export async function findEarlierDeletes(): Promise<{
 			isPostgresStorageBackend() ? ", primary_key_text" : ""
 		}
        FROM records
-      WHERE ${isPostgresStorageBackend() ? "deleted" : "deleted = 1"} AND owner_erased_kept_fields IS NULL
+      WHERE ${isPostgresStorageBackend() ? "deleted" : "deleted = 1"} AND erased_kept_fields IS NULL
       ORDER BY connector_instance_id, stream, record_key`,
 	);
 	const deletes = rows.map(
@@ -384,7 +384,7 @@ function sizeDelta(target: EarlierDelete, erased: ErasedSize) {
 
 // The row is read again under the write lock: a sync or another run may have changed it since it was listed.
 const UNCHANGED = `SELECT 1 FROM records
-  WHERE connector_instance_id = ? AND stream = ? AND record_key = ? AND deleted_at = ? AND owner_erased_kept_fields IS NULL`;
+  WHERE connector_instance_id = ? AND stream = ? AND record_key = ? AND deleted_at = ? AND erased_kept_fields IS NULL`;
 
 async function erase(target: EarlierDelete): Promise<boolean> {
 	const scope = await scopeOf(target);
