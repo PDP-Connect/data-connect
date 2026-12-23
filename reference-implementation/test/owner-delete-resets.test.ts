@@ -13,6 +13,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { detectMismatches } from "../scripts/repair/record-current-projection-repair.ts";
 import { getConnectorManifest } from "../server/auth.ts";
+import { REGISTRY_CONNECTOR_PREFIX } from "../server/connector-key.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { getPostgresPool } from "../server/postgres-storage.ts";
@@ -105,6 +106,9 @@ async function raiseIdentityGeneration(
 	await reconcile(
 		{
 			...persisted,
+			// Published manifests name themselves by the registry's URL; what is stored has the short key.
+			connector_id: `${REGISTRY_CONNECTOR_PREFIX}${harness.connectorId}`,
+			connector_key: harness.connectorId,
 			capabilities: {
 				...persisted.capabilities,
 				record_identity: { generation },

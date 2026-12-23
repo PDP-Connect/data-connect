@@ -1556,7 +1556,7 @@ test("the source’s page says which deleted records an update may bring back", 
   for (const [count, words] of [[1, "1 record you deleted may come back."], [3, "3 records you deleted may come back."]] as const) {
     model.source.records_renamed = { deleted_record_count: count };
     const page = visibleOutsideDetails(await sourcePage(model));
-    assert.match(page, /An update changed how this source names its records, so everything is imported again\./);
+    assert.match(page, /An update changed how this source names its records, so its earlier records were cleared\. When they are imported again,/);
     assert.match(page, new RegExp(words.replace(".", "\\.")));
   }
 });

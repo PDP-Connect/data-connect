@@ -1207,7 +1207,7 @@ function RenamedRecordsNotice({ renamed, language }: { renamed?: RefConnectorSum
   return (
     <RowGroup label="Records you deleted">
       <p>
-        An update changed how this source names its records, so everything is imported again.{" "}
+        An update changed how this source names its records, so its earlier records were cleared. When they are imported again,{" "}
         {countWords(renamed.deleted_record_count, { one: "record you deleted may come back.", other: "records you deleted may come back." }, language)}
       </p>
     </RowGroup>

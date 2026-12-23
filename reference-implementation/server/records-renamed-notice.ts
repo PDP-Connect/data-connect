@@ -9,6 +9,7 @@
  */
 
 import { type AttentionRecord, createAttention } from "../runtime/attention.ts";
+import { canonicalConnectorKey } from "./connector-key.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { countOwnerDeletedRecords } from "./stores/record-erasure-store.ts";
 
@@ -31,9 +32,11 @@ export async function noticeRenamedRecords({
 	if (deletedRecords === 0) {
 		return;
 	}
+	// A published manifest names itself by the registry's URL; the connection, and every reader, has the short key.
+	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
 	const record = createAttention({
 		connection_id: connectorInstanceId,
-		dedupe_key: `${connectorId}:${connectorInstanceId}:${REASON_CODE}:${generation}`,
+		dedupe_key: `${connectorKey}:${connectorInstanceId}:${REASON_CODE}:${generation}`,
 		expires_at: new Date(now.getTime() + SHOWN_FOR_MS).toISOString(),
 		id: `att_${REASON_CODE}_${connectorInstanceId}_${generation}`,
 		metadata: { deleted_record_count: deletedRecords },
@@ -45,7 +48,7 @@ export async function noticeRenamedRecords({
 		response_contract: "none",
 	});
 	await getDefaultConnectorAttentionStore().upsertAttention({
-		connectorId,
+		connectorId: connectorKey,
 		connectorInstanceId,
 		record,
 	});
