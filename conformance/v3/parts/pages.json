@@ -40,6 +40,18 @@
         ],
         [
           "capture",
+          "envelopeIdentifiers",
+          "[data-approval-record-identifiers], .hosted-ui-scope-fields > p.pdpp-caption, details.hosted-ui-narrow p.pdpp-caption:last-child",
+          "text"
+        ],
+        [
+          "capture",
+          "envelopeStatement",
+          "[data-approval-record-identifiers], .hosted-ui-scope-fields > p.pdpp-caption, details.hosted-ui-narrow p.pdpp-caption:last-child",
+          "text"
+        ],
+        [
+          "capture",
           "eligibility",
           ".hosted-ui-surface:has([data-consent-refusal='unmet'])",
           "text"
