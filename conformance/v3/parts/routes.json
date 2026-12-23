@@ -258,6 +258,12 @@
             "relationships": "{stream.relationships?}",
             "views": "{stream.views?}"
           }
+        },
+        "extensions": {
+          "view-change": {
+            "view": "{view}",
+            "fields": "{fields}"
+          }
         }
       },
       "returns": {
