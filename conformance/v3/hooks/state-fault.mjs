@@ -14,7 +14,10 @@
 //
 // Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file. It keeps
 // no version of that file, so a fault that damages one is not offered. It keeps a digest of each grant and refuses a grant that
-// no longer matches: `--change` shows that.
+// no longer matches. A change that stands for tampering or damage keeps the old digest, so that check answers it. A change
+// that stands for a grant written that way (`floor-absent` of every stream, `declaration-revision`, `grant-major`) clears the
+// digest, as for a grant written before the server kept one (`fillSqliteGrantDigests`, server/db.ts): the reader under
+// test is then the one that answers.
 
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
@@ -76,6 +79,13 @@ function changeFloor(db, grantId, selector, floorOf, changed) {
   });
 }
 
+/** The grant then reads as one stored before this server recorded a check value, not as one changed afterwards. */
+const unrecorded = (db, grantId) => db.prepare("UPDATE grants SET grant_digest = NULL WHERE grant_id = ?").run(grantId);
+const asWritten = (db, grantId, result) => {
+  unrecorded(db, grantId);
+  return result;
+};
+
 const without = (key) => (document) => Object.fromEntries(Object.entries(document).filter(([name]) => name !== key));
 const removeBinding = (db, grantId) =>
   changeGrant(db, grantId, without("client"), (document) => document.client ?? null, (client) => client === null);
@@ -117,16 +127,23 @@ const isList = (value) => Array.isArray(value);
 const CHANGES = {
   "binding-absent": removeBinding,
   "declaration-revision": (db, grantId, version = "9000.1.0") =>
-    changeGrant(
+    asWritten(
       db,
       grantId,
-      (document) => ({ ...document, source_declaration: { ...document.source_declaration, version } }),
-      (document) => document.source_declaration,
-      (declaration) => declaration.version === version
+      changeGrant(
+        db,
+        grantId,
+        (document) => ({ ...document, source_declaration: { ...document.source_declaration, version } }),
+        (document) => document.source_declaration,
+        (declaration) => declaration.version === version
+      )
     ),
   "family-link": (db, grantId) => changeTokens(db, grantId, "refresh_family_id", undefined),
   "family-unlinked": (db, grantId) => changeTokens(db, grantId, "refresh_family_id", null),
-  "floor-absent": (db, grantId, stream) => changeFloor(db, grantId, stream, () => undefined, (floor) => floor === undefined),
+  "floor-absent": (db, grantId, stream) => {
+    const result = changeFloor(db, grantId, stream, () => undefined, (floor) => floor === undefined);
+    return stream === undefined ? asWritten(db, grantId, result) : result;
+  },
   "floor-duplicate": (db, grantId, stream) =>
     changeFloor(db, grantId, stream, (floor, fields) => [...floor, floor[0] ?? fields[0] ?? "id", ...(floor.length ? [] : [fields[0] ?? "id"])],
       (floor) => isList(floor) && new Set(floor).size < floor.length),
@@ -138,7 +155,11 @@ const CHANGES = {
   "floor-not-granted": (db, grantId, stream) =>
     changeFloor(db, grantId, stream, (floor) => [...floor, UNGRANTED_FIELD], (floor) => isList(floor) && floor.includes(UNGRANTED_FIELD)),
   "grant-major": (db, grantId, version = "9000.1.0") =>
-    changeGrant(db, grantId, (document) => ({ ...document, version }), (document) => document.version, (after) => after === version),
+    asWritten(
+      db,
+      grantId,
+      changeGrant(db, grantId, (document) => ({ ...document, version }), (document) => document.version, (after) => after === version)
+    ),
   "grant-read": (db, grantId) => unchanged(reading(db, grantId)),
   "grant-shape": (db, grantId) => {
     const { client, streams, version } = storedGrant(db, grantId);
