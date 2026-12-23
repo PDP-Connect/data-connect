@@ -76,10 +76,13 @@ export interface AffectedGrant {
 
 export class OwnerEndingError extends Error {
   readonly code: "invalid_request" | "not_found";
-  constructor(code: "invalid_request" | "not_found", message: string) {
+  /** `dispositions` when a grant in the action has no choice, so a caller can show the list again. */
+  readonly param: "dispositions" | undefined;
+  constructor(code: "invalid_request" | "not_found", message: string, param?: "dispositions") {
     super(message);
     this.name = "OwnerEndingError";
     this.code = code;
+    this.param = param;
   }
 }
 
@@ -197,7 +200,8 @@ export async function endOwnerAccess(
   if (missing.length > 0) {
     throw new OwnerEndingError(
       "invalid_request",
-      `Choose keep or delete for each grant. Missing: ${missing.map((grant) => grant.grant_id).join(", ")}`
+      `Choose keep or delete for each grant. Missing: ${missing.map((grant) => grant.grant_id).join(", ")}`,
+      "dispositions"
     );
   }
   const eraseGrantIds = grants
@@ -212,7 +216,8 @@ export async function endOwnerAccess(
   const packageIds = [...new Set(records.flatMap((grant) => grant.package_id ?? []))].filter((id) =>
     all.every((grant) => grant.package_id !== id || ending.has(grant.grant_id) || !mayStillRead(grant))
   );
-  if (grantIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds, ...(keepGrantIds.length > 0 && { keepGrantIds }) });
+  // A package whose members had all ended already still has its own credential to end.
+  if (grantIds.length > 0 || packageIds.length > 0) await deps.endAccess({ grantIds, packageIds, eraseGrantIds, ...(keepGrantIds.length > 0 && { keepGrantIds }) });
   // An approval that landed after the review is not covered by the owner's choices, so the action says it is not done.
   // The endings are saved by now: a failed second read must not hide them, so it answers "not complete" as well.
   let complete = true;

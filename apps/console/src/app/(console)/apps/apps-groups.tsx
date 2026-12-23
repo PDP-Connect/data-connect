@@ -20,6 +20,7 @@ import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
+import { type AppAccessRemovalFailure, NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 
@@ -97,9 +98,10 @@ export function AppsGroups({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const [answer, setAnswer] = useState<{ choice: EndingDisposition; apps: string } | null>(null);
+  const [answer, setAnswer] = useState<{ choice: EndingDisposition; apps: string; shown: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
+  const [failedReason, setFailedReason] = useState<AppAccessRemovalFailure | null>(null);
   const [removed, setRemoved] = useState<string[]>([]);
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
   const unused = showUnused ? unusedApps(reading, now) : [];
@@ -147,12 +149,16 @@ export function AppsGroups({
     .filter(({ hrefId }) => stoppedIds.has(hrefId))
     .sort((a, b) => (b.stoppedAt || "").localeCompare(a.stoppedAt || ""));
   async function remove() {
-    if (ending === null) return;
+    if (answer === null || ending === null) return;
     setBusy(true);
     setFailed([]);
     try {
-      const result = await removeUnusedApps(chosen, ending, demo ? () => Promise.resolve({ ok: true, message: null }) : removeAppAction);
+      const result = await removeUnusedApps(chosen, ending, answer.shown, demo ? () => Promise.resolve({ ok: true, message: null }) : removeAppAction);
       setFailed(result.failedNames);
+      const reason = "failureReason" in result ? result.failureReason ?? null : null;
+      setFailedReason(reason);
+      // A new permission arrived: the person answers again for what the refreshed list shows.
+      if (reason === "changed") setAnswer(null);
       if (result.ok) {
         closeConfirm();
         setRemoved((previous) => [...previous, ...chosen.map((app) => app.hrefId)]);
@@ -162,6 +168,7 @@ export function AppsGroups({
       }
     } catch {
       setFailed(chosen.map((app) => app.name));
+      setFailedReason("unknown");
     } finally {
       setBusy(false);
     }
@@ -220,7 +227,7 @@ export function AppsGroups({
                         app={approvalEachApp}
                         id="remove-unused"
                         retention={chosen.flatMap((app) => endingRetention(app.name, app.sourceAccess))}
-                        onChange={(choice) => setAnswer({ apps: asked, choice })}
+                        onChange={(choice) => setAnswer({ apps: asked, choice, shown: chosen.flatMap((app) => app.grantIds) })}
                         value={ending}
                       />
                       <Button data-ending-submit="" tone="danger" disabled={busy || ending === null} onClick={remove}>
@@ -234,6 +241,7 @@ export function AppsGroups({
                   {failed.length ? (
                     <div className="rr-g-stack" role="alert">
                       <StateMark tone="attention">Access could not be removed for {joinList(failed, language)}.</StateMark>
+                      {failedReason === "changed" ? <p className="rr-g-second">{NEW_ACCESS_ARRIVED}</p> : null}
                       <Button tone="outlined" disabled={busy} onClick={() => setConfirm(true)}>
                         Try again
                       </Button>

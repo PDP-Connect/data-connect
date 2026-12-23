@@ -576,19 +576,7 @@ function request(
   if (template === "/_ref/access-endings") {
     body = { action: "disconnect_client", client_id: value("appClientId"), dispositions: {} };
   }
-  if (template === "/_ref/app-access/remove") {
-    body = {
-      client_ids: [ids.appClientId],
-      pdpp_disposition: "keep",
-      source: {
-        kind: "connector",
-        id: p.connectorId,
-        connector_id: p.connectorId,
-        connection_id: select(p.connectionId),
-      },
-    };
-  }
-  if (template === "/_ref/grant-packages/:id/revoke" || template === "/grants/:grantId/revoke") {
+  if (template === "/grants/:grantId/revoke") {
     body = { pdpp_disposition: "keep" };
   }
   if (template === "/oauth/owner_bearer") {

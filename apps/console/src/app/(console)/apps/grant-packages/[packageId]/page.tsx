@@ -8,7 +8,7 @@
  * revoked rows both shown so the operator can see the cascade after
  * revocation), and a server-action revoke form. Revocation is a
  * confirmed POST through `revokePackageAction`; the page itself never
- * calls `_ref/grant-packages/:id/revoke` directly. No secret material
+ * calls `_ref/access-endings` directly. No secret material
  * is rendered.
  *
  * Spec: openspec/changes/add-grant-package-operator-visibility/
@@ -311,7 +311,7 @@ export default async function GrantPackageDetailPage({
 
       {isRevocable ? (
         <Section
-          description="Revoking the package dispatches one revoke per active child grant and invalidates the package’s MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
+          description="Revoking the package ends every access in it and the package’s MCP refresh token together. If it fails, nothing is ended."
           title="Revoke"
         >
           <TechnicalRemovePackage action={revokePackageAction} app={appName} childCount={childCount} packageId={pkg.package_id} retention={retention} />

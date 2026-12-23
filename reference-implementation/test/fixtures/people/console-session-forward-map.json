@@ -24,16 +24,6 @@
 			"AS POST /oauth/owner_bearer",
 			"RS GET /v1/owner/connector-install/definitions/activity"
 		],
-		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
-			"AS GET /_ref/app-access",
-			"AS GET /_ref/grant-packages/:id",
-			"AS GET /_ref/grant-packages/count",
-			"AS GET /_ref/grants/:grantId/timeline",
-			"AS GET /owner/session",
-			"AS POST /_ref/grant-packages/:id/revoke",
-			"AS POST /grants/:grantId/revoke",
-			"AS POST /oauth/owner_bearer"
-		],
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
 			"AS GET /owner/session",
 			"AS POST /consent/deny",
@@ -43,7 +33,7 @@
 			"AS GET /_ref/grant-packages/:id",
 			"AS GET /_ref/grant-packages/count",
 			"AS GET /owner/session",
-			"AS POST /_ref/grant-packages/:id/revoke"
+			"AS POST /_ref/access-endings"
 		],
 		"console action (console)/apps/page.tsx#denyPracticeAction": [
 			"AS GET /_ref/app-access",
@@ -56,7 +46,7 @@
 			"AS GET /consent",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
-			"AS POST /_ref/app-access/remove",
+			"AS POST /_ref/access-endings",
 			"AS POST /consent/deny",
 			"AS POST /device/deny",
 			"AS POST /owner/logout"
@@ -76,8 +66,9 @@
 			"AS POST /_ref/access-endings"
 		],
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": [
+			"AS GET /_ref/app-access",
 			"AS GET /owner/session",
-			"AS POST /_ref/app-access/remove"
+			"AS POST /_ref/access-endings"
 		],
 		"console action (console)/apps/remove-app-action.ts#reviewAppEndingAction": [
 			"AS GET /_ref/access-endings/review",
@@ -785,7 +776,7 @@
 			"AS GET /consent",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
-			"AS POST /_ref/app-access/remove",
+			"AS POST /_ref/access-endings",
 			"AS POST /consent/deny",
 			"AS POST /device/deny",
 			"AS POST /owner/logout"
@@ -805,7 +796,6 @@
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /_ref/access-endings",
-			"AS POST /_ref/app-access/remove",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/bearers/:publicId/revoke",
 			"AS POST /owner/logout",
@@ -854,7 +844,7 @@
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
-			"AS POST /_ref/grant-packages/:id/revoke",
+			"AS POST /_ref/access-endings",
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
@@ -1837,10 +1827,6 @@
 			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/activity/activity-view.tsx#readSourcesPhrase)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
-		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
-			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getGrantTimeline)"
-		],
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs)"
 		],
@@ -2615,11 +2601,6 @@
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
-		],
-		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"

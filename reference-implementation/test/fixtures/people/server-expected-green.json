@@ -211,11 +211,6 @@
       "evidence": "A receives 403 for B's client and 404 for an unknown client when submitting the same valid rename."
     },
     {
-      "key": "AS POST /_ref/app-access/remove",
-      "kind": "content",
-      "evidence": "A sees its own seeded app data; B’s exact grant or source identifiers are absent from A’s response."
-    },
-    {
       "key": "AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss",
       "kind": "existence",
       "evidence": "A receives 403 for B's connection and 404 for an unknown connection with the same valid body."
@@ -259,11 +254,6 @@
       "key": "AS POST /_ref/event-subscriptions/:subscription_id/disable",
       "kind": "content",
       "evidence": "A receives B's disabled subscription, including its id."
-    },
-    {
-      "key": "AS POST /_ref/grant-packages/:id/revoke",
-      "kind": "content",
-      "evidence": "The response identifies B's grant package after A requests revocation."
     },
     {
       "key": "AS POST /_ref/runs/:runId/cancel",

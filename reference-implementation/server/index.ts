@@ -614,7 +614,6 @@ import {
   mountRefGrantPackagesCumulative,
   mountRefGrantPackagesGet,
   mountRefGrantPackagesList,
-  mountRefGrantPackagesRevoke,
 } from "./routes/ref-grants.ts";
 import {
   type ManualUploadDraftSourceBinding,
@@ -6103,12 +6102,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     list: listAppAccess,
     listRegisteredConnectorManifests,
     warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
-    endAccess: endAppAccess,
-    getPackage: getGrantPackageForOwner,
-    applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
-      getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
-      getStore: getDefaultClientEventSubscriptionStore,
-    }),
     pdppError,
     handleError,
   } as unknown as Parameters<typeof mountRefAppAccess>[1]);
@@ -6150,7 +6143,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    revokeGrantPackage,
   };
   mountRefGrantPackagesList(app, refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesList>[1]);
   mountRefGrantPackagesCount(app, refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesCount>[1]);
@@ -6159,7 +6151,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     app,
     refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesCumulative>[1]
   );
-  mountRefGrantPackagesRevoke(app, refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesRevoke>[1]);
   mountRefEventSubscriptionsList(
     app,
     refGrantsContext as unknown as Parameters<typeof mountRefEventSubscriptionsList>[1]
