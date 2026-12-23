@@ -21,6 +21,7 @@ import {
 	keepFields,
 	snapshotHoldsRecord,
 } from "../record-erasure.ts";
+import { deleteSqliteRecordBlobBindingsAndOrphans } from "./blob-reclamation-store.ts";
 
 export interface ErasureScope {
 	readonly connectorInstanceId: string;
@@ -34,6 +35,8 @@ export interface ErasureScope {
 
 /** What erasing took away, for the retained-size figures. */
 export interface ErasedSize {
+	readonly blobBytes: number;
+	readonly blobCount: number;
 	/** Change in the record's history bytes, against what it held before the delete appended its entry. */
 	readonly historyBytesDelta: number;
 	readonly rejectionBytes: number;
@@ -157,6 +160,12 @@ export function eraseSqliteRecordContent(
 		]);
 	}
 
+	const files = deleteSqliteRecordBlobBindingsAndOrphans(
+		connectorInstanceId,
+		stream,
+		recordKey,
+	);
+
 	const identities = new Set([recordKey, primaryKeyText ?? recordKey]);
 	for (const row of read<{ internal_cursor: string; token_digest: string }>(
 		"SELECT token_digest, internal_cursor FROM rs_opaque_cursors WHERE kind = 'page'",
@@ -182,15 +191,22 @@ export function eraseSqliteRecordContent(
 	}
 
 	return {
+		blobBytes: files.bytes,
+		blobCount: files.count,
 		historyBytesDelta: historyBytes(-1) - before,
 		rejectionBytes: bytesOf(refused),
 		rejectionCount: refused.length,
 	};
 }
 
+/**
+ * `reclaimFiles` deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure;
+ * the shared reclaim lives with the other delete paths.
+ */
 export async function erasePostgresRecordContent(
 	client: PoolClient,
 	scope: ErasureScope,
+	reclaimFiles: (blobIds: string[]) => Promise<void>,
 	primaryKeyText: string | null = null,
 ): Promise<ErasedSize> {
 	const { connectorInstanceId, recordKey, stream } = scope;
@@ -273,6 +289,19 @@ export async function erasePostgresRecordContent(
 		);
 	}
 
+	const [files] = await read<{ bytes: string; count: string }>(
+		`SELECT COUNT(*) AS count, COALESCE(SUM(b.size_bytes), 0) AS bytes
+       FROM blob_bindings AS bb JOIN blobs AS b ON b.blob_id = bb.blob_id
+      WHERE bb.connector_instance_id = $1 AND bb.stream = $2 AND bb.record_key = $3`,
+		record,
+	);
+	const candidates = await read<{ blob_id: string }>(
+		`SELECT blob_id FROM blob_bindings WHERE ${here} UNION SELECT blob_id FROM blobs WHERE ${here}`,
+		record,
+	);
+	await client.query(`DELETE FROM blob_bindings WHERE ${here}`, record);
+	await reclaimFiles(candidates.map((row) => row.blob_id));
+
 	const identities = new Set([recordKey, primaryKeyText ?? recordKey]);
 	for (const row of await read<{
 		internal_cursor: string;
@@ -300,6 +329,8 @@ export async function erasePostgresRecordContent(
 	}
 
 	return {
+		blobBytes: Number(files?.bytes ?? 0),
+		blobCount: Number(files?.count ?? 0),
 		historyBytesDelta: (await historyBytes(-1)) - before,
 		rejectionBytes: bytesOf(refused),
 		rejectionCount: refused.length,

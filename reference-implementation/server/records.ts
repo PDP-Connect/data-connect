@@ -6279,6 +6279,7 @@ function postgresOwnerErasure(connectorInstanceId: string, stream: string, recor
     const erased = await erasePostgresRecordContent(
       client,
       { ...facts, connectorInstanceId, recordKey: recordId, stream },
+      async (blobIds) => applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds)),
       facts.primaryKeyText
     );
     maybeDeleteFault("after-content-erase", context);
