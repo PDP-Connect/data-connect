@@ -18,6 +18,38 @@
       ]
     },
     {
+      "task": "choose-accounts",
+      "match": "{as}/consent*",
+      "commands": [
+        [
+          "each",
+          "decision.pickInstances",
+          "p",
+          [
+            [
+              "check",
+              "css",
+              "#hosted-ui-account-choice input[type='radio'][value='{p.instance}']",
+              "if-offered"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.afterPicks",
+          "a",
+          [
+            [
+              "click",
+              "css",
+              "button[type='submit'][form='hosted-ui-account-choice']",
+              "if-offered"
+            ]
+          ]
+        ]
+      ]
+    },
+    {
       "task": "show",
       "match": "{as}/consent*",
       "commands": [
