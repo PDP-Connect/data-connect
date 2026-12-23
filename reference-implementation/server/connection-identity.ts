@@ -325,7 +325,9 @@ export async function listActiveBindingsForGrant({
  * instance), so an app is told that its access no longer holds instead of
  * being shown an empty or shortened answer. A read needs every id it names, or
  * only the one it selects. A revoked connection keeps its row and its records,
- * and a lost row can leave archived records; neither is a deleted connection.
+ * so it is not a deleted connection; nor is a lost row that left archived
+ * records, on a server that has only ever had one person. With several people
+ * such records name no owner, and the read is refused, not shortened.
  */
 export async function resolveFanInBindings({
   ownerSubjectId,
@@ -368,12 +370,11 @@ export async function resolveFanInBindings({
         if (requestConnectionId && requestConnectionId !== connectorInstanceId) {
           return null;
         }
-        if (!(await hasStoredRecords(connectorInstanceId))) {
+        // With several people, records whose row is lost can no longer be shown to be this person's.
+        if (hasHadPeople || !(await hasStoredRecords(connectorInstanceId))) {
           throw new GrantedConnectionGoneError();
         }
-        return hasHadPeople
-          ? null
-          : { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
+        return { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
       }
       if (hasHadPeople && instance.ownerSubjectId !== ownerSubjectId) {
         return null;

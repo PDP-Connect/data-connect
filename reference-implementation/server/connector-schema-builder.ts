@@ -544,8 +544,8 @@ export async function buildConnectorSchemaItem({
       let grantedConnections: unknown[] | null = null;
       if (connectorId) {
         const granted = Array.isArray(streamGrant?.instance_ids) ? (streamGrant.instance_ids as string[]) : [];
-        // A request that selects one connection needs that one only.
-        const authorizedInstanceIds = connectionId && granted.includes(connectionId) ? [connectionId] : granted;
+        // A request that selects one connection needs that one only, also for a stream that is granted on others alone.
+        const authorizedInstanceIds = connectionId ? granted.filter((id) => id === connectionId) : granted;
         grantedConnections = await listGrantedConnectionsForStream({
           authorizedInstanceIds: grant ? authorizedInstanceIds : null,
           connectorId,

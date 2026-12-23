@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { getDb } from "../server/db.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
-import { CLIENT_A, CLIENT_B, INTERNAL_A, INTERNAL_B, makeFixture } from "./helpers/pairwise-rs-read-fixture.ts";
+import { CLIENT_A, CLIENT_B, CLIENT_TOKEN, INTERNAL_A, INTERNAL_B, makeFixture } from "./helpers/pairwise-rs-read-fixture.ts";
 
 // An app holds a grant over two connections of one source, A and B, and the owner deletes B. Core: a client request that
 // needs a handle whose binding names no stored instance fails with 403 `grant_invalid`.
@@ -43,4 +43,20 @@ test("an app whose grant names a deleted connection is refused, and still reads 
 		const left = await fx.client(`${path}&instance_id=${CLIENT_A}`);
 		assert.equal(left.status, 200, `${label} of the connection that is left: ${left.text}`);
 	}
+
+	// The stored connection and the deleted one are granted on different streams: selecting the stored one needs no other.
+	const token = fx.introspection.get(CLIENT_TOKEN) as {
+		authorization_details: { streams: { instance_ids: string[]; name: string }[] }[];
+		pdpp_instance_bindings: { instance_id: string; stream: string }[];
+	};
+	for (const stream of token.authorization_details[0]?.streams ?? []) {
+		stream.instance_ids = [stream.name === "top_artists" ? INTERNAL_A : INTERNAL_B];
+	}
+	token.pdpp_instance_bindings = token.pdpp_instance_bindings.filter(
+		(row) => row.instance_id === (row.stream === "top_artists" ? CLIENT_A : CLIENT_B),
+	);
+	const selected = await fx.client(`/v1/schema?instance_id=${CLIENT_A}`);
+	assert.equal(selected.status, 200, `schema of the stored connection: ${selected.text}`);
+	const whole = await fx.client("/v1/schema");
+	assert.equal(whole.status, 403, `schema of the whole grant: ${whole.text}`);
 });
