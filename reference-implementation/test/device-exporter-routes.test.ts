@@ -1249,6 +1249,41 @@ test("device ingest verifies the shipped durable collector envelope hash", async
   });
 });
 
+test("a record the collector reports as deleted is deleted on the server", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "collector-delete");
+    const send = async (batchSeq: number, op?: "delete") => {
+      const identity = {
+        batchId: `batch-collector-delete-${batchSeq}`,
+        batchSeq,
+        connectorId: device.connector_id,
+        deviceId: device.device_id,
+        sourceInstanceId: device.source_instance_id,
+      };
+      const record = {
+        data: op ? { id: "gone" } : { id: "gone", value: "kept until deleted" },
+        emitted_at: `2026-07-16T00:00:0${batchSeq}.000Z`,
+        key: "gone",
+        ...(op ? { op } : {}),
+        stream: "messages",
+        type: "RECORD" as const,
+      };
+      const response = await postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        buildLocalDeviceIngestBatchRequest({ ...identity, records: [buildLocalDeviceRecordEnvelope({ ...identity, record })] }),
+        authHeaders(device.device_token)
+      );
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+      return selectRow<{ deleted: number }>(
+        "SELECT deleted FROM records WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'gone'",
+        device.connector_instance_id
+      ).deleted;
+    };
+    assert.equal(await send(1), 0);
+    assert.equal(await send(2, "delete"), 1);
+  });
+});
+
 test("unknown reservation-store failures use the fixed device retry envelope", async () => {
   __setDeviceIngestStoreFaultHookForTest((point: string) => {
     if (point === "before-get-batch-outcome") {
