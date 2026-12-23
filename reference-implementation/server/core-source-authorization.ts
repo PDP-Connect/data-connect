@@ -131,6 +131,19 @@ export class CoreSourceAuthorizationError extends Error {
   }
 }
 
+/**
+ * The app named no account and more than one is eligible. PDPP Core never reads that as all of them: the owner has to
+ * choose one. A flow that cannot ask keeps the refusal this error carries.
+ */
+export class CoreAccountChoiceRequiredError extends CoreSourceAuthorizationError {
+  readonly eligibleInstanceIds: readonly string[];
+
+  constructor(message: string, streams: readonly string[], eligibleInstanceIds: readonly string[]) {
+    super(message, streams);
+    this.eligibleInstanceIds = eligibleInstanceIds;
+  }
+}
+
 function fail(message: string, streams?: readonly string[]): never {
   throw new CoreSourceAuthorizationError(message, streams);
 }
@@ -698,9 +711,10 @@ export function resolveCoreEligibleInstanceIds({
         return ZERO_ELIGIBLE_INSTANCES;
       }
       if (eligible.size > 1) {
-        fail(
+        throw new CoreAccountChoiceRequiredError(
           `Omitted instance_ids requires exactly one eligible instance for stream '${stream.name}', found ${eligible.size}`,
-          [stream.name]
+          [stream.name],
+          [...eligible]
         );
       }
       return projectResolvedStream({ ...stream, instance_ids: [...eligible] }, true);

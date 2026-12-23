@@ -10,6 +10,7 @@ import {
   getPendingConsent,
   getPendingConsentRowByApprovalId,
   getPersonalOwnerDeviceAuthorization,
+  initiateGrant,
   issueOwnerToken,
 } from "../../../server/auth.ts";
 import {
@@ -327,6 +328,38 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
       ids.tokenIdPublic = stringField(rows[0], "token_id_public");
     }
   }
+  if (template === "/consent/account") {
+    // The question is only asked of a person with two accounts, about a request that names none.
+    const now = new Date().toISOString();
+    const second = `${p.connectionId}_second`;
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: p.connectorId,
+      connectorInstanceId: second,
+      createdAt: now,
+      displayName: `second mailbox of ${personId}`,
+      ownerSubjectId: p.subject,
+      sourceBinding: { kind: "test_account", label: second },
+      sourceBindingKey: second,
+      sourceKind: "account",
+      status: "active",
+      updatedAt: now,
+    });
+    const staged = await initiateGrant({
+      authorization_details: [
+        {
+          access_mode: "continuous",
+          purpose_code: "https://pdpp.dev/purpose/personalization",
+          purpose_description: `account question of ${personId}`,
+          source: { id: gmailManifest().source.id, kind: "connector" },
+          streams: [{ fields: ["id", "subject"], name: "messages" }],
+          type: "https://pdpp.dev/data-access",
+        },
+      ],
+      client_id: p.app.clientId,
+    });
+    ids.accountRequestUri = String(staged.request_uri);
+    needles.push(second, ids.accountRequestUri);
+  }
   if (template.includes("grant-packages")) {
     const result = await createHostedMcpGrantPackage({
       authorizationDetails: [
@@ -564,6 +597,9 @@ function request(
   // This backend registers a synthetic target without launching a browser.
   if (template === "/_ref/dev/playground/session") {
     body = { backend: "neko" };
+  }
+  if (template === "/consent/account") {
+    body = { account: select(p.connectionId), request_uri: select(ids.accountRequestUri ?? p.pendingConsent.requestUri) };
   }
   if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny") {
     body = { request_uri: select(p.pendingConsent.requestUri) };
