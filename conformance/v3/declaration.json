@@ -57,11 +57,11 @@
     },
     "evidence-profiles": {
       "answer": false,
-      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#L188-L267"
+      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#L218-L243"
     },
     "provider-actions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#L613-L1102"
+      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#L613-L687"
     },
     "live-passthrough": {
       "answer": false,
@@ -89,7 +89,7 @@
     },
     "signed-blob-redirect": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4097-L4197"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4191-L4197"
     },
     "owner-narrowing": {
       "answer": true,
