@@ -64,9 +64,10 @@ export default async function ConsentPage({
   }
   if (demo) {
     const { buildConsentDemoModel } = await import("@/components/consent-screen/consent-screen-demo.ts");
-    const { buildHostedMcpHeldDataDisclosure } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
+    // Not the server's page builder: it reads its stylesheets from disk and cannot load in this build.
+    const { approvalHeldDataDisclosure, approvalRetention } = await import("@pdpp/display");
     const basicDemoModel = buildConsentDemoModel(demo);
-    const demoModel = { ...basicDemoModel, afterGrant: buildHostedMcpHeldDataDisclosure(basicDemoModel.client.name) };
+    const demoModel = { ...basicDemoModel, afterGrant: approvalHeldDataDisclosure(basicDemoModel.client.name, approvalRetention(basicDemoModel.client.name, null)) };
     async function acceptDemoAction(): Promise<ConsentActionResult> {
       "use server";
       return demo === "picker-error" ? {ok:false,message:"This request has expired. Go back to the app and connect again."} : { ok: true, redirectUrl: "" };
