@@ -34,6 +34,10 @@
             "path": "lifecycle.disposition",
             "optional": true
           },
+          "statements": {
+            "path": "lifecycle.statements",
+            "optional": true
+          },
           "instructionId": {
             "path": "lifecycle.erasure.instruction_id",
             "optional": true

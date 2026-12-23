@@ -215,7 +215,7 @@
         [
           "capture",
           "category.requester",
-          "[data-approval-claim]",
+          "[data-approval-claim], [data-approval-warning]",
           "lines"
         ],
         [
