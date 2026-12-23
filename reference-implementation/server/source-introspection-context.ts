@@ -203,6 +203,26 @@ export function enforceSourceReadRequest(value: unknown, request: SourceReadRequ
   enforceSelectors(stream, request);
 }
 
+/**
+ * The wire answer for a key that covers several grants. Core "Token introspection": one answer carries all the context
+ * the resource side needs, so each grant appears in full as its own element, and each instance binding names the grant
+ * it belongs to (Access extension 5.2). `members` are the grants' own answers, already carrying their bindings.
+ */
+export function projectPackageIntrospectionWireContext(value: unknown, members: readonly unknown[]): JsonObject {
+  const info = requireObject(value, "context.rights_missing", "Introspection response");
+  const answers = members.map(projectSourceIntrospectionWireContext);
+  return {
+    ...info,
+    authorization_details: answers.flatMap((answer) => answer.authorization_details as readonly unknown[]),
+    pdpp_instance_bindings: answers.flatMap((answer) =>
+      ((answer.pdpp_instance_bindings ?? []) as readonly JsonObject[]).map((binding) => ({
+        grant_id: answer.grant_id,
+        ...binding,
+      }))
+    ),
+  };
+}
+
 /** Project the AS-internal grant into the single-rights RFC 7662 wire carrier. */
 export function projectSourceIntrospectionWireContext(value: unknown): JsonObject {
   const info = requireObject(value, "context.rights_missing", "Introspection response");

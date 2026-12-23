@@ -181,6 +181,7 @@ import {
   getGrantPackageForOwner,
   getManifestForStorageBinding,
   introspect,
+  introspectPackageMembers,
   issueOAuthAuthorizationCodeForDeviceCode,
   pendingOAuthReturnHost,
   readDeniedOAuthResponse,
@@ -718,6 +719,7 @@ import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
   enforceSourceReadRequest,
+  projectPackageIntrospectionWireContext,
   projectSourceIntrospectionWireContext,
   SourceIntrospectionContextError,
 } from "./source-introspection-context.ts";
@@ -5962,9 +5964,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // The spec's carrier for per-app instance handles is this response: the RS enforces only from it.
     introspect: async (token) => {
       const info = await introspect(token, tokenIntrospectionOptions);
-      return projectSourceIntrospectionWireContext(
-        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(info) : info
-      );
+      const withBindings = async (answer: typeof info) =>
+        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(answer) : answer;
+      if (info.active && info.pdpp_token_kind === "mcp_package") {
+        const members: unknown[] = [];
+        for (const member of await introspectPackageMembers(info)) {
+          members.push(await withBindings(member));
+        }
+        return projectPackageIntrospectionWireContext(info, members);
+      }
+      return projectSourceIntrospectionWireContext(await withBindings(info));
     },
     pdppError,
     resolveAudience: () => {
