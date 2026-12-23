@@ -114,7 +114,7 @@ interface ConsentStore {
     package?: boolean;
     package_id?: string;
   }>;
-  choosePendingConsentAccount: (deviceCode: string, choice: { instanceId: string; scope: PersonScope }) => Promise<void>;
+  choosePendingConsentAccount: (deviceCode: string, choice: { instanceIds: Record<string, string>; scope: PersonScope }) => Promise<void>;
   denyGrant: (deviceCode: string, opts: { scope: PersonScope }) => Promise<boolean>;
   getPendingConsentByDeviceCode: (
     deviceCode: string,
@@ -1118,11 +1118,13 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
-        const account = req.body?.account;
-        await ctx.consentStore.choosePendingConsentAccount(deviceCode, {
-          instanceId: typeof account === "string" ? account : "",
-          scope,
-        });
+        // One `account_<source position>` answer for each source that was asked about.
+        const instanceIds = Object.fromEntries(
+          Object.entries(req.body ?? {}).flatMap(([name, value]) =>
+            name.startsWith("account_") && typeof value === "string" ? [[name.slice("account_".length), value]] : []
+          )
+        );
+        await ctx.consentStore.choosePendingConsentAccount(deviceCode, { instanceIds, scope });
         if (isClientCall(req)) {
           res.json({ request_uri: requestUri });
           return;

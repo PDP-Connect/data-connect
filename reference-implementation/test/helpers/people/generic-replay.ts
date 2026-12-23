@@ -1422,7 +1422,7 @@ function build(
 			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
 			: { request_uri: A.pendingConsent.requestUri };
 	if (template === "/consent/account")
-		body = { account: A.connectionId, request_uri: A.pendingConsent.requestUri };
+		body = { account_0: A.connectionId, request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };

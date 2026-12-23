@@ -263,7 +263,7 @@ interface PendingRequest {
   client: PendingRequestClient;
   manifest_version?: string | undefined;
   /** The account the owner chose for streams whose request names none. Set only by the signed-in owner. */
-  owner_account_choice?: { connector_instance_id: string; subject_id: string } | undefined;
+  owner_account_choice?: OwnerAccountChoice | undefined;
   request_kind: string;
   request_version: string;
   selection: GrantSelection;
@@ -300,6 +300,12 @@ interface BatchEntry {
   storage_binding?: StorageBinding | null | undefined;
 }
 
+/** One account per source that needed a choice, keyed by the source's position in the request ("0" for a single source). */
+interface OwnerAccountChoice {
+  instance_ids: Record<string, string>;
+  subject_id: string;
+}
+
 interface StagedBatchRequest {
   approval_review_omissions_revision?: string | undefined;
   device_authorization?: "issued" | "consumed";
@@ -308,6 +314,7 @@ interface StagedBatchRequest {
   entry_count: number;
   over_cap_sources: (SourceBinding | null)[];
   over_soft_cap: boolean;
+  owner_account_choice?: OwnerAccountChoice | undefined;
   parent_package_id: string | null;
   request_kind: string;
   request_version: string;
@@ -9502,6 +9509,11 @@ async function getPendingConsentBatch(
     if (opts.ownerExpiresAt !== undefined) {
       throw bindingError("invalid_request", "A request for more than one source does not accept expires_at");
     }
+    const accountQuestions = await batchAccountQuestions(request, row, opts, hasFinalChoice);
+    if (accountQuestions.length > 0) {
+      await requirePendingRequestClientRegistration(request, opts);
+      return { ...accountChoiceView(request, row, accountQuestions), batch: true };
+    }
     if (opts.finalizeReview && opts.subjectId && hasFinalChoice) {
       const batchState = await buildReviewedBatchApprovalState(request, row, opts.subjectId, {
         ...opts,
@@ -9817,7 +9829,8 @@ async function buildReviewedBatchApprovalState(
         sourceBinding,
         storageBinding,
         subjectId,
-        registeredClient.client_id
+        registeredClient.client_id,
+        { ownerAccount: ownerAccountChoiceFor(request, { subjectId })[String(stagedIndex)] }
       );
       omittedUnavailableStreams ||= resolvedStreams.length < narrowedStreams.length;
       resolvedEntries.push({ entry, index: stagedIndex, resolvedStreams: applyRetainedSelectionMinima(slice.selection, resolvedStreams, narrowedStreams), slice, sourceBinding, storageBinding });
@@ -10400,17 +10413,24 @@ function activeAccountStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
 }
 
+/** One source for which the owner has to say which account to share. */
+interface AccountQuestion {
+  chosenAccountGone: boolean;
+  consentDisplay: ReturnType<typeof buildConsentDeclarationDisplay>;
+  index: number;
+  instanceIds: string[];
+  sourceBinding: SourceBinding | null | undefined;
+}
+
 /** What the page needs to ask the owner which account to share. Nothing is reviewed or stored yet. */
 function accountChoiceView(
-  request: PendingRequest,
+  request: PendingRequest | StagedBatchRequest,
   row: PendingConsentRow,
-  instanceIds: readonly string[],
-  chosenAccountGone: boolean
+  questions: AccountQuestion[]
 ): Record<string, unknown> {
-  const streams = resolvePendingRequestAgainstSnapshot(request);
   return {
-    accountChoice: { chosenAccountGone, instanceIds: [...instanceIds] },
-    consentDisplay: buildConsentDeclarationDisplay(request, streams),
+    accountChoice: { questions },
+    consentDisplay: questions[0]?.consentDisplay,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     request,
@@ -10420,34 +10440,88 @@ function accountChoiceView(
   };
 }
 
-/** The accounts to offer again when the one this person chose is no longer theirs to share; null when it still is. */
-async function accountsAfterLostChoice(
-  request: PendingRequest,
-  opts: PendingConsentDisplayOptions
-): Promise<string[] | null> {
-  const chosen = ownerAccountChoiceFor(request, opts);
-  const storageBinding = getRequestStorageBinding(request);
-  if (!(opts.subjectId && chosen && storageBinding)) {
-    return null;
-  }
-  const bindings = await activeAccountStore().listActiveByConnector(opts.subjectId, storageBinding.connector_id);
-  const accounts = bindings.map((binding) => binding.connectorInstanceId);
-  return accounts.length > 0 && !accounts.includes(chosen) ? accounts : null;
+function accountQuestion(
+  slice: PendingRequest,
+  index: number,
+  instanceIds: readonly string[],
+  chosenAccountGone: boolean
+): AccountQuestion {
+  return {
+    chosenAccountGone,
+    consentDisplay: buildConsentDeclarationDisplay(slice, resolvePendingRequestAgainstSnapshot(slice)),
+    index,
+    instanceIds: [...instanceIds],
+    sourceBinding: slice.source_binding,
+  };
 }
 
-/** The account this person chose for a request that named none. Another person's choice says nothing. */
-function ownerAccountChoiceFor(request: PendingRequest, opts: PendingConsentDisplayOptions): string | undefined {
+/** This person's choices. Another person's choice says nothing. */
+function ownerAccountChoiceFor(
+  request: PendingRequest | StagedBatchRequest,
+  opts: PendingConsentDisplayOptions
+): Record<string, string> {
   const choice = request.owner_account_choice;
-  return choice && choice.subject_id === opts.subjectId ? choice.connector_instance_id : undefined;
+  return choice && choice.subject_id === opts.subjectId ? choice.instance_ids : {};
+}
+
+/** The accounts this person can share with a source that names none; empty when the source names its accounts. */
+async function accountsOfferedFor(slice: PendingRequest, opts: PendingConsentDisplayOptions): Promise<string[]> {
+  const { subjectId } = opts;
+  if (!subjectId) {
+    return [];
+  }
+  const storageBinding = getRequestStorageBinding(slice);
+  if (!(storageBinding && resolvePendingRequestAgainstSnapshot(slice).some((stream) => !stream.instance_ids?.length))) {
+    return [];
+  }
+  const bindings = await activeAccountStore().listActiveByConnector(subjectId, storageBinding.connector_id);
+  return bindings.map((binding) => binding.connectorInstanceId);
 }
 
 /**
- * Records which account the signed-in owner shares for a request that names none. Only an account the server offers for
- * this request is accepted. A review made before the choice is dropped, so approval needs the new review's revision.
+ * The sources of a several-source request that still need an account: several to choose from and none chosen, or a
+ * chosen one that is gone. Once a review exists, only a lost choice is asked again, as for a single source.
+ */
+async function batchAccountQuestions(
+  request: StagedBatchRequest,
+  row: PendingConsentRow,
+  opts: PendingConsentDisplayOptions,
+  hasFinalChoice: boolean
+): Promise<AccountQuestion[]> {
+  const { subjectId } = opts;
+  if (!subjectId) {
+    return [];
+  }
+  const reviewed = hasPersistedApprovalReview(row) && !(opts.finalizeReview && hasFinalChoice);
+  let indexes = opts.approvedSourceIndexes;
+  if (indexes === undefined && hasPersistedApprovalReview(row) && !hasFinalChoice) {
+    indexes = (await readValidatedPersistedApprovalReview(row.device_code)).artifact.approved_source_indexes as number[];
+  }
+  const chosen = ownerAccountChoiceFor(request, opts);
+  const questions: AccountQuestion[] = [];
+  for (const index of resolveApprovedEntryIndexes(request, { approvedSourceIndexes: indexes ?? null })) {
+    const entry = request.entries[index] as BatchEntry;
+    const slice = asSingleEntryRequestSlice(request, entry);
+    requireStructuredPendingRequestShape(slice);
+    // biome-ignore lint/performance/noAwaitInLoops: Questions are listed in the order of the request's sources.
+    const offered = await accountsOfferedFor(slice, opts);
+    const account = chosen[String(index)];
+    const gone = account !== undefined && offered.length > 0 && !offered.includes(account);
+    if (gone || (!reviewed && account === undefined && offered.length > 1)) {
+      questions.push(accountQuestion(slice, index, offered, gone));
+    }
+  }
+  return questions;
+}
+
+/**
+ * Records which accounts the signed-in owner shares for a request that names none, by source position. Only an account
+ * the server offers for that source is accepted. A review made before the choice is dropped, so approval needs the new
+ * review's revision.
  */
 export async function choosePendingConsentAccount(
   deviceCode: string,
-  { instanceId, scope }: { instanceId: string; scope: PersonScope }
+  { instanceIds, scope }: { instanceIds: Record<string, string>; scope: PersonScope }
 ): Promise<void> {
   const { personId } = requirePersonScope(scope);
   // The same per-person read as the review: a request this person cannot review is not found.
@@ -10456,28 +10530,38 @@ export async function choosePendingConsentAccount(
     throw bindingError("not_found", "Pending consent request not found");
   }
   const request = parsePendingConsentRequest(row.params_json);
-  if (isUnmetRequest(request) || isLifecycleRecoveryRequest(request) || isStagedBatchRequest(request)) {
+  if (isUnmetRequest(request) || isLifecycleRecoveryRequest(request)) {
     throw bindingError("invalid_request", "This request has no account to choose");
   }
-  requireStructuredPendingRequestShape(request);
-  const { storageBinding } = requireStructuredPendingRequestBindings(request);
-  const offered = resolvePendingRequestAgainstSnapshot(request).some((stream) => !stream.instance_ids?.length)
-    ? (await activeAccountStore().listActiveByConnector(personId, storageBinding.connector_id)).map(
-        (binding) => binding.connectorInstanceId
-      )
-    : [];
-  // One account is not a question, except to replace a chosen account that is gone.
-  const asked = offered.length > 1 || ownerAccountChoiceFor(request, { subjectId: personId }) !== undefined;
-  if (!(asked && offered.includes(instanceId))) {
-    // An account that is not this person's is answered like a request that does not exist, so that holding someone
-    // else's link and account id tells nothing apart.
-    const named = await activeAccountStore().get(instanceId);
-    if (named?.ownerSubjectId !== personId) {
-      throw bindingError("not_found", "That account is not one you can choose for this request");
-    }
-    throw bindingError("invalid_request", "Choose one of the accounts listed for this request");
+  const slices: unknown[] = isStagedBatchRequest(request)
+    ? request.entries.map((entry) => asSingleEntryRequestSlice(request, entry))
+    : [request];
+  const earlier = ownerAccountChoiceFor(request as unknown as PendingRequest, { subjectId: personId });
+  const answers = Object.entries(instanceIds);
+  if (answers.length === 0) {
+    throw bindingError("not_found", "That account is not one you can choose for this request");
   }
-  const choice = JSON.stringify({ connector_instance_id: instanceId, subject_id: personId });
+  for (const [position, instanceId] of answers) {
+    const slice = slices.find((_slice, index) => String(index) === position);
+    let offered: string[] = [];
+    if (slice) {
+      requireStructuredPendingRequestShape(slice);
+      // biome-ignore lint/performance/noAwaitInLoops: Each answer is checked against its own source.
+      offered = await accountsOfferedFor(slice, { subjectId: personId });
+    }
+    // One account is not a question, except to replace a chosen account that is gone.
+    const asked = offered.length > 1 || earlier[position] !== undefined;
+    if (!(asked && offered.includes(instanceId))) {
+      // An account that is not this person's is answered like a request that does not exist, so that holding someone
+      // else's link and account id tells nothing apart.
+      const named = await activeAccountStore().get(instanceId);
+      if (named?.ownerSubjectId !== personId) {
+        throw bindingError("not_found", "That account is not one you can choose for this request");
+      }
+      throw bindingError("invalid_request", "Choose one of the accounts listed for this request");
+    }
+  }
+  const choice = JSON.stringify({ instance_ids: { ...earlier, ...instanceIds }, subject_id: personId });
   // A review bound to another person is theirs to keep, so their pending request is not changed.
   const changed = isPostgresStorageBackend()
     ? (
@@ -10544,7 +10628,7 @@ async function resolveSingleConsentReviewStreams(
       storageBinding,
       opts.subjectId,
       request.client?.client_id,
-      { ownerAccount: ownerAccountChoiceFor(request, opts) }
+      { ownerAccount: ownerAccountChoiceFor(request, opts)["0"] }
     );
     if (resolved.length < narrowedStreams.length) onOmittedUnavailableStreams();
     return applyRetainedSelectionMinima(request.selection, resolved, narrowedStreams);
@@ -10637,9 +10721,10 @@ async function displayPendingConsent(
   }
   if (opts.subjectId && !isStagedBatchRequest(request) && "owner_account_choice" in request) {
     requireStructuredPendingRequestShape(request);
-    const accounts = await accountsAfterLostChoice(request, opts);
-    if (accounts) {
-      return accountChoiceView(request, row, accounts, true);
+    const chosen = ownerAccountChoiceFor(request, opts)["0"];
+    const accounts = chosen === undefined ? [] : await accountsOfferedFor(request, opts);
+    if (chosen !== undefined && accounts.length > 0 && !accounts.includes(chosen)) {
+      return accountChoiceView(request, row, [accountQuestion(request, 0, accounts, true)]);
     }
   }
   if (hasPersistedApprovalReview(row) && (isStagedBatchRequest(request) || !statesOwnerChoice(opts))) {
@@ -10689,7 +10774,7 @@ async function displayPendingConsent(
     if (err instanceof CoreAccountChoiceRequiredError) {
       // Only the resolver raises this, after the request passed its shape check above.
       requireStructuredPendingRequestShape(request);
-      return accountChoiceView(request, row, err.eligibleInstanceIds, false);
+      return accountChoiceView(request, row, [accountQuestion(request, 0, err.eligibleInstanceIds, false)]);
     }
     if (!isAuthError(err)) {
       throw err;

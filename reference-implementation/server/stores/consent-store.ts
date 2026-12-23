@@ -69,7 +69,7 @@ interface ConsentStoreOptions {
 
 interface ConsentStore {
   approveGrant: (deviceCode: string, subjectId?: string, opts?: ConsentStoreOptions) => Promise<GrantAndToken>;
-  choosePendingConsentAccount: (deviceCode: string, choice: { instanceId: string; scope: PersonScope }) => Promise<void>;
+  choosePendingConsentAccount: (deviceCode: string, choice: { instanceIds: Record<string, string>; scope: PersonScope }) => Promise<void>;
   denyGrant: (deviceCode: string, opts: { scope: PersonScope }) => Promise<boolean>;
   getPendingConsentByApprovalId: (approvalId: string) => Promise<ApprovalRow | null>;
   getPendingConsentByDeviceCode: (deviceCode: string, opts?: ConsentStoreOptions) => Promise<PendingConsentView | null>;
@@ -118,8 +118,8 @@ export function createConsentStore(): ConsentStore {
       return approveGrant(deviceCode, subjectId, opts) as Promise<GrantAndToken>;
     },
 
-    /** Records the account the signed-in owner chose for a pending request that names none. */
-    choosePendingConsentAccount(deviceCode: string, choice: { instanceId: string; scope: PersonScope }): Promise<void> {
+    /** Records the accounts the signed-in owner chose for a pending request that names none. */
+    choosePendingConsentAccount(deviceCode: string, choice: { instanceIds: Record<string, string>; scope: PersonScope }): Promise<void> {
       return choosePendingConsentAccount(deviceCode, choice);
     },
 
