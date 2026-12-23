@@ -9,7 +9,7 @@
 	},
 	"connector_key": "facebook",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/facebook",
-	"version": "0.1.20",
+	"version": "0.1.25",
 	"display_name": "Facebook",
 	"brand": {
 		"icon": "icon.svg",

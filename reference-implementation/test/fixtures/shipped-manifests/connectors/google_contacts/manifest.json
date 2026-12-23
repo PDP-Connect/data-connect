@@ -9,7 +9,7 @@
 	},
 	"connector_key": "google-contacts",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-contacts",
-	"version": "0.1.30",
+	"version": "0.1.31",
 	"display_name": "Google Contacts",
 	"brand": {
 		"icon": "icon.svg",
@@ -232,6 +232,7 @@
 		}
 	],
 	"reason_display_messages": {
+		"contact_groups_fetch_incomplete": "We couldn’t read your contact groups. Your contacts can still be collected, and we’ll retry the groups.",
 		"older_pages_deferred_page_budget": "We stopped after reading a set number of pages of your contacts, so some contacts haven't been collected yet. Nothing was lost — the next run picks up where this one stopped"
 	}
 }

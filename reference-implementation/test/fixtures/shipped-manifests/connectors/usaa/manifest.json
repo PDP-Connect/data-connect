@@ -9,7 +9,7 @@
 	},
 	"connector_key": "usaa",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/usaa",
-	"version": "0.2.34",
+	"version": "0.2.38",
 	"display_name": "USAA",
 	"brand": {
 		"icon": "icon.svg",
@@ -81,7 +81,7 @@
 			},
 			"display": {
 				"label": "Your USAA accounts",
-				"detail": "Account names, types, last-four, and open/closed status. Current and historical balances are in the daily `account_stats` stream."
+				"detail": "Your account names, types, last four digits, and whether each account is open or closed."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -126,7 +126,7 @@
 			"description": "Daily balance snapshot for each USAA account, keyed by {account_id}:{YYYY-MM-DD} (UTC). One record per account per calendar day; re-running on the same day with the same balances is idempotent. Preserves a balance time series without creating false entity-version churn on the accounts stream.",
 			"display": {
 				"label": "Your USAA account balances (daily)",
-				"detail": "Daily snapshot of balance and available balance (cents). Each record covers one calendar day for one account."
+				"detail": "A daily record of the balance and available balance for each of your accounts."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -195,7 +195,7 @@
 			},
 			"display": {
 				"label": "Your USAA transactions",
-				"detail": "Date, signed amount in cents, cleaned payee name, original statement description, USAA-assigned category, check number (parsed from original description), and running balance when available. Pending transactions included if visible."
+				"detail": "The date, amount, payee, category, and running balance for money moving in and out of your accounts."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -330,7 +330,7 @@
 			},
 			"display": {
 				"label": "Your USAA statements",
-				"detail": "Monthly statements across all accounts: document title, delivery date, and account reference. PDF download URL, local path, and content hash are populated when blob hydration has run; otherwise null."
+				"detail": "Your monthly statements and, when a copy has been downloaded, the saved statement file for each one."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -412,13 +412,13 @@
 		{
 			"name": "inbox_messages",
 			"required": true,
-			"description": "Bank-generated messages in the USAA secure inbox.",
+			"description": "Messages in your USAA secure inbox, stored as subject, date, status and preview only; full message bodies are not stored.",
 			"compaction_fingerprint": {
 				"exclude_keys": ["fetched_at"]
 			},
 			"display": {
 				"label": "Your USAA inbox",
-				"detail": "Messages from USAA (statement alerts, new documents, service notices). Read/unread status and previews captured; full message bodies deferred."
+				"detail": "The subject, date, read or unread status, and a short preview of each message in your USAA inbox, without the full message."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -477,7 +477,7 @@
 			},
 			"display": {
 				"label": "Your credit card billing details",
-				"detail": "For each USAA-issued credit card: nickname, credit limit, APRs, and card holder names. Current and historical balances, available credit, rewards, and minimum-payment status are in the daily `credit_card_billing_stats` stream."
+				"detail": "For each of your USAA credit cards, its nickname, credit limit, interest rates, and card holder names."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -540,7 +540,7 @@
 			"description": "Daily per-cycle billing snapshot for each credit card, keyed by {card_id}:{YYYY-MM-DD} (UTC). One record per card per calendar day; re-running on the same day with the same values is idempotent. Preserves a balance/rewards/billing-status time series without creating false entity-version churn on the credit_card_billing stream.",
 			"display": {
 				"label": "Your credit card balances (daily)",
-				"detail": "Daily snapshot of current balance, available credit, cash rewards (cents), and the cycle billing status / minimum-payment-met flag. Each record covers one calendar day for one card."
+				"detail": "A daily record of each credit card's balance, available credit, cash rewards, and payment status."
 			},
 			"semantics": "mutable_state",
 			"schema": {
@@ -645,12 +645,12 @@
 		"csv_no_data_rows": "The transactions file had no rows to import",
 		"csv_no_usable_transactions": "We couldn't find any usable transactions in that file",
 		"csv_partial_parse": "We couldn't read some transaction rows, so the checkpoint hasn't moved forward",
-		"export_affordance_missing": "We couldn't find the export controls on this page — the site may have changed",
+		"export_affordance_missing": "We couldn't find the export controls on this page",
 		"export_error": "The export couldn't be downloaded",
 		"export_no_download": "The export didn't produce a downloadable file",
 		"export_window_incomplete": "The export did not cover all of the requested transaction history",
 		"hydrate_crashed": "Something went wrong while loading the page",
-		"inbox_rows_unresolved": "We found inbox messages but couldn't read them — the site may have changed",
+		"inbox_rows_unresolved": "We found inbox messages but couldn't read them",
 		"pdf_download_click_failed": "We couldn't click the download option for a statement PDF",
 		"pdf_download_direct_link_failed": "We couldn't download a statement PDF from its direct link",
 		"pdf_download_empty": "A statement PDF download didn't produce any file",

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "character-ai",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/character-ai",
-	"version": "0.1.18",
+	"version": "0.1.22",
 	"display_name": "Character.AI",
 	"brand": {
 		"icon": "icon.svg",

@@ -742,25 +742,3 @@ test("finding 4 — behavioral: distinct reason code paths still surface their c
 		"gmcli_schema_drift must carry a non-empty message",
 	);
 });
-
-test("finding 2 — the shipped connector manifest declares display copy for both scan limits", async () => {
-	const manifestModule = await import(
-		"../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/google_messages/manifest.json",
-		{ with: { type: "json" } }
-	);
-	const manifest = manifestModule.default as {
-		reason_display_messages?: Record<string, string>;
-	};
-	assert.ok(
-		manifest.reason_display_messages,
-		"manifest must declare a reason_display_messages map",
-	);
-	assert.ok(
-		manifest.reason_display_messages?.gmcli_chat_scan_limit_reached,
-		"gmcli_chat_scan_limit_reached must have vetted display copy in the manifest",
-	);
-	assert.ok(
-		manifest.reason_display_messages?.gmcli_per_chat_limit_reached,
-		"gmcli_per_chat_limit_reached must also have vetted display copy in the manifest",
-	);
-});

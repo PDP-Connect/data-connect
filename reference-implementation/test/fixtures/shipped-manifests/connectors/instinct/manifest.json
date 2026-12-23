@@ -9,7 +9,7 @@
 	},
 	"connector_key": "instinct",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/instinct",
-	"version": "0.1.18",
+	"version": "0.1.22",
 	"display_name": "Instinct",
 	"brand": {
 		"icon": "icon.svg",
@@ -809,6 +809,7 @@
 		"instinct_request_rejected": "Instinct refused one of the requests, so collection stopped.",
 		"instinct_source_unreadable": "Instinct answered in a form this connector does not recognise. Instinct may have changed its app; please report this.",
 		"instinct_stream_incomplete": "Instinct did not show the end of this list, so it was not saved as complete.",
+		"text_withheld_unsafe": "Some chat text was hidden because it contained unsafe content.",
 		"scope_not_supported": "This part of your Instinct data cannot be collected with the selection you made: account details have no date to limit by, and chat events are collected only together with your chats.",
 		"stream_collection_failed": "Instinct did not show all of this part of your account, so it was not saved as complete. Try again later."
 	},

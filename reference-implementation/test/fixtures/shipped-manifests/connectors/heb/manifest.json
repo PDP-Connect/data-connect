@@ -9,7 +9,7 @@
 	},
 	"connector_key": "heb",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/heb",
-	"version": "0.6.40",
+	"version": "0.6.43",
 	"display_name": "H-E-B",
 	"brand": {
 		"icon": "icon.svg",
