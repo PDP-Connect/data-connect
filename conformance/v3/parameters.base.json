@@ -140,6 +140,7 @@
     "urn:pdpp:conformance:evidence-discovery": "pdpp-conformance-evidence-discovery",
     "urn:pdpp:conformance:processing": "pdpp-conformance-processing"
   },
+  "syncRetention": "unbounded",
   "refusalNotice": "[data-consent-refusal]",
   "refusalStatusAttribute": "data-http-status",
   "requesterWords": [

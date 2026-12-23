@@ -138,8 +138,22 @@
             "credential_kind": "username_password",
             "label": "Account",
             "fields": [
-              { "name": "account", "label": "Account", "identity": true, "required": true, "secret": false },
-              { "name": "password", "label": "Password", "required": true, "secret": true, "env": ["PDPP_CONFORMANCE_PASSWORD"] }
+              {
+                "name": "account",
+                "label": "Account",
+                "identity": true,
+                "required": true,
+                "secret": false
+              },
+              {
+                "name": "password",
+                "label": "Password",
+                "required": true,
+                "secret": true,
+                "env": [
+                  "PDPP_CONFORMANCE_PASSWORD"
+                ]
+              }
             ]
           }
         },
@@ -185,7 +199,7 @@
         },
         "connector_key": "{sourceAlias}",
         "manifest_uri": "{source}",
-        "version": "{declaration.source.version}",
+        "version": "{version}",
         "display_name": "{declaration.source.name}",
         "runtime_requirements": {
           "bindings": {
@@ -201,8 +215,22 @@
             "credential_kind": "username_password",
             "label": "Account",
             "fields": [
-              { "name": "account", "label": "Account", "identity": true, "required": true, "secret": false },
-              { "name": "password", "label": "Password", "required": true, "secret": true, "env": ["PDPP_CONFORMANCE_PASSWORD"] }
+              {
+                "name": "account",
+                "label": "Account",
+                "identity": true,
+                "required": true,
+                "secret": false
+              },
+              {
+                "name": "password",
+                "label": "Password",
+                "required": true,
+                "secret": true,
+                "env": [
+                  "PDPP_CONFORMANCE_PASSWORD"
+                ]
+              }
             ]
           }
         },
@@ -377,8 +405,22 @@
             "credential_kind": "username_password",
             "label": "Account",
             "fields": [
-              { "name": "account", "label": "Account", "identity": true, "required": true, "secret": false },
-              { "name": "password", "label": "Password", "required": true, "secret": true, "env": ["PDPP_CONFORMANCE_PASSWORD"] }
+              {
+                "name": "account",
+                "label": "Account",
+                "identity": true,
+                "required": true,
+                "secret": false
+              },
+              {
+                "name": "password",
+                "label": "Password",
+                "required": true,
+                "secret": true,
+                "env": [
+                  "PDPP_CONFORMANCE_PASSWORD"
+                ]
+              }
             ]
           }
         },
