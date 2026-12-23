@@ -31,7 +31,6 @@ import {
   iterate,
   iterateDynamicSqlAcknowledged as dbIterateDynamicSqlAcknowledged,
   exec,
-  execDynamicSqlAcknowledged,
   referenceQueries,
   transaction,
   writeTransaction,
@@ -107,6 +106,7 @@ import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilte
 import { mapSearchFanout } from "./search-fanout.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { setSqliteLexicalSecureDelete } from "./stores/lexical-index-settings-store.ts";
 import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
@@ -677,13 +677,6 @@ function removeSqliteLexicalStream(connectorInstanceId: string, stream: string):
       setSqliteLexicalSecureDelete(true);
     }
   });
-}
-
-function setSqliteLexicalSecureDelete(on: boolean): void {
-  // REVIEWED-DYNAMIC: an FTS5 configuration command with a literal 0 or 1; FTS5 refuses a bound JavaScript number.
-  execDynamicSqlAcknowledged(
-    `INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', ${on ? 1 : 0})`
-  );
 }
 
 const sqliteSearchIndexStore: LexicalSearchStore = {
