@@ -328,9 +328,21 @@ acceptance("F1/F2/F3 order, missing bucket and continuation across three granted
   ]) {
     const token = await grantToken(ctx, instanceIds);
     const asc = await traverse(ctx, token, { limit: 2, order: "asc" });
-    assert.deepEqual(asc.ids, [["a", "b"], ["c", "d"], ["e", "m"], ["n"]], "F1");
+    // Equal sort values, and records without one, follow the app's own handles (which differ per run), then the key.
+    const handleOf = (id: string) =>
+      String(asc.pages.flatMap((page) => page.data ?? []).find((record) => record.id === id)?.instance_id);
+    const aFirst = handleOf("a") < handleOf("b");
+    assert.deepEqual(
+      asc.ids,
+      aFirst ? [["a", "c"], ["b", "d"], ["e", "m"], ["n"]] : [["b", "a"], ["c", "d"], ["e", "n"], ["m"]],
+      "F1"
+    );
     const desc = await traverse(ctx, token, { limit: 2, order: "desc" });
-    assert.deepEqual(desc.ids, [["e", "d"], ["c", "b"], ["a", "n"], ["m"]], "F2");
+    assert.deepEqual(
+      desc.ids,
+      aFirst ? [["e", "d"], ["b", "c"], ["a", "n"], ["m"]] : [["e", "d"], ["c", "a"], ["b", "m"], ["n"]],
+      "F2"
+    );
     const byDefault = await traverse(ctx, token, { limit: 2 });
     assert.deepEqual(byDefault.ids, desc.ids, "F3: order defaults to desc");
   }
