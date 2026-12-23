@@ -5,7 +5,7 @@
 // sign-in form, and each account is added through POST /_ref/connectors/<id>/draft-connection. The first records make a
 // connection active. The suite declares its own version of each source afterwards.
 // SELECTION_SECOND_CONNECTION starts disconnected: the owner connects it again while an approval waits for them.
-// Reads AS and OWNER_SESSION from the environment, and RS and OWNER_TOKEN for the first owner; prints {"<launcher name>": "<connection id>"}.
+// Reads AS, RS, OWNER_SESSION and OWNER_TOKEN (of the person whose accounts are added) from the environment; prints {"<launcher name>": "<connection id>"}.
 
 const { AS, OWNER_SESSION, OWNER_TOKEN, RS } = process.env;
 
@@ -116,6 +116,8 @@ for (const [name, [connector, source, account]] of Object.entries(targets)) {
   }
   ids[name] = draft.connection_id;
   if (name === "SELECTION_SECOND_CONNECTION") await use(connector, draft.connection_id, { disconnect: true });
+  // Without a first record the account is not yet one the second person can share.
+  if (secondOwner) await use(connector, draft.connection_id);
   // The suite writes nothing here: an app asks for this other source as it is.
   if (name === "ALTERNATE_CONNECTION") await use(connector, draft.connection_id);
 }

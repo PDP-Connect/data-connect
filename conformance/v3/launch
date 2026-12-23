@@ -529,7 +529,7 @@ print(json.dumps({"token": os.environ["INVITE"], "signInName": "second", "passwo
   SECOND_OWNER_TOKEN="$(owner_bearer "$SECOND_JAR")" || die "no bearer for the second owner"
   # Keep this separate from the first owner cache and environment contract.
   if [ ! -s "$STATE/second-owner-connection.json" ]; then
-    AS="$AS" OWNER_SESSION="$SECOND_OWNER_SESSION" node "$HERE/hooks/connections.mjs" --second-owner > "$STATE/second-owner-connection.tmp" ||
+    AS="$AS" RS="$RS" OWNER_SESSION="$SECOND_OWNER_SESSION" OWNER_TOKEN="$SECOND_OWNER_TOKEN" node "$HERE/hooks/connections.mjs" --second-owner > "$STATE/second-owner-connection.tmp" ||
       die "the second owner fixture connection could not be added"
     mv -- "$STATE/second-owner-connection.tmp" "$STATE/second-owner-connection.json"
   fi
