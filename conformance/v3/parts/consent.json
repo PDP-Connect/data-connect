@@ -41,5 +41,60 @@
         "minimumIntervalMs": 2100
       }
     ]
+  },
+  "declarationPointerProbe": {
+    "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts (POST /connectors takes the declaration itself); server/source-declaration-trust/service.ts retrieveAndAcceptProviderNativeDeclaration has no caller in the server.",
+    "requests": [
+      {
+        "carrier": "declaration submission body",
+        "route": {
+          "method": "POST",
+          "url": "{as}/connectors",
+          "as": "owner",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "declaration_url": "{declarationUrl}",
+            "manifest_uri": "{declarationUrl}"
+          }
+        }
+      },
+      {
+        "carrier": "pushed authorization request",
+        "route": {
+          "method": "POST",
+          "url": "{as}/oauth/par",
+          "as": "none",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "client_id": "{clientId}",
+            "redirect_uri": "{redirectUri}",
+            "response_type": "code",
+            "state": "declaration-pointer",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+            "declaration_url": "{declarationUrl}",
+            "authorization_details": [
+              {
+                "type": "https://pdpp.dev/data-access",
+                "source": {
+                  "id": "{declarationUrl}"
+                },
+                "purpose_code": "https://pdpp.dev/purpose/export",
+                "access_mode": "single_use",
+                "streams": [
+                  {
+                    "name": "records"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
   }
 }
