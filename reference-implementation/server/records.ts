@@ -93,7 +93,6 @@ import {
   lockConnectorManifestPublication,
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
@@ -212,7 +211,6 @@ import {
 } from "./storage-utils.ts";
 import {
   ConnectorInstanceResolutionError,
-  makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
 import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
@@ -662,19 +660,12 @@ interface ConnectorManifestRow {
   manifest: string | null;
 }
 type StoredManifest = ReadManifest & { connector_id?: unknown; connector_key?: unknown };
-type CodedReadError = Error & {
-  available_connections?: unknown[];
-  code: string;
-  param?: string;
-  retry_with?: string;
-};
 interface StorageBinding {
   connector_id?: string;
   connector_instance_id?: string;
 }
 interface ReadRequestBindingsArgs {
   grant: ReadGrant | null;
-  nativeProviderStorage?: boolean;
   ownerRead?: boolean;
   /** The person whose connections an owner read may span (server/person-scope.ts). */
   person: PersonScope;
@@ -8995,7 +8986,6 @@ export async function resolveReadRequestBindings({
   grant,
   requestParams,
   streamName,
-  nativeProviderStorage = false,
   ownerRead = false,
 }: ReadRequestBindingsArgs) {
   // Canonicalize the storage binding's connector_id at the shared admission
@@ -9010,36 +9000,6 @@ export async function resolveReadRequestBindings({
   const { personId: ownerSubjectId } = requirePersonScope(person);
   const rawConnectorId = storageBinding?.connector_id || null;
   const connectorId = rawConnectorId ? (canonicalConnectorKey(rawConnectorId) ?? rawConnectorId) : null;
-  if (nativeProviderStorage && connectorId) {
-    const { connectionId } = resolveRequestConnectionId(requestParams);
-    if (connectionId) {
-      const err: CodedReadError = Object.assign(
-        new Error("connection_id is not applicable to provider_native sources."),
-        {
-          code: "invalid_argument",
-        }
-      );
-      err.param =
-        typeof requestParams.connection_id === "string" && requestParams.connection_id
-          ? "connection_id"
-          : "connector_instance_id";
-      throw err;
-    }
-    return {
-      bindings: [
-        {
-          connectorId,
-          connectorInstanceId:
-            storageBinding?.connector_instance_id ||
-            makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId),
-          displayName: null,
-        },
-      ],
-      requestConnectionId: null,
-      warnings: [],
-    };
-  }
-
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
