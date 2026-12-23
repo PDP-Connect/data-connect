@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { getDb } from "../server/db.ts";
 import { fetchJson, type JsonObject, startReadFixture } from "./helpers/read-route-fixture.ts";
 
 const RECORDS = [{ id: "repo-1", name: "one", full_name: "o/one", description: "first", language: "ts" }];
@@ -78,6 +79,22 @@ test("a detail read and a change feed refuse an ungranted field instead of answe
     // A fully granted request is unaffected.
     const ok = await fetchJson(`${fx.base}/repo-1?fields=name`, fx.client);
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  } finally {
+    await fx.close();
+  }
+});
+
+test("an ungranted field is refused before the source declaration is looked up", async () => {
+  const fx = await startReadFixture({ grantedFields: GRANTED, records: RECORDS });
+  try {
+    // With the stored declaration unreadable, only a refusal that does not need it can still be exact.
+    getDb().prepare("UPDATE connectors SET manifest = '{'").run();
+    const granted = await fetchJson(`${fx.base}?fields=name`, fx.client);
+    assert.notEqual(granted.status, 200, "the fixture broke the declaration lookup");
+    for (const path of [`${fx.base}?fields=description`, `${fx.base}/repo-1?fields=description`]) {
+      const reply = await refusal(fx, path);
+      assert.equal((reply.body.error as JsonObject).code, "field_not_granted", path);
+    }
   } finally {
     await fx.close();
   }

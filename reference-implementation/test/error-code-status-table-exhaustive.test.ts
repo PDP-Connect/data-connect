@@ -32,6 +32,7 @@ import { codeToStatus, typeFor } from "../server/routes/ref-error-status.ts";
 // The authoritative code -> status contract. Kept in exact lockstep with
 // `codeToStatus` in server/routes/ref-error-status.ts.
 const EXPECTED_CODE_TO_STATUS = {
+  access_denied: 403,
   ambiguous_connection: 409,
   ambiguous_connector_instance: 400,
   ambiguous_schema_detail: 409,

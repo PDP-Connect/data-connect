@@ -218,6 +218,21 @@ function rejectMalformedListQuery(query: Record<string, unknown>, client: boolea
 }
 
 /**
+ * Core "Effective projection": a client read that asks for a field outside its grant is refused before the server looks
+ * up the source's schema or a record. A request that also names a view gets the view's own refusal later.
+ */
+function refuseUngrantedClientFields(tokenInfo: TokenInfo, streamName: string, params: Record<string, unknown>): void {
+  if (tokenInfo.pdpp_token_kind !== "client" || params.view) {
+    return;
+  }
+  const streamGrant = tokenInfo.grant?.streams?.find((entry) => entry.name === streamName);
+  const refusal = streamGrant ? ungrantedFieldsError(params.fields, clientReadableFieldNames(streamGrant)) : null;
+  if (refusal) {
+    throw refusal;
+  }
+}
+
+/**
  * Validate a client list or aggregate read in Core's error order. A grant
  * without frozen filter capability keeps the 0.1.0 behavior: every filter is
  * rejected. A 0.2.0 grant checks fields, then filters, against the grant alone.
@@ -226,6 +241,7 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
   const stream = frozenFilterStream(tokenInfo, streamName);
   rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, params, stream);
   if (!stream) {
+    refuseUngrantedClientFields(tokenInfo, streamName, params);
     return;
   }
   parseClientFilterParameters(params.filter);
@@ -2970,11 +2986,6 @@ function buildRecordsListDeps(
         tokenInfo.pdpp_token_kind === "client"
           ? tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name)
           : undefined;
-      // Before any schema lookup: a name the grant lacks is refused the same whether the schema has it or not.
-      const refusal = streamGrant ? ungrantedFieldsError(params.fields, clientReadableFieldNames(streamGrant)) : null;
-      if (refusal) {
-        throw refusal;
-      }
       const frozenStream = frozenFilterStream(tokenInfo, manifestStream?.name);
       const warnings = ctx.validateRequestedQueryFieldParams(
         params,
@@ -3261,6 +3272,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
 
         rejectMalformedFieldSelection(req.query as Record<string, unknown>, tokenInfo.pdpp_token_kind === "client");
         rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, req.query);
+        refuseUngrantedClientFields(tokenInfo, streamName, req.query);
 
         const pairwiseContext = await preparePairwiseSingleRecordContext(
           ctx,
@@ -3313,16 +3325,6 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
           },
           getSourceDescriptor: () => sourceDescriptor,
           validateRequestFields: (requestParams: Record<string, unknown>, manifestStream: ManifestStreamLike | null) => {
-            const detailGrant =
-              tokenInfo.pdpp_token_kind === "client"
-                ? tokenInfo.grant?.streams?.find((entry) => entry.name === streamName)
-                : undefined;
-            const refusal = detailGrant
-              ? ungrantedFieldsError(requestParams.fields, clientReadableFieldNames(detailGrant))
-              : null;
-            if (refusal) {
-              throw refusal;
-            }
             return ctx.validateRequestedQueryFieldParams(
               requestParams,
               manifestStream ?? undefined,

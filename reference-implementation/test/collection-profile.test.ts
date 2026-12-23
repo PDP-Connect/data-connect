@@ -699,7 +699,7 @@ test("Collection Profile conformance", async (t) => {
             schema: {
               properties: {
                 id: { type: "string" },
-                source_updated_at: { type: "string" },
+                source_updated_at: { format: "date-time", type: "string" },
                 value: { type: "string" },
               },
               required: ["value"],
@@ -937,7 +937,14 @@ test("Collection Profile conformance", async (t) => {
           temporalStream("formatless", { type: "string" }),
         ],
       };
-      const { ownerToken, connectorId } = await setupConnector(server, asPort, manifest);
+      // A source offered now may not name a time field without a date format; one kept from an earlier release may.
+      const offered = {
+        ...manifest,
+        streams: manifest.streams.map(({ consent_time_field, ...stream }) =>
+          ["epoch_seconds", "formatless"].includes(stream.name) ? stream : { ...stream, consent_time_field }
+        ),
+      };
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, offered);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-hosted-owner-window-by-format-"));
       const capturePath = join(tmpDir, "start.json");
       const { connectorPath, cleanup } = createStartCaptureConnector(capturePath);
@@ -1070,7 +1077,7 @@ test("Collection Profile conformance", async (t) => {
             schema: {
               properties: {
                 id: { type: "string" },
-                source_updated_at: { type: "string" },
+                source_updated_at: { format: "date-time", type: "string" },
                 value: { type: "string" },
               },
               required: ["value"],
@@ -1171,7 +1178,7 @@ test("Collection Profile conformance", async (t) => {
             properties: {
               id: { type: "string" },
               since: { type: "string" },
-              source_updated_at: { type: "string" },
+              source_updated_at: { format: "date-time", type: "string" },
               value: { type: "string" },
             },
             required: ["id"],

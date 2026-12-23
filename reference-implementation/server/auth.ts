@@ -5878,11 +5878,12 @@ function reviewedInstanceChecksForGrant(input: {
   return checks;
 }
 
+/** Core "Authorization privacy boundary": a refusal because an account can no longer be used is `access_denied`. */
 function reviewedInstanceChangedError(connectorInstanceId: string): AuthError {
   const err: AuthError = new Error(
     `Reviewed source instance '${connectorInstanceId}' is no longer eligible; review the request again`
   );
-  err.code = "invalid_request";
+  err.code = "access_denied";
   return err;
 }
 
