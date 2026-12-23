@@ -984,7 +984,7 @@
     "server/records.ts#getPrunedRecordChangeCount": 1,
     "server/records.ts#getPrunedRecordChangeJsonBytes": 1,
     "server/records.ts#maintainRecordIndexesWithinPermit.withPostgresTransaction(callback)": 1,
-    "server/records.ts#postgresDeleteAllRecordsForConnector": 3,
+    "server/records.ts#postgresDeleteAllRecordsForConnector": 2,
     "server/records.ts#postgresDeleteAllRecordsForConnector.mapWithConcurrency(callback).withConnectorInstanceWrite(callback).mapWithConcurrency(callback).withPostgresTransaction(callback)": 1,
     "server/records.ts#pruneRecordChangeHistory": 1,
     "server/records.ts#recordCurrentGenerationUndeclaredWrite.withConnectorInstanceWrite(callback).writeTransaction(callback)": 2,
