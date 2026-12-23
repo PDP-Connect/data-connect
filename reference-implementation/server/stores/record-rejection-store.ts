@@ -9,7 +9,8 @@ import { postgresEmitSpineEventWithClient } from "../../lib/postgres-spine.ts";
 import { emitSqliteSpineEventSynchronously, type SpineEventInput } from "../../lib/spine.ts";
 import { getDb } from "../db.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
-import { namedRecordKey, ownerDeleteHoldsKey } from "../record-erasure.ts";
+import { ownerDeleteHoldsKey, refusedLineKeys } from "../record-erasure.ts";
+import { normalizePrimaryKey } from "../record-expand-helpers.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "../record-rejection-replay-key.ts";
 import { applyRetainedSizeRecordRejectionDelta, markRetainedSizeConnectionDirty } from "../retained-size-read-model.ts";
@@ -595,6 +596,14 @@ function notKept(input: InsertOrReplayRecordRejectionInput): RecordRejectionRece
   return { code: input.reasonCode, inputIndex: input.inputIndex, receiptId: newReceiptId(), replayed: true };
 }
 
+/** The primary-key fields the connector's manifest declares for the refused line's stream. */
+function declaredPrimaryKey(manifest: unknown, stream: string): string[] {
+  const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as {
+    streams?: { name?: unknown; primary_key?: unknown }[];
+  } | null;
+  return normalizePrimaryKey(parsed?.streams?.find((entry) => entry.name === stream)?.primary_key);
+}
+
 export function insertOrReplaySqliteRecordRejectionInTransaction(
   db: SqliteRecordRejectionTransactionHandle,
   input: InsertOrReplayRecordRejectionInput
@@ -603,17 +612,17 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   assertSqliteWritable(db, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
-  const namedKey = namedRecordKey(input.rawLine);
-  if (
-    namedKey !== null &&
+  const declared = getOneOn<{ manifest: string }>(db, referenceQueries.authConnectorsGetManifestById, [input.connectorId]);
+  const held = refusedLineKeys(input.rawLine, declaredPrimaryKey(declared?.manifest ?? null, input.stream)).some((key) =>
     ownerDeleteHoldsKey(
       getOneOn<{ deleted: number; owner_erased_kept_fields: string | null }>(
         db,
         referenceQueries.recordsIngestGetCurrentRecordState,
-        [input.connectorInstanceId, input.stream, namedKey]
+        [input.connectorInstanceId, input.stream, key]
       )
     )
-  ) {
+  );
+  if (held) {
     return notKept(input);
   }
   const existing = getOneOn<{
@@ -915,9 +924,14 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   await assertPostgresWritable(client, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
-  const namedKey = namedRecordKey(input.rawLine);
-  if (namedKey !== null && (await postgresOwnerDeleteHolds(client, input.connectorInstanceId, input.stream, namedKey))) {
-    return notKept(input);
+  const declared = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = $1", [
+    input.connectorId,
+  ]);
+  for (const key of refusedLineKeys(input.rawLine, declaredPrimaryKey(declared.rows[0]?.manifest ?? null, input.stream))) {
+    // biome-ignore lint/performance/noAwaitInLoops: at most two keys, on the one transaction client.
+    if (await postgresOwnerDeleteHolds(client, input.connectorInstanceId, input.stream, key)) {
+      return notKept(input);
+    }
   }
   const existing = await client.query<{
     created_at: string;

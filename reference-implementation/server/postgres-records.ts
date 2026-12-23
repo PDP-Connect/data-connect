@@ -313,7 +313,8 @@ interface RecordSnapshot {
 /** What an owner's delete tells the erasure that runs inside its transaction. */
 interface ContentErasureFacts {
   consentTimeField: unknown;
-  deleteVersion: number;
+  /** Absent when no delete entry is appended, because the source had already deleted the record. */
+  deleteVersion?: number;
   primaryKey: readonly string[];
   primaryKeyText: string | null;
 }
@@ -2353,6 +2354,41 @@ export async function postgresIngestRecord(
       }
       if (identityError) {
         throw identityError;
+      }
+      if (op === "delete" && options.eraseContent && current?.deleted && !ownerDeleteHoldsKey(current)) {
+        // The source deleted it and its content is still here. The owner's delete erases that, with no new version:
+        // apps were already told of the delete.
+        await markSearchIndexDirtyPostgres(
+          client,
+          { connectorId: resolvedConnectorId, connectorInstanceId, stream },
+          nowIso(),
+          false
+        );
+        const erasedOnly = await options.eraseContent(client, {
+          consentTimeField: identityManifestStream?.consent_time_field,
+          primaryKey: normalizePrimaryKey(identityManifestStream?.primary_key),
+          primaryKeyText: current.primary_key_text == null ? null : String(current.primary_key_text),
+        });
+        await applyRetainedSizeDeltaWithin(client, {
+          connectorId,
+          connectorInstanceId,
+          currentRecordJsonBytesDelta: 0,
+          recordCountDelta: 0,
+          recordHistoryCountDelta: 0,
+          recordHistoryJsonBytesDelta: erasedOnly.historyBytesDelta,
+          blobBytesDelta: -erasedOnly.blobBytes,
+          blobCountDelta: -erasedOnly.blobCount,
+          recordRejectionCountDelta: -erasedOnly.rejectionCount,
+          recordRejectionPayloadBytesDelta: -erasedOnly.rejectionBytes,
+          stream,
+        });
+        return finishDurableOutcome({
+          kind: "changed",
+          op,
+          retainedSizeDeltaApplied: true,
+          selfHeal: false,
+          version: Number(current.version),
+        });
       }
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });

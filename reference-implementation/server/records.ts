@@ -6349,8 +6349,41 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       stream,
       recordId,
     ]);
-    if (!current || current.deleted) {
+    if (!current || ownerDeleteHoldsKey(current)) {
       return { kind: "noop" };
+    }
+    if (current.deleted) {
+      // The source deleted it and its content is still here. The owner's delete erases that, with no new version: apps
+      // were already told of the delete.
+      const erased = eraseSqliteRecordContent({
+        connectorInstanceId,
+        consentTimeField: declared?.consent_time_field,
+        primaryKey: normalizePrimaryKey(declared?.primary_key),
+        recordKey: recordId,
+        stream,
+      });
+      maybeDeleteFault("after-content-erase", {
+        connectorId,
+        connectorInstanceId,
+        nextVersion: Number(current.version),
+        recordId,
+        stream,
+      });
+      applyRetainedSizeRecordDelta({
+        connectorId,
+        connectorInstanceId,
+        currentRecordJsonBytesDelta: 0,
+        recordCountDelta: 0,
+        recordHistoryCountDelta: 0,
+        recordHistoryJsonBytesDelta: erased.historyBytesDelta,
+        blobBytesDelta: -erased.blobBytes,
+        blobCountDelta: -erased.blobCount,
+        recordRejectionCountDelta: -erased.rejectionCount,
+        recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
+        stream,
+      });
+      markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, now, false);
+      return { kind: "changed", version: Number(current.version) };
     }
 
     const allocated = execReturningOne<VersionAllocationRow>(referenceQueries.recordsIngestAllocateNextVersion, [

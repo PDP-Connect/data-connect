@@ -174,38 +174,49 @@ function refusedLine(payload: unknown): RefusedLine | null {
 	}
 }
 
-/** The key a refused NDJSON line names, or null when it names none or is not readable JSON. */
-export function namedRecordKey(payload: unknown): string | null {
-	const line = refusedLine(payload);
-	const key = line?.key ?? line?.record_key;
-	return key === undefined || key === null ? null : encodeKey(key);
+/** A key as the identity rule takes it: one non-empty string for each primary-key field. */
+function isWellFormedKey(key: unknown, fields: number): boolean {
+	const parts = Array.isArray(key) ? key : [key];
+	return (
+		parts.length === Math.max(fields, 1) &&
+		parts.every((part) => typeof part === "string" && part.length > 0)
+	);
 }
 
 /**
- * Whether a refused line is a copy of one record: the line names its key, or, with no key at all, its data carries the
- * record's primary key.
+ * The records a refused NDJSON line is a copy of: the one whose key it names and, when it names none or a malformed one,
+ * the one whose primary key its data carries. None when the line is not readable JSON. The one answer for the check
+ * that keeps such a line from being stored and for the erasure of those already stored.
  */
+export function refusedLineKeys(
+	payload: unknown,
+	primaryKey: readonly string[],
+): string[] {
+	const line = refusedLine(payload);
+	const keys = new Set<string>();
+	const named = line?.key ?? line?.record_key;
+	if (named !== undefined && named !== null) {
+		keys.add(encodeKey(named));
+	}
+	if (!isWellFormedKey(named, primaryKey.length)) {
+		const values = primaryKey.map((field) => line?.data?.[field]);
+		if (
+			values.length > 0 &&
+			values.every((value) => value !== undefined && value !== null)
+		) {
+			keys.add(encodeKey(values.length === 1 ? values[0] : values.map(String)));
+		}
+	}
+	return [...keys];
+}
+
+/** Whether a refused line is a copy of one record. */
 export function isRefusedCopyOf(
 	payload: unknown,
 	recordKey: string,
 	primaryKey: readonly string[],
 ): boolean {
-	const named = namedRecordKey(payload);
-	if (named !== null) {
-		return named === recordKey;
-	}
-	const line = refusedLine(payload);
-	const values = primaryKey.map((field) => line?.data?.[field]);
-	if (
-		values.length === 0 ||
-		values.some((value) => value === undefined || value === null)
-	) {
-		return false;
-	}
-	return (
-		encodeKey(values.length === 1 ? values[0] : values.map(String)) ===
-		recordKey
-	);
+	return refusedLineKeys(payload, primaryKey).includes(recordKey);
 }
 
 function parsedJson(text: string): unknown {

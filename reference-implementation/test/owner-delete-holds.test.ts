@@ -192,6 +192,111 @@ for (const backend of BACKENDS) {
 	);
 
 	test(
+		`a refused line that names no record is judged by the primary key in its data (${backend})`,
+		options,
+		async () => {
+			await withOwnerDeleteHarness(backend, async (harness) => {
+				const app = await owner(harness);
+				const refused = (id: string, body: string, key?: unknown) =>
+					JSON.stringify({
+						data: { id, ...record(body) },
+						...(key === undefined ? {} : { key }),
+					});
+				const lines = (stage: string) => [
+					refused("r4", `kl4qxv${stage}nokey`),
+					refused("r4", `kl4qxv${stage}badkey`, 17),
+					refused("r9", `ot6qxv${stage}marker`),
+				];
+				await app.sync([line("r4", "kl4qxvrow")]);
+				assert.equal((await app.sync(lines("before"))).rejected, 3);
+				assert.equal(await app.delete("r4"), 204);
+				await harness.drain();
+				assert.deepEqual(
+					await placesHolding(harness, "kl4qxv"),
+					[],
+					"erased with the record",
+				);
+				assert.notDeepEqual(
+					await placesHolding(harness, "ot6qxvbeforemarker"),
+					[],
+					"another record's line stays",
+				);
+
+				await app.sync(lines("after"));
+				assert.deepEqual(
+					await placesHolding(harness, "kl4qxv"),
+					[],
+					"not stored again",
+				);
+				assert.notDeepEqual(
+					await placesHolding(harness, "ot6qxvaftermarker"),
+					[],
+				);
+			});
+		},
+	);
+
+	test(
+		`an owner delete of a record the source already deleted erases it (${backend})`,
+		options,
+		async () => {
+			await withOwnerDeleteHarness(backend, async (harness) => {
+				const app = await owner(harness);
+				const token = await harness.ownerToken();
+				const feed = async (since: string) => {
+					const { body, status } = await harness.request(
+						`${harness.rsUrl}/v1/streams/${STREAM}/records?changes_since=${encodeURIComponent(since)}&connector_id=${encodeURIComponent(harness.connectorId)}&connector_instance_id=${harness.instanceId}`,
+						token,
+					);
+					assert.equal(status, 200, JSON.stringify(body));
+					return {
+						next: body.next_changes_since,
+						seen: body.data.map(
+							(entry) => `${entry.id}:${entry.deleted ? "removed" : "kept"}`,
+						),
+					};
+				};
+				await app.sync([line("r7", "sg7qxvoldmarker"), line("r8", "stays")]);
+				await app.upload("r7", "sg7qxvfilemarker");
+				await app.sync([line("r7", "sg7qxvrowmarker")]);
+				await app.sync([
+					JSON.stringify({
+						data: { id: "wrong", body: "sg7qxvrefusedmarker" },
+						key: "r7",
+					}),
+				]);
+				const start = await feed("beginning");
+				await app.sync([line("r7", "", { op: "delete" })]);
+				await harness.drain();
+				await rebuildRetainedSize();
+				const versions = (await rows(harness)).changes;
+				assert.notDeepEqual(await placesHolding(harness, "sg7qxv"), []);
+
+				assert.equal(await app.delete("r7"), 204);
+				await harness.drain();
+				assert.deepEqual(await placesHolding(harness, "sg7qxv"), []);
+				assert.ok(await marked(harness, "r7"));
+				assert.deepEqual(
+					(await rows(harness)).changes,
+					versions,
+					"no new version",
+				);
+				const incremental = await sizes(harness);
+				await rebuildRetainedSize();
+				assert.deepEqual(incremental, await sizes(harness));
+				const told = await feed(start.next);
+				assert.deepEqual(told.seen, ["r7:removed"]);
+				assert.deepEqual((await feed(told.next)).seen, []);
+
+				assert.equal(await app.delete("r7"), 404, "already erased");
+				assert.equal(await app.delete("never"), 404, "unknown");
+				await app.sync([line("r7", "sg7qxvagainmarker")]);
+				assert.deepEqual(await placesHolding(harness, "sg7qxv"), []);
+			});
+		},
+	);
+
+	test(
 		`a failure inside the delete leaves everything as it was (${backend})`,
 		options,
 		async () => {
