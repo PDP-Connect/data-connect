@@ -1288,6 +1288,7 @@
     "server/stores/record-erasure-store.ts#erasePostgresRecordContent.historyBytes": 1,
     "server/stores/record-erasure-store.ts#eraseSqliteRecordContent": 5,
     "server/stores/record-erasure-store.ts#eraseSqliteRecordContent.historyBytes": 1,
+    "server/stores/record-erasure-store.ts#postgresOwnerDeleteHolds": 1,
     "server/stores/record-rejection-store.ts#assertPostgresWritable": 1,
     "server/stores/record-rejection-store.ts#insertOrReplayPostgresRecordRejectionWithClient": 1,
     "server/stores/record-rejection-store.ts#replayPostgresRecordRejection": 1,

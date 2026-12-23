@@ -53,7 +53,7 @@ import { postgresRecordJsonTextExpression } from "./relation-key-index-declarati
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
-  assertRecordIdentity,
+  recordIdentityError,
   buildEffectiveFilter,
   normalizeExpandRequest,
   normalizePrimaryKey,
@@ -96,8 +96,8 @@ import {
   rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
-import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, passedFiltersAtHorizon } from "./record-erasure.ts";
-import type { ErasedSize } from "./stores/record-erasure-store.ts";
+import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
+import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
   firstCopiedAtNow,
@@ -2279,15 +2279,17 @@ export async function postgresIngestRecord(
   );
   // A delete by stored id has only the key: there is no producer data to check,
   // and a record stored before the guard tightened must stay deletable.
-  if (!options.keyIsStored) {
-    assertRecordIdentity(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
-  }
+  // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
+  // record is ignored, not refused.
+  const identityError = options.keyIsStored
+    ? null
+    : recordIdentityError(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
   const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();
   let manifestStream: ManifestStream | null = null;
-  if (op !== "delete") {
+  if (op !== "delete" && !identityError) {
     manifestStream = attemptStreamFacts
       ? manifestStreamFromFacts(attemptStreamFacts)
       : await getCachedPostgresManifestStream(resolvedConnectorId, stream);
@@ -2346,6 +2348,12 @@ export async function postgresIngestRecord(
       );
       const current = currentResult.rows[0] || null;
 
+      if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (identityError) {
+        throw identityError;
+      }
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });
       }
@@ -4135,6 +4143,18 @@ async function postgresPersistContentAddressedBlobWithinFence({
       // rationale. See harden-connector-instance-write-fence-transaction-native.
       if (requireConnectionAdmission) {
         await assertPostgresConnectorInstanceWritable(client, effectiveConnectorInstanceId);
+      }
+      // A file for a record the owner deleted is not stored; the write is answered as if it were, so the sync goes on.
+      if (await postgresOwnerDeleteHolds(client, effectiveConnectorInstanceId, stream, recordKey)) {
+        return {
+          binding_inserted: false,
+          blob_id: blobId,
+          blob_inserted: false,
+          mime_type: mimeType,
+          retained_size_applied: false,
+          sha256,
+          size_bytes: sizeBytes,
+        };
       }
       const blobInsert = await client.query(
         `INSERT INTO blobs

@@ -154,7 +154,7 @@ import { CHANGES_SINCE_MALFORMED_MESSAGE, issueRsCursor, type RsCursorKind, reso
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
-  assertRecordIdentity,
+  recordIdentityError,
   buildEffectiveFilter,
   type ExpandResult,
   invalidQueryError,
@@ -193,7 +193,7 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
-import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, passedFiltersAtHorizon } from "./record-erasure.ts";
+import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
@@ -2427,17 +2427,21 @@ async function ingestSqliteRecord(
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
   let appendOnly: boolean;
   let consentTimeField: string | null | undefined;
+  let primaryKey: unknown;
   if (options.attemptContext) {
-    assertRecordIdentity(attemptStreamFacts?.primaryKey ?? [], key, data);
+    primaryKey = attemptStreamFacts?.primaryKey ?? [];
     appendOnly = attemptStreamFacts?.appendOnly === true;
     consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
     const declared = getDeclaredStream(connectorId, stream);
-    assertRecordIdentity(normalizePrimaryKey(declared?.primary_key), key, data);
+    primaryKey = normalizePrimaryKey(declared?.primary_key);
     appendOnly = isAppendOnlyStream(declared);
     consentTimeField = declared?.consent_time_field;
   }
-  if (op !== "delete") {
+  // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
+  // record is ignored, not refused.
+  const identityError = recordIdentityError(primaryKey, key, data);
+  if (op !== "delete" && !identityError) {
     reportInvalidRecordTime({ connectorId, data, field: consentTimeField, recordKey, stream });
   }
 
@@ -2449,7 +2453,7 @@ async function ingestSqliteRecord(
   // semantic_time); computed unconditionally for a simpler, branch-free bind
   // below — the delete path does not write it.
   const semanticTime =
-    op === "delete" ? SEMANTIC_TIME_UNKNOWN : computeIngestSemanticTime(connectorId, stream, data, attemptStreamFacts);
+    op === "delete" || identityError ? SEMANTIC_TIME_UNKNOWN : computeIngestSemanticTime(connectorId, stream, data, attemptStreamFacts);
   const changeHistoryLimit = getChangeHistoryLimit();
 
   // Durable mutation unit: returns the operation outcome so derived index
@@ -2472,6 +2476,12 @@ async function ingestSqliteRecord(
       recordKey,
     ]);
 
+    if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (identityError) {
+      throw identityError;
+    }
     if (op === "delete" && (!current || current.deleted)) {
       return finishDurableOutcome({ kind: "noop" });
     }

@@ -28,6 +28,22 @@ export function erasedKeptFields(column: unknown): ReadonlySet<string> | null {
 		: null;
 }
 
+/**
+ * Whether a record stays deleted whatever a later sync or import sends for its key: the owner deleted it. Every write
+ * path asks here, so this is the one place that decides it.
+ */
+export function ownerDeleteHoldsKey(
+	current:
+		| { deleted?: unknown; owner_erased_kept_fields?: unknown }
+		| null
+		| undefined,
+): boolean {
+	return (
+		Boolean(current?.deleted) &&
+		typeof current?.owner_erased_kept_fields === "string"
+	);
+}
+
 interface GrantRow {
 	expires_at?: unknown;
 	grant_json: unknown;

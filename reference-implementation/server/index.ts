@@ -369,6 +369,7 @@ import {
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
+import { ownerDeleteHoldsKey } from "./record-erasure.ts";
 import {
   closePostgresStorage,
   collectPhysicalFootprint,
@@ -4804,6 +4805,14 @@ async function persistContentAddressedBlobWithinFence({
     // transaction as the insert below, mirroring the Postgres arm's
     // in-transaction call.
     assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
+    // A file for a record the owner deleted is not stored; the upload is answered as if it were, so the sync goes on.
+    const held = getOne<{ deleted: number; owner_erased_kept_fields: string | null }>(
+      referenceQueries.recordsIngestGetCurrentRecordState,
+      [connectorInstanceId, stream, recordKey]
+    );
+    if (ownerDeleteHoldsKey(held)) {
+      return { mime_type: mimeType, size_bytes: sizeBytes };
+    }
     const blobResult = exec(referenceQueries.blobsInsertBlob, [
       blobId,
       connectorId,

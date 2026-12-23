@@ -169,6 +169,16 @@ export function assertRecordIdentity(primaryKeyFields: unknown, key: RecordKey, 
   }
 }
 
+/** The identity rule's refusal, returned so that a writer can first decide whether the write matters at all. */
+export function recordIdentityError(primaryKeyFields: unknown, key: RecordKey, data: unknown): Error | null {
+  try {
+    assertRecordIdentity(primaryKeyFields, key, data);
+    return null;
+  } catch (error) {
+    return error as Error;
+  }
+}
+
 /**
  * The limits a declared expand capability applies, or null when a declared
  * limit is not a positive safe integer or the declared default exceeds the

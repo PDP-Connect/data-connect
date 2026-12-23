@@ -19,6 +19,7 @@ import {
 	dateFieldsToKeep,
 	isRefusedCopyOf,
 	keepFields,
+	ownerDeleteHoldsKey,
 	snapshotHoldsRecord,
 } from "../record-erasure.ts";
 import { deleteSqliteRecordBlobBindingsAndOrphans } from "./blob-reclamation-store.ts";
@@ -335,4 +336,26 @@ export async function erasePostgresRecordContent(
 		rejectionBytes: bytesOf(refused),
 		rejectionCount: refused.length,
 	};
+}
+
+/**
+ * Whether the owner deleted this key, so that nothing about it may be stored again. For the PostgreSQL writers that do
+ * not read the record row anyway; `ownerDeleteHoldsKey` decides.
+ */
+export async function postgresOwnerDeleteHolds(
+	client: PoolClient,
+	connectorInstanceId: string,
+	stream: string,
+	recordKey: string,
+): Promise<boolean> {
+	const held = await client.query<{
+		deleted: boolean;
+		owner_erased_kept_fields: string | null;
+	}>(
+		`SELECT deleted, owner_erased_kept_fields FROM records
+      WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
+      FOR UPDATE`,
+		[connectorInstanceId, stream, recordKey],
+	);
+	return ownerDeleteHoldsKey(held.rows[0]);
 }
