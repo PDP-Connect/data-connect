@@ -1429,9 +1429,7 @@ function build(
 	if (template === "/oauth/owner_bearer") body = { client_id: "dataconnect-console" };
 	if (template === "/_ref/access-endings")
 		body = { action: "revoke", dispositions: { [A.app.grantId]: "keep" }, grant_ids: [A.app.grantId] };
-	if (template === "/_ref/app-access/remove")
-		body = { client_ids: [t.ids.registeredClientId ?? "cli_unknown"], pdpp_disposition: "keep" };
-	if (template === "/_ref/grant-packages/:id/revoke" || template === "/grants/:grantId/revoke")
+	if (template === "/grants/:grantId/revoke")
 		body = { pdpp_disposition: "keep" };
 	if (template === "/_ref/cimd-client-documents")
 		body = {
