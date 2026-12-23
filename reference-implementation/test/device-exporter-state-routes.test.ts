@@ -18,6 +18,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -550,7 +551,7 @@ test("Owner-token bearer is rejected by the device state routes", async () => {
         `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
        VALUES(?, NULL, ?, NULL, 'owner', ?)`
       )
-      .run("owner-token-for-state-route-test", "owner_ref", "2999-01-01T00:00:00.000Z");
+      .run(accessTokenIdOf("owner-token-for-state-route-test"), "owner_ref", "2999-01-01T00:00:00.000Z");
 
     const getResp = await getJson(
       stateUrl(asUrl, device.device_id, device.source_instance_id),
@@ -818,7 +819,7 @@ test("Owner-auth /v1/state/:connectorId does not surface device-scoped rows", as
         `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
        VALUES(?, NULL, ?, NULL, 'owner', ?)`
       )
-      .run("owner-token-state-isolation", "owner_ref", "2999-01-01T00:00:00.000Z");
+      .run(accessTokenIdOf("owner-token-state-isolation"), "owner_ref", "2999-01-01T00:00:00.000Z");
 
     const ownerState = await getJson(
       `${asUrl}/v1/state/${encodeURIComponent(device.connector_id)}`,

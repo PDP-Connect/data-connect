@@ -3,6 +3,8 @@
 // biome-ignore-all lint/performance/useTopLevelRegex: hosted-flow assertions keep semantic patterns beside the assertion.
 // biome-ignore-all lint/suspicious/useAwait: async helper wrappers preserve the existing test API and call-site behavior.
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -260,7 +262,7 @@ test("hosted MCP OAuth code flow issues a scoped client token usable at /mcp", a
       const lifetimeSeconds = (Date.parse(bearer.expires_at) - Date.now()) / 1000;
       assert.ok(lifetimeSeconds > 0 && lifetimeSeconds <= 600, "every family bearer has a short token-specific expiry");
       // biome-ignore lint/performance/noAwaitInLoops: The attacker-first oracle introspects every family bearer.
-      assert.equal((await introspectAccessToken(asUrl, bearer.token_id)).active, false);
+      assert.equal((await introspectAccessToken(asUrl, await accessTokenFor(bearer.token_id))).active, false);
     }
 
     const successorAfterReplay = await fetchJson(`${asUrl}/oauth/token`, {
@@ -531,8 +533,8 @@ test("SQLite migration revokes unlinked legacy refresh families and their bound 
       .prepare("SELECT status, revoked_at FROM oauth_refresh_tokens WHERE family_id = 'rtf_legacy_family'")
       .get() as { revoked_at: string | null; status: string };
     const bearer = getDb()
-      .prepare("SELECT refresh_family_id, revoked FROM tokens WHERE token_id = 'tok_legacy_family'")
-      .get() as { refresh_family_id: string | null; revoked: number };
+      .prepare("SELECT refresh_family_id, revoked FROM tokens WHERE token_id = ?")
+      .get(accessTokenIdOf("tok_legacy_family")) as { refresh_family_id: string | null; revoked: number };
     assert.equal(refresh.status, "revoked", "unlinked pre-migration family requires fresh authorization");
     assert.ok(refresh.revoked_at);
     assert.deepEqual(bearer, { refresh_family_id: null, revoked: 1 });
@@ -1036,7 +1038,7 @@ test("expired package bearer is rejected at /mcp", async () => {
     });
     getDb()
       .prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?")
-      .run(new Date(Date.now() - 60_000).toISOString(), issued.accessToken);
+      .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(issued.accessToken));
 
     const expired = await postMcpJson(rsUrl, issued.accessToken, {
       id: 1,
@@ -1102,12 +1104,12 @@ test("package refresh replay deactivates every family-linked package bearer", as
       "package refresh families contain package bearers only"
     );
     assert.equal(familyBearers.length, 2);
-    assert.ok(familyBearers.some((bearer) => bearer.token_id === issued.accessToken));
-    assert.ok(familyBearers.some((bearer) => bearer.token_id === attackerAccessToken));
+    assert.ok(familyBearers.some((bearer) => bearer.token_id === accessTokenIdOf(issued.accessToken)));
+    assert.ok(familyBearers.some((bearer) => bearer.token_id === accessTokenIdOf(attackerAccessToken)));
     for (const bearer of familyBearers) {
       assert.equal(bearer.revoked, 1);
       // biome-ignore lint/performance/noAwaitInLoops: The containment oracle introspects every package bearer.
-      assert.equal((await introspectAccessToken(asUrl, bearer.token_id)).active, false);
+      assert.equal((await introspectAccessToken(asUrl, await accessTokenFor(bearer.token_id))).active, false);
     }
   } finally {
     await closeServer(server);

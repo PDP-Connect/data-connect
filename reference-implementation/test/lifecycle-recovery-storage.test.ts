@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,7 +103,7 @@ test("frozen recovery review covers only own issued grants; durable redemption c
     const binding = await lookupGrantLifecycleByCredentialDigest(lifecycleCredentialDigest(reply.access_token));
     assert.equal(binding?.tokenKind, "recovery_token");
     assert.deepEqual(binding?.grants.map((grant) => grant.grantId), ["grant-a", "grant-b"]);
-    assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM tokens WHERE token_id = ?").get<{ n: number }>(reply.access_token)?.n, 0);
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM tokens WHERE token_id = ?").get<{ n: number }>(accessTokenIdOf(reply.access_token as string))?.n, 0);
   } finally {
     closeDb();
     rmSync(dir, { recursive: true, force: true });

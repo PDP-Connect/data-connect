@@ -36,7 +36,7 @@ import {
   transaction,
   writeTransaction,
 } from "../lib/db.ts";
-import { deriveTokenAuditId, postgresEmitSpineEventInTransaction } from "../lib/postgres-spine.ts";
+import { postgresEmitSpineEventInTransaction } from "../lib/postgres-spine.ts";
 import { createTraceContext, emitSpineEvent as emitRawSpineEvent, type SpineEventInput } from "../lib/spine.ts";
 import type { CimdFetchDependencies, CimdTransportFailureEvent } from "./cimd.ts";
 import {
@@ -91,15 +91,20 @@ import {
   type PackageMemberLifecycleInput,
 } from "./grant-lifecycle.ts";
 import {
-  lifecycleCredentialDigest,
   lifecycleRefreshDigest,
   recordPostgresLifecycleCredential,
   recordSqliteLifecycleCredential,
 } from "./stores/grant-lifecycle-credentials.ts";
 import {
+  accessTokenFor,
+  accessTokenIdOfAlias,
+  mintAccessTokenId,
+  storedAccessTokenId,
+} from "./stores/access-token-store.ts";
+import { accessTokenFingerprint, accessTokenIdOf, deriveTokenAuditId, digestOfAccessTokenId } from "../lib/access-token-id.ts";
+import {
   base64UrlSha256,
   generateOAuthRefreshToken,
-  generateToken,
   hashOAuthRefreshToken,
   PKCE_CODE_VERIFIER_RE,
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
@@ -999,7 +1004,7 @@ interface RefreshTokenStore {
 }
 
 interface TokenStore {
-  getIntrospection: (token: string) => MaybePromise<TokenIntrospectionRow | null>;
+  getIntrospection: (tokenId: string) => MaybePromise<TokenIntrospectionRow | null>;
   insertOwner: (input: {
     tokenId: string;
     subjectId: string;
@@ -6710,19 +6715,17 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
 }
 
 /**
- * Derive a stable, NON-REVERSIBLE public token id from the literal bearer.
- * `tokens.token_id` stores the raw bearer (see `redactSpineEventForPublic`),
- * so it must never leave the AS. This digest is a one-way SHA-256 of the
- * bearer, prefixed `tok_`, safe to render and to use as a per-token revoke
- * handle: knowing the public id does not recover the bearer.
+ * Derive a stable, NON-REVERSIBLE public token id from the stored token id.
+ * It is the one-way SHA-256 of the bearer, prefixed `tok_`, safe to render and
+ * to use as a per-token revoke handle: knowing it does not recover the bearer.
  */
 function deriveOwnerTokenPublicId(tokenId: string): string {
-  return `tok_${base64UrlSha256(tokenId)}`;
+  return `tok_${accessTokenFingerprint(tokenId)}`;
 }
 
 /**
- * Project one active-token row for owner-console display. Drops the literal
- * bearer (`token_id`) entirely and replaces it with the non-reversible public
+ * Project one active-token row for owner-console display. Drops the stored
+ * id (`token_id`) entirely and replaces it with the non-reversible public
  * id. This is the single choke point that guarantees no bearer leaks through
  * the per-client token listing.
  */
@@ -9841,7 +9844,7 @@ async function persistApprovedBatchGrantAtomically({
     },
     package: true,
     package_id: packageId,
-    token: packageToken,
+    token: await accessTokenFor(packageToken),
   };
 }
 
@@ -9997,14 +10000,14 @@ async function persistApprovedBatchRowsAtomically(input: {
         );
       }
       await postgresEmitSpineEventInTransaction(client, input.consentApprovedEvent as SpineEventInput);
-      const packageToken = generateToken();
+      const packageToken = mintAccessTokenId();
       await client.query(
         `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
          VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
         [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
       await recordPostgresLifecycleCredential(client, {
-        tokenDigest: lifecycleCredentialDigest(packageToken),
+        tokenDigest: digestOfAccessTokenId(packageToken),
         subjectId: input.subjectId,
         clientId: input.clientId,
         kind: "access_token",
@@ -10145,7 +10148,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       );
     }
     emitRawSpineEvent(input.consentApprovedEvent as SpineEventInput, db);
-    const packageToken = generateToken();
+    const packageToken = mintAccessTokenId();
     exec(referenceQueries.authTokensInsertMcpPackage, [
       packageToken,
       input.packageId,
@@ -10155,7 +10158,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       nowIso(),
     ]);
     recordSqliteLifecycleCredential({
-      tokenDigest: lifecycleCredentialDigest(packageToken),
+      tokenDigest: digestOfAccessTokenId(packageToken),
       subjectId: input.subjectId,
       clientId: input.clientId,
       kind: "access_token",
@@ -10522,7 +10525,7 @@ export async function approveGrant(
 
   requireIssuedReviewFloor(reviewed.artifact.resolved_streams, grant);
   retainClientDisplay(grant, registeredClient, request.client?.client_display);
-  const token = await persistApprovedSingleGrantAtomically({
+  const tokenId = await persistApprovedSingleGrantAtomically({
     accessMode: selection.access_mode,
     aiTrainingConsented,
     clientId: registeredClient.client_id,
@@ -10581,7 +10584,7 @@ export async function approveGrant(
   });
 
   crashPoint("consent-approve:after-commit");
-  return { grant, token };
+  return { grant, token: await accessTokenFor(tokenId) };
 }
 
 async function resumeApprovedGrant(
@@ -10593,7 +10596,7 @@ async function resumeApprovedGrant(
     err.code = "not_found";
     throw err;
   }
-  const tokenInfo = await introspect(pending.token_id);
+  const tokenInfo = await introspectStoredToken(pending.token_id);
   if (!tokenInfo.active) {
     const err: AuthError = new Error("Approved consent result is not available");
     err.code = "not_found";
@@ -10614,7 +10617,7 @@ async function resumeApprovedGrant(
       grant: buildConsentPackageGrant(pending.grant_id, members),
       package: true,
       package_id: pending.grant_id,
-      token: pending.token_id,
+      token: await accessTokenFor(pending.token_id),
     };
   }
   if (tokenInfo.grant_id !== pending.grant_id) {
@@ -10639,7 +10642,7 @@ async function resumeApprovedGrant(
   if (!isRecord(grant) || grant.grant_id !== pending.grant_id) {
     throw bindingError("grant_invalid", "Approved consent grant is malformed");
   }
-  return { grant, token: pending.token_id };
+  return { grant, token: await accessTokenFor(pending.token_id) };
 }
 
 function buildGrantScopedDeviceExchangeError(code: string, message: string, row: DbRow | null = null): AuthError {
@@ -10699,7 +10702,7 @@ async function requireApprovedGrantScopedDeviceCode(row: DbRow, deviceCode: stri
 }
 
 async function buildGrantScopedDeviceTokenPayload(row: DbRow, clientId: string): Promise<Record<string, unknown>> {
-  const tokenInfo = await introspect(row.token_id);
+  const tokenInfo = await introspectStoredToken(row.token_id);
   if (!tokenInfo.active) {
     throw buildGrantScopedDeviceExchangeError("expired_token", "Client token is no longer active", row);
   }
@@ -10714,7 +10717,7 @@ async function buildGrantScopedDeviceTokenPayload(row: DbRow, clientId: string):
     throw buildGrantScopedDeviceExchangeError("invalid_client", "Client token is not bound to this client_id", row);
   }
   const payload: Record<string, unknown> = {
-    access_token: row.token_id,
+    access_token: await accessTokenFor(requireStoredTokenId(row.token_id)),
     token_type: "Bearer",
     trace_context: getPersistedPendingTraceContext(row),
   };
@@ -11458,7 +11461,7 @@ const sqliteRefreshTokenStore: RefreshTokenStore = {
 };
 
 const postgresTokenStore: TokenStore = {
-  getIntrospection: (token) =>
+  getIntrospection: (tokenId) =>
     pgOne<TokenIntrospectionRow>(
       `SELECT t.token_id, t.grant_id, t.package_id, t.refresh_family_id,
                 CASE
@@ -11499,7 +11502,7 @@ const postgresTokenStore: TokenStore = {
          LEFT JOIN owner_sessions s
            ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL
          WHERE t.token_id = $1`,
-      [token]
+      [tokenId]
     ),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
     pgExec(
@@ -11535,7 +11538,7 @@ const postgresTokenStore: TokenStore = {
 };
 
 const sqliteTokenStore: TokenStore = {
-  getIntrospection: (token) => getOne<TokenIntrospectionRow>(referenceQueries.authTokensGetIntrospection, [token]),
+  getIntrospection: (tokenId) => getOne<TokenIntrospectionRow>(referenceQueries.authTokensGetIntrospection, [tokenId]),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
     exec(referenceQueries.authTokensInsertOwner, [tokenId, subjectId, clientId, expiresAt, nowIso()]),
   listActiveByClientId: (clientId, subjectId) =>
@@ -11979,14 +11982,14 @@ async function persistHostedPackageAtomically(input: {
           await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
         });
       });
-      const packageToken = generateToken();
+      const packageToken = mintAccessTokenId();
       await client.query(
         `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
          VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
         [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
       await recordPostgresLifecycleCredential(client, {
-        tokenDigest: lifecycleCredentialDigest(packageToken),
+        tokenDigest: digestOfAccessTokenId(packageToken),
         subjectId: input.subjectId,
         clientId: input.clientId,
         kind: "access_token",
@@ -12013,7 +12016,7 @@ async function persistHostedPackageAtomically(input: {
         emitRawSpineEvent(event as SpineEventInput, db);
       }
     }
-    const packageToken = generateToken();
+    const packageToken = mintAccessTokenId();
     exec(referenceQueries.authTokensInsertMcpPackage, [
       packageToken,
       input.packageId,
@@ -12023,7 +12026,7 @@ async function persistHostedPackageAtomically(input: {
       nowIso(),
     ]);
     recordSqliteLifecycleCredential({
-      tokenDigest: lifecycleCredentialDigest(packageToken),
+      tokenDigest: digestOfAccessTokenId(packageToken),
       subjectId: input.subjectId,
       clientId: input.clientId,
       kind: "access_token",
@@ -12225,12 +12228,14 @@ export async function createHostedMcpGrantPackage({
   });
 
   return {
-    child_grants: childGrants.map(({ connection_id, grant, source, token }) => ({
-      connection_id,
-      grant,
-      source,
-      token,
-    })),
+    child_grants: await Promise.all(
+      childGrants.map(async ({ connection_id, grant, source, token }) => ({
+        connection_id,
+        grant,
+        source,
+        token: await accessTokenFor(token),
+      }))
+    ),
     package: {
       ...packageEnvelope,
       child_grants: childGrants.map((entry) => ({
@@ -12239,7 +12244,7 @@ export async function createHostedMcpGrantPackage({
       })),
     },
     package_id: packageId,
-    token: packageToken,
+    token: await accessTokenFor(packageToken),
     trace_context: traceContext,
   };
 }
@@ -12310,7 +12315,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
       grant_storage_binding: grantState.storageBinding,
       package_id: packageId,
       source: persistedSource,
-      token: row.token_id,
+      token: await accessTokenFor(requireStoredTokenId(row.token_id)),
     });
   });
 
@@ -12950,8 +12955,12 @@ function authorizationCodeDelivery(row: OAuthPendingCodeRow): Record<string, unk
   };
 }
 
-function issuedCodeMatchesBinding(row: OAuthPendingCodeRow, binding: OAuthAuthorizationCodeBinding): boolean {
-  if (row.token_id !== binding.token) {
+function issuedCodeMatchesBinding(
+  row: OAuthPendingCodeRow,
+  binding: OAuthAuthorizationCodeBinding,
+  tokenId: string
+): boolean {
+  if (row.token_id !== tokenId) {
     return false;
   }
   return binding.kind === "package"
@@ -12961,7 +12970,8 @@ function issuedCodeMatchesBinding(row: OAuthPendingCodeRow, binding: OAuthAuthor
 
 function recoverIssuedOAuthAuthorizationCode(
   row: OAuthPendingCodeRow | null,
-  binding: OAuthAuthorizationCodeBinding
+  binding: OAuthAuthorizationCodeBinding,
+  tokenId: string
 ): Record<string, unknown> | null {
   if (!row) {
     return null;
@@ -12971,7 +12981,7 @@ function recoverIssuedOAuthAuthorizationCode(
     row.consumed_at ||
     isExpired(row) ||
     !isNonEmptyString(row.issued_code) ||
-    !issuedCodeMatchesBinding(row, binding)
+    !issuedCodeMatchesBinding(row, binding, tokenId)
   ) {
     throw buildOAuthAuthorizationCodeError("invalid_grant", "OAuth authorization code delivery is not recoverable");
   }
@@ -13017,10 +13027,11 @@ async function issueOrRecoverOAuthAuthorizationCode(
   if (!isNonEmptyString(deviceCode)) {
     return null;
   }
+  const tokenId = await storedAccessTokenId(binding.token);
   const oauthCodeStore = getOAuthCodeStore();
   const row = await oauthCodeStore.getByDeviceCode(deviceCode);
   if (row?.status !== "pending") {
-    return recoverIssuedOAuthAuthorizationCode(row, binding);
+    return recoverIssuedOAuthAuthorizationCode(row, binding, tokenId);
   }
   if (isExpired(row)) {
     await oauthCodeStore.markExpiredByDeviceCode(deviceCode);
@@ -13038,7 +13049,7 @@ async function issueOrRecoverOAuthAuthorizationCode(
           expiresAt,
           issuedAt,
           packageId: binding.packageId,
-          token: binding.token,
+          token: tokenId,
         })
       : await oauthCodeStore.issueForDeviceCode({
           code,
@@ -13046,10 +13057,10 @@ async function issueOrRecoverOAuthAuthorizationCode(
           expiresAt,
           grantId: binding.grantId,
           issuedAt,
-          token: binding.token,
+          token: tokenId,
         });
   if (!updated.changes) {
-    return recoverIssuedOAuthAuthorizationCode(await oauthCodeStore.getByDeviceCode(deviceCode), binding);
+    return recoverIssuedOAuthAuthorizationCode(await oauthCodeStore.getByDeviceCode(deviceCode), binding, tokenId);
   }
   crashPoint("oauth-code:after-issue");
   return authorizationCodeDelivery({
@@ -13061,7 +13072,7 @@ async function issueOrRecoverOAuthAuthorizationCode(
     issued_code: code,
     package_id: binding.kind === "package" ? binding.packageId : null,
     status: "issued",
-    token_id: binding.token,
+    token_id: tokenId,
   });
 }
 
@@ -13525,7 +13536,7 @@ async function requireOAuthAuthorizationCodeTokenInfo(
   row: OAuthIssuedCodeRow,
   clientId: string
 ): Promise<TokenIntrospectionResult & { subject_id: string }> {
-  const tokenInfo = await introspect(row.token_id);
+  const tokenInfo = await introspectStoredToken(row.token_id);
   const tokenMatches = row.package_id
     ? tokenInfo.grant_package_id === row.package_id && tokenInfo.pdpp_token_kind === "mcp_package"
     : tokenInfo.grant_id === row.grant_id && tokenInfo.pdpp_token_kind === "client";
@@ -13583,13 +13594,13 @@ export async function exchangeOAuthAuthorizationCode({
     throw buildOAuthAuthorizationCodeError("invalid_client", "Unknown client_id");
   }
 
+  const tokenInfo = await requireOAuthAuthorizationCodeTokenInfo(row, normalized.clientId);
   const response: Record<string, unknown> = {
-    access_token: row.token_id,
+    access_token: await accessTokenFor(row.token_id),
     token_type: "Bearer",
     ...(row.package_id ? { grant_package_id: row.package_id } : { grant_id: row.grant_id }),
   };
 
-  const tokenInfo = await requireOAuthAuthorizationCodeTokenInfo(row, normalized.clientId);
   if (row.grant_id) {
     // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant, built before the
     // code is consumed so a failed projection leaves the code redeemable.
@@ -13797,7 +13808,7 @@ async function issuePostgresRefreshGrantAccessToken(
     [tokenId, grantId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
   await recordPostgresLifecycleCredential(client, {
-    tokenDigest: lifecycleCredentialDigest(tokenId),
+    tokenDigest: digestOfAccessTokenId(tokenId),
     subjectId: row.subject_id,
     clientId: row.client_id,
     kind: "access_token",
@@ -13897,7 +13908,7 @@ async function issuePostgresRefreshPackageAccessToken(
     [tokenId, packageId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
   await recordPostgresLifecycleCredential(client, {
-    tokenDigest: lifecycleCredentialDigest(tokenId),
+    tokenDigest: digestOfAccessTokenId(tokenId),
     subjectId: row.subject_id,
     clientId: row.client_id,
     kind: "access_token",
@@ -13921,7 +13932,7 @@ async function issuePostgresOAuthRefreshAccessToken(
   row: RefreshTokenRow,
   accessTokenExpiresAt: string
 ): Promise<string> {
-  const tokenId = generateToken();
+  const tokenId = mintAccessTokenId();
   if (isNonEmptyString(row.grant_id)) {
     return await issuePostgresRefreshGrantAccessToken(client, row, row.grant_id, tokenId, accessTokenExpiresAt);
   }
@@ -13956,7 +13967,7 @@ function issueSqliteRefreshGrantAccessToken(
     nowIso(),
   ]);
   recordSqliteLifecycleCredential({
-    tokenDigest: lifecycleCredentialDigest(tokenId),
+    tokenDigest: digestOfAccessTokenId(tokenId),
     subjectId: row.subject_id,
     clientId: row.client_id,
     kind: "access_token",
@@ -14006,7 +14017,7 @@ function issueSqliteRefreshPackageAccessToken(
     nowIso(),
   ]);
   recordSqliteLifecycleCredential({
-    tokenDigest: lifecycleCredentialDigest(tokenId),
+    tokenDigest: digestOfAccessTokenId(tokenId),
     subjectId: row.subject_id,
     clientId: row.client_id,
     kind: "access_token",
@@ -14025,7 +14036,7 @@ function issueSqliteRefreshPackageAccessToken(
 }
 
 function issueSqliteOAuthRefreshAccessToken(row: RefreshTokenRow, accessTokenExpiresAt: string): string {
-  const tokenId = generateToken();
+  const tokenId = mintAccessTokenId();
   if (isNonEmptyString(row.grant_id)) {
     return issueSqliteRefreshGrantAccessToken(row, row.grant_id, tokenId, accessTokenExpiresAt);
   }
@@ -14506,7 +14517,7 @@ export async function exchangeOAuthRefreshToken({
   crashPoint("oauth-refresh:after-rotation");
 
   const response: Record<string, unknown> = {
-    access_token: outcome.accessToken,
+    access_token: await accessTokenFor(outcome.accessToken),
     access_token_expires_at: outcome.accessTokenExpiresAt,
     refresh_token: successorToken,
     token_type: "Bearer",
@@ -14650,6 +14661,7 @@ export async function createConsentExchangeCode({
   if (!tokenInfo.active || (isPackage ? tokenInfo.grant_package_id !== grantId : tokenInfo.grant_id !== grantId)) {
     throw new Error("createConsentExchangeCode requires an active token bound to the approved result");
   }
+  const tokenId = await storedAccessTokenId(token);
   const codeSecret = `cex_${randomBytes(32).toString("hex")}`;
   const codeHash = base64UrlSha256(codeSecret);
   const proofHash =
@@ -14664,13 +14676,13 @@ export async function createConsentExchangeCode({
                 expires_at = $1
           WHERE token_id = $2
             AND redeemed_at IS NULL`,
-        [createdAt, token]
+        [createdAt, tokenId]
       );
       await client.query(
         `INSERT INTO consent_exchange_codes(
            code_hash, proof_hash, token_id, created_at, expires_at, redeemed_at
          ) VALUES($1, $2, $3, $4, $5, NULL)`,
-        [codeHash, proofHash, token, createdAt, expiresAt]
+        [codeHash, proofHash, tokenId, createdAt, expiresAt]
       );
       crashPoint("consent-exchange:before-create-commit");
     });
@@ -14679,9 +14691,9 @@ export async function createConsentExchangeCode({
       exec(referenceQueries.authConsentExchangeCodesInvalidateOutstandingByToken as MutationQuery, [
         createdAt,
         createdAt,
-        token,
+        tokenId,
       ]);
-      exec(referenceQueries.authConsentExchangeCodesInsert, [codeHash, proofHash, token, createdAt, expiresAt]);
+      exec(referenceQueries.authConsentExchangeCodesInsert, [codeHash, proofHash, tokenId, createdAt, expiresAt]);
       crashPoint("consent-exchange:before-create-commit");
     });
   }
@@ -14906,7 +14918,7 @@ export async function consumeConsentExchangeCode(
         }
       );
   crashPoint("consent-exchange:after-redeem-commit");
-  return result;
+  return result.ok ? { ...result, token: await accessTokenFor(result.token) } : result;
 }
 
 /**
@@ -15241,7 +15253,7 @@ async function approveOwnerDevicePending(
 ): Promise<Record<string, unknown>> {
   const subjectId = requirePersonScope(scope).personId;
   const traceContext = ownerDeviceTraceContext(pending);
-  const token = generateToken();
+  const token = mintAccessTokenId();
   const now = Date.now();
   // Console bearers follow the approving session for both self-issued and
   // device-flow approvals. Other client families stay independently usable,
@@ -15302,8 +15314,8 @@ async function approveOwnerDevicePending(
   const expiresInSeconds =
     approved.token_id === token && ownerSessionIdHash === null
       ? OWNER_TOKEN_TTL_MS / 1000
-      : Math.max(((await introspect(approved.token_id)).exp ?? 0) - Math.floor(Date.now() / 1000), 0);
-  return ownerDeviceApprovalResponse(approved, subjectId, expiresInSeconds);
+      : Math.max(((await introspectStoredToken(approved.token_id)).exp ?? 0) - Math.floor(Date.now() / 1000), 0);
+  return await ownerDeviceApprovalResponse(approved, subjectId, expiresInSeconds);
 }
 
 export async function denyOwnerDeviceAuthorization(
@@ -15392,13 +15404,13 @@ function ownerDeviceExchangeError(row: OwnerDeviceAuthRow, code: string, message
   return attachOwnerDeviceTraceContext(err, row);
 }
 
-function ownerDeviceApprovalResponse(
+async function ownerDeviceApprovalResponse(
   row: OwnerDeviceAuthRow,
   fallbackSubjectId: string,
   expiresInSeconds: number
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   return {
-    access_token: row.token_id,
+    access_token: row.token_id === null ? null : await accessTokenFor(row.token_id),
     expires_in: expiresInSeconds,
     subject_id: row.subject_id || fallbackSubjectId,
     token_type: "Bearer",
@@ -15567,7 +15579,7 @@ export async function exchangeOwnerDeviceCode({
   }
   await requireOwnerDeviceClient(row, clientId);
   await requireApprovedOwnerDeviceCode(row, deviceCode);
-  const tokenInfo = await introspect(row.token_id, { requireConsoleOwnerSessionBinding });
+  const tokenInfo = await introspectStoredToken(row.token_id, { requireConsoleOwnerSessionBinding });
   if (!(tokenInfo.active && tokenInfo.exp)) {
     throw attachOwnerDeviceTraceContext(
       Object.assign(new Error("Owner token is no longer active"), {
@@ -15578,7 +15590,7 @@ export async function exchangeOwnerDeviceCode({
   }
 
   return {
-    access_token: row.token_id,
+    access_token: await accessTokenFor(requireStoredTokenId(row.token_id)),
     expires_in: Math.max(tokenInfo.exp - Math.floor(Date.now() / 1000), 0),
     token_type: "Bearer",
     trace_context: row.trace_id
@@ -15655,14 +15667,14 @@ async function insertPostgresGrantToken(
     }
     await client.query("UPDATE grants SET consumed = TRUE WHERE grant_id = $1", [grantId]);
   }
-  const tokenId = generateToken();
+  const tokenId = mintAccessTokenId();
   await client.query(
     `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, created_at)
      VALUES($1, $2, $3, $4, 'client', $5, $6)`,
     [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]
   );
   await recordPostgresLifecycleCredential(client, {
-    tokenDigest: lifecycleCredentialDigest(tokenId),
+    tokenDigest: digestOfAccessTokenId(tokenId),
     subjectId: subjectId,
     clientId: clientId,
     kind: "access_token",
@@ -15708,10 +15720,10 @@ function insertSqliteGrantTokenInCurrentTransaction({
     }
     exec(referenceQueries.authGrantsMarkConsumed, [grantId]);
   }
-  const tokenId = generateToken();
+  const tokenId = mintAccessTokenId();
   exec(referenceQueries.authTokensInsertClient, [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]);
   recordSqliteLifecycleCredential({
-    tokenDigest: lifecycleCredentialDigest(tokenId),
+    tokenDigest: digestOfAccessTokenId(tokenId),
     subjectId: subjectId,
     clientId: clientId,
     kind: "access_token",
@@ -15726,6 +15738,16 @@ export async function issueToken(
   clientId: string,
   expiresAt: string | null,
   meta: { traceContext?: TraceContext | null; source?: string } = {}
+): Promise<string> {
+  return await accessTokenFor(await issueStoredToken(grantId, subjectId, clientId, expiresAt, meta));
+}
+
+async function issueStoredToken(
+  grantId: string,
+  subjectId: string,
+  clientId: string,
+  expiresAt: string | null,
+  meta: { traceContext?: TraceContext | null; source?: string }
 ): Promise<string> {
   if (isPostgresStorageBackend()) {
     return withPostgresTransaction(async (client) => {
@@ -15763,8 +15785,7 @@ export async function issueToken(
   }
 
   // better-sqlite3 transactions must be synchronous. We prepare the body as a
-  // synchronous function and wrap it; the public export stays `async` because
-  // external callers `await issueToken(...)`.
+  // synchronous function and wrap it.
   return transaction(() => {
     const { grantRow, persistedGrant, tokenId } = insertSqliteGrantTokenInCurrentTransaction({
       clientId,
@@ -15804,7 +15825,7 @@ async function issueOwnerTokenRecord(
   subjectId: string,
   meta: { traceContext?: TraceContext | null; clientId?: string | null; userCode?: string } = {}
 ): Promise<{ tokenId: string; expiresAt: string }> {
-  const tokenId = generateToken();
+  const tokenId = mintAccessTokenId();
   const expiresAt = new Date(Date.now() + OWNER_TOKEN_TTL_MS).toISOString();
   // Record the issuing client_id when the caller knows it (per-token DCR
   // path). Pre-DCR callers pass NULL and the row stays as before.
@@ -15841,7 +15862,7 @@ export async function issueOwnerToken(
   meta: { traceContext?: TraceContext | null; clientId?: string | null; userCode?: string } = {}
 ): Promise<string> {
   const { tokenId } = await issueOwnerTokenRecord(subjectId, meta);
-  return tokenId;
+  return await accessTokenFor(tokenId);
 }
 
 function getInactiveTokenBinding(row: TokenIntrospectionRow): Record<string, unknown> {
@@ -15957,18 +15978,47 @@ function enrichClientTokenIntrospection(
   }
 }
 
+/** An active token was just found under this id, so it is there. */
+function requireStoredTokenId(tokenId: unknown): string {
+  if (!isNonEmptyString(tokenId)) {
+    throw bindingError("grant_invalid", "Stored token has no id");
+  }
+  return tokenId;
+}
+
+interface IntrospectionOptions {
+  requireConsoleOwnerSessionBinding?: boolean;
+}
+
 /**
  * RFC 7662-style introspection with PDPP extensions
  */
 export async function introspect(
   token: unknown,
-  opts: { requireConsoleOwnerSessionBinding?: boolean } = {}
+  opts: IntrospectionOptions = {}
 ): Promise<TokenIntrospectionResult> {
   if (!isNonEmptyString(token)) {
     return { active: false };
   }
-  const row = await getTokenStore().getIntrospection(token);
+  const row = await getTokenStore().getIntrospection(accessTokenIdOf(token));
+  if (row) {
+    return await introspectTokenRow(row, opts);
+  }
+  const tokenId = await accessTokenIdOfAlias(token);
+  return tokenId === null ? { active: false } : await introspectStoredToken(tokenId, opts);
+}
 
+/** The same answer for a token this server names by its stored id. A client never presents that id. */
+async function introspectStoredToken(tokenId: unknown, opts: IntrospectionOptions = {}): Promise<TokenIntrospectionResult> {
+  return isNonEmptyString(tokenId)
+    ? await introspectTokenRow(await getTokenStore().getIntrospection(tokenId), opts)
+    : { active: false };
+}
+
+async function introspectTokenRow(
+  row: TokenIntrospectionRow | null,
+  opts: IntrospectionOptions
+): Promise<TokenIntrospectionResult> {
   if (!row || row.person_disabled_at !== null) {
     return { active: false };
   }

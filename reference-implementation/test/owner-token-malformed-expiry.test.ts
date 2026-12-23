@@ -15,6 +15,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { introspect } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -65,7 +66,7 @@ test("owner token introspection fails closed on malformed expiry (SQLite)", asyn
        VALUES (?, 'owner_local', 'expiry_test_client', 'owner', ?, 0)`
     );
     for (const fixture of FIXTURES) {
-      insert.run(fixture.tokenId, fixture.expiresAt);
+      insert.run(accessTokenIdOf(fixture.tokenId), fixture.expiresAt);
     }
     await assertIntrospectionMatchesFixtures();
   } finally {
@@ -89,7 +90,7 @@ test("owner token introspection fails closed on malformed expiry (PostgreSQL)", 
         await postgresQuery(
           `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, expires_at, revoked)
              VALUES ($1, 'owner_local', 'expiry_test_client', 'owner', $2, FALSE)`,
-          [fixture.tokenId, fixture.expiresAt]
+          [accessTokenIdOf(fixture.tokenId), fixture.expiresAt]
         );
       }
       await assertIntrospectionMatchesFixtures();
@@ -105,9 +106,9 @@ test("owner token expiry is inactive at exact timestamp equality", async (t) => 
     getDb()
       .prepare(
         `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, expires_at, revoked)
-         VALUES ('tok_exact_expiry_fixture', 'owner_local', 'expiry_test_client', 'owner', ?, 0)`
+         VALUES (?, 'owner_local', 'expiry_test_client', 'owner', ?, 0)`
       )
-      .run(new Date(now).toISOString());
+      .run(accessTokenIdOf("tok_exact_expiry_fixture"), new Date(now).toISOString());
     const result = await introspect("tok_exact_expiry_fixture");
     assert.equal(result.active, false);
     assert.equal(result.inactive_reason, "token_expired");

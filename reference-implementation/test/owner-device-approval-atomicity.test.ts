@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -182,7 +183,7 @@ test("owner-device approval retry after rollback mints exactly one introspectabl
   assert.deepEqual(ownerDeviceRow(started.device_code), {
     status: "approved",
     subject_id: "owner_local",
-    token_id: approved.access_token,
+    token_id: accessTokenIdOf(approved.access_token as string),
   });
   assert.equal(countOwnerTokensForClient(), 1);
   assert.equal(countOwnerDeviceEvents(started.device_code, "consent.approved"), 1);
@@ -325,7 +326,7 @@ test("owner-device approval recovery rejects a different authenticated subject",
   assert.deepEqual(ownerDeviceRow(started.device_code), {
     status: "approved",
     subject_id: "owner_A",
-    token_id: ownerA.access_token,
+    token_id: accessTokenIdOf(ownerA.access_token as string),
   });
   assert.equal(countOwnerTokensForClient(), 1, "cross-subject recovery does not remint");
   const tokenState = await introspect(ownerA.access_token);
@@ -356,7 +357,7 @@ test("owner-device approval allows only the claimed subject under mixed concurre
   const row = ownerDeviceRow(started.device_code);
   assert.equal(row.status, "approved");
   assert.equal(row.subject_id, [...approvedSubjects][0]);
-  assert.equal(row.token_id, [...approvedTokens][0]);
+  assert.equal(row.token_id, accessTokenIdOf([...approvedTokens][0] as string));
 });
 
 test("owner-device approval rejects expired rows before owner token issuance", async () => {

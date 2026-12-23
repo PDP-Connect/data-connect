@@ -37,6 +37,7 @@ import {
   currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { upgradePostgresStoredAccessTokens } from "./access-token-upgrade.ts";
 import { GRANT_LIFECYCLE_SCHEMA, POSTGRES_GRANT_FIRST_ENDING_SCHEMA } from "./grant-lifecycle-schema.ts";
 import {
   computePostgresBootstrapSchemaFingerprint,
@@ -2939,6 +2940,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ON tokens(grant_id);
       CREATE INDEX IF NOT EXISTS idx_pg_tokens_client_id
         ON tokens(client_id);
+      CREATE TABLE IF NOT EXISTS access_token_aliases (
+        token_digest TEXT PRIMARY KEY,
+        token_id TEXT NOT NULL REFERENCES tokens(token_id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pg_access_token_aliases_token
+        ON access_token_aliases(token_id);
       CREATE TABLE IF NOT EXISTS consent_exchange_codes (
         code_hash TEXT PRIMARY KEY,
         proof_hash TEXT,
@@ -4998,6 +5006,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresMigrationLedger(client);
     await migratePostgresRetiredCollectionSourceField(client);
     await migratePostgresGrantRequiredFields(client);
+    await upgradePostgresStoredAccessTokens(client);
     await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
     const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
     if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {

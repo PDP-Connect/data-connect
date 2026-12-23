@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
+import { accessTokenFingerprint } from "../../lib/access-token-id.ts";
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
@@ -61,8 +61,8 @@ function toSessionRecord(row: SessionRow): OwnerSessionRecord {
   };
 }
 
-function publicBearerId(token: string): string {
-  return `tok_${createHash("sha256").update(token).digest("base64url")}`;
+function publicBearerId(tokenId: string): string {
+  return `tok_${accessTokenFingerprint(tokenId)}`;
 }
 
 function effectiveBearerExpiry(row: OwnerBearerRow): number {

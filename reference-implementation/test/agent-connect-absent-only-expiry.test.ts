@@ -43,6 +43,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -128,7 +129,7 @@ function seedSqliteAttempt(id: string, grant: Record<string, unknown>, responseJ
       "2026-08-11T12:00:05Z",
       grant.grant_id as string,
       JSON.stringify(grant),
-      TOKEN,
+      accessTokenIdOf(TOKEN),
       responseJson
     );
   // The attempt store gates redemption on a live, unrevoked token.
@@ -137,7 +138,7 @@ function seedSqliteAttempt(id: string, grant: Record<string, unknown>, responseJ
       `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, expires_at, revoked, created_at)
        VALUES(?, 'owner-1', 'research-app', 'access', NULL, 0, '2026-08-11T12:00:00Z')`
     )
-    .run(TOKEN);
+    .run(accessTokenIdOf(TOKEN));
 }
 
 test(
@@ -312,7 +313,7 @@ function seedSqlitePackageShapedAttempt(id: string, packageGrant: Record<string,
          device_code, user_code, params_json, status, subject_id, grant_id, token_id, created_at, expires_at, approved_at
        ) VALUES(?, ?, '{}', 'approved', 'owner-1', ?, ?, '2026-08-11T12:00:00Z', '2036-08-11T12:00:00Z', '2026-08-11T12:00:05Z')`
     )
-    .run(deviceCode, `user-${id}`, packageId, TOKEN);
+    .run(deviceCode, `user-${id}`, packageId, accessTokenIdOf(TOKEN));
   // NO `grants` row on purpose: that absence is what routes recovery through
   // `package_json`.
   getDb()
@@ -326,7 +327,7 @@ function seedSqlitePackageShapedAttempt(id: string, packageGrant: Record<string,
       `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, expires_at, revoked, created_at)
        VALUES(?, 'owner-1', 'research-app', 'access', NULL, 0, '2026-08-11T12:00:00Z')`
     )
-    .run(TOKEN);
+    .run(accessTokenIdOf(TOKEN));
 }
 
 test(
@@ -442,7 +443,7 @@ async function seedPostgresAttempt(
       "2026-08-11T12:00:05Z",
       grant.grant_id as string,
       JSON.stringify(grant),
-      TOKEN,
+      accessTokenIdOf(TOKEN),
       responseJson,
     ]
   );
@@ -450,7 +451,7 @@ async function seedPostgresAttempt(
     `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, expires_at, revoked, created_at)
      VALUES($1, 'owner-1', 'research-app', 'access', NULL, FALSE, '2026-08-11T12:00:00Z')
      ON CONFLICT (token_id) DO NOTHING`,
-    [TOKEN]
+    [accessTokenIdOf(TOKEN)]
   );
 }
 

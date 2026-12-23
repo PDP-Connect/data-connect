@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -296,7 +297,7 @@ test("source declaration snapshot survives same-version replacement and deletion
       .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
       .run(persistedGrantJson, approved.grant.grant_id);
 
-    getDb().prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?").run("client_tampered", approved.token);
+    getDb().prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?").run("client_tampered", accessTokenIdOf(approved.token));
     assert.equal(
       (await introspect(approved.token)).active,
       false,
@@ -304,7 +305,7 @@ test("source declaration snapshot survives same-version replacement and deletion
     );
     getDb()
       .prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?")
-      .run(driver.getRegisteredClientId(), approved.token);
+      .run(driver.getRegisteredClientId(), accessTokenIdOf(approved.token));
 
     const tokenCountBefore = (
       getDb().prepare("SELECT COUNT(*) AS count FROM tokens WHERE grant_id = ?").get(approved.grant.grant_id) as {
@@ -885,9 +886,9 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
       .prepare("SELECT package_json FROM grant_packages WHERE package_id = ?")
       .get(packageId) as { package_json: string };
     assert.equal((await introspect(result.token)).active, true);
-    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_tampered", result.token);
+    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_tampered", accessTokenIdOf(result.token as string));
     assert.equal((await introspect(result.token)).active, false, "package token binding mismatch must fail closed");
-    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_local", result.token);
+    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_local", accessTokenIdOf(result.token as string));
     const memberRow = getDb()
       .prepare(
         `SELECT gm.grant_id, gm.token_id, g.grant_json

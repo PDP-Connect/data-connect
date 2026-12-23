@@ -16,6 +16,7 @@
  * the AS writes them).
  */
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -409,12 +410,12 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				if (spec.backend === "postgres") {
 					await postgresQuery(
 						"UPDATE pending_consents SET grant_id = $1, token_id = $2 WHERE device_code = $3",
-						[pkg.packageId, pkg.packageToken, approved.deviceCode],
+						[pkg.packageId, accessTokenIdOf(pkg.packageToken), approved.deviceCode],
 					);
 				} else {
 					getDb()
 						.prepare("UPDATE pending_consents SET grant_id = ?, token_id = ? WHERE device_code = ?")
-						.run(pkg.packageId, pkg.packageToken, approved.deviceCode);
+						.run(pkg.packageId, accessTokenIdOf(pkg.packageToken), approved.deviceCode);
 				}
 				const resumed = await approveGrant(approved.deviceCode);
 				assert.deepEqual(

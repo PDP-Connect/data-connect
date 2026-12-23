@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -759,7 +760,7 @@ describe("PDPP CLI smoke", () => {
         SET expires_at = ?
         WHERE token_id = ?
       `)
-          .run(new Date(Date.now() - 60_000).toISOString(), approved.token);
+          .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
 
         const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
@@ -823,7 +824,7 @@ describe("PDPP CLI smoke", () => {
             SET expires_at = ?
             WHERE token_id = ?
           `)
-            .run(new Date(Date.now() - 60_000).toISOString(), approved.token);
+            .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
           return Promise.resolve(server);
         },
       },
@@ -951,7 +952,7 @@ describe("PDPP CLI smoke", () => {
             SET expires_at = ?
             WHERE token_id = ?
           `)
-              .run(new Date(Date.now() - 60_000).toISOString(), approved.token);
+              .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
             return Promise.resolve(server);
           },
         },

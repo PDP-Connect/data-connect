@@ -43,7 +43,6 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-
 import {
   getGrantPackageAccess,
   getGrantPackageForOwner,
@@ -61,6 +60,7 @@ import {
   computeHostedMcpDecisionDigest,
   type HostedMcpConsentChallengeModel,
 } from "../server/routes/as-consent-ui-helpers.ts";
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
@@ -685,7 +685,7 @@ if (POSTGRES_URL) {
       assert.ok(bearer.expires_at, "every family-linked package bearer has an expiry");
       // biome-ignore lint/performance/noAwaitInLoops: Each persisted family bearer is an independent security assertion.
       const introspection = await fetchJson(`${asUrl}/introspect`, {
-        body: new URLSearchParams({ token: bearer.token_id }).toString(),
+        body: new URLSearchParams({ token: await accessTokenFor(bearer.token_id) }).toString(),
         headers: introspectionHeaders,
         method: "POST",
       });

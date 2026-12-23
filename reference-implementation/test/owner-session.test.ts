@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
@@ -225,7 +226,7 @@ test("Postgres owner-session store supports device replacement, revocation, and 
         await postgresQuery(
           `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, expires_at, created_at)
            VALUES($1, $2, $3, 'owner', $4, $5)`,
-          [bearerSecret, subjectId, "owner-session-postgres-test-client", new Date(Date.now() + 60_000).toISOString(), now]
+          [accessTokenIdOf(bearerSecret), subjectId, "owner-session-postgres-test-client", new Date(Date.now() + 60_000).toISOString(), now]
         );
         const bearers = await controller.listOwnerBearers(subjectId);
         assert.equal(bearers.length, 1);
@@ -235,7 +236,7 @@ test("Postgres owner-session store supports device replacement, revocation, and 
         assert.equal(await controller.revokeOwnerBearer(subjectId, bearers[0]!.id), true);
         const revoked = await postgresQuery<{ revoked: boolean }>(
           "SELECT revoked FROM tokens WHERE token_id = $1",
-          [bearerSecret]
+          [accessTokenIdOf(bearerSecret)]
         );
         assert.equal(revoked.rows[0]?.revoked, true);
       } finally {

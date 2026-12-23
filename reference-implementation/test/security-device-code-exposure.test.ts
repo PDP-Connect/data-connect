@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 //       reference-implementation-architecture/spec.md (§7 follow-up).
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
@@ -634,7 +635,7 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
       assert.equal(polled.status, 200);
       const tokenId = (polled.body as { access_token?: string }).access_token;
       assert.ok(tokenId);
-      const row = getDb().prepare("SELECT subject_id FROM tokens WHERE token_id = ?").get(tokenId) as { subject_id: string } | undefined;
+      const row = getDb().prepare("SELECT subject_id FROM tokens WHERE token_id = ?").get(accessTokenIdOf(tokenId)) as { subject_id: string } | undefined;
       assert.equal(row?.subject_id, "owner_local", "naming the install's own person is the same as not naming one");
     });
   });

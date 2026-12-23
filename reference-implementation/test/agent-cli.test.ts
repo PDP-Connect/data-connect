@@ -13,6 +13,7 @@
  *   - secret-redaction: status output never contains token material
  */
 
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -242,12 +243,12 @@ async function pollAgentConnectToken({
   return { body, resp };
 }
 
-function sqliteCommittedTokenForRequestUri(requestUri: string): string {
+function sqliteCommittedTokenForRequestUri(requestUri: string): Promise<string> {
   const deviceCode = parsePendingConsentRequestUri(requestUri);
   assert.ok(deviceCode, "request_uri should parse to device code");
   const row = getOne<{ token_id?: string | null }>(referenceQueries.authPendingConsentsGetByDeviceCode, [deviceCode]);
   assert.ok(row?.token_id, "approved pending consent should retain committed token_id");
-  return row.token_id;
+  return accessTokenFor(row.token_id);
 }
 
 function sqliteApprovalIdForRequestUri(requestUri: string): string {
@@ -281,7 +282,7 @@ async function postgresCommittedTokenForRequestUri(requestUri: string): Promise<
   );
   const token = result.rows[0]?.token_id;
   assert.ok(token, "approved pending consent should retain committed token_id");
-  return token;
+  return accessTokenFor(token);
 }
 
 async function tokenIsIntrospectionActive(asUrl: string, token: string): Promise<boolean> {
@@ -876,7 +877,7 @@ test("agent-connect: crash-completed approval that expires before poll revokes c
       COMPLETION_SEAM_CRASH_PATTERN
     );
     __setAgentConnectCompleteFailureForTest(null);
-    const committedToken = sqliteCommittedTokenForRequestUri(staged.request_uri);
+    const committedToken = await sqliteCommittedTokenForRequestUri(staged.request_uri);
     assert.equal(await tokenIsIntrospectionActive(asUrl, committedToken), true);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -912,7 +913,7 @@ test("agent-connect: prune reconciles crash-completed expired approval before de
       COMPLETION_SEAM_CRASH_PATTERN
     );
     __setAgentConnectCompleteFailureForTest(null);
-    const committedToken = sqliteCommittedTokenForRequestUri(staged.request_uri);
+    const committedToken = await sqliteCommittedTokenForRequestUri(staged.request_uri);
     assert.equal(await tokenIsIntrospectionActive(asUrl, committedToken), true);
     await new Promise((resolve) => setTimeout(resolve, 10));
 

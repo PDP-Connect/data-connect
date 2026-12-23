@@ -7,6 +7,7 @@ const FORCED_ORDINARY_DENIAL_ROLLBACK_RE = /forced ordinary denial rollback/;
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -759,7 +760,7 @@ test("security: harden consent token handoff", async (t) => {
 // the bearer as invalid; redemption must refuse it too and leave the code
 // unredeemed. The UPDATE models inconsistent persisted state, not an API.
 function redeemedAtForToken(token: string): string | null {
-  const row = getDb().prepare("SELECT redeemed_at FROM consent_exchange_codes WHERE token_id = ?").get(token) as {
+  const row = getDb().prepare("SELECT redeemed_at FROM consent_exchange_codes WHERE token_id = ?").get(accessTokenIdOf(token)) as {
     redeemed_at: string | null;
   };
   return row.redeemed_at;
@@ -768,7 +769,7 @@ function redeemedAtForToken(token: string): string | null {
 function driftTokenSubject(token: string): void {
   const changed = getDb()
     .prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?")
-    .run("owner_injected_inconsistent_binding", token);
+    .run("owner_injected_inconsistent_binding", accessTokenIdOf(token));
   assert.equal(changed.changes, 1);
 }
 

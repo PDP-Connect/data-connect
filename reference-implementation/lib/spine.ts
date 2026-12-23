@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { deriveTokenAuditId } from "./access-token-id.ts";
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
 import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
@@ -30,7 +31,6 @@ import {
   encodeCursor as wrapperEncodeCursor,
 } from "./db.ts";
 import {
-  deriveTokenAuditId,
   normalizeDeviceAuditFields,
   postgresEmitSpineEvent,
   postgresGetInstanceRunTerminalEventForMaintenance,

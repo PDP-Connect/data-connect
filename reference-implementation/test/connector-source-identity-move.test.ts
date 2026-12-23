@@ -11,6 +11,7 @@
  * Runs on SQLite, and on PostgreSQL 18 when PDPP_TEST_POSTGRES_URL is set.
  */
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -211,7 +212,7 @@ async function seedReferences(backend: Backend): Promise<void> {
     await postgresQuery(
       `INSERT INTO tokens(token_id,grant_id,subject_id,client_id,token_kind)
        VALUES($1,$2,'owner','client-move','client')`,
-      [OLD_TOKEN, GRANT_LEGACY]
+      [accessTokenIdOf(OLD_TOKEN), GRANT_LEGACY]
     );
     await postgresQuery(
       `INSERT INTO grant_packages(package_id, subject_id, client_id, status, package_json, created_at, approved_at)
@@ -258,7 +259,7 @@ async function seedReferences(backend: Backend): Promise<void> {
     insertGrant.run(grantId, grantJson(grantId, sourceId), ISSUED_AT);
   }
   db.prepare(`INSERT INTO tokens(token_id,grant_id,subject_id,client_id,token_kind)
-    VALUES(?,?,'owner','client-move','client')`).run(OLD_TOKEN, GRANT_LEGACY);
+    VALUES(?,?,'owner','client-move','client')`).run(accessTokenIdOf(OLD_TOKEN), GRANT_LEGACY);
   db.prepare(
     `INSERT INTO grant_packages(package_id, subject_id, client_id, status, package_json, created_at, approved_at)
      VALUES(?, 'owner', 'client-move', 'active', '{}', ?, ?)`

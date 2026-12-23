@@ -8,6 +8,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { deriveTokenAuditId } from "./access-token-id.ts";
 import type { PoolClient } from "pg";
 import { type PersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import {
@@ -134,16 +135,6 @@ export async function postgresListAppAccess(
     connections.rows,
     new Set(recorded.rows.map((row) => row.client_id))
   );
-}
-
-/**
- * Shared by both spine append backends and auth event builders. Keep full
- * SHA-256 entropy, and never hash an already-normalized audit id again.
- */
-export function deriveTokenAuditId(tokenId: string): string {
-  return /^tokfp_[A-Za-z0-9_-]{43}$/.test(tokenId)
-    ? tokenId
-    : `tokfp_${createHash("sha256").update(tokenId).digest("base64url")}`;
 }
 
 /** One-way, stable correlation key for redeemable device polling credentials. */
