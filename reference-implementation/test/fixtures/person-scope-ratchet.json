@@ -373,6 +373,7 @@
     "server/stores/device-exporter-store.ts#createPostgresDeviceExporterStore.resolveOrCreateEnrollmentDevice": 1,
     "server/stores/device-exporter-store.ts#createSqliteDeviceExporterStore.listDevices": 1,
     "server/stores/device-exporter-store.ts#createSqliteDeviceExporterStore.resolveOrCreateEnrollmentDevice": 1,
+    "server/stores/grant-lifecycle-operation.ts#recordPersonTokens": 1,
     "server/stores/grant-lifecycle-storage.ts#manyForOwner": 1,
     "server/stores/owner-device-auth-store.ts#createOwnerDeviceAuthStore.initiate": 1,
     "server/stores/owner-device-auth-store.ts#createOwnerDeviceAuthStore.reserveCodeGuess": 1,

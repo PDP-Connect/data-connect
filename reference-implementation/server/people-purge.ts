@@ -3,6 +3,7 @@
 
 import { lockPersonAccessExclusive } from "./access-keys.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { inOneTransaction, recordPersonTokens } from "./stores/grant-lifecycle-operation.ts";
 import { realpath, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
@@ -42,6 +43,8 @@ export async function purgeExpiredPeople({
         ? await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => Boolean((await tx.query(checkReady, [subject, cutoff]))[0]))
         : await withSqlitePeopleFence((tx) => Boolean(tx.query(checkReady, [subject, cutoff])[0]));
       if (!ready) continue;
+      // While the tokens are still there: an app that asks about a deletion request only later is known by them.
+      await inOneTransaction(() => recordPersonTokens(subject));
       // The deadline closes the bring-back route before any deletion is
       // attempted. Fragments go before their canonical connection; the
       // normal connection deletion refuses to orphan a fragment.
