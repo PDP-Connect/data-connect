@@ -15,7 +15,7 @@
     "8.L2247a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A page link is stored with the context of its first page and is refused with any other: the person, the connections read, the stream, the fields that were asked for or that the view stands for, expansions, order, filters and the `changes_since` token (reference-implementation/server/routes/rs-read.ts:289-327). The page size is not part of it.",
+  "statement": "A page link is stored with the context of its first page and is refused with any other: the person, the connections read, the stream, the fields that were asked for or that the view stands for, expansions, order, filters and the `changes_since` token (reference-implementation/server/routes/rs-read.ts:308-346). The page size is not part of it.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

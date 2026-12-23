@@ -15,7 +15,7 @@
     "7-1477-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A stored permission in an old or unknown form makes its token inactive, and the app gets 401 \"Fresh consent is required\" (reference-implementation/server/index.ts:2634-2654).",
+  "statement": "A stored permission in an old or unknown form makes its token inactive, and the app gets 401 \"Fresh consent is required\" (reference-implementation/server/index.ts:2637-2657).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

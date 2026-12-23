@@ -15,7 +15,7 @@
     "8.L2498c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server defines one Core contract identifier, CORE_API_VERSION = \"0.1\", and no second identifier is selected in the negotiation code (reference-implementation/server/index.ts:2739-2755). A different valid token receives unsupported_version rather than being served as 0.1 (reference-implementation/server/index.ts:2757-2781). This covers the present single-contract product only; it does not show a future incompatible contract, which would need its own identifier before being served (reference-implementation/server/index.ts:2739-2740).",
+  "statement": "The server defines one Core contract identifier, CORE_API_VERSION = \"0.1\", and no second identifier is selected in the negotiation code (reference-implementation/server/index.ts:2742-2758). A different valid token receives unsupported_version rather than being served as 0.1 (reference-implementation/server/index.ts:2760-2784). This covers the present single-contract product only; it does not show a future incompatible contract, which would need its own identifier before being served (reference-implementation/server/index.ts:2742-2743).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

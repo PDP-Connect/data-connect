@@ -15,7 +15,7 @@
     "7.23-6"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Token exchange and renewal check the grant again inside the transaction that issues the token. Introspection and the grant's lifecycle answer read the saved grant at each call. The data routes ask introspection about the token on each request (reference-implementation/server/index.ts:8122-8131); the steps of one assistant request share one answer for at most 60 seconds (reference-implementation/server/request-introspection-scope.ts:46).",
+  "statement": "Token exchange and renewal check the grant again inside the transaction that issues the token. Introspection and the grant's lifecycle answer read the saved grant at each call. The data routes ask introspection about the token on each request (reference-implementation/server/index.ts:8125-8134); the steps of one assistant request share one answer for at most 60 seconds (reference-implementation/server/request-introspection-scope.ts:46).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

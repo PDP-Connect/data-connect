@@ -15,7 +15,7 @@
     "8.L1960b"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An owner read carries no grant. Inside the server the read functions take a small object that only names the stream (reference-implementation/server/index.ts:4073-4077). It has no ID and no terms, is not stored, and is not a client grant.",
+  "statement": "An owner read carries no grant. Inside the server the read functions take a small object that only names the stream (reference-implementation/server/index.ts:4076-4080). It has no ID and no terms, is not stored, and is not a client grant.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

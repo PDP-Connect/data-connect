@@ -15,7 +15,7 @@
     "7.23-9"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The data routes do not decide a grant's status themselves. They ask the authorization server about the token on each request (reference-implementation/server/index.ts:8122-8131), and that answer is computed from the saved grant.",
+  "statement": "The data routes do not decide a grant's status themselves. They ask the authorization server about the token on each request (reference-implementation/server/index.ts:8125-8134), and that answer is computed from the saved grant.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

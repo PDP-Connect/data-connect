@@ -15,7 +15,7 @@
     "8.12-11"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An app's request with `expand` or `expand_limit` is refused with 400 `invalid_request` from the request alone (reference-implementation/server/record-filters.ts:97-122). List and single-record reads call this check before they look up the source's declaration (reference-implementation/server/routes/rs-read.ts:240-242).",
+  "statement": "An app's request with `expand` or `expand_limit` is refused with 400 `invalid_request` from the request alone (reference-implementation/server/record-filters.ts:97-122). List and single-record reads call this check before they look up the source's declaration (reference-implementation/server/routes/rs-read.ts:259-261).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

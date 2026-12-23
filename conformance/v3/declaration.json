@@ -65,11 +65,11 @@
     },
     "live-passthrough": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L2964"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L2983"
     },
     "multiple-http-contracts": {
       "answer": false,
-      "source": "repo:reference-implementation/server/index.ts#L2763"
+      "source": "repo:reference-implementation/server/index.ts#L2766"
     },
     "non-expiring-tokens": {
       "answer": false,
@@ -89,7 +89,7 @@
     },
     "signed-blob-redirect": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4086-L4186"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4101-L4201"
     },
     "owner-narrowing": {
       "answer": true,
