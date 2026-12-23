@@ -2,7 +2,7 @@
   "feature": "signed-blob-redirect",
   "whatItIs": "Files are handed out through short-lived signed links to another store, instead of directly.",
   "answer": "DataConnect does not offer signed-blob-redirect on this deployment",
-  "evidence": "`reference-implementation/server/routes/rs-read.ts:4084-4194` is the one route that returns a file. It ends in `reference-implementation/server/routes/rs-read.ts:4188`, which sends the stored bytes and no redirect.",
+  "evidence": "`reference-implementation/server/routes/rs-read.ts:4096-4216` is the one route that returns a file. It ends in `reference-implementation/server/routes/rs-read.ts:4201`, which sends the stored bytes and no redirect.",
   "core": "2364-2374: signed retrieval is an optional storage delegation, not required for direct byte serving.",
   "tests": [
     "family:8.L2373a/blob-location-verifies-with-storage-authority",
