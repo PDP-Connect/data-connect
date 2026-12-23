@@ -2151,6 +2151,8 @@ CREATE TABLE IF NOT EXISTS records (
   version       INTEGER NOT NULL DEFAULT 1,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
+  -- Set only by an owner's delete of one record: the JSON array of fields record_json kept (record-erasure.ts).
+  owner_erased_kept_fields TEXT,
   UNIQUE(connector_instance_id, stream, record_key)
 );
 
@@ -2180,6 +2182,7 @@ CREATE TABLE IF NOT EXISTS record_changes (
   emitted_at    TEXT NOT NULL,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
+  owner_erased_kept_fields TEXT,
   PRIMARY KEY(connector_instance_id, stream, version)
 );
 
@@ -7635,6 +7638,9 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   migrateRecordSemanticTimeColumn(raw);
   // Deliberately nullable: existing writes do not prove when a record was first copied.
   addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
+  // NULL for every row an owner's delete has not erased, so existing rows need no value.
+  addColumnIfMissing(raw, "records", "owner_erased_kept_fields", "TEXT");
+  addColumnIfMissing(raw, "record_changes", "owner_erased_kept_fields", "TEXT");
   // SQLite stores the CREATE statement without IF NOT EXISTS. Keep the
   // already-current definitions rather than rebuilding their index trees on every boot.
   const existingIndex = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?");
@@ -7894,6 +7900,9 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
       installSqliteRecordLiveCounts(scope, raw);
     })
     .immediate();
+  // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
+  // migrations above, one of which rebuilds that table; the setting is stored in the database.
+  raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
 }
 
 /**

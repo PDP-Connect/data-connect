@@ -35,7 +35,7 @@ export type CompiledFilter =
   | (ClientFilter & { fieldSchema?: never; operators?: never })
   | { field: string; kind: "exact"; value: string }
   | { field: string; kind: "range"; fieldSchema: Schema; operators: Record<string, number | string>; typedOperators?: Record<string, string> };
-interface CompiledFilterInput {
+export interface CompiledFilterInput {
   type?: FilterField["type"];
   operator?: string | null;
   field: string;

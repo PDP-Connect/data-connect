@@ -1023,7 +1023,18 @@ export async function applyCompaction({ pool, plan, runId }: ApplyCompactionInpu
       );
     }
 
+    // A record the owner deleted since the plan keeps every version, and no backup table may copy it.
+    const erased = await client.query<{ record_key: string }>(
+      `SELECT record_key FROM records
+        WHERE connector_instance_id = $1 AND stream = $2 AND owner_erased_kept_fields IS NOT NULL`,
+      [plan.connectorInstanceId, plan.stream]
+    );
+    const erasedKeys = new Set(erased.rows.map((row) => row.record_key));
+
     for (const [recordKey, versions] of plan.removableByKey) {
+      if (erasedKeys.has(recordKey)) {
+        continue;
+      }
       const versionsAsNumbers = versions.map(Number);
       const successors = await client.query<{ floor: string | null }>(
         `SELECT MAX((SELECT MIN(n.version) FROM record_changes n

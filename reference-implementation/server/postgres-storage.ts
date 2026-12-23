@@ -4057,6 +4057,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         deleted_at TEXT,
         cursor_value TEXT,
         primary_key_text TEXT NOT NULL,
+        owner_erased_kept_fields TEXT,
         UNIQUE(connector_instance_id, stream, record_key)
       );
       CREATE TABLE IF NOT EXISTS record_changes (
@@ -4069,6 +4070,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         emitted_at TEXT NOT NULL,
         deleted BOOLEAN NOT NULL DEFAULT FALSE,
         deleted_at TEXT,
+        owner_erased_kept_fields TEXT,
         PRIMARY KEY(connector_instance_id, stream, version)
       );
       CREATE TABLE IF NOT EXISTS version_counter (
@@ -4991,7 +4993,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await migratePostgresRunHistoryCompletedAtNullable(client, log);
     await migratePostgresRunHistorySchedulerManagedDefault(client, { log });
     await migratePostgresConnectorMaintenanceCursorNameCheck(client);
-    await ensurePostgresRecordsPlacementColumns(client, { log });
+    await ensurePostgresRecordColumns(client, { log });
     await retryPostgresRunHistoryMigrationTimeout(
       "record and blob search instance columns",
       { lockTimeoutMs: 5_000, statementTimeoutMs: 30 * 60_000 },
@@ -7831,31 +7833,43 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
  * later read and write on `records` behind it, so with a long transaction on `records` an unbounded wait keeps the
  * service from starting. So the ALTER runs only when the column is missing, and then under the bounded lock wait and
  * retry of the run_history repairs: a contended `records` stops boot with a typed, resumable error. Ingest and the
- * placement reads need the columns, so boot does not serve without them.
+ * placement reads need the columns, so boot does not serve without them. `owner_erased_kept_fields` on `records` and
+ * `record_changes` (nullable, so existing rows stay NULL: never erased) is added the same way.
  */
-async function ensurePostgresRecordsPlacementColumns(
+async function ensurePostgresRecordColumns(
   client: PoolClient,
   { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
 ): Promise<void> {
   const columns = [
     { column: "semantic_time", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''" },
     { column: "first_copied_at", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS first_copied_at TEXT" },
+    {
+      column: "owner_erased_kept_fields",
+      ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS owner_erased_kept_fields TEXT",
+    },
+    {
+      column: "owner_erased_kept_fields",
+      ddl: "ALTER TABLE record_changes ADD COLUMN IF NOT EXISTS owner_erased_kept_fields TEXT",
+      table: "record_changes",
+    },
   ] as const;
-  for (const { column, ddl } of columns) {
+  for (const entry of columns) {
+    const { column, ddl } = entry;
+    const table = "table" in entry ? entry.table : "records";
     // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
-    if (await hasPostgresColumn(client, "records", column)) {
+    if (await hasPostgresColumn(client, table, column)) {
       continue;
     }
     // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
     await retryPostgresRunHistoryMigrationTimeout(
-      `records ${column} column`,
+      `${table} ${column} column`,
       PG_RUN_HISTORY_DEFAULT_TIMEOUTS,
       log,
       () =>
         withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
           await client.query(ddl);
         }),
-      { data: "the records placement columns", tables: "records" }
+      { data: "the records columns", tables: table }
     );
   }
 }
@@ -8250,7 +8264,7 @@ async function ensurePostgresChangesFloor(scope: SystemScope, client: PoolClient
 
 async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient): Promise<void> {
   await withPostgresAdvisoryLock(client, RECORDS_BLOB_SEARCH_INDEX_LOCK_ID, async () => {
-    // semantic_time and first_copied_at are added by `ensurePostgresRecordsPlacementColumns`, under a bounded lock wait.
+    // semantic_time and first_copied_at are added by `ensurePostgresRecordColumns`, under a bounded lock wait.
     // Existing rows keep semantic_time ''; the substrate read COALESCEs '' -> emitted_at, so the merged-timeline sort is
     // no worse than the prior order until the chunked per-record semantic backfill (Step B) populates the real values.
     // New writes set semantic_time at ingest.

@@ -97,6 +97,7 @@ import { type PersonScope, requirePersonScope, requireSystemScope, type SystemSc
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
+  type PostgresContentErasure,
   postgresDeleteRecord,
   postgresGetDatasetBlobBytes,
   postgresGetDatasetRecordChangesBytes,
@@ -192,6 +193,8 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
+import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, passedFiltersAtHorizon } from "./record-erasure.ts";
+import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
 import { createStorageBackend } from "./storage-backend.ts";
@@ -306,6 +309,7 @@ interface RecordIngestOptions {
 interface CurrentRecordRow {
   deleted: boolean | number;
   emitted_at: string | null;
+  owner_erased_kept_fields?: string | null;
   record_json: string | null;
   version: number;
 }
@@ -472,6 +476,7 @@ interface SnapshotRow {
   deleted: boolean | number;
   deleted_at: string | null;
   emitted_at: string;
+  owner_erased_kept_fields?: string | null;
   record_json: string | null;
   version: number;
 }
@@ -480,6 +485,8 @@ interface RecordSnapshot {
   deleted: boolean;
   deleted_at: string | null;
   emitted_at: string;
+  /** Set when an owner's delete erased this version (record-erasure.ts). */
+  erasedKept: ReadonlySet<string> | null;
   record_key: string;
   version: number;
 }
@@ -4938,6 +4945,7 @@ function getSnapshotAtVersion(
     deleted: !!row.deleted,
     deleted_at: row.deleted_at,
     emitted_at: row.emitted_at,
+    erasedKept: erasedKeptFields(row.owner_erased_kept_fields),
     record_key: recordKey,
     version: row.version,
   };
@@ -5063,7 +5071,7 @@ function validateSqliteChangesWindow(
   // incomplete page.
   const floor = counter?.changes_floor ?? 0;
   if ((since > 0 && since < floor) || (sessionMax !== null && sessionMax < floor)) {
-    throw codedError("changes_since cursor predates pruned change history; full re-sync required", "cursor_expired");
+    throw codedError(EXPIRED_HISTORY_MESSAGE, "cursor_expired");
   }
   // The counter only grows within a generation, so a token or page cursor past
   // the head names versions this database never issued, as after restoring an
@@ -5089,11 +5097,15 @@ function resolveChangedRecord(
   const previous = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, since);
   const current = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, candidate.version);
 
-  const previousVisible = isVisibleSnapshot(previous, effective);
+  // Whether this read held the record at the horizon, by the caller's grant and by its request filter.
+  const served =
+    previous && isVisibleSnapshot(previous, effective) && passedFiltersAtHorizon(previous, compiledFilters)
+      ? previous
+      : null;
   const currentVisible = isVisibleSnapshot(current, effective);
 
   if (current?.deleted) {
-    if (!(previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters))) {
+    if (!served) {
       return null;
     }
     const deletedRecord: ResponseRecord = {
@@ -5109,9 +5121,11 @@ function resolveChangedRecord(
     return deletedRecord;
   }
 
-  if (!(currentVisible && current?.data && passesRequestFilters(current.data, compiledFilters))) {
+  // An erased version that is not the delete entry means the owner deleted the record after this session's horizon.
+  // It cannot be judged by the filter any more; the session holds it back, and the next one reports the delete.
+  if (!(currentVisible && current?.data && (current.erasedKept || passesRequestFilters(current.data, compiledFilters)))) {
     // The record still exists but left this read's window or filter. Core §4 "Visibility": one removal, without a time.
-    if (current && previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)) {
+    if (current && served) {
       const tombstone: ResponseRecord = {
         object: "record",
         stream,
@@ -5126,12 +5140,12 @@ function resolveChangedRecord(
   }
 
   const previousEligibility =
-    !candidate.retell && previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)
-      ? projectFields(previous.data, effective.eligibilityFields ?? undefined)
-      : null;
+    !candidate.retell && served?.data ? projectFields(served.data, effective.eligibilityFields ?? undefined) : null;
   const currentEligibility = projectFields(current.data, effective.eligibilityFields ?? undefined);
 
-  if (previousEligibility && JSON.stringify(previousEligibility) === JSON.stringify(currentEligibility)) {
+  // An erased version compares as changed: what is left of it says nothing about what it held.
+  const comparable = previousEligibility && !(served?.erasedKept || current.erasedKept);
+  if (comparable && JSON.stringify(previousEligibility) === JSON.stringify(currentEligibility)) {
     return null;
   }
   const changeRecord: ResponseRecord = {
@@ -6257,9 +6271,30 @@ export function deleteRecord(
   );
 }
 
+/** Erases the content of an owner-deleted record inside the PostgreSQL delete's own transaction. */
+function postgresOwnerErasure(connectorInstanceId: string, stream: string, recordId: string): PostgresContentErasure {
+  return async (client, facts) => {
+    const context = { connectorInstanceId, recordId, stream };
+    maybeDeleteFault("after-record-changes-append", context);
+    const erased = await erasePostgresRecordContent(
+      client,
+      { ...facts, connectorInstanceId, recordKey: recordId, stream },
+      facts.primaryKeyText
+    );
+    maybeDeleteFault("after-content-erase", context);
+    return erased;
+  };
+}
+
 async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget, stream: string, recordId: string) {
   if (isPostgresStorageBackend()) {
-    const outcome = await postgresDeleteRecord(storageTarget, stream, recordId);
+    const connectorInstance = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
+    const outcome = await postgresDeleteRecord(
+      storageTarget,
+      stream,
+      recordId,
+      postgresOwnerErasure(connectorInstance, stream, recordId)
+    );
     if (outcome.changed) {
       const connectorId = connectorIdForStorageTarget(storageTarget);
       const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
@@ -6290,6 +6325,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const now = nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();
+  const declared = getDeclaredStream(connectorId, stream);
 
   const outcome = writeTransaction<{ kind: "changed"; version: number } | { kind: "noop" }>(() => {
     const current = getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
@@ -6337,6 +6373,18 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       stream,
     });
 
+    // The delete is permanent: the content of the row and of every version goes in this same transaction.
+    eraseSqliteRecordContent({
+      connectorInstanceId,
+      consentTimeField: declared?.consent_time_field,
+      deleteVersion: nextVersion,
+      primaryKey: normalizePrimaryKey(declared?.primary_key),
+      recordKey: recordId,
+      stream,
+    });
+
+    maybeDeleteFault("after-content-erase", { connectorId, connectorInstanceId, nextVersion, recordId, stream });
+
     const { prunedBytesForDelta, prunedRowsForDelta } = pruneRecordChangeHistory(
       connectorInstanceId,
       stream,
@@ -6352,6 +6400,8 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       recordHistoryJsonBytesDelta: byteLength(current.record_json) - prunedBytesForDelta,
       stream,
     });
+    // Atomic with the delete, as on ingest: a failed index step is then repaired by the reconcile.
+    markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, now, false);
 
     return { kind: "changed", version: nextVersion };
   });
