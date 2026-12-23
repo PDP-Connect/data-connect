@@ -71,6 +71,7 @@ const manifest = (connector, source) => ({
       name: "placeholder",
       primary_key: ["id"],
       schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+      selection: { fields: true, resources: true },
       semantics: "mutable_state",
     },
   ],

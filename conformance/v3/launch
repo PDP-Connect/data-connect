@@ -182,7 +182,7 @@ PY
     exit
   fi
   # `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending, then
-  # starts the server again with the same credentials and writes `resumed`.
+  # starts the server again, issues a new bearer for the owner and writes `resumed`.
   ACTIVE="$PDPP_STATE_DIR/active-server"
   { IFS= read -r pid && IFS= read -r stamp && IFS= read -r state; } < "$ACTIVE/identity" || die "no server is running"
   rm -f -- "$ACTIVE/resumed"
@@ -377,12 +377,17 @@ owner_bearer() {
 # The signed-in browser session the owner's own pages and controls take. It lasts longer than any run.
 session_of() { awk '$6 == "pdpp_owner_session" { print $7 }' "$1"; }
 
-page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
-csrf="$(printf '%s' "$page" | csrf_of)"
-[ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
-code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
-  --data-urlencode "signInName=first" --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
-case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
+# Signs the first owner in with the password and leaves the session in cookie jar $JAR.
+sign_in_owner() {
+  local page csrf code
+  page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
+  csrf="$(printf '%s' "$page" | csrf_of)"
+  [ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
+  code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
+    --data-urlencode "signInName=first" --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+  case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
+}
+sign_in_owner
 OWNER_SESSION="$(session_of "$JAR")"
 [ -n "$OWNER_SESSION" ] || die "the sign-in set no owner session cookie"
 OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
@@ -437,17 +442,21 @@ fi
 rm -f -- "$JAR"
 
 # The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
-ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
-OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
-  OWNER_SUBJECT="$OWNER_SUBJECT" SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
-  RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
+write_env() {
+  local ENV_TMP
+  ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
+  OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
+    OWNER_SUBJECT="$OWNER_SUBJECT" SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
+    RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
 import json, os, sys
 names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "OWNER_SUBJECT", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
 names += [n for n in ("SECOND_OWNER_TOKEN", "SECOND_OWNER_SESSION") if os.environ[n]]
 connections = {k: v for path in sys.argv[1:] for k, v in json.load(open(path)).items()}
 print(json.dumps({**{n: os.environ[n] for n in names}, **connections}))' "$STATE/connections.json" ${SECOND_OWNER:+"$STATE/second-owner-connection.json"} > "$ENV_TMP"
-chmod 600 -- "$ENV_TMP"
-mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
+  chmod 600 -- "$ENV_TMP"
+  mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
+}
+write_env
 
 while true; do
   wait "$pid" || true
@@ -455,5 +464,10 @@ while true; do
   # `launch fault --change` stopped it: the same server starts again once the stored grant is changed.
   while [ -f "$ACTIVE/hold" ]; do sleep 0.2; done
   start_server
+  # Every start issues a new bearer for the owner (identities.owner.renewedAtStart); the session and the rest stay.
+  sign_in_owner
+  OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner after the change"
+  rm -f -- "$JAR"
+  write_env
   : > "$ACTIVE/resumed"
 done
