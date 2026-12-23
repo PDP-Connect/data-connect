@@ -141,13 +141,13 @@ async function setGrantEndDate(
 	});
 	if (spec.backend === "postgres") {
 		await postgresQuery(
-			"UPDATE grants SET expires_at = $1, grant_json = $2::jsonb WHERE grant_id = $3",
+			"UPDATE grants SET grant_digest = NULL, expires_at = $1, grant_json = $2::jsonb WHERE grant_id = $3",
 			[endDate, document, grantId],
 		);
 	} else {
 		getDb()
 			.prepare(
-				"UPDATE grants SET expires_at = ?, grant_json = ? WHERE grant_id = ?",
+				"UPDATE grants SET grant_digest = NULL, expires_at = ?, grant_json = ? WHERE grant_id = ?",
 			)
 			.run(endDate, document, grantId);
 	}

@@ -4315,7 +4315,7 @@ export async function resolveGrantScopedStateGrant(connectorId: string, grantId:
                 client_id AS grant_client_id,
                 access_mode AS grant_access_mode,
                 expires_at AS grant_expires_at,
-                grant_json::text AS grant_json,
+                grant_json::text AS grant_json, grant_digest,
                 storage_binding_json::text AS storage_binding_json,
                 trace_id, scenario_id
          FROM grants

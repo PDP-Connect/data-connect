@@ -98,7 +98,7 @@ for (const sourcePresent of [true, false])
         verification_challenge: null,
       })
       assert.throws(() =>
-        requirePersistedGrantState({ grant_json: JSON.stringify(grant) })
+        requirePersistedGrantState({ grant_digest: null, grant_json: JSON.stringify(grant) })
       )
       const app = express()
       app.use(express.json())

@@ -122,7 +122,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
     getDb()
       .prepare(`
       UPDATE grants
-      SET grant_json = ?,
+      SET grant_digest = NULL, grant_json = ?,
           storage_binding_json = ?
       WHERE grant_id = ?
     `)

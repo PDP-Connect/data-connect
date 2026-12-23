@@ -582,7 +582,7 @@ if (POSTGRES_URL) {
     const originalGrant = structuredClone(memberIdentity.grant_json);
     const foreignGrant = structuredClone(originalGrant);
     foreignGrant.subject = { id: "owner_foreign_package_member" };
-    await postgresQuery("UPDATE grants SET subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
       "owner_foreign_package_member",
       JSON.stringify(foreignGrant),
       memberIdentity.grant_id,
@@ -602,7 +602,7 @@ if (POSTGRES_URL) {
       requireObject(requireObject(accessResponse, "package access").package, "package envelope").subject_id,
       "package subject_id must be a string"
     );
-    await postgresQuery("UPDATE grants SET subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
       packageSubject,
       JSON.stringify(originalGrant),
       memberIdentity.grant_id,

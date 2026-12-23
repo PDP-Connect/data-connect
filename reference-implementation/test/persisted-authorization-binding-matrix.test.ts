@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { grantDigest } from "../lib/grant-digest.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requirePersistedGrantState } from "../server/auth.ts";
@@ -29,6 +30,7 @@ function persistedRow() {
     expires_at: null as string | null,
     grant_access_mode: "continuous",
     grant_client_id: CLIENT_ID,
+    grant_digest: grantDigest(grant) as string | null,
     grant_expires_at: null as string | null,
     grant_id: GRANT_ID,
     grant_json: JSON.stringify(grant),
@@ -70,4 +72,22 @@ test("persisted grant and token binding columns fail independently", () => {
       },
     );
   }
+});
+
+test("a stored grant that no longer matches its check value is refused, and one that was never given a value is not", () => {
+  const widened = () => {
+    const row = persistedRow();
+    const grant = JSON.parse(row.grant_json) as { streams: { fields: string[] }[] };
+    grant.streams[0]?.fields.push("another_field");
+    row.grant_json = JSON.stringify(grant);
+    return row;
+  };
+  const invalid = (error: unknown) => (error as { code?: string }).code === "grant_invalid";
+  assert.throws(() => requirePersistedGrantState(widened()), invalid);
+  assert.ok(requirePersistedGrantState({ ...persistedRow(), grant_digest: null }).grant);
+  const { grant_digest: _unread, ...without } = persistedRow();
+  assert.throws(() => requirePersistedGrantState(without), invalid, "a query that forgets the value must not pass");
+  // PostgreSQL gives the members back in another order.
+  const members = Object.entries(JSON.parse(persistedRow().grant_json) as object).reverse();
+  assert.ok(requirePersistedGrantState({ ...persistedRow(), grant_json: JSON.stringify(Object.fromEntries(members)) }).grant);
 });
