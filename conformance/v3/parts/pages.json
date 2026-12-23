@@ -82,6 +82,12 @@
         ],
         [
           "capture",
+          "stream.{stream}.resources",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-resources]",
+          "text"
+        ],
+        [
+          "capture",
           "stream.{stream}.requiredFields",
           "[data-approval-stream-facts='{stream}'] [data-approval-exact-floor]",
           "text"
@@ -155,7 +161,7 @@
         [
           "capture",
           "declarationLabel",
-          "[data-approval-reviewed-source-name]",
+          "[data-approval-declaration-label]",
           "render"
         ],
         [
