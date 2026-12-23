@@ -419,7 +419,7 @@ function boundedFallbackConnect<TOptions, TSocket extends Duplex>(
  * `dispatcher` and there is no second, independent hostname resolution left
  * for a DNS-rebinding attacker to race.
  */
-function createUndiciConnector(validatedAddresses: readonly string[]): typeof rawConnect {
+function createUndiciConnector(validatedAddresses: readonly string[], dial: typeof rawConnect): typeof rawConnect {
   const connect = boundedFallbackConnect<UndiciConnectorOptions, Socket | tls.TLSSocket>(
     validatedAddresses,
     (address, options, done) => {
@@ -435,7 +435,7 @@ function createUndiciConnector(validatedAddresses: readonly string[]): typeof ra
         options.protocol === "https:"
           ? { ...baseOptions, hostname: address, servername }
           : { ...baseOptions, hostname: address };
-      rawConnect(pinnedOptions, (error, socket) => {
+      dial(pinnedOptions, (error, socket) => {
         done(error, socket);
       });
     }
@@ -457,12 +457,30 @@ function createUndiciConnector(validatedAddresses: readonly string[]): typeof ra
 
 export function createPinnedDispatcher(validatedAddresses: readonly string[]): Dispatcher1Wrapper {
   const dispatcher = new UndiciAgent({
-    connect: createUndiciConnector(validatedAddresses),
+    connect: createUndiciConnector(validatedAddresses, rawConnect),
   });
   // Node's global fetch still supplies the legacy dispatcher handler shape.
   // Undici 8 requires its v2 handler shape, so bridge that boundary while
   // retaining the pinned Agent and its HTTP/1.1 behavior.
   return new Dispatcher1Wrapper(dispatcher);
+}
+
+/**
+ * For a caller that keeps one dispatcher across requests, so connections are reused: `resolve` runs immediately
+ * before each connection attempt and that attempt dials only what it returned. `dial` opens one connection to the
+ * address it is handed; a caller supplies one to add TLS settings or a proxy.
+ */
+export function createCheckedDispatcher(
+  resolve: (hostname: string) => Promise<readonly string[]>,
+  dial: typeof rawConnect = rawConnect
+): Dispatcher1Wrapper {
+  const connect: typeof rawConnect = (options, callback) => {
+    resolve(options.hostname).then(
+      (addresses) => createUndiciConnector(addresses, dial)(options, callback),
+      (error: Error) => callback(error, null)
+    );
+  };
+  return new Dispatcher1Wrapper(new UndiciAgent({ connect }));
 }
 
 /**
