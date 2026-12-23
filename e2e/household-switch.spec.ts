@@ -435,13 +435,16 @@ test("one household browser switches from A to B without retaining A's data or a
   const cacheRestorePage = await context.newPage()
   // Notes whether anything of A's is ever on screen again, however briefly.
   await cacheRestorePage.addInitScript(([signal, secrets]) => {
-    new MutationObserver(() => {
+    const look = () => {
       const shown = document.querySelector("main")?.innerText ?? ""
       const options = [...document.querySelectorAll("option")].map(option => option.textContent)
       if (secrets.some(secret => shown.includes(secret) || options.includes(secret))) {
         sessionStorage.setItem(signal, String(Date.now()))
       }
-    }).observe(document, { childList: true, characterData: true, subtree: true })
+    }
+    new MutationObserver(look).observe(document, { childList: true, characterData: true, subtree: true })
+    // A page restored whole from the back/forward cache changes nothing, so no observer would fire.
+    window.addEventListener("pageshow", look)
   }, [PREVIOUS_ACCOUNT_SIGNAL, [aView, "private to a"]] as const)
   await cacheRestorePage.goto(rememberedAView)
   await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(1)
@@ -478,10 +481,11 @@ test("one household browser switches from A to B without retaining A's data or a
     await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
     await expect(cacheRestorePage.locator("main")).not.toContainText("private to a")
     // The time A's things were last on screen in this tab; before Back, A was looking at them.
-    expect(
-      Number(await cacheRestorePage.evaluate((signal: string) => sessionStorage.getItem(signal), PREVIOUS_ACCOUNT_SIGNAL)),
-      "nothing of A's may be shown to B, even for a moment"
-    ).toBeLessThan(backAt)
+    const lastShown = Number(
+      await cacheRestorePage.evaluate((signal: string) => sessionStorage.getItem(signal), PREVIOUS_ACCOUNT_SIGNAL)
+    )
+    expect(lastShown, "the watch must have seen A's things while A was signed in").toBeGreaterThan(0)
+    expect(lastShown, "nothing of A's may be shown to B, even for a moment").toBeLessThan(backAt)
     await cacheRestorePage.getByRole("combobox", { name: "View", exact: true }).selectOption({ label: bView })
     await expect(cacheRestorePage).toHaveURL(/saved_view_scope=/)
     await assertCurrentPrivateView(cacheRestorePage, "private to b")

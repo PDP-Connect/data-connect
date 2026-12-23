@@ -71,6 +71,7 @@ test("find a source, add it, connect it and see its records; it stays usable wit
   for (const path of ["/sources/add", "/data-sources/add/github", sourcePath]) {
     const text = await mainText(page, path)
     expect(text, path).not.toContain("can’t add GitHub")
+    if (path !== "/sources/add") expect(text, path).toContain("GitHub")
   }
 
   // No kept list either, as on a computer that never read it: the page says so, and the source still works.
@@ -80,6 +81,7 @@ test("find a source, add it, connect it and see its records; it stays usable wit
   for (const path of ["/sources/add", "/data-sources/add/github", sourcePath]) {
     const text = await mainText(page, path)
     expect(text, path).not.toContain("can’t add GitHub")
+    if (path !== "/sources/add") expect(text, path).toContain("GitHub")
   }
   const list = await mainText(page, "/sources/add")
   expect(list).toContain("DataConnect needs the internet to add a data source.")
