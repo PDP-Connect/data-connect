@@ -52,7 +52,7 @@ async function sync(
 	let cursor = "";
 	for (let pages = 1; ; pages += 1) {
 		assert.ok(pages < 30, "the session does not end");
-		const reply = await read(`${LIST}?limit=${limit}&order=asc${query}&${cursor ? `cursor=${cursor}` : `changes_since=${since}`}`);
+		const reply = await read(`${LIST}?limit=${limit}&order=asc${query}&changes_since=${since}${cursor && `&cursor=${cursor}`}`);
 		assert.equal(reply.status, 200, reply.text);
 		const body = reply.body as {
 			data: { data?: { target: unknown }; deleted?: true; id: string }[];

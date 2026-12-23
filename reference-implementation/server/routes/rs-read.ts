@@ -394,8 +394,8 @@ async function readBoundRecordsPage(
     if (context.authority.token_kind === "owner" && params.filter !== undefined) throw filteredChangesFeedError();
   }
   const internal = { ...params };
-  let since = typeof params.changes_since === "string" ? params.changes_since : null;
-  let pageKind: RsCursorKind = since ? "changes_page" : "page";
+  const since = typeof params.changes_since === "string" ? params.changes_since : null;
+  const pageKind: RsCursorKind = since ? "changes_page" : "page";
   for (const param of ["cursor", "changes_since"] as const) {
     const token = params[param];
     if (token === undefined || token === null || (param === "changes_since" && token === "beginning")) continue;
@@ -419,13 +419,9 @@ async function readBoundRecordsPage(
     catch { throw invalidPublicCursor(param); }
     if (!held || typeof held.cursor !== "string") throw invalidPublicCursor(param);
     internal[param] = held.cursor;
-    if (param === "cursor") {
-      pageKind = resolved.kind;
-      if (since !== null && since !== held.since) throw invalidPublicCursor("cursor");
-      since = typeof held.since === "string" ? held.since : null;
-    }
+    // The `changes_since` of the first page is part of the context (Core "List records"), so leaving it out is another context.
+    if (param === "cursor" && since !== (typeof held.since === "string" ? held.since : null)) throw invalidPublicCursor("cursor");
   }
-  if (pageKind === "changes_page") rejectListOnlyParamsForChangesFeed(params);
   const result = await run(internal) as Record<string, unknown>;
   const response = { ...result };
   for (const key of ["next_cursor", "next_changes_since"] as const) {

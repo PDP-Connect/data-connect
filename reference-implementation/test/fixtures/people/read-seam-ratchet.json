@@ -59,10 +59,6 @@
 			"<top level> | /**\n * Postgres-backed retrieval index primitives.\n *\n * These primitives are intentionally narrow. Public search envelope semantics\n * remain in operations/rs-search-*; this module owns only Postgres persistence\n * for index rows.\n *\n * Spec: openspec/changes/add-postgres-runtime-storage/\n */ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
 			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1
 		},
-		"server/records.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
-			"fn resolveReadRequestBindings | connectorInstanceId : storageBinding ?. connector_instance_id || makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId ) @ bindings : [ { connectorId , connectorInstanceId :": 1
-		},
 		"server/ref-control.ts": {
 			"<top level> | REFERENCE_OWNER_SUBJECT_ID = \"owner_local\"": 1,
 			"fn scopeOrInstallOwner | return scope ?? personScopeFromCheckedSubject ( REFERENCE_OWNER_SUBJECT_ID , \"owner_token\" )": 1

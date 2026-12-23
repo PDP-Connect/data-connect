@@ -248,8 +248,7 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
       const walked = await pageAll(
         rsUrl,
         token,
-        "/v1/streams/notes/records?changes_since=beginning&limit=2",
-        "/v1/streams/notes/records?limit=2"
+        "/v1/streams/notes/records?changes_since=beginning&limit=2"
       );
       // PostgreSQL answers a one-connection session in a single page, so only SQLite pages here.
       if (backend.name === "sqlite") {

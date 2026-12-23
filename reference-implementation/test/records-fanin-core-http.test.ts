@@ -226,7 +226,7 @@ interface Traversal {
   pages: Page[];
 }
 
-// Follow next_cursor with the same order and limit; never decode tokens.
+// Follow next_cursor with the same query, `changes_since` included; never decode tokens.
 async function traverse(
   ctx: Ctx,
   token: string,
@@ -234,8 +234,6 @@ async function traverse(
   { afterPage }: { afterPage?: (index: number) => Promise<void> } = {}
 ): Promise<Traversal> {
   const pages: Page[] = [];
-  const continuation = { ...query };
-  delete continuation.changes_since;
   let next: Record<string, string | number> = query;
   for (let i = 0; i < 400; i += 1) {
     const result = await read(ctx, token, next);
@@ -251,7 +249,7 @@ async function traverse(
     }
     assert.equal(typeof result.body.next_cursor, "string", "a non-terminal page supplies next_cursor");
     await afterPage?.(i);
-    next = { ...continuation, cursor: result.body.next_cursor };
+    next = { ...query, cursor: result.body.next_cursor };
   }
   assert.fail("pagination did not terminate");
 }
@@ -593,8 +591,8 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
 
 // A 0.2.0 grant freezes filter_fields, so the route binds every cursor to the
 // query that produced it. A change session's next_cursor must still resume
-// when it is sent alone, the only continuation Core allows.
-acceptance("D8 a change session under a filtered grant continues from next_cursor alone", async (ctx) => {
+// when it is sent with the `changes_since` of that session.
+acceptance("D8 a change session under a filtered grant continues from next_cursor", async (ctx) => {
   const [a, b, e] = [await seedInstance("d8a"), await seedInstance("d8b"), await seedInstance("d8e")];
   await put(a, row("a", 10));
   await put(b, row("b", 20));
