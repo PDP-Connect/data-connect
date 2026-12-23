@@ -566,6 +566,8 @@ interface MultiSourcePackageFlowResult {
   accessToken: string;
   packageId: string;
   refreshToken: string | null;
+  /** The whole token reply the app received. */
+  reply: Record<string, unknown>;
   state: string;
   verifier: string;
 }
@@ -674,6 +676,7 @@ export async function completeMultiSourcePackageFlow({
     accessToken: stringField(body, "access_token"),
     packageId: stringField(body, "grant_package_id"),
     refreshToken: (body.refresh_token as string | undefined) || null,
+    reply: body,
     state,
     verifier,
   };
