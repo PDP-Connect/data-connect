@@ -4,6 +4,8 @@ Both routes require an owner session and use only that owner's grants.
 
 - `GET /_ref/access-endings/review` lists the grants the action covers. Pass
   `action` and, when needed, a `client_id` or one or more `grant_id` query values.
+  With `disconnect_client`, a `document_id` instead of `client_id` lists the
+  grants under every client ID of that hosted client document.
 - `POST /_ref/access-endings` records the choices and ends the covered access.
   Send the same `action` and, when needed, `client_id` or a `grant_ids` array in
   the JSON body. Set `dispositions` to a map from grant ID to `keep` or `delete`.
@@ -32,3 +34,13 @@ not cover.
 | `400 invalid_request` | Invalid action or identifiers, missing or invalid choices, a choice for a grant outside the action, or an attempt to withdraw an earlier delete request. |
 | `404 not_found` | A named grant or app was not found among the owner's grants. |
 | `503 temporarily_unavailable` | Grant lifecycle history is unavailable. The response includes `Retry-After: 60`. |
+
+## Removing an app's registration
+
+`DELETE /oauth/register/:clientId` and
+`DELETE /_ref/cimd-client-documents/:documentId` end the owner's grants of that
+app, so they take the same `dispositions` map in an optional JSON body. An app
+with no grants needs no body. A missing or invalid choice is `400
+invalid_request` and nothing changes. `409 access_changed` means an approval
+arrived meanwhile: the app was not removed, so review and send again. If the
+removal fails after the choices were saved, repeating it needs no choices.

@@ -18,6 +18,9 @@ import { approvalTypeLabel } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import type { GrantEndedBy } from "./stores/grant-lifecycle-storage.ts";
+import { endOwnerAccess } from "../operations/as-owner-endings/index.ts";
+import { ownerEndingDependencies } from "./owner-ending-host.ts";
+import { listOwnerGrantsForEnding } from "./stores/owner-ending-storage.ts";
 import {
   BATCH_CONSENT_STAGED_ENTRY_SOFT_CAP,
   BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD,
@@ -6673,6 +6676,66 @@ async function clientIdsOfCimdDocument(
   return { heldByOthers, own: [...own] };
 }
 
+/** The person's own client ids for one of their documents, for the question asked before it is removed. */
+export async function listCimdDocumentClientIds(documentId: string, scope: PersonScope): Promise<string[]> {
+  if (!(await getCimdDocument(documentId, scope))) {
+    const err: AuthError = new Error(`CIMD document not found: ${documentId}`);
+    err.code = "not_found";
+    throw err;
+  }
+  return (await clientIdsOfCimdDocument(documentId, null, scope)).own;
+}
+
+/** The keep-or-delete answers that come with an app removal, and the server's hook for each grant it ends. */
+export interface ClientRemovalAnswers {
+  applyRevokeSideEffects?: (grantId: string) => Promise<void>;
+  dispositions?: Readonly<Record<string, unknown>>;
+  warn?: (error: unknown, message: string) => void;
+}
+
+/**
+ * Ends the person's permissions of the app being removed, each with their keep or delete answer. Nothing is written
+ * unless every answer is there, so this runs before the rest of the removal. A repeat after a removal that failed
+ * further on needs no answers: the saved ones stand.
+ */
+async function endClientAccessWithAnswers(
+  clientIds: readonly string[],
+  scope: PersonScope,
+  { applyRevokeSideEffects, dispositions = {}, warn }: ClientRemovalAnswers,
+  requestId: string | null | undefined
+): Promise<{ grantIds: string[]; packageIds: string[] }> {
+  const ended = { grantIds: [] as string[], packageIds: [] as string[] };
+  const host = {
+    applyRevokeSideEffects: applyRevokeSideEffects ?? (async () => undefined),
+    endAccess: endAppAccess,
+    listOwnerGrants: listOwnerGrantsForEnding,
+    warn: warn ?? (() => undefined),
+  };
+  let complete: boolean;
+  try {
+    ({ complete } = await endOwnerAccess(
+      { action: "disconnect_client", client_ids: clientIds, dispositions },
+      ownerEndingDependencies(host, scope, requestId, ({ grantIds, packageIds }) => {
+        ended.grantIds.push(...grantIds);
+        ended.packageIds.push(...packageIds);
+      })
+    ));
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "grant_lifecycle_history_unavailable") throw error;
+    const err: AuthError = new Error("Grant lifecycle history is unavailable");
+    err.code = "temporarily_unavailable";
+    throw err;
+  }
+  if (!complete) {
+    const err: AuthError = new Error(
+      "A new approval arrived while access was being removed, so the app was not removed. Try again and choose what happens to its data."
+    );
+    err.code = "access_changed";
+    throw err;
+  }
+  return ended;
+}
+
 export async function deleteCimdDocument(
   documentId: string,
   {
@@ -6680,7 +6743,13 @@ export async function deleteCimdDocument(
     requestId = null,
     scope,
     traceId = null,
-  }: { clientId?: string | null; requestId?: string | null; scope: PersonScope; traceId?: string | null }
+    ...answers
+  }: ClientRemovalAnswers & {
+    clientId?: string | null;
+    requestId?: string | null;
+    scope: PersonScope;
+    traceId?: string | null;
+  }
 ): Promise<void> {
   const { invalidateCimdCache } = await import("./cimd.ts");
   const existingDocument = await getCimdDocument(documentId, scope);
@@ -6695,6 +6764,8 @@ export async function deleteCimdDocument(
   if (heldByOthers) {
     throw clientInUseError();
   }
+  // One ending for all ids: a missing answer names the grants of every one of them before anything changes.
+  await endClientAccessWithAnswers(clientIds, scope, answers, requestId);
   const revokeResults = new Map<string, ClientAccessRevocationResult>();
   for (const id of clientIds) {
     revokeResults.set(
@@ -7102,8 +7173,8 @@ export async function updateRegisteredClientName(
  * - Refuses non-dynamic clients (protects pre-registered seeds).
  * - Refuses if the acting subject doesn't match the registered
  *   `metadata.issuer_subject_id` (stops cross-operator deletes).
- * - Cascade-revokes every active grant and hosted-MCP grant package tied to
- *   the client via the existing revoke codepaths so spine events fire.
+ * - Ends the person's grants with their keep or delete answer for each, then
+ *   revokes what else is tied to the client: tokens, packages, subscriptions.
  * - Idempotent on subsequent calls (returns `not_found`).
  *
  * Returns revoked grant/package/token counts on success. Throws `not_found` when the client is outside the acting person's scope.
@@ -7115,7 +7186,13 @@ export async function deleteRegisteredClient(
     requestId,
     scope,
     traceId,
-  }: { actingSubjectId?: string; requestId?: string | null; scope: PersonScope; traceId?: string | null }
+    ...answers
+  }: ClientRemovalAnswers & {
+    actingSubjectId?: string;
+    requestId?: string | null;
+    scope: PersonScope;
+    traceId?: string | null;
+  }
 ): Promise<{
   revokedGrantIds: string[];
   revokedPackageIds: string[];
@@ -7130,13 +7207,16 @@ export async function deleteRegisteredClient(
 
   await requireOwnerClient(clientId, actingSubjectId);
   await refuseDeleteWhileOtherPeopleHoldAccess(clientId, scope);
+  const answered = await endClientAccessWithAnswers([clientId], scope, answers, requestId);
 
-  const { revokedGrantIds, revokedPackageIds, revokedOwnerTokenCount, disabledSubscriptionCount } =
-    await revokeClientAccessArtifacts(clientId, {
-      endedBy: "owner",
-      ...(requestId === undefined ? {} : { requestId }),
-      ...(traceId === undefined ? {} : { traceId }),
-    });
+  const rest = await revokeClientAccessArtifacts(clientId, {
+    endedBy: "owner",
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(traceId === undefined ? {} : { traceId }),
+  });
+  const revokedGrantIds = [...new Set([...answered.grantIds, ...rest.revokedGrantIds])];
+  const revokedPackageIds = [...new Set([...answered.packageIds, ...rest.revokedPackageIds])];
+  const { revokedOwnerTokenCount, disabledSubscriptionCount } = rest;
 
   await getRegisteredClientStore().deleteByClientId(clientId);
 

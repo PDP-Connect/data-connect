@@ -6,7 +6,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
-import { createCimdClientDocument, deleteCimdClientDocument } from "../lib/ref-client.ts";
+import {
+  createCimdClientDocument,
+  deleteCimdClientDocument,
+  type EndAccessInput,
+  type EndAccessResult,
+  RefRequestError,
+  reviewCimdClientDocumentRemoval,
+} from "../lib/ref-client.ts";
 
 const CONNECT_PATH = "/connect-an-app";
 
@@ -44,19 +51,27 @@ export async function createCimdClientIdentityAction(formData: FormData) {
   redirect(target);
 }
 
-export async function deleteCimdClientIdentityAction(formData: FormData) {
+export async function reviewCimdRemovalAction(documentId: string) {
   await requireDashboardAccess(CONNECT_PATH);
-  const documentId = asString(formData.get("document_id"));
-  if (!documentId || asString(formData.get("confirm_delete")) !== "yes") {
-    redirect(href({ error: "Confirm which identity to remove." }));
+  return await reviewCimdClientDocumentRemoval(documentId);
+}
+
+/** The commit of the remove-identity question. `client_id` carries the document id the question was asked about. */
+export async function removeCimdIdentityAction(input: EndAccessInput): Promise<EndAccessResult> {
+  await requireDashboardAccess(CONNECT_PATH);
+  if (input.action !== "disconnect_client") {
+    throw new Error("Removing an identity ends all of its access");
   }
-  let target: string;
   try {
-    await deleteCimdClientDocument(documentId);
-    revalidatePath(CONNECT_PATH);
-    target = href({ notice: "client_identity_deleted" });
+    await deleteCimdClientDocument(input.client_id, input.dispositions);
   } catch (err) {
-    target = href({ error: errorMessage(err) });
+    // A permission approved while the person was deciding: the question is read again.
+    if (err instanceof RefRequestError && err.status === 409 && err.bodyText.includes("access_changed")) {
+      return { complete: false, grants: [] };
+    }
+    throw err;
   }
-  redirect(target);
+  revalidatePath(CONNECT_PATH);
+  revalidatePath("/apps");
+  return { complete: true, grants: [] };
 }

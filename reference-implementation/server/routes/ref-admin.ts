@@ -104,7 +104,13 @@ export interface MountRefAdminContext {
   readonly createCimdDocument: (input: CreateRefCimdDocumentInput & { scope: PersonScope }) => Promise<string>;
   readonly deleteCimdDocument: (
     documentId: string,
-    opts: { clientId: string; requestId?: string | null; scope: PersonScope; traceId?: string | null }
+    opts: {
+      clientId: string;
+      dispositions?: Readonly<Record<string, unknown>>;
+      requestId?: string | null;
+      scope: PersonScope;
+      traceId?: string | null;
+    }
   ) => Promise<void>;
   readonly getCimdDocument: (documentId: string, scope: PersonScope) => Promise<RefCimdDocument | null>;
   // Subject resolution — mirrors `getOwnerSubjectId` closure in index.js.
@@ -155,7 +161,13 @@ function buildClientMetadataUrl(baseUrl: string, documentId: string): string {
 }
 
 // How deleting a hosted client document answers when it cannot go ahead.
-const CIMD_DELETE_REFUSAL_STATUS: Readonly<Record<string, number>> = { client_in_use: 409, not_found: 404 };
+const CIMD_DELETE_REFUSAL_STATUS: Readonly<Record<string, number>> = {
+  access_changed: 409,
+  client_in_use: 409,
+  invalid_request: 400,
+  not_found: 404,
+  temporarily_unavailable: 503,
+};
 
 function cimdDeleteRefusal(err: unknown): { code: string; message: string; status: number } | null {
   if (!(err instanceof Error)) {
@@ -653,7 +665,11 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
       const documentId = decodeURIComponent(req.params.documentId as string);
       const clientId = buildClientMetadataUrl(ctx.resolveBaseUrl(req), documentId);
       try {
-        await ctx.deleteCimdDocument(documentId, { clientId, scope: ctx.ownerPersonScope(req) });
+        await ctx.deleteCimdDocument(documentId, {
+          clientId,
+          dispositions: asBodyObject(asBodyObject(req.body).dispositions),
+          scope: ctx.ownerPersonScope(req),
+        });
         res.json({
           client_id: clientId,
           deleted: true,

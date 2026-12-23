@@ -187,6 +187,7 @@ import {
   readDeniedOAuthResponse,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
   listActiveTokensForOwnerClient,
+  listCimdDocumentClientIds,
   listCimdDocuments,
   listGrantPackagesForOwner,
   listOwnerIssuedClients,
@@ -5631,12 +5632,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   // DCR register/delete routes — extracted to routes/as-dcr.ts per
   // openspec/changes/split-reference-server-by-route-family.
+  // For the app removals below: what one ended grant triggers, as when the owner ends access directly.
+  const applyEndedGrantSideEffects = buildApplyGrantRevokeSideEffects({
+    getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
+    getStore: getDefaultClientEventSubscriptionStore,
+  });
+  const warnOnAccessEnding = (err: unknown, message: string) => app.fastify.log.warn({ err }, message);
+  const removalHooks = { applyRevokeSideEffects: applyEndedGrantSideEffects, warn: warnOnAccessEnding };
+
   mountAsDcr(app, {
     createTraceContext,
     dcrEnabled: dynamicClientRegistrationEnabled,
-    deleteRegisteredClient: deleteRegisteredClient as unknown as Parameters<
-      typeof mountAsDcr
-    >[1]["deleteRegisteredClient"],
+    deleteRegisteredClient: (async (clientId: string, context: Parameters<typeof deleteRegisteredClient>[1]) => {
+      await deleteRegisteredClient(clientId, { ...context, ...removalHooks });
+    }) as unknown as Parameters<typeof mountAsDcr>[1]["deleteRegisteredClient"],
     emitSpineEvent: emitSpineEvent as unknown as Parameters<typeof mountAsDcr>[1]["emitSpineEvent"],
     oauthError: (res, status, code, message) => oauthError(res as ResLike, status, code, message),
     ownerPersonScope: ownerPersonScope as unknown as Parameters<typeof mountAsDcr>[1]["ownerPersonScope"],
@@ -6097,12 +6106,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireReadAuthority,
     ownerScope: ownPersonScope,
     listOwnerGrants: listOwnerGrantsForEnding,
-    warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
+    documentClientIds: listCimdDocumentClientIds,
+    warn: warnOnAccessEnding,
     endAccess: endAppAccess,
-    applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
-      getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
-      getStore: getDefaultClientEventSubscriptionStore,
-    }),
+    applyRevokeSideEffects: applyEndedGrantSideEffects,
     pdppError,
     handleError,
   } as unknown as Parameters<typeof mountRefAccessEndings>[1]);
@@ -6278,7 +6285,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     collectRecordsTimelineEntries,
     createCimdDocument,
-    deleteCimdDocument,
+    deleteCimdDocument: (documentId: string, opts: Parameters<typeof deleteCimdDocument>[1]) =>
+      deleteCimdDocument(documentId, { ...opts, ...removalHooks }),
     getCimdDocument,
     getMcpResource: () => {
       const base = appResourceBase();

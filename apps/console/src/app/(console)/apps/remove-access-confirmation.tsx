@@ -224,7 +224,7 @@ const REVIEW_CHANGED = "New access was given while you were deciding. Check the 
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, sourceName, date, onCancel, onComplete, returnFocus,
+  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, removesWithoutAccess, sourceName, date, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   id: string;
@@ -235,6 +235,8 @@ export function ReviewAppRemoval({
   end: (input: EndAccessInput) => Promise<EndAccessResult>;
   /** Ask only about data the owner let the app keep, and only for the permissions shown here. */
   deleteKept?: boolean;
+  /** The action removes more than access, so it goes ahead when there is no access to ask about. */
+  removesWithoutAccess?: boolean;
   sourceName: (grant: AccessEndingGrant) => string;
   date: (issuedAt: string) => string;
   onCancel: () => void;
@@ -272,7 +274,7 @@ export function ReviewAppRemoval({
   const allGrants = reviews?.flatMap(({ grants }) => grants) ?? [];
   const grants = deleteKept ? allGrants.filter(grant => grant.effect === "record" && grant.disposition === "keep") : allGrants;
   const required = grants.filter((grant) => grant.disposition_required);
-  const ready = grants.length > 0 && required.every(({ grant_id }) => choices.has(grant_id));
+  const ready = (grants.length > 0 || (removesWithoutAccess === true && reviews !== null)) && required.every(({ grant_id }) => choices.has(grant_id));
   function chooseAll(disposition: EndingDisposition) {
     setAll(disposition);
     setChoices(new Map(required.map(({ grant_id }) => [grant_id, disposition])));
@@ -306,7 +308,7 @@ export function ReviewAppRemoval({
         return;
       }
       for (const entry of reviews) {
-        if (!entry.grants.length) continue;
+        if (!entry.grants.length && !removesWithoutAccess) continue;
         const dispositions = Object.fromEntries(entry.grants.flatMap(({ grant_id, disposition_required }) => {
           const choice = choices.get(grant_id);
           return disposition_required && choice ? [[grant_id, choice] as const] : [];

@@ -8,7 +8,8 @@
  * /oauth/register/:clientId`: client-id parameter resolution, acting-subject
  * derivation from the owner session, the cascading delete via the host
  * capability, and HTTP status mapping for the typed error codes
- * (`not_found` → 404, `forbidden` → 403, `client_in_use` → 409, others → 400).
+ * (`not_found` → 404, `forbidden` → 403, `client_in_use` and `access_changed` → 409,
+ * `temporarily_unavailable` → 503, others → 400).
  *
  * The host adapter owns owner-session enforcement, request-id/trace-id
  * emission, and response writing.
@@ -24,6 +25,8 @@ export interface DcrDeleteInput {
   readonly actingSubjectId: string;
   /** Already URL-decoded client id from the path parameter. */
   readonly clientId: string;
+  /** Keep or delete for each of the person's permissions of this app. */
+  readonly dispositions?: Readonly<Record<string, unknown>>;
   readonly requestId: string;
   readonly traceId: string;
 }
@@ -33,6 +36,7 @@ export interface DcrDeleteDependencies {
     clientId: string,
     context: {
       actingSubjectId: string;
+      dispositions?: Readonly<Record<string, unknown>>;
       requestId: string;
       traceId: string;
     }
@@ -60,8 +64,11 @@ function mapErrorStatus(code: string): number {
   if (code === "forbidden") {
     return 403;
   }
-  if (code === "client_in_use") {
+  if (code === "client_in_use" || code === "access_changed") {
     return 409;
+  }
+  if (code === "temporarily_unavailable") {
+    return 503;
   }
   return 400;
 }
@@ -73,6 +80,7 @@ export async function executeAsDcrDelete(
   try {
     await deps.deleteRegisteredClient(input.clientId, {
       actingSubjectId: input.actingSubjectId,
+      ...(input.dispositions && { dispositions: input.dispositions }),
       requestId: input.requestId,
       traceId: input.traceId,
     });
