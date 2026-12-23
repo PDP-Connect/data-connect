@@ -15147,11 +15147,9 @@ export async function initiateOwnerDeviceAuthorization(
 }
 
 /**
- * Look up an owner-device authorization request by user code for verification UI.
- */
-/**
- * Legacy unbound codes can be used on an install with a single person. A
- * shared install accepts only codes created for the current person.
+ * The request a person may answer. One that names a person is theirs alone. A client that signs in from a command line
+ * names nobody, so the person who types its code may answer it (RFC 8628): they hold the code. Without the code, such a
+ * request is shown only on a server with one person, because it could be anybody's.
  */
 export async function getPersonalOwnerDeviceAuthorization(
   selector: { userCode: string } | { approvalId: string },
@@ -15166,7 +15164,7 @@ export async function getPersonalOwnerDeviceAuthorization(
   const sql = `SELECT * FROM owner_device_auth
     WHERE ${column} = ${postgres ? "$1" : ":selector"}
       AND (subject_id = ${ownerBinding}
-        OR (subject_id IS NULL AND (SELECT COUNT(*) FROM people) = 1))`;
+        OR (subject_id IS NULL${byCode ? "" : " AND (SELECT COUNT(*) FROM people) = 1"}))`;
   if (postgres) {
     return await pgOne<OwnerDeviceAuthRow>(sql, [value, subjectId]);
   }
