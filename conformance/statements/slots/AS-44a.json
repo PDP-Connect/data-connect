@@ -15,7 +15,7 @@
     "AS-44a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An ending or deletion request is saved before it is confirmed (reference-implementation/server/auth.ts:16341-16364; reference-implementation/server/index.ts:5051). DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-27), so there is no detected path on which a history without an acknowledged event could be treated as current.",
+  "statement": "An ending or deletion request is saved before it is confirmed (reference-implementation/server/auth.ts:16341-16364; reference-implementation/server/index.ts:5098). DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-27), so there is no detected path on which a history without an acknowledged event could be treated as current.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

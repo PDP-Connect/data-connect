@@ -15,7 +15,7 @@
     "4.4-6"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The change history is kept so that every token at or after a noted version can be answered. When old history is removed, that version is raised in the same transaction (reference-implementation/server/records.ts:2356). A token or page link from before it gets 410 `cursor_expired` (reference-implementation/server/records.ts:5037).",
+  "statement": "The change history is kept so that every token at or after a noted version can be answered. When old history is removed, that version is raised in the same transaction (reference-implementation/server/records.ts:2357). A token or page link from before it gets 410 `cursor_expired` (reference-implementation/server/records.ts:5044).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

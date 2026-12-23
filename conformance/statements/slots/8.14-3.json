@@ -15,7 +15,7 @@
     "8.14-3"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An owner's delete marks the record as deleted and adds a delete entry to the change history in one transaction (reference-implementation/server/records.ts:6262). From then on no read returns the record, and a sync reports it as deleted. Earlier versions stay in the server's internal change history until that history is trimmed. If the connector later collects the same item again, it is stored as a new version and is readable again.",
+  "statement": "An owner's delete marks the record as deleted and adds a delete entry to the change history in one transaction (reference-implementation/server/records.ts:6269). From then on no read returns the record, and a sync reports it as deleted. Earlier versions stay in the server's internal change history until that history is trimmed. If the connector later collects the same item again, it is stored as a new version and is readable again.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

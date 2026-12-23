@@ -15,7 +15,7 @@
     "RS-2a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Each app read uses only the grant's own entry for the stream. A stream outside the grant is refused; the instances, records, dates and sort field come from that entry (reference-implementation/server/records.ts:8985-9003); fields outside it are refused (reference-implementation/server/routes/rs-read.ts:243-252); records and dates are applied to the records before they are returned (reference-implementation/server/record-filters.ts:669).",
+  "statement": "Each app read uses only the grant's own entry for the stream. A stream outside the grant is refused; the instances, records, dates and sort field come from that entry (reference-implementation/server/records.ts:8992-9010); fields outside it are refused (reference-implementation/server/routes/rs-read.ts:243-252); records and dates are applied to the records before they are returned (reference-implementation/server/record-filters.ts:669).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
