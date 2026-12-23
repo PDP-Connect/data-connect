@@ -2480,16 +2480,26 @@ function unreadableReturnFacts(returnHost: string | null | undefined): Array<{ l
   return raw ? [{ label: "Return host as sent", value: raw }] : [];
 }
 
-function buildReviewedClientFacts(client: ApprovalReviewClient): Array<{ label: string; value: string }> {
+/** What the server established about the app, apart from what the app wrote about itself (Core 1069). */
+function renderReviewedClientFacts(
+  client: ApprovalReviewClient,
+  established: Array<{ label: string; value: string }>,
+  ui: ConsentUiRenderer
+): string {
   return [
-    { label: "Client ID", value: client.client_id },
-    { label: "Registration mode", value: client.registration_mode },
-    { label: "Display name", value: approvalAppName(client.client_display?.name, "None") },
-    { label: "Client URI", value: displayOptional(client.client_display?.uri) },
-    { label: "Logo URI", value: displayOptional(client.client_display?.logo_uri) },
-    { label: "Policy URI", value: displayOptional(client.client_display?.policy_uri) },
-    { label: "Terms URI", value: displayOptional(client.client_display?.tos_uri) },
-  ];
+    renderAuthorshipBlock("protocol", "Reviewed client and subject", ui.renderKeyValueList([
+      { label: "Client ID", value: client.client_id },
+      { label: "Registration mode", value: client.registration_mode },
+      ...established,
+    ]), ui),
+    renderAuthorshipBlock("client", "Client details as the app gave them", ui.renderKeyValueList([
+      { label: "Display name", value: approvalAppName(client.client_display?.name, "None") },
+      { label: "Client URI", value: displayOptional(client.client_display?.uri) },
+      { label: "Logo URI", value: displayOptional(client.client_display?.logo_uri) },
+      { label: "Policy URI", value: displayOptional(client.client_display?.policy_uri) },
+      { label: "Terms URI", value: displayOptional(client.client_display?.tos_uri) },
+    ]), ui),
+  ].join("\n");
 }
 
 function reviewedRequiredFields(stream: ApprovalReviewStream): string | undefined {
@@ -2555,14 +2565,15 @@ function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRen
     .join("\n");
 }
 
-function buildReviewedSelectionFacts(
+/** The access the server holds the app to, apart from the purpose, minimum and retention the app states (Core 1069). */
+function renderReviewedSelectionFacts(
   review: SingleApprovalReviewArtifact | ApprovalReviewSourceEntry,
-  display?: ConsentDeclarationDisplay,
-) {
-  return [
+  display: ConsentDeclarationDisplay | undefined,
+  ui: ConsentUiRenderer
+): string {
+  const stated = [
     { label: "Purpose code", value: review.purpose_code },
     { label: "Purpose description", value: displayOptional(review.purpose_description) },
-    { label: "Access mode", value: review.access_mode },
     { label: "Selection preset", value: displayOptional(review.selection_preset) },
     ...(display?.requestedMinimums ?? []).flatMap((minimum) => [
       ...(minimum.fields ? [{ label: `Minimum fields (${minimum.stream})`, value: minimum.fields.join(", ") }] : []),
@@ -2574,6 +2585,12 @@ function buildReviewedSelectionFacts(
     { label: "Retention duration", value: displayOptional(review.retention?.max_duration) },
     { label: "Retention on expiry", value: displayOptional(review.retention?.on_expiry) },
   ];
+  return [
+    renderAuthorshipBlock("client", "Reviewed purpose", ui.renderKeyValueList(stated), ui),
+    renderAuthorshipBlock("protocol", "Reviewed access", ui.renderKeyValueList([
+      { label: "Access mode", value: review.access_mode },
+    ]), ui),
+  ].join("\n");
 }
 
 function buildReviewedSourceFacts(
@@ -3122,9 +3139,9 @@ function renderReviewedBatchConsentHtml(
           ui.renderKeyValueList([
             { label: "Approval order", value: order + 1 },
             { label: "Staged source index", value: source.index },
-            ...buildReviewedSourceFacts(source.source, source.source_declaration),
-            ...buildReviewedSelectionFacts(source, cards[order]?.consentDisplay),
           ]),
+          renderAuthorshipBlock("manifest", "Reviewed source declaration", ui.renderKeyValueList(buildReviewedSourceFacts(source.source, source.source_declaration)), ui),
+          renderReviewedSelectionFacts(source, cards[order]?.consentDisplay, ui),
           buildClientClaimsBlock(source.client_claims, ui),
           renderReviewedNarrowing(review.source_narrowing[String(source.index)], ui),
           `<span class="pdpp-title">Exact reviewed types of data</span>${renderReviewedStreams(source.resolved_streams, ui, cards[order]?.consentDisplay)}`,
@@ -3154,8 +3171,7 @@ function renderReviewedBatchConsentHtml(
       summary: batchSummaryLine(cards, review.expires_at),
       technical: renderFinalReviewFacts(review.client, review.sources, ui, cards.map(({ consentDisplay }) => consentDisplay)) + renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
-      children: ui.renderKeyValueList([
-        ...buildReviewedClientFacts(review.client),
+      children: renderReviewedClientFacts(review.client, [
         ...unreadableReturnFacts(pending.returnHost),
         { label: "Subject ID", value: review.subject.id },
         { label: "Access mode", value: displayOptional(review.access_mode) },
@@ -3163,7 +3179,7 @@ function renderReviewedBatchConsentHtml(
         { label: "Parent package ID", value: displayOptional(review.parent_package_id) },
         { label: "Request code", value: displayOptional(pending.userCode) },
         { label: "Approved source order", value: review.approved_source_indexes.join(", ") },
-      ]),
+      ], ui),
       surface: "human",
     }) + sourceSections),
     }),
@@ -3505,28 +3521,18 @@ function renderReviewedSingleConsentHtml(
       technical: renderFinalReviewFacts(review.client, [review], ui, [pending.consentDisplay]) + renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
       children: [
-        renderAuthorshipBlock(
-          "protocol",
-          "Reviewed client and subject",
-          ui.renderKeyValueList([
-            ...buildReviewedClientFacts(review.client),
-            ...unreadableReturnFacts(pending.returnHost),
-            { label: "Subject ID", value: review.subject.id },
-          ]),
+        renderReviewedClientFacts(
+          review.client,
+          [...unreadableReturnFacts(pending.returnHost), { label: "Subject ID", value: review.subject.id }],
           ui
         ),
         renderAuthorshipBlock(
-          "protocol",
+          "manifest",
           "Reviewed source declaration",
           ui.renderKeyValueList(buildReviewedSourceFacts(review.source, review.source_declaration)),
           ui
         ),
-        renderAuthorshipBlock(
-          "client",
-          "Reviewed purpose",
-          ui.renderKeyValueList(buildReviewedSelectionFacts(review, pending.consentDisplay)),
-          ui
-        ),
+        renderReviewedSelectionFacts(review, pending.consentDisplay, ui),
         renderAuthorshipBlock(
           "protocol",
           "Reviewed approval conditions",
