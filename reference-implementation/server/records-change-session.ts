@@ -19,6 +19,8 @@ export interface ChangesStart {
    */
   retell?: number | undefined;
   since: number;
+  /** For a stream that declares links: the head of each stream they may point into when the previous session opened. */
+  targets?: Readonly<Record<string, number>> | undefined;
 }
 
 /** One connection's frozen window under reset generation `epoch`, and how far the session has walked it. */
@@ -27,6 +29,8 @@ export interface ChangesWindow extends ChangesStart {
   after: string | null;
   done?: boolean | undefined;
   epoch: string;
+  /** The heads of the linked streams when this session opened; the next session's `targets`. */
+  heads?: Readonly<Record<string, number>> | undefined;
   max: number;
   /** The stream's head version when this session last held a record back; the next session's `retell`. */
   withheld?: number | undefined;
@@ -157,7 +161,7 @@ export async function readChangesPage<R>(
 
 /** Where the session after this finished one starts. */
 export function nextChangesStart(window: ChangesWindow): ChangesStart {
-  return { epoch: window.epoch, retell: window.withheld, since: window.max };
+  return { epoch: window.epoch, retell: window.withheld, since: window.max, targets: window.heads };
 }
 
 /** True when a page cursor's window belongs to the session that `start` opens. */
@@ -175,23 +179,31 @@ function optional<T>(value: unknown, matches: (value: unknown) => value is T): b
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
+const isHeads = (value: unknown): value is Record<string, number> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isVersion);
+
 /** A start carried in a sync token, or null when it is not one this module wrote. */
 export function parseChangesStart(value: unknown): ChangesStart | null {
-  const { epoch, retell, since } = (value ?? {}) as Partial<Record<string, unknown>>;
-  if (!(isVersion(since) && optional(epoch, isText) && optional(retell, isVersion))) {
+  const { epoch, retell, since, targets } = (value ?? {}) as Partial<Record<string, unknown>>;
+  if (!(isVersion(since) && optional(epoch, isText) && optional(retell, isVersion) && optional(targets, isHeads))) {
     return null;
   }
-  return { epoch: epoch as string | undefined, retell: retell as number | undefined, since };
+  return {
+    epoch: epoch as string | undefined,
+    retell: retell as number | undefined,
+    since,
+    ...(targets === undefined ? {} : { targets: targets as Record<string, number> }),
+  };
 }
 
 /** A window carried in a page cursor, or null when it is not one this module wrote. */
 export function parseChangesWindow(value: unknown): ChangesWindow | null {
   const start = parseChangesStart(value);
-  const { after, done, max, withheld } = (value ?? {}) as Partial<Record<string, unknown>>;
+  const { after, done, heads, max, withheld } = (value ?? {}) as Partial<Record<string, unknown>>;
   if (!(start && isText(start.epoch) && isVersion(max) && max >= start.since)) {
     return null;
   }
-  if (!((after === null || isText(after)) && optional(withheld, isVersion))) {
+  if (!((after === null || isText(after)) && optional(withheld, isVersion) && optional(heads, isHeads))) {
     return null;
   }
   return {
@@ -199,6 +211,7 @@ export function parseChangesWindow(value: unknown): ChangesWindow | null {
     after,
     done: done === true,
     epoch: start.epoch,
+    ...(heads === undefined ? {} : { heads: heads as Record<string, number> }),
     max,
     withheld: withheld as number | undefined,
   };
