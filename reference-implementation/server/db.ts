@@ -37,6 +37,7 @@ import {
   makeConnectorInstanceSourceBindingKey as canonicalSourceBindingKey,
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { upgradeSqliteStoredAccessTokens } from "./access-token-upgrade.ts";
 import { GRANT_LIFECYCLE_SCHEMA, SQLITE_GRANT_FIRST_ENDING_SCHEMA } from "./grant-lifecycle-schema.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import {
@@ -1078,6 +1079,16 @@ CREATE TABLE IF NOT EXISTS tokens (
   revoked       INTEGER NOT NULL DEFAULT 0,
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS access_token_aliases (
+  -- A later delivery of a token that was already delivered; see server/stores/access-token-store.ts.
+  token_digest  TEXT PRIMARY KEY,
+  token_id      TEXT NOT NULL,
+  created_at    TEXT NOT NULL,
+  FOREIGN KEY(token_id) REFERENCES tokens(token_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_token_aliases_token ON access_token_aliases(token_id);
 
 CREATE TABLE IF NOT EXISTS consent_exchange_codes (
   code_hash      TEXT PRIMARY KEY,
@@ -7765,6 +7776,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(scope, raw, opts);
   migrateGrantRequiredFields(raw);
+  upgradeSqliteStoredAccessTokens(raw);
   migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(scope, raw);
   // Index gives us a fast lookup-by-approval-id and approximates the

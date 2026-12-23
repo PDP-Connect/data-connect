@@ -27,6 +27,7 @@ import { parsePendingConsentRequestUri, pendingRowNamesPerson } from "../auth.ts
 import { normalizeAbsentOnlyExpiry } from "../core-source-authorization.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { accessTokenFor, storedAccessTokenId } from "../stores/access-token-store.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // ─── Attempt store ───────────────────────────────────────────────────────────
@@ -46,6 +47,7 @@ export interface AgentConnectAttempt {
   readonly requestUri: string;
   responseJson?: string | null;
   status: "pending" | "approved" | "denied" | "expired";
+  /** The stored id of the issued token. */
   token?: string;
   readonly tokenUrl: string;
 }
@@ -685,7 +687,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       const completedAt = new Date().toISOString();
       if (isPostgresStorageBackend()) {
         if (outcome.status === "approved") {
-          await markAttemptApproved(requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
+          await markAttemptApproved(requestUri, await storedAccessTokenId(outcome.token), outcome.grant, outcome.grantId ?? null);
           return;
         }
         await postgresQuery(
@@ -697,7 +699,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         return;
       }
       if (outcome.status === "approved") {
-        await markAttemptApproved(requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
+        await markAttemptApproved(requestUri, await storedAccessTokenId(outcome.token), outcome.grant, outcome.grantId ?? null);
         return;
       }
       exec(referenceQueries.authAgentConnectAttemptsMarkFailed, [outcome.status, completedAt, requestUri]);
@@ -840,20 +842,20 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         await this.delete(attempt.id);
         return { outcome: "failed", status: attempt.status };
       }
-      if (!(await tokenIsActive(attempt.token))) {
+      if (!(attempt.token && (await tokenIsActive(attempt.token)))) {
         await this.delete(attempt.id);
         return { outcome: "missing" };
       }
+      // The stored reply leaves the token out; each delivery puts it back.
+      const accessToken = await accessTokenFor(attempt.token);
+      const withToken = (reply: Record<string, unknown>) => ({ access_token: accessToken, ...reply });
       if (attempt.responseJson) {
-        return { body: await replayStoredResponse(id, attempt.responseJson), outcome: "approved", replay: true };
+        const reply = await replayStoredResponse(id, attempt.responseJson);
+        return { body: withToken(reply), outcome: "approved", replay: true };
       }
-      const body = {
-        access_token: attempt.token,
-        grant: attempt.grant,
-        grant_id: attempt.grantId,
-        token_type: "Bearer",
-      };
-      const responseJson = JSON.stringify(body);
+      const reply = { grant: attempt.grant, grant_id: attempt.grantId, token_type: "Bearer" };
+      const body = withToken(reply);
+      const responseJson = JSON.stringify(reply);
       if (isPostgresStorageBackend()) {
         return withPostgresTransaction(async (client) => {
           const update = await client.query(
@@ -872,7 +874,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
             // Lost the race to a concurrent redemption. The winner may have
             // written a pre-normalization response, so normalize what we read.
             return {
-              body: parseStoredResponse(row.response_json).body,
+              body: withToken(parseStoredResponse(row.response_json).body),
               outcome: "approved",
               replay: true,
             };
@@ -887,7 +889,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       const replay = await getRow(id);
       if (replay?.responseJson) {
         // Same lost-race case as the Postgres branch above.
-        return { body: parseStoredResponse(replay.responseJson).body, outcome: "approved", replay: true };
+        return { body: withToken(parseStoredResponse(replay.responseJson).body), outcome: "approved", replay: true };
       }
       return { outcome: "missing" };
     },

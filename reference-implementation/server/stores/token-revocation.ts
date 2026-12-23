@@ -24,6 +24,7 @@ import {
   inOneTransaction,
   one,
   run,
+  storedTokenId,
   type TokenRow,
   type Work,
 } from "./grant-lifecycle-operation.ts";
@@ -73,11 +74,12 @@ function* plan(
   const { token } = request;
   const coverage = yield* identifyToken(token);
   const issued = coverage[0];
+  const tokenId = yield* storedTokenId(token);
   if (!issued) {
-    const own = yield* one<{ client_id: string; subject_id: string }>(referenceQueries.authGrantLifecycleReadOwnerToken, [token]);
+    const own = yield* one<{ client_id: string; subject_id: string }>(referenceQueries.authGrantLifecycleReadOwnerToken, [tokenId]);
     if (!own) return DONE;
     if (own.client_id !== client.clientId) return NOT_THIS_CLIENT;
-    yield* run(referenceQueries.authGrantLifecycleEndAccessToken, [token, own.subject_id, own.client_id]);
+    yield* run(referenceQueries.authGrantLifecycleEndAccessToken, [tokenId, own.subject_id, own.client_id]);
     return DONE;
   }
   if (issued.client_id !== client.clientId) return NOT_THIS_CLIENT;
@@ -86,7 +88,7 @@ function* plan(
   }
   const access = issued.token_kind === "access_token";
   const row = access
-    ? yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [token])
+    ? yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [tokenId])
     : yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadRefreshToken, [hashOAuthRefreshToken(token)]);
   if (!row) return DONE;
   if (access) {
@@ -97,7 +99,7 @@ function* plan(
       if (request.disposition?.kind === "delete") {
         return refuseRevocation("invalid_request", "This access token does not end its grants; send pdpp_disposition with the refresh token");
       }
-      yield* run(referenceQueries.authGrantLifecycleEndAccessToken, [token, row.subject_id, row.client_id]);
+      yield* run(referenceQueries.authGrantLifecycleEndAccessToken, [tokenId, row.subject_id, row.client_id]);
       return DONE;
     }
   }

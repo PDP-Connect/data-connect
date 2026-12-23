@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -384,8 +385,8 @@ test("10.C.2/10.C.3 per-client token listing exposes no bearer; per-token revoke
 
     // Both rows denote the same instant. The legacy spelling came from the SQL default.
     const createdAt = "2026-11-25T00:30:00.000Z";
-    getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run("2026-11-25 00:30:00", tokenA.access_token);
-    getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run(createdAt, tokenB.access_token);
+    getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run("2026-11-25 00:30:00", accessTokenIdOf(tokenA.access_token));
+    getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run(createdAt, accessTokenIdOf(tokenB.access_token));
 
     // Per-client token listing.
     const tokensResp = await fetch(`${asUrl}/_ref/clients/${encodeURIComponent(clientId)}/tokens?owner=true`, {

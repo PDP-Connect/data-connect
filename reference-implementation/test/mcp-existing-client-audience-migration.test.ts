@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -52,7 +53,7 @@ function assertPermanentRows(
         `SELECT token_kind, package_id, refresh_family_id, expires_at
            FROM tokens WHERE token_id = ?`
       )
-      .get(tokenId) as
+      .get(accessTokenIdOf(tokenId)) as
       | {
           expires_at: string | null;
           package_id: string | null;
@@ -173,14 +174,14 @@ async function runPermanentTokenScenario(tokenKind: "client" | "package") {
     if (stage === "P7") {
       db.prepare(
         `UPDATE tokens SET revoked = 1 WHERE token_id IN (${fixture.internalChildren.map(() => "?").join(",")})`
-      ).run(...fixture.internalChildren);
+      ).run(...fixture.internalChildren.map(accessTokenIdOf));
       const retired = db
         .prepare(
           `SELECT COUNT(*) AS count FROM tokens
             WHERE token_id IN (${fixture.internalChildren.map(() => "?").join(",")})
               AND revoked = 0`
         )
-        .get(...fixture.internalChildren) as { count: number };
+        .get(...fixture.internalChildren.map(accessTokenIdOf)) as { count: number };
       assert.equal(retired.count, 0, "P7 must retire every per-child Core token");
       await replay(rsUrl, fixture.package, "package");
     }

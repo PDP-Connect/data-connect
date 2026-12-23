@@ -17,6 +17,7 @@
  * live owner sessions and bearers.
  */
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "../server/owner-session-constants.ts";
 import assert from "node:assert/strict";
@@ -234,7 +235,7 @@ async function ownerSessionHash(token: string, isPostgres: boolean): Promise<str
     const row = (
       await postgresQuery<{ owner_session_id_hash: string | null }>(
         "SELECT owner_session_id_hash FROM tokens WHERE token_id = $1",
-        [token]
+        [accessTokenIdOf(token)]
       )
     ).rows[0];
     assert.ok(row, "the bearer row exists");
@@ -242,7 +243,7 @@ async function ownerSessionHash(token: string, isPostgres: boolean): Promise<str
   }
   const row = getDb()
     .prepare("SELECT owner_session_id_hash FROM tokens WHERE token_id = ?")
-    .get<{ owner_session_id_hash: string | null }>(token);
+    .get<{ owner_session_id_hash: string | null }>(accessTokenIdOf(token));
   assert.ok(row, "the bearer row exists");
   return row.owner_session_id_hash;
 }
@@ -650,7 +651,7 @@ async function revokeInSettings(token: string): Promise<void> {
 function setExpiry(token: string, secondsFromNow: number): void {
   getDb()
     .prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?")
-    .run(new Date(Date.now() + secondsFromNow * 1000).toISOString(), token);
+    .run(new Date(Date.now() + secondsFromNow * 1000).toISOString(), accessTokenIdOf(token));
 }
 
 test(
@@ -667,7 +668,7 @@ test(
 
       const otherSubject = "owner_other";
       const othersBearer = await issueOwnerToken(otherSubject, { clientId: CONSOLE_CLIENT });
-      const othersRow = () => getDb().prepare("SELECT * FROM tokens WHERE token_id = ?").get(othersBearer);
+      const othersRow = () => getDb().prepare("SELECT * FROM tokens WHERE token_id = ?").get(accessTokenIdOf(othersBearer));
       const othersRowBefore = othersRow();
       const mine = await approveAs(CONSOLE_CLIENT);
       assert.notEqual(mine.access_token, othersBearer, "another subject's bearer is not returned");
@@ -1149,7 +1150,7 @@ if (POSTGRES_URL) {
       assert.equal(await isActive(afterRevoke), true);
       await postgresQuery("UPDATE tokens SET expires_at = $1 WHERE token_id = $2", [
         new Date(Date.now() + 100 * DAY_SECONDS * 1000).toISOString(),
-        afterRevoke,
+        accessTokenIdOf(afterRevoke),
       ]);
       const device = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
       const fresh = await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT));

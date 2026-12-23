@@ -113,6 +113,7 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
 };
 
 export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
+  access_token_aliases: "token_id -> tokens.subject_id",
   agent_connect_attempts:
     "grant_id -> grants.subject_id, once the person approves; before that the row is reached only by its polling code",
   browser_surface_replacement_selection_override_audit_outbox:

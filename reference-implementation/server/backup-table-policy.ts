@@ -228,6 +228,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner-bound consent requests and single-use decision status/digests are durable authorization state.",
   },
+  access_token_aliases: {
+    classification: "backup_required",
+    reason: "Digests of access tokens clients hold; without them those clients lose access.",
+  },
   consent_exchange_codes: {
     classification: "backup_required",
     reason: "Consent exchange state is durable owner authorization state until expiry or redemption.",

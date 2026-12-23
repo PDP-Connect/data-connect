@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 import pg from "pg";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import {
   exchangeOAuthAuthorizationCode,
@@ -208,7 +209,7 @@ scenario(
       approved.grantId,
     ]);
     const [token] = await rows<{ revoked: unknown }>(spec, "SELECT revoked FROM tokens WHERE token_id = ?", [
-      approved.token,
+      accessTokenIdOf(approved.token),
     ]);
     const refresh = await rows<{ status: string }>(spec, "SELECT status FROM oauth_refresh_tokens WHERE grant_id = ?", [
       approved.grantId,

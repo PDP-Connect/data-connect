@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { requirePersistedGrantState } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
@@ -75,7 +76,7 @@ test("legacy persisted grant state fails before the SQLite RS route", async () =
   db.prepare(
     `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, revoked)
      VALUES (?, ?, ?, ?, 'client', NULL, FALSE)`
-  ).run(token, "grt_legacy", "owner_local", "legacy_client");
+  ).run(accessTokenIdOf(token), "grt_legacy", "owner_local", "legacy_client");
 
   try {
     const introspection = await fetch(`${asUrl}/introspect`, {

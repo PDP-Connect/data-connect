@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import "./helpers/configured-console-origin.ts";
 import { withReauthoredFixtureDeclaration } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
@@ -1701,7 +1702,7 @@ test("device exporter routes enroll, heartbeat, ingest idempotently, isolate sou
         `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
        VALUES(?, NULL, ?, NULL, 'owner', ?)`
       )
-      .run("owner-token-for-device-route-test", "owner_ref", "2999-01-01T00:00:00.000Z");
+      .run(accessTokenIdOf("owner-token-for-device-route-test"), "owner_ref", "2999-01-01T00:00:00.000Z");
     const ownerTokenRejected = await postJson(
       `${asUrl}/_ref/device-exporters/${encodeURIComponent(first.device_id)}/heartbeat`,
       { source_instances: [{ source_instance_id: first.source_instance_id }] },
@@ -1883,7 +1884,7 @@ test("self-revoke rejects an owner session and any other unauthenticated caller"
         `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
        VALUES(?, NULL, ?, NULL, 'owner', ?)`
       )
-      .run("owner-token-for-self-revoke-test", "owner_ref", "2999-01-01T00:00:00.000Z");
+      .run(accessTokenIdOf("owner-token-for-self-revoke-test"), "owner_ref", "2999-01-01T00:00:00.000Z");
     const ownerTokenRejected = await postJson(
       `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/self-revoke`,
       {},

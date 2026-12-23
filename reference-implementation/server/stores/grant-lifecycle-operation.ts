@@ -16,6 +16,7 @@ import type {
   LifecycleReport,
   LifecycleRequest,
 } from "../../operations/as-grant-lifecycle/index.ts";
+import { accessTokenIdOf } from "../../lib/access-token-id.ts";
 import { exec, getMany, getOne, MAX_PAGE_LIMIT, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { endGrantInPostgresTransaction, endGrantInSqliteTransaction, generateId } from "../auth.ts";
 import { classifyGrantDeadline, isGrantLive } from "../grant-lifecycle.ts";
@@ -162,11 +163,17 @@ export function inOneTransaction<Result>(work: () => Work<Result>): Promise<Resu
   }));
 }
 
+/** The id of the stored access token a presented token stands for: the first one delivered, or a later one. */
+export function* storedTokenId(token: string): Work<string> {
+  const alias = yield* one<{ token_id: string }>(referenceQueries.authAccessTokenAliasesGetTokenId, [lifecycleCredentialDigest(token)]);
+  return alias?.token_id ?? accessTokenIdOf(token);
+}
+
 /** The grants a token this server issued covers. A token issued before lifecycle records existed is recorded here. */
 export function* identifyToken(token: string): Work<readonly CoverageRow[]> {
   const known = yield* coverageOf(token);
   if (known.length > 0) return known;
-  const access = yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [token]);
+  const access = yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [yield* storedTokenId(token)]);
   const issued = access ?? (yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadRefreshToken, [hashOAuthRefreshToken(token)]));
   if (!issued) return [];
   const grantIds = issued.package_id === null
@@ -193,7 +200,7 @@ export function* authenticatesWrite(token: string, coverage: readonly CoverageRo
   if (kind === undefined || coverage[0]?.disabled_at != null) return false;
   if (kind === "recovery_token") return true;
   const row = kind === "access_token"
-    ? yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [token])
+    ? yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [yield* storedTokenId(token)])
     : yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadRefreshToken, [hashOAuthRefreshToken(token)]);
   if (!row || Number(row.ended) !== 0 || !isGrantLive("active", row.expires_at, now)) return false;
   return kind === "refresh_token" ||

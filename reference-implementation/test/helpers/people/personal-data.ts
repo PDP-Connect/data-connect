@@ -237,6 +237,7 @@ const OTHER_KEY_OWNER_PREDICATE: Readonly<Record<string, string>> = {
 	browser_surface_replacement_selection_override_audit_outbox: `replacement_batch_id IN (SELECT replacement_batch_id FROM browser_surface_replacement_selection_override_batches WHERE surface_subject_id = ?)`,
 	client_event_attempts: `queue_id IN (SELECT queue_id FROM client_event_queue WHERE subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?))`,
 	client_event_queue: `subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?)`,
+	access_token_aliases: `token_id IN (SELECT token_id FROM tokens WHERE subject_id = ?)`,
 	consent_exchange_codes: `token_id IN (SELECT token_id FROM tokens WHERE subject_id = ?)`,
 	device_ingest_credentials: `device_id IN (SELECT device_id FROM device_exporters WHERE owner_subject_id = ?)`,
 	grant_package_members: `package_id IN (SELECT package_id FROM grant_packages WHERE subject_id = ?)`,

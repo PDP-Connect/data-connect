@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { introspect, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -89,7 +90,7 @@ async function seedGrantToken(backend: Backend, grantId: string, tokenId: string
     await postgresQuery(
       `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind)
        VALUES($1, $2, $3, $4, 'client')`,
-      [tokenId, grantId, SUBJECT_ID, CLIENT_ID]
+      [accessTokenIdOf(tokenId), grantId, SUBJECT_ID, CLIENT_ID]
     );
     return;
   }
@@ -106,7 +107,7 @@ async function seedGrantToken(backend: Backend, grantId: string, tokenId: string
     INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind)
     VALUES(?, ?, ?, ?, 'client')
   `)
-    .run(tokenId, grantId, SUBJECT_ID, CLIENT_ID);
+    .run(accessTokenIdOf(tokenId), grantId, SUBJECT_ID, CLIENT_ID);
 }
 
 async function removeLiveManifestCatalog(backend: Backend): Promise<void> {
