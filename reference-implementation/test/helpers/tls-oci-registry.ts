@@ -104,7 +104,16 @@ function certificates(directory: string): { ca: Buffer; cert: Buffer; key: Buffe
   return { ca: readFileSync(file("ca.pem")), cert: readFileSync(file("server.pem")), key: readFileSync(file("server.key")) };
 }
 
-export async function startTlsOciRegistry(directory: string): Promise<TlsOciRegistry> {
+export interface TlsOciRegistryOptions {
+  /** End each connection after its answer, so every request a client makes needs a new one. */
+  readonly closeEachConnection?: boolean;
+  readonly onRequest?: (request: RequestSeen) => void;
+}
+
+export async function startTlsOciRegistry(
+  directory: string,
+  { closeEachConnection = false, onRequest }: TlsOciRegistryOptions = {}
+): Promise<TlsOciRegistry> {
   const tls = certificates(join(directory, "tls"));
   const core = createRequire(import.meta.url).resolve("@opendatalabs/data-connectors-tools/installer-core");
   const declarations = (await import(pathToFileURL(join(dirname(core), "source-declaration.mjs")).href)) as {
@@ -133,13 +142,18 @@ export async function startTlsOciRegistry(directory: string): Promise<TlsOciRegi
   const answer = (request: IncomingMessage, response: ServerResponse) => {
     const host = String(request.headers.host);
     const path = new URL(request.url ?? "/", "https://registry.test").pathname;
-    requests.push({
+    const seen: RequestSeen = {
       address: String(request.socket.localAddress),
       authorization: request.headers.authorization,
       cookie: request.headers.cookie,
       host,
       path,
-    });
+    };
+    requests.push(seen);
+    onRequest?.(seen);
+    if (closeEachConnection) {
+      response.setHeader("connection", "close");
+    }
     const send = (status: number, body: Buffer | string = "", headers: Record<string, string> = {}) =>
       response.writeHead(status, headers).end(body);
     if (path.startsWith("/store/")) {
