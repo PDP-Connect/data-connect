@@ -66,6 +66,16 @@ import {
   normalizeWindowSelector,
 } from "./record-field-window.ts";
 import {
+  LINK_LIMIT,
+  type LinkTarget,
+  linksExpired,
+  linksToSwitched,
+  linkTargets,
+  type StreamCounter,
+  switchedKeys,
+  targetHeads,
+} from "./change-links.ts";
+import {
   type ChangesPageLimits,
   type ChangesStart,
   type ChangesWindow,
@@ -3057,15 +3067,106 @@ export async function postgresReadFanInRecordsPage(
 export function postgresOpenFanInChangesWindow(
   connectorInstanceId: string,
   stream: string,
-  start: ChangesStart
-): Promise<{ epoch: string; head: number }> {
-  return withPostgresSnapshotRead((client) =>
-    validatePostgresChangesWindow(client, connectorInstanceId, stream, { ...start, sessionMax: null })
+  start: ChangesStart,
+  links: readonly LinkTarget[] | null = null
+): Promise<{ epoch: string; head: number; heads?: Record<string, number> }> {
+  return withPostgresSnapshotRead(async (client) => {
+    const opened = await validatePostgresChangesWindow(client, connectorInstanceId, stream, { ...start, sessionMax: null });
+    if (!links) {
+      return opened;
+    }
+    return { ...opened, heads: targetHeads(links, start, await postgresTargetCounters(client, connectorInstanceId, links)) };
+  });
+}
+
+async function postgresTargetCounters(
+  client: PgClient,
+  connectorInstanceId: string,
+  links: readonly LinkTarget[]
+): Promise<Map<string, StreamCounter>> {
+  const { rows } = await client.query(
+    "SELECT stream, max_version, changes_floor FROM version_counter WHERE connector_instance_id = $1 AND stream = ANY($2)",
+    [connectorInstanceId, links.map(({ name }) => name)]
+  );
+  return new Map(
+    rows.map((row) => [String(row.stream), { floor: Number(row.changes_floor), head: Number(row.max_version) }])
   );
 }
 
+const LINK_SCAN_ROWS = 2000;
+
+/** The live records of a stream whose links are served in another form since the previous session (change-links.ts). */
+async function postgresRelinkedKeys(
+  client: PgClient,
+  stream: string,
+  window: ChangesWindow,
+  links: readonly LinkTarget[] | null,
+  { connectorInstanceId, effective }: PreparedPostgresRecordRead
+): Promise<Set<string>> {
+  const relinked = new Set<string>();
+  const { targets } = window;
+  if (!(links && targets && window.since > 0)) {
+    return relinked;
+  }
+  const heads = targetHeads(links, window, await postgresTargetCounters(client, connectorInstanceId, links));
+  const switched = new Map<string, Set<string>>();
+  for (const link of links) {
+    const from = targets[link.name] as number;
+    if (from === heads[link.name]) {
+      continue;
+    }
+    const { rows } = await client.query(
+      `SELECT c.record_key, c.version, c.deleted, ${link.timeConstraint ? "c.record_json::text" : "NULL::text"} AS record_json
+         FROM (SELECT DISTINCT record_key FROM record_changes
+                WHERE connector_instance_id = $1 AND stream = $2 AND version > $3 LIMIT $4) k
+         JOIN record_changes c
+           ON c.connector_instance_id = $1 AND c.stream = $2 AND c.record_key = k.record_key
+          AND c.version >= COALESCE((SELECT MAX(p.version) FROM record_changes p
+                                      WHERE p.connector_instance_id = $1 AND p.stream = $2
+                                        AND p.record_key = k.record_key AND p.version <= $3), 0)`,
+      [connectorInstanceId, link.name, from, LINK_LIMIT + 1]
+    );
+    const versions = rows.map((row) => ({
+      deleted: row.deleted === true,
+      json: typeof row.record_json === "string" ? row.record_json : null,
+      key: String(row.record_key),
+      version: Number(row.version),
+    }));
+    if (new Set(versions.map(({ key }) => key)).size > LINK_LIMIT) {
+      throw linksExpired("too many linked records changed since the changes_since cursor");
+    }
+    const keys = switchedKeys(link, from, versions);
+    if (keys.size > 0) {
+      switched.set(link.name, keys);
+    }
+  }
+  const fields = effective.eligibilityFields === undefined ? (effective.fields ?? null) : effective.eligibilityFields;
+  for (let after: string | null = null, more = switched.size > 0; more; ) {
+    const { rows } = await client.query(
+      `SELECT record_key, CASE WHEN record_json::text LIKE '%"record_id"%' THEN record_json::text END AS record_json
+         FROM records
+        WHERE connector_instance_id = $1 AND stream = $2 AND NOT deleted
+          AND ($3::text IS NULL OR record_key COLLATE "C" > $3)
+        ORDER BY record_key COLLATE "C" LIMIT $4`,
+      [connectorInstanceId, stream, after, LINK_SCAN_ROWS]
+    );
+    for (const row of rows) {
+      if (linksToSwitched(projectFields(filterRecordData(row.record_json), fields), switched)) {
+        relinked.add(String(row.record_key));
+      }
+    }
+    if (relinked.size > LINK_LIMIT) {
+      throw linksExpired("too many records link to records that changed since the changes_since cursor");
+    }
+    after = rows.length > 0 ? String(rows.at(-1)?.record_key) : null;
+    more = rows.length === LINK_SCAN_ROWS;
+  }
+  return relinked;
+}
+
 /**
- * The next records of one change window, by canonical record key in code point order. A record changed after `since`
+ * The next records of one change window, by canonical record key in code point order; `relinked` names records to
+ * return although they need not have changed. A record changed after `since`
  * always has a current row newer than `since`, so `records` names every candidate; its state at the horizon is its
  * latest change at or below it. A session far behind the head walks the record keys (`idx_pg_records_key_order`). One
  * close to it finds the few changed records by version first; `OFFSET 0` keeps that scan apart from the sort.
@@ -3076,7 +3177,8 @@ export function buildPostgresChangeCandidatesSql(
   order: "asc" | "desc",
   window: ChangesWindow,
   head: number,
-  limit: number
+  limit: number,
+  relinked: ReadonlySet<string> = new Set()
 ): { params: unknown[]; sql: string } {
   const params: unknown[] = [connectorInstanceId, stream, window.since, window.max, window.retell ?? 0, limit];
   const key = 'record_key COLLATE "C"';
@@ -3085,9 +3187,14 @@ export function buildPostgresChangeCandidatesSql(
     params.push(window.after);
     seek = `${key} ${order === "asc" ? ">" : "<"} $7`;
   }
-  const changed = "SELECT record_key, version FROM records WHERE connector_instance_id = $1 AND stream = $2 AND version > $3";
+  let named = "version > $3";
+  if (relinked.size > 0) {
+    params.push([...relinked]);
+    named = `(version > $3 OR record_key = ANY($${params.length}::text[]))`;
+  }
+  const changed = `SELECT record_key, version FROM records WHERE connector_instance_id = $1 AND stream = $2 AND ${named}`;
   const next =
-    head - window.since <= NARROW_CHANGE_WINDOW
+    relinked.size > 0 || head - window.since <= NARROW_CHANGE_WINDOW
       ? `SELECT record_key, version FROM (${changed} OFFSET 0) r ${seek && `WHERE ${seek}`}`
       : `${changed} ${seek && `AND ${seek}`}`;
   const history = `FROM record_changes c
@@ -3121,6 +3228,7 @@ export async function postgresReadFanInChangesWindow(
   const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest);
   rejectFiltersWithChangesFeed(read.compiledFilters);
   const { connectorInstanceId } = read;
+  const links = linkTargets(read.manifestStream, manifest?.streams ?? [], grant.streams, connectorInstanceId);
   // One REPEATABLE READ snapshot covers the epoch, counter/floor, candidates and every predecessor/current snapshot
   // lookup. Separate pool queries let a concurrent ingest prune a baseline and raise the floor between them: the
   // reader would then drop a tombstone yet return a token at the new floor, which stays valid and so never repairs
@@ -3130,13 +3238,15 @@ export async function postgresReadFanInChangesWindow(
       ...window,
       sessionMax: window.max,
     });
+    const relinked = await postgresRelinkedKeys(client, stream, window, links, read);
     const { params, sql } = buildPostgresChangeCandidatesSql(
       connectorInstanceId,
       stream,
       read.order,
       window,
       head,
-      limits.budget
+      limits.budget,
+      relinked
     );
     const candidates = (await client.query(sql, params)).rows as unknown as Array<{
       record_key: string;
@@ -3148,8 +3258,9 @@ export async function postgresReadFanInChangesWindow(
     for (const row of candidates) {
       const candidate = {
         key: row.record_key,
-        retell: row.retell,
-        version: row.state_version === null ? null : Number(row.state_version),
+        retell: row.retell || relinked.has(row.record_key),
+        // A relinked record need not have changed itself: its state is the one in force at the horizon.
+        version: row.state_version === null ? (relinked.has(row.record_key) ? window.max : null) : Number(row.state_version),
         withheld: row.withheld,
       };
       const { version } = candidate;

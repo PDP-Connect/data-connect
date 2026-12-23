@@ -81,6 +81,8 @@ export async function makeFixture(
 		withBlobStream?: boolean;
 		/** Adds a stream, `mentions`, whose records carry a `resource_ref` in `target`, and grants it on both instances. */
 		withReferenceStream?: boolean;
+		/** Declares the members of that `resource_ref`, so a change session follows the links. */
+		declaredReference?: boolean;
 		/** Adds a declared stream, `folders`, that no grant lists. */
 		withUngrantedStream?: boolean;
 		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
@@ -162,10 +164,13 @@ export async function makeFixture(
 		});
 	}
 	if (options.withReferenceStream) {
+		const member = { type: "string" };
+		const members = { record_id: member, source_id: member, stream: member };
+		const target = { type: "object", ...(options.declaredReference && { properties: members }) };
 		declaration.streams.push({
 			name: "mentions",
 			primary_key: ["id"],
-			schema: { properties: { id: { type: "string" }, target: { type: "object" } }, required: ["id"], type: "object" },
+			schema: { properties: { id: { type: "string" }, target }, required: ["id"], type: "object" },
 			selection: { fields: true, resources: true },
 			semantics: "mutable_state",
 		});

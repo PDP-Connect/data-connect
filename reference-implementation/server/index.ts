@@ -2629,7 +2629,10 @@ async function requireTokenWithIntrospection(
           : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
             info.inactive_reason === "grant_invalid"
             ? "Grant is malformed or no longer valid"
-            : "Invalid or expired token";
+            : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
+              info.inactive_reason === "authorization_state.unsupported_legacy_shape"
+              ? "Fresh consent is required"
+              : "Invalid or expired token";
     await emitAuthGateQueryRejection(req, res, info, {
       code: info.inactive_reason || "authentication_error",
       message: gateErrMsg,

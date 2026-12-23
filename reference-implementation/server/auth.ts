@@ -2835,7 +2835,7 @@ function buildGrantInvalidError(context: { request_id?: string | null; trace_id?
 }
 
 function buildUnsupportedLegacyAuthorizationStateError(): AuthError {
-  const err: AuthError = new Error("Persisted authorization state predates PDPP 0.1.0; fresh consent is required");
+  const err: AuthError = new Error("Persisted authorization state does not match a supported shape; fresh consent is required");
   err.code = "authorization_state.unsupported_legacy_shape";
   return err;
 }
@@ -3110,21 +3110,48 @@ async function requirePendingRequestClientRegistration(
   return registeredClient;
 }
 
+/** True when a stream does not list the fields it always returns, once each and all granted (Core §8, `grant_invalid`). */
+function hasInvalidRequiredFields(grant: unknown): boolean {
+  return (
+    isRecord(grant) &&
+    Array.isArray(grant.streams) &&
+    grant.streams.some((stream) => {
+      const { fields, required_fields: required } = isRecord(stream) ? stream : {};
+      return (
+        Array.isArray(fields) &&
+        !(
+          Array.isArray(required) &&
+          required.every((field) => typeof field === "string" && fields.includes(field)) &&
+          new Set(required).size === required.length
+        )
+      );
+    })
+  );
+}
+
+/** A stored grant this server cannot use: its fields are inconsistent, or it does not match a state this server wrote. */
+function isUnusableStoredGrant(error: unknown): boolean {
+  return isAuthError(error) &&
+    (error.code === "grant_invalid" || error.code === "authorization_state.unsupported_legacy_shape");
+}
+
+/**
+ * The grant of a stored row. Core tells the refusals apart: 400 `unsupported_grant_version` for a major version this
+ * server does not know, 403 `grant_invalid` for a stream without valid `required_fields`, and for any other stored state
+ * it cannot validate an inactive token, with fresh consent as the way out.
+ */
 export function requirePersistedGrantState(row: DbRow = {}): {
   grant: DbRow;
   sourceBinding: SourceBinding;
   storageBinding: StorageBinding;
 } {
+  let parsedGrant: unknown;
   try {
     if (!isNonEmptyString(row.grant_json)) {
       throw buildGrantInvalidError();
     }
-    const parsedGrant = JSON.parse(row.grant_json);
+    parsedGrant = JSON.parse(row.grant_json);
     if (!isRecord(parsedGrant)) {
-      throw buildGrantInvalidError();
-    }
-    // A caller that did not read the digest is a mistake in this server, not a grant to serve unchecked.
-    if (row.grant_digest === undefined || (row.grant_digest !== null && row.grant_digest !== grantDigest(parsedGrant))) {
       throw buildGrantInvalidError();
     }
     let tokenBinding: { clientId: unknown; expiresAt: unknown; grantId: unknown; subjectId: unknown } | undefined;
@@ -3157,6 +3184,10 @@ export function requirePersistedGrantState(row: DbRow = {}): {
       err.code = "unsupported_grant_version";
       throw err;
     }
+    // A caller that did not read the digest is a mistake in this server, not a grant to serve unchecked.
+    if (row.grant_digest === undefined || (row.grant_digest !== null && row.grant_digest !== grantDigest(parsedGrant))) {
+      throw buildGrantInvalidError();
+    }
     if (isUnsupportedLegacyGrantShape(parsedGrant)) {
       throw buildUnsupportedLegacyAuthorizationStateError();
     }
@@ -3174,7 +3205,9 @@ export function requirePersistedGrantState(row: DbRow = {}): {
       (cause.code === "authorization_state.unsupported_legacy_shape" || cause.code === "unsupported_grant_version")) {
       throw cause;
     }
-    const err = buildGrantInvalidError();
+    const err = hasInvalidRequiredFields(parsedGrant)
+      ? buildGrantInvalidError()
+      : buildUnsupportedLegacyAuthorizationStateError();
     err.cause = cause;
     throw err;
   }
@@ -6917,7 +6950,7 @@ async function revokeClientAccessArtifacts(
       // not an error for the client-delete cascade. Anything else
       // propagates and aborts the delete (we'd rather leave the client
       // row in place than lie about cascade completeness).
-      if (isAuthError(err) && (err.code === "grant_invalid" || err.code === "not_found")) {
+      if (isUnusableStoredGrant(err) || (isAuthError(err) && err.code === "not_found")) {
         return;
       }
       throw err;
@@ -12344,7 +12377,7 @@ async function loadGrantPackageLiveMembers(packageId: unknown): Promise<GrantPac
     try {
       grantState = requirePersistedGrantState(row);
     } catch (error) {
-      if (isAuthError(error) && error.code === "grant_invalid") damagedLiveMemberCount++;
+      if (isUnusableStoredGrant(error)) damagedLiveMemberCount++;
       return;
     }
     const grantSubjectId = isRecord(grantState.grant.subject) ? grantState.grant.subject.id : null;

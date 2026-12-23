@@ -146,7 +146,7 @@ const REGEXP_79 = /Unsupported pending stream selection fields on 'top_artists':
 const REGEXP_80 = /Unsupported pending stream selection fields on 'top_artists': expand/;
 const REGEXP_86 = /Nothing was shared/;
 const REGEXP_87 = /source\/id must match format "uri"/;
-const REGEXP_89 = /Grant is malformed or no longer valid/;
+const REGEXP_89 = /Fresh consent is required/;
 const REGEXP_98 = /Stream 'missing_stream' is not declared by the current manifest/;
 const REGEXP_106 = /source\/id must match format "uri"/;
 const REGEXP_107 = /Selection request is invalid: \/ must NOT have additional properties/;
@@ -1842,7 +1842,7 @@ test("PDPP reference implementation integration", async (t) => {
 
         const { body: introspection } = await introspectToken(asUrl, approved.token);
         assert.equal(introspection.active, false);
-        assert.equal(introspection.inactive_reason, "grant_invalid");
+        assert.equal(introspection.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(!("grant" in introspection), "malformed polyfill persisted grants should not be surfaced publicly");
 
         const revokeResp = await fetch(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
@@ -4717,7 +4717,7 @@ test("PDPP reference implementation integration", async (t) => {
 
         const { body: introspection } = await introspectToken(asUrl, approved.token);
         assert.equal(introspection.active, false);
-        assert.equal(introspection.inactive_reason, "grant_invalid");
+        assert.equal(introspection.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(!("grant" in introspection), "malformed native persisted grants should not be surfaced publicly");
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
@@ -4923,29 +4923,29 @@ test("PDPP reference implementation integration", async (t) => {
       const streamsResp = await fetchJson(`${rsUrl}/v1/streams`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(streamsResp.status, 403);
+      assert.equal(streamsResp.status, 401);
       assert.ok(streamsResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(streamsResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(streamsResp.body.error.code, "grant_invalid");
-      assert.match(streamsResp.body.error.message, /Grant is malformed or no longer valid/);
+      assert.equal(streamsResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+      assert.match(streamsResp.body.error.message, /Fresh consent is required/);
 
       const metadataResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(metadataResp.status, 403);
+      assert.equal(metadataResp.status, 401);
       assert.ok(metadataResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(metadataResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(metadataResp.body.error.code, "grant_invalid");
-      assert.match(metadataResp.body.error.message, /Grant is malformed or no longer valid/);
+      assert.equal(metadataResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+      assert.match(metadataResp.body.error.message, /Fresh consent is required/);
 
       const recordResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements/records/ps_2026_04_15`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(recordResp.status, 403);
+      assert.equal(recordResp.status, 401);
       assert.ok(recordResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(recordResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(recordResp.body.error.code, "grant_invalid");
-      assert.match(recordResp.body.error.message, /Grant is malformed or no longer valid/);
+      assert.equal(recordResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+      assert.match(recordResp.body.error.message, /Fresh consent is required/);
     } finally {
       await closeServer(server);
       cleanup();
@@ -5042,14 +5042,14 @@ test("PDPP reference implementation integration", async (t) => {
           const rejectedResp = await fetch(`${rsUrl}${path}`, {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
-          assert.equal(rejectedResp.status, 403);
+          assert.equal(rejectedResp.status, 401);
           const rejectedRequestId = rejectedResp.headers.get("Request-Id");
           const rejectedTraceId = rejectedResp.headers.get("PDPP-Reference-Trace-Id");
           assert.ok(rejectedRequestId?.startsWith("req_"));
           assert.ok(rejectedTraceId?.startsWith("trc_"));
           const rejectedBody = parseErrorResponse(await rejectedResp.json());
-          assert.equal(rejectedBody.error.code, "grant_invalid");
-          assert.match(rejectedBody.error.message, /Grant is malformed or no longer valid/);
+          assert.equal(rejectedBody.error.code, "authorization_state.unsupported_legacy_shape");
+          assert.match(rejectedBody.error.message, /Fresh consent is required/);
 
           const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
           const queryReceivedEvent = timeline.data.find(
@@ -5078,7 +5078,7 @@ test("PDPP reference implementation integration", async (t) => {
           assert.equal(rejectedEvent.trace_id, rejectedTraceId);
           assert.equal(rejectedEvent.data.query_shape, queryShape);
           assert.equal(rejectedEvent.data.source, undefined);
-          assert.equal(rejectedEvent.data.error?.code, "grant_invalid");
+          assert.equal(rejectedEvent.data.error?.code, "authorization_state.unsupported_legacy_shape");
           assert.match(rejectedEvent.data.error?.message || "", REGEXP_89);
           if (streamId) {
             assert.equal(rejectedEvent.stream_id, streamId);
@@ -5171,7 +5171,7 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(
           !("grant" in introspectResp.body),
           "malformed persisted grant source should not be surfaced publicly"
@@ -5279,7 +5279,7 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(
           !("grant" in introspectResp.body),
           "malformed persisted grant source should not be surfaced publicly"
@@ -5461,14 +5461,14 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
 
         const metadataResp = await fetchJson(`${rsUrl}/v1/streams/top_artists`, {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
-        assert.equal(metadataResp.status, 403);
-        assert.equal(metadataResp.body.error.code, "grant_invalid");
-        assert.match(metadataResp.body.error.message, /Grant is malformed or no longer valid/);
+        assert.equal(metadataResp.status, 401);
+        assert.equal(metadataResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+        assert.match(metadataResp.body.error.message, /Fresh consent is required/);
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
           headers: {
@@ -5594,14 +5594,14 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
 
         const metadataResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements`, {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
-        assert.equal(metadataResp.status, 403);
-        assert.equal(metadataResp.body.error.code, "grant_invalid");
-        assert.match(metadataResp.body.error.message, /Grant is malformed or no longer valid/);
+        assert.equal(metadataResp.status, 401);
+        assert.equal(metadataResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+        assert.match(metadataResp.body.error.message, /Fresh consent is required/);
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
           headers: {
@@ -9426,7 +9426,7 @@ test("PDPP reference implementation integration", async (t) => {
   });
 
   await t.test(
-    "inactive malformed grants return grant_invalid and record the actual auth-gate status",
+    "stored grants that do not validate ask for fresh consent and record the actual auth-gate status",
     async () => {
       await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
         await seedNorthstar(nativeManifest);
@@ -9468,11 +9468,11 @@ test("PDPP reference implementation integration", async (t) => {
             status: rejected.status,
           },
           {
-            bodyCode: "grant_invalid",
-            bodyMessage: "Grant is malformed or no longer valid",
-            eventCode: "grant_invalid",
-            eventStatus: 403,
-            status: 403,
+            bodyCode: "authorization_state.unsupported_legacy_shape",
+            bodyMessage: "Fresh consent is required",
+            eventCode: "authorization_state.unsupported_legacy_shape",
+            eventStatus: 401,
+            status: 401,
           }
         );
       });
@@ -9487,7 +9487,7 @@ test("PDPP reference implementation integration", async (t) => {
 
         for (const scenario of [
           {
-            inactiveReason: "grant_invalid",
+            inactiveReason: "authorization_state.unsupported_legacy_shape",
             // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
             mutate: async (approved: ApprovedGrantResponse) => {
               getDb()
@@ -9541,15 +9541,14 @@ test("PDPP reference implementation integration", async (t) => {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
 
-          const invalidGrant = scenario.inactiveReason === "grant_invalid";
-          assert.equal(rejected.status, invalidGrant ? 403 : 401);
+          assert.equal(rejected.status, 401);
           assert.equal(
             rejected.body.error.code,
             scenario.inactiveReason
           );
           assert.equal(
             rejected.headers["www-authenticate"],
-            invalidGrant ? undefined : `Bearer resource_metadata="${rsUrl}/.well-known/oauth-protected-resource", error="invalid_token"`
+            `Bearer resource_metadata="${rsUrl}/.well-known/oauth-protected-resource", error="invalid_token"`
           );
           assert.ok(rejected.headers["request-id"]?.startsWith("req_"));
           assert.ok(rejected.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
@@ -9570,7 +9569,7 @@ test("PDPP reference implementation integration", async (t) => {
           );
           assert.equal(rejectedEvent.trace_id, rejected.headers["pdpp-reference-trace-id"]);
           assert.equal(rejectedEvent.data?.error?.code, scenario.inactiveReason);
-          assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, invalidGrant ? 403 : 401);
+          assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, 401);
         }
       });
     }
@@ -9635,8 +9634,8 @@ test("PDPP reference implementation integration", async (t) => {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
 
-          assert.equal(rejected.status, 403);
-          assert.equal(rejected.body.error.code, "grant_invalid");
+          assert.equal(rejected.status, 401);
+          assert.equal(rejected.body.error.code, "authorization_state.unsupported_legacy_shape");
           assert.ok(rejected.headers["request-id"]?.startsWith("req_"));
           assert.ok(rejected.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
           observed.push({
@@ -9681,8 +9680,8 @@ test("PDPP reference implementation integration", async (t) => {
           assert.equal(rejectedEvent.data?.has_changes_since ?? null, route.hasChangesSince ?? null);
           assert.equal(rejectedEvent.data?.limit ?? null, route.limit ?? null);
           assert.equal(rejectedEvent.data?.requested_record_id ?? null, route.requestedRecordId ?? null);
-          assert.equal(rejectedEvent.data?.error?.code, "grant_invalid");
-          assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, 403);
+          assert.equal(rejectedEvent.data?.error?.code, "authorization_state.unsupported_legacy_shape");
+          assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, 401);
         }
       });
     }

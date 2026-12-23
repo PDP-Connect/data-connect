@@ -127,6 +127,16 @@ import {
   passOverBehindCursor,
 } from "./records-fan-in-merge.ts";
 import {
+  LINK_LIMIT,
+  type LinkTarget,
+  linksExpired,
+  linksToSwitched,
+  linkTargets,
+  type StreamCounter,
+  switchedKeys,
+  targetHeads,
+} from "./change-links.ts";
+import {
   type ChangesPageLimits,
   type ChangesStart,
   type ChangesWindow,
@@ -4820,6 +4830,7 @@ function parseChangesSinceCursor(str: string): ChangesStart {
           epoch: decoded.epoch ?? decoded.e,
           retell: decoded.retell,
           since: decoded.version ?? decoded.v,
+          targets: decoded.targets,
         })
       : null;
   if (!start) {
@@ -4857,8 +4868,8 @@ function encodeChangesPageCursor(window: ChangesWindow): string {
   return encodeCursor({ kind: "page", session: "changes", window });
 }
 
-function encodeChangesSinceCursor({ epoch, retell, since }: ChangesStart): string {
-  return encodeCursor({ epoch, kind: "changes_since", retell, version: since });
+function encodeChangesSinceCursor({ epoch, retell, since, targets }: ChangesStart): string {
+  return encodeCursor({ epoch, kind: "changes_since", retell, targets, version: since });
 }
 
 function getSnapshotAtVersion(
@@ -7456,6 +7467,13 @@ interface FanInRead {
   stream: string;
 }
 
+/** A connection's change window as it opens; `heads` are those of the streams its links may point into. */
+interface OpenedChanges {
+  epoch: string;
+  head: number;
+  heads?: Record<string, number> | null;
+}
+
 /**
  * What a storage engine supplies to a multi-connection read. Keys are the
  * engine's own sort positions; only `ranker` compares them.
@@ -7464,8 +7482,9 @@ interface FanInEngine {
   openChangesWindow(
     binding: ReadBinding,
     stream: string,
-    start: ChangesStart
-  ): Promise<{ epoch: string; head: number }>;
+    start: ChangesStart,
+    links: readonly LinkTarget[] | null
+  ): Promise<OpenedChanges>;
   ranker(manifestStream: ManifestStream | null, keyOrder?: boolean): FanInKeyRanker;
   readChangesWindow(
     binding: ReadBinding,
@@ -7477,7 +7496,8 @@ interface FanInEngine {
 }
 
 const SQLITE_FAN_IN_ENGINE: FanInEngine = {
-  openChangesWindow: (binding, stream, start) => Promise.resolve(openSqliteFanInChangesWindow(binding, stream, start)),
+  openChangesWindow: (binding, stream, start, links) =>
+    Promise.resolve(openSqliteFanInChangesWindow(binding, stream, start, links)),
   ranker: sqliteFanInRanker,
   readChangesWindow: readSqliteFanInChangesWindow,
   readRecordsPage: readSqliteFanInRecordsPage,
@@ -7504,8 +7524,8 @@ const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as 
 ) => Promise<ChangesWindowRead<ResponseRecord>>;
 
 const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
-  openChangesWindow: (binding, stream, start) =>
-    postgresOpenFanInChangesWindow(binding.connectorInstanceId, stream, start),
+  openChangesWindow: (binding, stream, start, links) =>
+    postgresOpenFanInChangesWindow(binding.connectorInstanceId, stream, start, links),
   ranker: (_manifestStream, keyOrder) => (keys, order) => postgresRankFanInKeys(keys, order, keyOrder),
   readChangesWindow: (binding, read, window, limits) =>
     postgresFanInChangesWindow(
@@ -7598,6 +7618,10 @@ async function readFanInRecords(
   };
 }
 
+function linksOfRead({ grant, manifest, manifestStream }: FanInRead, connectorInstanceId: string): LinkTarget[] | null {
+  return linkTargets(manifestStream, manifest?.streams ?? [], grant.streams, connectorInstanceId);
+}
+
 /** Freeze every connection's change window before any change is read (Core §8). */
 function openChangesWindows(read: FanInRead, starts: readonly ChangesStart[]): Promise<ChangesWindow[]> {
   const engine = fanInEngine();
@@ -7606,8 +7630,9 @@ function openChangesWindows(read: FanInRead, starts: readonly ChangesStart[]): P
     fanInReadConcurrency(read.opts),
     async (binding, index) => {
       const start = starts[index] ?? { since: 0 };
-      const { epoch, head } = await engine.openChangesWindow(binding, read.stream, start);
-      return { ...start, after: null, epoch, max: head };
+      const links = linksOfRead(read, binding.connectorInstanceId);
+      const { epoch, head, heads } = await engine.openChangesWindow(binding, read.stream, start, links);
+      return { ...start, after: null, epoch, max: head, ...(heads ? { heads } : {}) };
     },
     fanInMapOptions(read.opts)
   );
@@ -7681,11 +7706,91 @@ async function readSqliteFanInRecordsPage(
 function openSqliteFanInChangesWindow(
   binding: ReadBinding,
   stream: string,
-  start: ChangesStart
-): { epoch: string; head: number } {
-  return transaction(() =>
-    validateSqliteChangesWindow(binding.connectorInstanceId, stream, { ...start, sessionMax: null })
+  start: ChangesStart,
+  links: readonly LinkTarget[] | null
+): OpenedChanges {
+  const { connectorInstanceId } = binding;
+  return transaction(() => ({
+    ...validateSqliteChangesWindow(connectorInstanceId, stream, { ...start, sessionMax: null }),
+    ...(links && { heads: targetHeads(links, start, sqliteTargetCounters(connectorInstanceId, links)) }),
+  }));
+}
+
+function sqliteTargetCounters(
+  connectorInstanceId: string,
+  links: readonly LinkTarget[]
+): Map<string, StreamCounter> {
+  return new Map(
+    links.map(({ name }) => {
+      const counter = getOne<VersionCounterRow>(referenceQueries.recordsIngestGetVersionCounter, [
+        connectorInstanceId,
+        name,
+      ]);
+      return [name, { floor: counter?.changes_floor ?? 0, head: counter?.max_version ?? 0 }];
+    })
   );
+}
+
+/** The live records of a stream whose links are served in another form since the previous session (change-links.ts). */
+function sqliteRelinkedKeys(
+  connectorInstanceId: string,
+  stream: string,
+  window: ChangesWindow,
+  links: readonly LinkTarget[] | null,
+  { effective }: ValidatedQueryContext
+): Set<string> {
+  const relinked = new Set<string>();
+  const { targets } = window;
+  if (!(links && targets && window.since > 0)) {
+    return relinked;
+  }
+  const heads = targetHeads(links, window, sqliteTargetCounters(connectorInstanceId, links));
+  const switched = new Map<string, Set<string>>();
+  for (const link of links) {
+    const from = targets[link.name] as number;
+    if (from === heads[link.name]) {
+      continue;
+    }
+    const scope: BindValue[] = [connectorInstanceId, link.name];
+    // REVIEWED-DYNAMIC: the versions of the target records changed since the previous session; LIMIT bounds the records.
+    const versions = [
+      ...iterateDynamicSqlAcknowledged<{ deleted: number; json: string | null; key: string; version: number }>(
+        `SELECT c.record_key AS key, c.version, c.deleted, ${link.timeConstraint ? "c.record_json" : "NULL"} AS json
+           FROM (SELECT DISTINCT record_key FROM record_changes
+                  WHERE connector_instance_id = ? AND stream = ? AND version > ? LIMIT ?) AS k
+           JOIN record_changes AS c
+             ON c.connector_instance_id = ? AND c.stream = ? AND c.record_key = k.record_key
+            AND c.version >= COALESCE((SELECT MAX(p.version) FROM record_changes AS p
+                                        WHERE p.connector_instance_id = ? AND p.stream = ?
+                                          AND p.record_key = k.record_key AND p.version <= ?), 0)`,
+        [...scope, from, LINK_LIMIT + 1, ...scope, ...scope, from]
+      ),
+    ].map((row) => ({ ...row, deleted: row.deleted === 1 }));
+    if (new Set(versions.map(({ key }) => key)).size > LINK_LIMIT) {
+      throw linksExpired("too many linked records changed since the changes_since cursor");
+    }
+    const keys = switchedKeys(link, from, versions);
+    if (keys.size > 0) {
+      switched.set(link.name, keys);
+    }
+  }
+  if (switched.size === 0) {
+    return relinked;
+  }
+  // REVIEWED-DYNAMIC: a constant statement; it walks the live records of one stream that declares links.
+  for (const row of iterateDynamicSqlAcknowledged<{ record_json: string; record_key: string }>(
+    `SELECT record_key, record_json FROM records
+      WHERE connector_instance_id = ? AND stream = ? AND deleted = 0 AND instr(record_json, '"record_id"') > 0`,
+    [connectorInstanceId, stream]
+  )) {
+    if (linksToSwitched(projectFields(parseStoredRecordData(row.record_json), effective.eligibilityFields ?? undefined), switched)) {
+      relinked.add(row.record_key);
+      if (relinked.size > LINK_LIMIT) {
+        throw linksExpired("too many records link to records that changed since the changes_since cursor");
+      }
+    }
+  }
+  return relinked;
 }
 
 /**
@@ -7709,18 +7814,21 @@ async function readSqliteFanInChangesWindow(
   );
   rejectFiltersWithChangesFeed(ctx.compiledFilters);
   const { connectorInstanceId } = ctx;
+  const links = linksOfRead(read, connectorInstanceId);
   return transaction(() => {
     const { head } = validateSqliteChangesWindow(connectorInstanceId, read.stream, {
       ...window,
       sessionMax: window.max,
     });
+    const relinked = sqliteRelinkedKeys(connectorInstanceId, read.stream, window, links, ctx);
     const { binds, sql } = buildSqliteChangeCandidatesSql(
       connectorInstanceId,
       read.stream,
       read.order,
       window,
       head,
-      limits.budget
+      limits.budget,
+      relinked
     );
     // REVIEWED-DYNAMIC: key-only candidate seek; LIMIT bounds the rows read.
     const candidates = [...iterateDynamicSqlAcknowledged<SqliteChangeCandidateRow>(sql, binds)];
@@ -7728,8 +7836,9 @@ async function readSqliteFanInChangesWindow(
     for (const row of candidates) {
       const candidate = {
         key: row.record_key,
-        retell: row.retell === 1,
-        version: row.state_version,
+        retell: row.retell === 1 || relinked.has(row.record_key),
+        // A relinked record need not have changed itself: its state is the one in force at the horizon.
+        version: row.state_version ?? (relinked.has(row.record_key) ? window.max : null),
         withheld: row.withheld === 1,
       };
       const { version } = candidate;
@@ -7755,20 +7864,25 @@ interface SqliteChangeCandidateRow {
 // The next records of one change window, by record key. A record changed after `since` always has a current row newer
 // than `since`, so `records` names every candidate; its state at the horizon is its latest change at or below it. The
 // unary `+` keeps SQLite off the index named by that column: a session far behind the head walks the record keys, and
-// one close to it finds the few changed records by version and sorts them.
+// one close to it finds the few changed records by version and sorts them. `relinked` names more records to return.
 function buildSqliteChangeCandidatesSql(
   connectorInstanceId: string,
   stream: string,
   order: PageOrder,
   window: ChangesWindow,
   head: number,
-  limit: number
+  limit: number,
+  relinked: ReadonlySet<string>
 ): { binds: BindValue[]; sql: string } {
-  const narrow = head - window.since <= NARROW_CHANGE_WINDOW;
+  const narrow = relinked.size > 0 || head - window.since <= NARROW_CHANGE_WINDOW;
   const seek = window.after === null ? "" : `AND ${narrow ? "+" : ""}record_key ${order === "ASC" ? ">" : "<"} ?`;
   const history = `FROM record_changes AS c
       WHERE c.connector_instance_id = ? AND c.stream = ? AND c.record_key = k.record_key`;
   const scope: BindValue[] = [connectorInstanceId, stream];
+  const changed =
+    relinked.size > 0
+      ? "(version > ? OR record_key IN (SELECT value FROM json_each(?)))"
+      : `${narrow ? "" : "+"}version > ?`;
   const sql = `
     SELECT k.record_key,
            CASE WHEN k.version <= ? THEN k.version
@@ -7776,7 +7890,7 @@ function buildSqliteChangeCandidatesSql(
            (k.version > ? AND EXISTS (SELECT 1 ${history} AND c.version > ? AND c.deleted = 1)) AS withheld,
            EXISTS (SELECT 1 ${history} AND c.version > ? AND c.version <= ? AND c.deleted = 1) AS retell
       FROM (SELECT record_key, version FROM records
-             WHERE connector_instance_id = ? AND stream = ? AND ${narrow ? "" : "+"}version > ? ${seek}
+             WHERE connector_instance_id = ? AND stream = ? AND ${changed} ${seek}
              ORDER BY ${narrow ? "+" : ""}record_key ${order} LIMIT ?) AS k
      ORDER BY k.record_key ${order}`;
   const binds: BindValue[] = [
@@ -7792,6 +7906,7 @@ function buildSqliteChangeCandidatesSql(
     window.retell ?? 0,
     ...scope,
     window.since,
+    ...(relinked.size > 0 ? [JSON.stringify([...relinked])] : []),
     ...(window.after === null ? [] : [window.after]),
     limit,
   ];

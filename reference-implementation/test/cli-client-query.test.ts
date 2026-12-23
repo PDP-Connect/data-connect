@@ -40,7 +40,7 @@ const TOP_LEVEL_REGEX_92 = /Unknown connector: missing_spotify_connector/;
 const TOP_LEVEL_REGEX_93 = /view and fields are mutually exclusive/;
 const TOP_LEVEL_REGEX_94 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_95 = /Reference trace ID: trc_/;
-const TOP_LEVEL_REGEX_96 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_96 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_97 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_98 = /Reference trace ID: trc_/;
 const TOP_LEVEL_REGEX_99 = /Grant has been revoked/;
@@ -49,15 +49,15 @@ const TOP_LEVEL_REGEX_101 = /Reference trace ID: trc_/;
 const TOP_LEVEL_REGEX_102 = /Grant has expired/;
 const TOP_LEVEL_REGEX_103 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_104 = /Reference trace ID: trc_/;
-const TOP_LEVEL_REGEX_105 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_105 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_106 = /Grant has been revoked/;
 const TOP_LEVEL_REGEX_107 = /Grant has expired/;
-const TOP_LEVEL_REGEX_108 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_108 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_109 = /Grant has been revoked/;
 const TOP_LEVEL_REGEX_110 = /Grant has expired/;
 const TOP_LEVEL_REGEX_111 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_112 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_113 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_113 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_114 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_115 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_116 = /view and fields are mutually exclusive/;
@@ -638,7 +638,7 @@ describe("PDPP CLI smoke", () => {
   });
 
   test(
-    "client auth-gate grant_invalid failures still surface request and reference trace ids on stderr",
+    "client auth-gate damaged-grant failures still surface request and reference trace ids on stderr",
     async () => {
       const { dbPath, cleanup } = createTempDbPath();
       const nativeManifest = JSON.parse(
@@ -693,7 +693,7 @@ describe("PDPP CLI smoke", () => {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
-        assert.equal(result.code, 4);
+        assert.equal(result.code, 3);
         assert.match(result.stderr, TOP_LEVEL_REGEX_96);
         assert.match(result.stderr, TOP_LEVEL_REGEX_97);
         assert.match(result.stderr, TOP_LEVEL_REGEX_98);
@@ -778,7 +778,7 @@ describe("PDPP CLI smoke", () => {
     const scenarios: readonly AuthGateScenario[] = [
       {
         expectedMessage: TOP_LEVEL_REGEX_105,
-        name: "grant_invalid",
+        name: "authorization_state.unsupported_legacy_shape",
         prepare: async ({ approved, server, dbPath, nativeManifest }) => {
           getDb()
             .prepare(`
@@ -857,7 +857,7 @@ describe("PDPP CLI smoke", () => {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
-        assert.equal(queryFailure.code, scenario.name === "grant_invalid" ? 4 : 3);
+        assert.equal(queryFailure.code, 3);
         assert.match(queryFailure.stderr, scenario.expectedMessage);
 
         const timeline = await runCli([
@@ -906,7 +906,7 @@ describe("PDPP CLI smoke", () => {
       const scenarios: readonly AuthGateScenario[] = [
         {
           expectedMessage: TOP_LEVEL_REGEX_108,
-          name: "grant_invalid",
+          name: "authorization_state.unsupported_legacy_shape",
           prepare: async ({ approved, server, dbPath, nativeManifest }) => {
             getDb()
               .prepare(`
@@ -987,7 +987,7 @@ describe("PDPP CLI smoke", () => {
             { PDPP_CLIENT_TOKEN: approved.token }
           );
 
-          assert.equal(queryFailure.code, scenario.name === "grant_invalid" ? 4 : 3);
+          assert.equal(queryFailure.code, 3);
           assert.match(queryFailure.stderr, scenario.expectedMessage);
           const requestId = queryFailure.stderr.match(TOP_LEVEL_REGEX_111)?.[1];
           const traceId = queryFailure.stderr.match(TOP_LEVEL_REGEX_112)?.[1];
@@ -1112,7 +1112,7 @@ describe("PDPP CLI smoke", () => {
           { PDPP_CLIENT_TOKEN: approved.token }
         );
 
-        assert.equal(queryFailure.code, 4);
+        assert.equal(queryFailure.code, 3);
         assert.match(queryFailure.stderr, TOP_LEVEL_REGEX_113);
         const requestId = queryFailure.stderr.match(TOP_LEVEL_REGEX_114)?.[1];
         const traceId = queryFailure.stderr.match(TOP_LEVEL_REGEX_115)?.[1];
@@ -1147,7 +1147,7 @@ describe("PDPP CLI smoke", () => {
         assert.ok(rejectedFromGrantTimeline, "grant timeline should include auth-gate record-list rejection");
         assert.equal(rejectedFromGrantTimeline.trace_id, traceId);
         assert.equal(rejectedFromGrantTimeline.stream_id, "pay_statements");
-        assert.equal(asRecord(rejectedFromGrantTimeline.data?.error).code, "grant_invalid");
+        assert.equal(asRecord(rejectedFromGrantTimeline.data?.error).code, "authorization_state.unsupported_legacy_shape");
         assert.equal(rejectedFromGrantTimeline.data?.query_shape, "record_list");
         assert.equal(rejectedFromGrantTimeline.data?.has_changes_since, true);
         assert.equal(rejectedFromGrantTimeline.data?.limit, 1);
@@ -1168,7 +1168,7 @@ describe("PDPP CLI smoke", () => {
         assert.equal(receivedFromTrace.data?.has_changes_since, true);
         assert.equal(receivedFromTrace.data?.limit, 1);
         assert.ok(rejectedFromTrace, "trace show should include auth-gate record-list rejection");
-        assert.equal(asRecord(rejectedFromTrace.data?.error).code, "grant_invalid");
+        assert.equal(asRecord(rejectedFromTrace.data?.error).code, "authorization_state.unsupported_legacy_shape");
         assert.equal(rejectedFromTrace.data?.query_shape, "record_list");
         assert.equal(rejectedFromTrace.data?.has_changes_since, true);
         assert.equal(rejectedFromTrace.data?.limit, 1);

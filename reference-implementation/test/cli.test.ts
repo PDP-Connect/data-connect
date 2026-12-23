@@ -178,7 +178,7 @@ test("PDPP CLI smoke", async (t) => {
       assert.ok(result.json, "expected CLI --format json output to parse");
 
       assert.equal(result.json.active, false);
-      assert.equal(result.json.inactive_reason, "grant_invalid");
+      assert.equal(result.json.inactive_reason, "authorization_state.unsupported_legacy_shape");
       assert.equal(result.json.grant_id, approved.grant.grant_id);
       assert.equal(result.json.client_id, asRecord(approved.grant.client).client_id);
       assert.equal(result.json.subject_id, "cli_owner");
