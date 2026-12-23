@@ -46,7 +46,7 @@ async function use(connector, id, { disconnect = false } = {}) {
 const placeholder = {
   name: "placeholder",
   primary_key: ["id"],
-  schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+  schema: { properties: { id: { type: "string" }, label: { type: "string" } }, required: ["id"], type: "object" },
   selection: { fields: true, resources: true },
   semantics: "mutable_state",
 };

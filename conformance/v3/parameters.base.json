@@ -162,7 +162,7 @@
     "foreign": {
       "stream": "placeholder",
       "id": "first",
-      "data": { "id": "first" }
+      "data": { "id": "first", "label": "alternate source" }
     }
   },
   "connectionAliases": {
