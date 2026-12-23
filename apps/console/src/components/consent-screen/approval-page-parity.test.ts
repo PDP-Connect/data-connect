@@ -196,7 +196,7 @@ test("both approval pages keep a claimed name out of the headline, and use it in
   const named = await bothPages(accountsOf(3));
   for (const [name, lines] of [["hosted", named.hosted], ["console", named.console]] as const) {
     assert.deepEqual(headline(named.markup[name]), ["An app wants to read data from 3 data sources"], `${name} page: an unverified name is not the headline`);
-    assert.ok(lines.some(line => line.startsWith("Says it is Scene Assistant.")), `${name} page keeps the claimed name under Who is asking`);
+    assert.ok(lines.some(line => /^Says it is Scene Assistant ?\./.test(line)), `${name} page keeps the claimed name under Who is asking`);
     assert.ok(!lines.some(line => /^Scene Assistant wants to read/.test(line)), `${name} page never states the claimed name as a fact`);
     const after = afterYouAllow(lines);
     assert.ok(after.some(line => line.startsWith("This app ")), `${name} page: the consequence sentences say this app`);

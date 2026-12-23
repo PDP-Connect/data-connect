@@ -436,7 +436,6 @@ function StreamRow({
                       </Button>
                     </span>
                   </legend>
-                  <p className="rr-g-second">{recordIdentifierDisclosure}</p>
                   {stream.fields
                     .map((field) => (
                       <label className={styles.fieldOption} key={field.name}>
@@ -1472,6 +1471,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
             ))}
           </TechnicalDisclosure>
         ) : null}
+        {/* Closes the list whether or not the person opens the field choices, as on the server's page. */}
+        {model.sources.length ? <p className="rr-g-second" data-approval-record-identifiers>{recordIdentifierDisclosure}</p> : null}
       </section>
     </RowGroup>
   );

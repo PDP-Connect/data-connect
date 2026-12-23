@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { connectionAccountLabels, approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { connectionAccountLabels, approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalTimeLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 import { zoneDayOfMs } from "@pdpp/display/zone";
 import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
@@ -1744,12 +1744,12 @@ test("N7 app, account, data and field text have bidirectional isolation",()=>{
 });
 
 
-test("record identifiers appear beside the controls that hide fields", () => {
+test("record identifiers are stated once, before and after the person opens the field choices", () => {
   const v = pickerRegressionView(buildConsentDemoModel("one"));
+  assert.ok(v.getByText(recordIdentifierDisclosure));
   fireEvent.click(v.getByRole("checkbox", { name: "Spotify" }));
-  assert.equal(v.queryByText(recordIdentifierDisclosure), null);
   fireEvent.click(v.getAllByRole("button", { name: "Limit fields or dates" })[0]);
-  assert.equal(v.getByText(recordIdentifierDisclosure).closest("fieldset").querySelector("legend").textContent, "FieldsSelect all·Select none");
+  assert.ok(v.getByText(recordIdentifierDisclosure));
 });
 
 test("an unnamed app shows its missing-name notice beside its client ID", () => {
@@ -2368,12 +2368,12 @@ test("an approval review uses the same date style for the data limit and the acc
       ...facts,
       expiresAt: "2027-03-04T12:00:00Z",
       limits: {
-        [model.sources[0].streams[0].id]: approvalSelectionLimits({ time_constraint: { since: "2027-03-04" } }),
+        [model.sources[0].streams[0].id]: approvalTimeLimits({ since: "2027-03-04" }).join(" "),
       },
     }));
     await act(async () => {});
     const screen = view.container.textContent;
-    assert.match(screen, /From Mar\u00a04,\u00a02027 onward/);
+    assert.match(screen, /From Mar\u00a04,\u00a02027 \(included\) onward/);
     assert.match(screen, /Until Mar\s4,\s2027,\s12:00\sPM\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
