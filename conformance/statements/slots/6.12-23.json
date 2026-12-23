@@ -15,7 +15,7 @@
     "6.12-23"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "At the pushed-request endpoint, client authentication and registration checks run first, then the request is staged through the same grant initiation and answered only with request_uri and expires_in (reference-implementation/server/routes/as-par.ts:134-181). The authorize entry point stages through the same initiation, sending even an unknown connector to review like any other request (reference-implementation/server/routes/as-authorize.ts:782-792). Owner-state refusals inside that shared initiation stage an unmet request rather than returning an owner-interaction error (reference-implementation/server/auth.ts:8469-8542).",
+  "statement": "At the pushed-request endpoint, client authentication and registration checks run first, then the request is staged through the same grant initiation and answered only with request_uri and expires_in (reference-implementation/server/routes/as-par.ts:134-181). The authorize entry point stages through the same initiation, sending even an unknown connector to review like any other request (reference-implementation/server/routes/as-authorize.ts:782-792). Owner-state refusals inside that shared initiation stage an unmet request rather than returning an owner-interaction error (reference-implementation/server/auth.ts:8477-8550).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

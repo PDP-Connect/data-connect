@@ -15,7 +15,7 @@
     "6.11-17"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A time range with neither start nor end is refused: the request schema asks for `since`, `until` or both. A bound of the wrong type, or a start that is not before the end, is refused as well (reference-implementation/server/core-source-authorization.ts:263-293, reference-implementation/server/core-source-authorization.ts:294-309).",
+  "statement": "A time range with neither start nor end is refused: the request schema asks for `since`, `until` or both. A bound of the wrong type, or a start that is not before the end, is refused as well (reference-implementation/server/core-source-authorization.ts:263-293, reference-implementation/server/core-source-authorization.ts:294-309). The test 'a time_range with no bound is refused, one bound is enough' checks it (reference-implementation/test/core-time-range-date-field.test.ts:141).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

@@ -15,7 +15,7 @@
     "7-1477-0"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "One function reads a stored permission. It checks the version, the digest, the closed form and the link to its token, and refuses everything it cannot check (reference-implementation/server/auth.ts:3143-3215). Introspection then answers that the token is not active (reference-implementation/server/auth.ts:15987).",
+  "statement": "One function reads a stored permission. It checks the version, the digest, the closed form and the link to its token, and refuses everything it cannot check (reference-implementation/server/auth.ts:3143-3215). Introspection then answers that the token is not active (reference-implementation/server/auth.ts:15995).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

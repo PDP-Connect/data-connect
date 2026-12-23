@@ -77,7 +77,7 @@
     },
     "multi-grant-credentials": {
       "answer": true,
-      "source": "repo:reference-implementation/server/auth.ts#L11118"
+      "source": "repo:reference-implementation/server/auth.ts#L11126"
     },
     "expansions": {
       "answer": true,
