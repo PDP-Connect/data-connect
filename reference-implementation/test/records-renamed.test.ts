@@ -7,10 +7,15 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test, { mock } from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { REGISTRY_CONNECTOR_PREFIX } from "../server/connector-key.ts";
+import { __setLocalCollectorProfilesDirectoryForTest } from "../server/local-collector-profiles.ts";
 import { ingestRecord } from "../server/records.ts";
 import { markRenamedRecords, noteRecordsCleared } from "../server/records-renamed-notice.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
@@ -488,6 +493,38 @@ backendTest(
 
 		assert.deepEqual(await numbering(harness), { dated: true, generation: 1 });
 		assert.deepEqual(await numbering(harness, second), { dated: false, generation: 0 });
+	},
+);
+
+backendTest(
+	"a connector the owner's device runs is dated by its pinned release, at a delete and at start-up",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1"), line("r2")]);
+		const profile = JSON.stringify(await renaming(harness, 1, "91.0.0"));
+		const profiles = mkdtempSync(join(tmpdir(), "pdpp-renamed-pin-"));
+		writeFileSync(join(profiles, `${harness.connectorId}.json`), profile);
+		writeFileSync(
+			join(profiles, `${harness.connectorId}.pin.json`),
+			JSON.stringify({
+				connector_key: harness.connectorId,
+				digest: `sha256:${"a".repeat(64)}`,
+				profile_sha256: `sha256:${createHash("sha256").update(profile).digest("hex")}`,
+				version: "91.0.0",
+			}),
+		);
+		__setLocalCollectorProfilesDirectoryForTest(profiles);
+		try {
+			// This server still holds the manifest of the release before.
+			assert.deepEqual(await remove(harness, "r1"), WARNS);
+			await markRenamedRecords(harness.connectorId);
+			assert.deepEqual(await numbering(harness), { dated: true, generation: 1 });
+			assert.deepEqual(await remove(harness, "r2"), WARNS);
+			assert.equal(await notice(harness), 2);
+		} finally {
+			__setLocalCollectorProfilesDirectoryForTest(null);
+			rmSync(profiles, { force: true, recursive: true });
+		}
 	},
 );
 

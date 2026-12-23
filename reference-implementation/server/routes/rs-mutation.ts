@@ -90,7 +90,6 @@ import {
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
 import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
-import { declaredRecordIdentityGeneration } from "../record-identity-generation.ts";
 import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -1127,7 +1126,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
           throw refusal;
         }
         let storageNamespace: ConnectorNamespaceLike | null = null;
-        let identityGeneration = 0;
+        let connectorManifest: unknown = null;
         const dependencies: RecordsDeleteDependencies = {
           deleteRecord: async (cid: string, streamName: string, recordId: string) => {
             const namespace =
@@ -1146,7 +1145,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
           },
           hasManifestStream: async (cid: string, streamName: string) => {
             const manifest = await ctx.resolveRegisteredConnectorManifest(cid);
-            identityGeneration = declaredRecordIdentityGeneration(manifest);
+            connectorManifest = manifest;
             const visible = Boolean((manifest.streams || []).find((stream) => stream.name === streamName));
             if (visible) {
               storageNamespace = await ctx.resolveOwnerConnectorNamespace(req, cid, {
@@ -1193,7 +1192,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
           deletedFrom &&
           (await noteOwnerDelete({
             connectorInstanceId: deletedFrom,
-            generation: identityGeneration,
+            manifest: connectorManifest,
             stream: req.params.stream ?? "",
             recordKey: requestedRecordId,
           }));

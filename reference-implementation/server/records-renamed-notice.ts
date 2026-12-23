@@ -13,7 +13,7 @@ import { type AttentionRecord, createAttention } from "../runtime/attention.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { systemScope } from "./person-scope.ts";
-import { declaredRecordIdentityGeneration } from "./record-identity-generation.ts";
+import { recordIdentityGenerationInUse } from "./record-identity-generation.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import {
 	clearRecordsRenamed,
@@ -115,7 +115,7 @@ export async function markRenamedRecords(
 		if (!manifest) {
 			return;
 		}
-		const generation = declaredRecordIdentityGeneration(manifest);
+		const generation = recordIdentityGenerationInUse(connectorKey, manifest);
 		await stampRecordsRenamed(SCOPE, "connector_id", connectorKey, generation, new Date().toISOString());
 		for (const connection of await listRenamedConnections(SCOPE, connectorKey)) {
 			await settle(connection).catch((err: unknown) =>
@@ -143,22 +143,23 @@ export async function markAllRenamedRecords(log: Log = logWarning, readManifest?
 
 /**
  * After an owner deleted one record: whether it is from before an update renamed the source's records, so the next
- * import may bring it back. If so, the notice counts it. Looks only at that record's connection. `generation` is the
- * numbering of the stored manifest the delete read.
+ * import may bring it back. If so, the notice counts it. Looks only at that record's connection. `manifest` is the one
+ * the delete read.
  */
 export async function noteOwnerDelete(
 	{
 		connectorInstanceId,
-		generation,
+		manifest,
 		stream,
 		recordKey,
-	}: { connectorInstanceId: string; generation: number; stream: string; recordKey: string },
+	}: { connectorInstanceId: string; manifest: unknown; stream: string; recordKey: string },
 	log: Log = logWarning,
 ): Promise<boolean> {
 	let earlier = false;
 	try {
 		let connection = await getConnectionNumbering(SCOPE, connectorInstanceId);
-		if (connection && connection.generation !== generation) {
+		const generation = connection && recordIdentityGenerationInUse(connection.connectorId, manifest);
+		if (connection && generation !== null && connection.generation !== generation) {
 			const now = new Date().toISOString();
 			await stampRecordsRenamed(SCOPE, "connector_instance_id", connectorInstanceId, generation, now);
 			connection = await getConnectionNumbering(SCOPE, connectorInstanceId);
