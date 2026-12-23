@@ -1441,6 +1441,8 @@ function build(
 	if (template === "/_ref/provider-app-config")
 		body = { connector_id: "gmail", client_id: "b-client", client_secret: "b-secret" };
 	if (template === "/owner/recovery-code") body = { current_password: B_PASSWORD };
+	// Leaving ends every permission, so it carries the answer for them.
+	if (template === "/owner/people/leave") body = { pdpp_disposition: "keep" };
 	// B names themself with the name B already has, while the body also names A: only B's own row may change.
 	if (template === "/owner/me/name" && method === "POST") body = { name: "B", personId: A.subject, subjectId: A.subject };
 	if (template === "/owner/password/change")

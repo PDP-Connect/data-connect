@@ -322,6 +322,7 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { endLeaverAccess } from "./people-leave-access.ts";
 import {
   type PersonScope,
   personScopeFromBearer,
@@ -5186,6 +5187,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
     onPersonAdminAccessLost: async (subjectId) => { await localPlayground?.releaseLocalAdmin(subjectId); },
     providerName,
+    endLeaverAccess,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
     resolvePublicOrigin: (req) =>

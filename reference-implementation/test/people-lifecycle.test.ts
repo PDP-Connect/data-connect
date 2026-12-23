@@ -138,8 +138,8 @@ test("simultaneous self-deletions keep one admin signed in", async () => {
   const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
   const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
   const replies = await Promise.all([
-    request("/owner/people/leave", aCookie, {}),
-    request("/owner/people/leave", bCookie, {}),
+    request("/owner/people/leave", aCookie, { pdpp_disposition: "keep" }),
+    request("/owner/people/leave", bCookie, { pdpp_disposition: "keep" }),
   ]);
   assert.deepEqual(replies.map((reply) => reply.status).sort(), [204, 409]);
   const outcomes = await Promise.all([

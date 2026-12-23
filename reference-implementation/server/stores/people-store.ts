@@ -809,6 +809,8 @@ export async function changePersonAccess(input: {
 	readonly targetPersonId?: string;
 	/** The install owner's password lives outside the people table; their subject counts as having one. */
 	readonly passwordBackedInstallOwner?: string | null;
+	/** Answer whether the change would be made, "changed", or why not, and write nothing. */
+	readonly checkOnly?: boolean;
 }): Promise<AccessChange> {
 	const installOwner = input.passwordBackedInstallOwner ?? null;
 	if (!isPostgresStorageBackend()) {
@@ -843,6 +845,7 @@ export async function changePersonAccess(input: {
 			} else {
 				if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
 				if (active && person.isAdmin && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [person.personId]).length) return { kind: "last_admin" };
+				if (input.checkOnly) return { kind: "changed", subjectId: person.subjectId };
 				tx.exec(
 					"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
 					[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
@@ -884,6 +887,7 @@ export async function changePersonAccess(input: {
 		} else {
 			if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
 			if (active && person.isAdmin && !(await hasOtherActiveAdmin(tx, person.personId))) return { kind: "last_admin" };
+			if (input.checkOnly) return { kind: "changed", subjectId: person.subjectId };
 			await tx.exec(
 				"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
 				[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
