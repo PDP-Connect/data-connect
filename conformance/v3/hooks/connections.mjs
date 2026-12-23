@@ -43,7 +43,37 @@ async function use(connector, id, { disconnect = false } = {}) {
   }
 }
 
-const manifest = (connector, source) => ({
+const placeholder = {
+  name: "placeholder",
+  primary_key: ["id"],
+  schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+  selection: { fields: true, resources: true },
+  semantics: "mutable_state",
+};
+
+/** The suite's operator source: one stream that keeps the first copy of a record, one that takes each new copy. */
+const operatorStream = (name, semantics) => ({
+  consent_time_field: "event_at",
+  cursor_field: "event_at",
+  name,
+  primary_key: ["id"],
+  schema: {
+    properties: {
+      id: { type: "string" },
+      event_at: { format: "date-time", type: "string" },
+      label: { type: "string" },
+      metadata: { additionalProperties: { type: ["string", "number"] }, type: "object" },
+      amount: { type: "number" },
+      unit: { type: "string" },
+    },
+    required: ["id", "label"],
+    type: "object",
+  },
+  selection: { fields: true, resources: false },
+  semantics,
+});
+
+const manifest = (connector, source, streams = [placeholder]) => ({
   capabilities: {},
   connector_id: connector,
   connector_key: connector,
@@ -64,17 +94,7 @@ const manifest = (connector, source) => ({
     modality: "static_secret",
   },
   source: { id: source },
-  streams: [
-    {
-      coverage_strategy: "full_inventory",
-      freshness_strategy: "manual_as_of",
-      name: "placeholder",
-      primary_key: ["id"],
-      schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
-    },
-  ],
+  streams: streams.map((stream) => ({ coverage_strategy: "full_inventory", freshness_strategy: "manual_as_of", ...stream })),
   version: "0.0.1",
 });
 
@@ -98,5 +118,10 @@ for (const [name, [connector, source, account]] of Object.entries(targets)) {
   if (name === "SELECTION_SECOND_CONNECTION") await use(connector, draft.connection_id, { disconnect: true });
   // The suite writes nothing here: an app asks for this other source as it is.
   if (name === "ALTERNATE_CONNECTION") await use(connector, draft.connection_id);
+}
+if (!secondOwner) {
+  // Registered without an account: the suite adds a new one for each check (`instanceCreate`).
+  const streams = [operatorStream("operator_append", "append_only"), operatorStream("operator_mutable", "mutable_state")];
+  await post("/connectors", manifest("pdpp-conformance-operator", "https://pdpp-conformance.invalid/source/operator", streams));
 }
 process.stdout.write(`${JSON.stringify(ids)}\n`);

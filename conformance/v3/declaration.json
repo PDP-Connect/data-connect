@@ -76,8 +76,8 @@
       "source": "repo:reference-implementation/server/routes/as-oauth.ts#L307"
     },
     "multi-grant-credentials": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-oauth.ts#L447"
+      "answer": true,
+      "source": "repo:reference-implementation/server/auth.ts#L11097"
     },
     "expansions": {
       "answer": true,

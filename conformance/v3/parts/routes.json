@@ -338,6 +338,22 @@
       "method": "POST",
       "url": "{rs}/v1/owner/connections/{instance}/reactivate",
       "as": "owner"
+    },
+    "instanceCreate": {
+      "method": "POST",
+      "url": "{as}/_ref/connectors/{sourceAlias}/draft-connection",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "setup_fields": {
+          "account": "{instance}"
+        }
+      },
+      "returns": {
+        "instanceId": "$.connection_id"
+      }
     }
   },
   "localResourceResolution": {
