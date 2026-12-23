@@ -9,8 +9,8 @@
 	},
 	"connector_key": "strava-browser",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/strava-browser",
-	"version": "0.1.58",
-	"display_name": "Strava (Browser Sign-In)",
+	"version": "0.1.64",
+	"display_name": "Strava",
 	"brand": {
 		"icon": "icon.svg",
 		"background_color": "#FC4C02"
@@ -23,7 +23,11 @@
 			},
 			"browser": {
 				"required": true,
-				"features": ["page_script_evaluation", "page_navigation", "host_http_request"]
+				"features": [
+					"page_script_evaluation",
+					"page_navigation",
+					"host_http_request"
+				]
 			}
 		}
 	},

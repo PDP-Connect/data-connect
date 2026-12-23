@@ -9,7 +9,7 @@
 	},
 	"connector_key": "uber",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/uber",
-	"version": "1.0.39",
+	"version": "1.0.43",
 	"display_name": "Uber",
 	"brand": {
 		"icon": "icon.svg",
@@ -112,7 +112,7 @@
 				"fields": true,
 				"resources": true
 			},
-			"incremental": false,
+			"incremental": true,
 			"query": {
 				"search": {
 					"lexical_fields": ["driver_name"]
@@ -127,7 +127,7 @@
 					"group_by": ["status", "product_type"]
 				}
 			},
-			"coverage_strategy": "full_inventory",
+			"coverage_strategy": "checkpoint_window",
 			"freshness_strategy": "manual_as_of"
 		},
 		{
@@ -183,7 +183,7 @@
 				"fields": true,
 				"resources": true
 			},
-			"incremental": false,
+			"incremental": true,
 			"relationships": [
 				{
 					"name": "trip",
@@ -202,13 +202,12 @@
 				}
 			},
 			"coverage_strategy": "checkpoint_window",
-			"state_stream": "trips",
 			"freshness_strategy": "manual_as_of"
 		}
 	],
 	"reason_display_messages": {
-		"trips_deferred_page_budget": "Uber trip history stopped early to stay within a safety limit",
-		"trips_deferred_detail_budget": "Uber trip detail stopped early to stay within a safety limit",
+		"receipt_hydration_failed": "Some Uber receipts could not be read. Run again to retry them.",
+		"trips_run_budget_reached": "This sync reached its time limit. Sync again to continue reading older Uber trips.",
 		"trips_source_incomplete": "Uber returned only part of the trip history; the next run tries again",
 		"trips_detail_interrupted": "Uber slowed, refused, or dropped trip detail requests; the next run tries again"
 	}

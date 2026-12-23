@@ -9,7 +9,7 @@
 	},
 	"connector_key": "steam",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/steam",
-	"version": "0.1.32",
+	"version": "0.1.37",
 	"display_name": "Steam",
 	"brand": {
 		"icon": "icon.svg",
@@ -27,28 +27,28 @@
 		"credential_capture": {
 			"kind": "api_key",
 			"label": "Steam API key",
-			"description": "Use a free Steam Web API key for your Steam account.",
+			"description": "Steam needs two things from you, and both are required: your Steam profile number or custom name, and a free Steam Web API key.",
 			"submit_label": "Create Steam connection and start first sync",
 			"fields": [
 				{
 					"name": "steamid",
-					"label": "Steam identity",
+					"label": "Steam profile number or custom name",
 					"type": "text",
 					"required": true,
 					"secret": false,
 					"help_url": "https://steamcommunity.com/my/profile",
-					"help_text": "Enter your 17-digit SteamID64, or the custom profile name from your Steam profile URL. Use https://steamcommunity.com/my/profile while logged in: copy the number after '/profiles/', or the name after '/id/'. Do not enter your Steam login username or display name.",
+					"help_text": "Open your Steam profile from the link while you are signed in to Steam. The end of that page's address, without the final slash, is either a 17-digit number such as 76561197960435530 or the custom name you chose for your profile; enter it here. Your sign-in name and your display name will not work.",
 					"env": ["STEAM_USER_ID"]
 				},
 				{
 					"name": "secret",
-					"label": "Steam API Key",
+					"label": "Steam Web API key",
 					"type": "password",
 					"required": true,
 					"secret": true,
 					"autocomplete": "off",
 					"help_url": "https://steamcommunity.com/dev/apikey",
-					"help_text": "Generate a free Web API key, then paste it here.",
+					"help_text": "Open the link while you are signed in to Steam, fill in the domain name that Steam asks for, then copy the key that Steam shows and paste it here. Steam gives keys only to accounts that are not limited: an account stops being limited once it has spent or added at least US$5 on Steam.",
 					"env": ["STEAM_API_KEY"]
 				}
 			]
@@ -56,8 +56,8 @@
 	},
 	"reason_display_messages": {
 		"steam_optional_resource_unavailable": "Steam did not make this optional account data available",
-		"steam_response_malformed": "Steam sent an unreadable answer, so this data was skipped; a later sync retries",
-		"steam_friend_persona_batch_incomplete": "Some friend names and avatars could not be refreshed from Steam; a later sync retries"
+		"steam_response_malformed": "Steam sent an unreadable answer, so this data was skipped and a later sync retries",
+		"steam_friend_persona_batch_incomplete": "Some friend names and avatars could not be refreshed from Steam, and a later sync retries"
 	},
 	"capabilities": {
 		"human_interaction": [],
@@ -161,13 +161,16 @@
 			"semantics": "mutable_state",
 			"primary_key": ["id"],
 			"selection": { "fields": true, "resources": true },
-			"consent_time_field": "rtime_last_played",
+			"consent_time_field": "last_played_at",
 			"required": false,
 			"coverage_strategy": "full_inventory",
 			"freshness_strategy": "scheduled_window",
 			"query": {
 				"search": {
 					"lexical_fields": ["name"]
+				},
+				"range_filters": {
+					"last_played_at": ["gte", "gt", "lte", "lt"]
 				}
 			},
 			"schema": {
@@ -210,6 +213,11 @@
 					"rtime_last_played": {
 						"type": ["integer", "null"]
 					},
+					"last_played_at": {
+						"type": ["string", "null"],
+						"format": "date-time",
+						"description": "When the game was last played, as an RFC 3339 time derived from rtime_last_played. Null when Steam reports 0 (never played) or no value."
+					},
 					"content_descriptorids": {
 						"type": ["array", "null"],
 						"items": {
@@ -222,21 +230,23 @@
 		},
 		{
 			"name": "recently_played_games",
-			"description": "Recently played games returned by Steam for the provider-defined recent-play window.",
+			"description": "Games Steam lists as played in the last two weeks.",
 			"display": {
 				"label": "Your recently played games",
-				"detail": "Steam-returned recent games: name, 2-week and provider-reported total playtime, platform playtimes, and last-played timestamp. Visibility limits are preserved as provider response semantics."
+				"detail": "Games you played on Steam in the last two weeks: the name, playtime in those two weeks and in total, playtime on each platform, and when you last played. Games your Steam privacy settings hide do not appear."
 			},
 			"semantics": "mutable_state",
 			"primary_key": ["id"],
 			"selection": { "fields": true, "resources": true },
-			"consent_time_field": "rtime_last_played",
 			"required": false,
 			"coverage_strategy": "full_inventory",
 			"freshness_strategy": "scheduled_window",
 			"query": {
 				"search": {
 					"lexical_fields": ["name"]
+				},
+				"range_filters": {
+					"last_played_at": ["gte", "gt", "lte", "lt"]
 				}
 			},
 			"schema": {
@@ -279,6 +289,11 @@
 					"rtime_last_played": {
 						"x_pdpp_role": "event-time",
 						"type": ["integer", "null"]
+					},
+					"last_played_at": {
+						"type": ["string", "null"],
+						"format": "date-time",
+						"description": "When the game was last played, as an RFC 3339 time derived from rtime_last_played. Null when Steam reports 0 (never played) or no value."
 					}
 				},
 				"required": ["id", "steamid", "appid", "name", "playtime_forever"]
@@ -294,10 +309,19 @@
 			"semantics": "mutable_state",
 			"primary_key": ["id"],
 			"selection": { "fields": true, "resources": true },
-			"consent_time_field": "friend_since",
+			"consent_time_field": "friend_since_at",
 			"required": false,
 			"coverage_strategy": "full_inventory",
 			"freshness_strategy": "scheduled_window",
+			"query": {
+				"aggregations": {
+					"count": true,
+					"group_by_time": ["friend_since_at"]
+				},
+				"range_filters": {
+					"friend_since_at": ["gte", "gt", "lte", "lt"]
+				}
+			},
 			"schema": {
 				"type": "object",
 				"properties": {
@@ -316,9 +340,14 @@
 						"x_pdpp_role": "secondary"
 					},
 					"friend_since": {
+						"type": ["integer", "null"],
+						"description": "Unix epoch seconds, as returned by Steam's GetFriendList. Not named *_at because it is raw epoch seconds, not ISO-8601 (see the profile stream's timecreated/lastlogoff for the same convention). Null when Steam sends no value."
+					},
+					"friend_since_at": {
 						"x_pdpp_role": "event-time",
-						"type": "integer",
-						"description": "Unix epoch seconds, as returned by Steam's GetFriendList. Not named *_at because it is raw epoch seconds, not ISO-8601 (see the profile stream's timecreated/lastlogoff for the same convention)."
+						"type": ["string", "null"],
+						"format": "date-time",
+						"description": "When the friendship began, as an RFC 3339 time derived from friend_since. Null when Steam reports 0 or no value."
 					},
 					"persona_name": {
 						"type": ["string", "null"],

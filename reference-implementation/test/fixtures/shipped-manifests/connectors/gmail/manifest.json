@@ -9,7 +9,7 @@
 	},
 	"connector_key": "gmail",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/gmail",
-	"version": "0.2.38",
+	"version": "0.2.39",
 	"display_name": "Gmail",
 	"brand": {
 		"icon": "icon.svg",
@@ -661,8 +661,8 @@
 		}
 	],
 	"reason_display_messages": {
-		"historical_backfill_pending": "This bounded sync page completed; more historical Gmail data remains and will be collected automatically",
-		"historical_message_unaccounted": "A historical message could not be represented; its UID was recorded as a permanent coverage gap",
+		"historical_backfill_pending": "This sync page finished, and the rest of your older Gmail will be collected automatically",
+		"historical_message_unaccounted": "One older message could not be copied, so it is recorded as a permanent gap",
 		"schema_validation_failed": "Some data didn't match the expected format and was skipped"
 	}
 }
