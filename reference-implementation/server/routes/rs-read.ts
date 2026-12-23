@@ -149,6 +149,25 @@ function frozenFilterStream(tokenInfo: TokenInfo, streamName: string | null | un
   return stream?.filter_fields ? stream : undefined;
 }
 
+/** What a client may ask by name beyond the current declaration: the fields of its grant. */
+interface GrantedFieldRule {
+  /** What happens to a granted field the stream no longer declares: a 0.2.0 list omits it and says so. */
+  readonly dropped: "omit" | "serve";
+  readonly fields: readonly string[];
+}
+
+function grantedFieldRule(
+  tokenInfo: TokenInfo,
+  streamName: string | null | undefined,
+  dropped: GrantedFieldRule["dropped"] = frozenFilterStream(tokenInfo, streamName) ? "omit" : "serve"
+): GrantedFieldRule | undefined {
+  const streamGrant =
+    tokenInfo.pdpp_token_kind === "client"
+      ? tokenInfo.grant?.streams?.find((entry) => entry.name === streamName)
+      : undefined;
+  return streamGrant ? { dropped, fields: clientReadableFieldNames(streamGrant) } : undefined;
+}
+
 /** The field names the schema tool lists for this caller on a stream: a client's grant fields, or the owner's declared fields. */
 export function callerReadableFields(
   tokenInfo: TokenInfo,
@@ -761,7 +780,7 @@ export interface MountRsReadContext {
     requestParams: Record<string, unknown>,
     manifestStream: ManifestStreamLike | undefined,
     readableFields?: readonly string[],
-    grantFields?: readonly string[]
+    grant?: GrantedFieldRule
   ) => unknown[] | void;
 }
 
@@ -2982,16 +3001,11 @@ function buildRecordsListDeps(
       }));
     },
     validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) => {
-      const streamGrant =
-        tokenInfo.pdpp_token_kind === "client"
-          ? tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name)
-          : undefined;
-      const frozenStream = frozenFilterStream(tokenInfo, manifestStream?.name);
       const warnings = ctx.validateRequestedQueryFieldParams(
         params,
         manifestStream,
         callerReadableFields(tokenInfo, manifestStream),
-        frozenStream && streamGrant ? clientReadableFieldNames(streamGrant) : undefined
+        grantedFieldRule(tokenInfo, manifestStream?.name)
       );
       if (Array.isArray(warnings)) {
         fieldWarnings.push(...warnings);
@@ -3328,7 +3342,8 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             return ctx.validateRequestedQueryFieldParams(
               requestParams,
               manifestStream ?? undefined,
-              callerReadableFields(tokenInfo, manifestStream)
+              callerReadableFields(tokenInfo, manifestStream),
+              grantedFieldRule(tokenInfo, manifestStream?.name, "serve")
             );
           },
         };

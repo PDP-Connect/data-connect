@@ -37,6 +37,8 @@ interface Body {
   value: number;
 }
 
+const FETCHED_AT = "2026-02-02T00:00:00Z";
+
 function origin(server: unknown): string {
   const address = (server as { address: () => AddressInfo }).address();
   return `http://${address.family === "IPv6" ? `[${address.address}]` : address.address}:${address.port}`;
@@ -197,7 +199,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(invalid.body.error.param, "filter[amount][gte]");
       const target = { connector_id: runtime.connector_id, connector_instance_id: instance };
       async function write(id: string, status: string, amount = 10, time = "2026-02-01T00:00:00Z") {
-        await ingestRecord(target, { data: { amount, id, status, time }, key: id, stream: stream.name });
+        await ingestRecord(target, { data: { amount, fetched_at: FETCHED_AT, id, status, time }, key: id, stream: stream.name });
       }
       await write("a", "active");
       await write("b", "active", 11);
@@ -323,6 +325,19 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(defaultFields.status, 200, JSON.stringify(defaultFields.body));
       assert.ok(!Object.hasOwn(defaultFields.body.data[0]?.data ?? {}, "fetched_at"));
       assert.ok(JSON.stringify(defaultFields.body.meta?.warnings).includes("fetched_at"));
+      // A 0.1.0 grant is enforced as issued: the field it holds is still served, by name and by default, in a list and
+      // in one record, and a field it never held stays refused.
+      for (const query of ["?fields=id,fetched_at", ""]) {
+        // biome-ignore lint/performance/noAwaitInLoops: two reads of one server, in order.
+        const kept = await request(`${base}/records${query}`, legacy.token);
+        assert.equal(kept.status, 200, JSON.stringify(kept.body));
+        assert.equal(kept.body.data.find(({ id }) => id === "c")?.data.fetched_at, FETCHED_AT, query);
+      }
+      const keptRecord = await request(`${base}/records/c?fields=id,fetched_at`, legacy.token);
+      assert.equal(keptRecord.status, 200, JSON.stringify(keptRecord.body));
+      assert.equal((keptRecord.body.data as unknown as Record<string, unknown>).fetched_at, FETCHED_AT);
+      const neverGranted = await request(`${base}/records?fields=region`, legacy.token);
+      assert.equal(neverGranted.body.error.code, "field_not_granted", JSON.stringify(neverGranted.body));
       const ungrantedField = await request(`${base}/records?fields=secret`, modern.token);
       assert.equal(ungrantedField.status, 403, JSON.stringify(ungrantedField.body));
       assert.equal(ungrantedField.body.error.code, "field_not_granted");
