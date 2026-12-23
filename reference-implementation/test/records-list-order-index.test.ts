@@ -119,9 +119,12 @@ async function seed(): Promise<void> {
 }
 
 const binding = { connector_id: CONNECTOR_ID, connector_instance_id: TARGET_ID };
-const grant = { streams: [{ fields: ["id"], instance_ids: [TARGET_ID], name: STREAM }] };
+/** The owner's own read lists by collection time; an app's, whose grant names its connections, by record key. */
+const ownerRead = { streams: [{ fields: ["id"], name: STREAM }] };
+const appGrant = { streams: [{ fields: ["id"], instance_ids: [TARGET_ID], name: STREAM }] };
+type Reader = typeof ownerRead | typeof appGrant;
 
-function read(params: Json): Promise<ListPage> {
+function read(params: Json, grant: Reader): Promise<ListPage> {
   return queryRecords(
     binding,
     STREAM,
@@ -132,12 +135,12 @@ function read(params: Json): Promise<ListPage> {
 }
 
 /** Every page of one walk, as the bytes a client receives. */
-async function walk(order: Order): Promise<string[]> {
+async function walk(order: Order, grant: Reader = ownerRead): Promise<string[]> {
   const pages: string[] = [];
   let params: Json = { limit: PAGE_SIZE, order };
   for (let i = 0; i < 1000; i += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous cursor.
-    const page = await read(params);
+    const page = await read(params, grant);
     pages.push(JSON.stringify(page));
     if (!page.has_more) {
       return pages;
@@ -186,14 +189,14 @@ interface Sent {
 }
 
 /** The record-list statements the server sends while `run` runs. */
-async function captureListStatements(run: () => Promise<void>): Promise<Sent[]> {
+async function captureListStatements(run: () => Promise<void>, orderedBy = "ORDER BY emitted_at"): Promise<Sent[]> {
   const sent: Sent[] = [];
   const proto = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
   const original = proto.query;
   proto.query = function (this: unknown, ...args: unknown[]) {
     const [first, second] = args as [unknown, unknown];
     const text = typeof first === "string" ? first : ((first as { text?: string } | null)?.text ?? "");
-    if (text.includes("FROM records") && text.includes("ORDER BY emitted_at") && text.includes("LIMIT")) {
+    if (text.includes("FROM records") && text.includes(orderedBy) && text.includes("LIMIT")) {
       sent.push({ params: Array.isArray(second) ? second : [], text });
     }
     return original.apply(this, args);
@@ -284,6 +287,46 @@ if (configuredPostgresTestUrl) {
             ["asc after cursor", "asc first page", "desc after cursor", "desc first page"],
             "all four statement shapes were planned"
           );
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  });
+  test("an app's record list reads one page from the record-key index, in key order", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `pdpp_test_key_list_${process.pid}_${Date.now().toString(36)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          await seed();
+          await runPostgresRunHistoryIndexMaintenance();
+          forgetPostgresReadIndexValidity();
+          await postgresQuery("ANALYZE records", []);
+          const live = Array.from({ length: TARGET_ROWS }, (_, i) => i + 1)
+            .filter((g) => g % 13 !== 0)
+            .map((g) => `e${String(g).padStart(6, "0")}`);
+          for (const order of ["asc", "desc"] as const) {
+            let pages: string[] = [];
+            // biome-ignore lint/performance/noAwaitInLoops: one walk, then its plans, for each direction.
+            const sent = await captureListStatements(async () => {
+              pages = await walk(order, appGrant);
+            }, "ORDER BY record_key");
+            const ids = pages.flatMap((page) => (JSON.parse(page) as ListPage).data.map((record) => String(record.id)));
+            assert.deepEqual(ids, order === "asc" ? live : live.toReversed(), `${order}: every live record once, by key`);
+            for (const [label, statement] of [["first page", sent[0]], ["after cursor", sent[1]]] as const) {
+              assert.ok(statement, `${order} ${label}: the statement was captured`);
+              const text = await plan(statement);
+              assert.match(text, /Index Scan(?: Backward)? using idx_pg_records_key_order\b/u, `${order} ${label}: reads the index\n${text}`);
+              assert.ok(!SORT_NODE.test(text), `${order} ${label}: does not sort\n${text}`);
+            }
+          }
         } finally {
           await closePostgresStorage();
           closeDb();
