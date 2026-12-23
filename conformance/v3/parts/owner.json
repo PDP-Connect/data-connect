@@ -7,6 +7,9 @@
     "lifecycle-replica": {
       "source": "repo:reference-implementation/server/stores/grant-lifecycle-storage.ts; the server keeps one authorization history, in its own store, and has no setting that serves lifecycle answers from a replica."
     },
+    "advance-erasure": {
+      "source": "repo:reference-implementation/server/routes/as-grant-revoke.ts; the owner's end-access request takes pdpp_disposition only (keep or delete), and a delete takes effect when it is accepted. No route or page takes a deletion to start when the permission ends."
+    },
     "provider-native-source": {
       "source": "repo:reference-implementation/server/index.ts; a provider-native source exists only when a program embeds the server and passes it a nativeManifest. The server as it is started here holds connector sources only."
     }

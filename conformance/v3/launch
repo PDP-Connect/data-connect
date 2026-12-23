@@ -208,7 +208,7 @@ esac
 : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
 : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
 # Builds: durable needs nothing, because every boot keeps its store under $PDPP_STATE_DIR. lifetimes sets how long an
-# access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS, 5 to 600); the server has no setting for another lifetime.
+# access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS and PDPP_ONE_TIME_ACCESS_SECONDS, 5 to 600); the server has no setting for another lifetime.
 # secondOwner invites a second person to the same server and signs them in, as the People page does.
 # traceConnects runs the server under strace, which records every connect call it makes from outside its process; the
 # faults outbound-mark and outbound-since read that record.
@@ -312,6 +312,7 @@ start_server() {
     PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
     PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE="$STATE/credential.key" \
     PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
+    PDPP_ONE_TIME_ACCESS_SECONDS="$ACCESS_TOKEN_SECONDS" \
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
     ${TRACE[@]+"${TRACE[@]}"} node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
   pid=$!

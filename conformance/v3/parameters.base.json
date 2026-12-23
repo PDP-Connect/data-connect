@@ -69,6 +69,7 @@
   "identities": {
     "owner": {
       "credential": "${OWNER_TOKEN}",
+      "renewedAtStart": true,
       "presentation": {
         "kind": "bearer"
       },

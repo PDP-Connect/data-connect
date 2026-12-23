@@ -422,7 +422,7 @@
     },
     {
       "task": "deny",
-      "match": "{as}/consent?*",
+      "match": "{as}/consent*",
       "commands": [
         [
           "click",
