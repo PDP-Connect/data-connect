@@ -268,11 +268,11 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-authorship-eyebrow { display: block; margin-bottom: 0.375rem; }
 .hosted-ui-authorship[data-authorship="protocol"] { border-left-color: var(--primary); }
 .hosted-ui-authorship[data-authorship="manifest"] { border-left-color: var(--human); }
-.hosted-ui-authorship[data-authorship="client"] {
+.hosted-ui-authorship:is([data-authorship="client"], [data-authorship="policy"]) {
   border-left-style: dashed;
   border-left-color: var(--muted-foreground);
 }
-.hosted-ui-authorship[data-authorship="client"] .hosted-ui-authorship-eyebrow {
+.hosted-ui-authorship:is([data-authorship="client"], [data-authorship="policy"]) .hosted-ui-authorship-eyebrow {
   color: var(--muted-foreground);
 }
 .hosted-ui-client-claim + .hosted-ui-client-claim { margin-top: 0.5rem; }

@@ -1439,7 +1439,9 @@ test("the technical details of a final approval keep the app's own words apart f
       [...document.querySelectorAll("[data-authorship]")]
         .filter((block) => [...block.querySelectorAll("dt")].some((term) => term.textContent?.trim() === label))
         .map((block) => block.getAttribute("data-authorship"));
-    for (const label of ["Display name", "Client URI", "Purpose code", "Retention duration"]) assert.deepEqual(author(label), ["client"], label);
+    for (const label of ["Display name", "Client URI"]) assert.deepEqual(author(label), ["client"], label);
+    // Structured declarations are neither a server fact nor a free claim (Core "Semantic classes").
+    for (const label of ["Purpose code", "Retention duration"]) assert.deepEqual(author(label), ["policy"], label);
     for (const label of ["Client ID", "Subject ID", "Access mode"]) assert.deepEqual(author(label), ["protocol"], label);
   } finally { await closeServer(server); }
 });

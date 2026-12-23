@@ -137,6 +137,16 @@ test("a time_range whose since is not before until is refused", () => {
 	}
 });
 
+// Core: the AS MUST reject a `time_range` with no bound.
+test("a time_range with no bound is refused, one bound is enough", () => {
+	for (const format of ["date", "date-time"] as const) {
+		const { decl, stream } = declarationWithTimeFieldFormat(format);
+		const send = (range: object) => resolve(decl, stream.name, range as { since: string; until: string });
+		assert.throws(() => send({}), CoreSourceAuthorizationError, format);
+		assert.doesNotThrow(() => send({ since: format === "date" ? "2026-03-03" : "2026-03-03T00:00:00Z" }), format);
+	}
+});
+
 test("a bound that is not a real full-date, or not a zoned date-time, is refused when the grant is made", () => {
 	const dateField = declarationWithTimeFieldFormat("date");
 	for (const bad of ["2026-02-29", "2026-13-01", "2026-3-1"]) {

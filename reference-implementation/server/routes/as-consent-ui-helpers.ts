@@ -2195,7 +2195,7 @@ interface PendingConsentCumulativeRisk {
   total_stream_count?: number;
 }
 
-// ─── Authorship classes (the three-class trust model) ────────────────────────
+// ─── Authorship classes (the four-class trust model) ────────────────────────
 //
 // The hosted consent HTML keeps protocol facts, manifest-authored descriptions,
 // and client-authored claims visually and semantically distinct, so a consumer
@@ -2210,16 +2210,19 @@ interface PendingConsentCumulativeRisk {
 //   • CLIENT   — claims the client itself authored (its self-described app name,
 //     the purpose_description, and top-level client_claims). Rendered, never
 //     trusted: each carries a "they say / not enforced" affordance.
+//   • POLICY   — the request's structured declarations (Core Section 6, "Structured policy declarations"): purpose code
+//     and description, preset, minimums, retention. Machine-readable terms of the grant that nobody enforces for the owner.
 //
 // `data-authorship` is the machine-readable provenance hook (one per block),
 // matching the operator-ui consent-card contract; `data-surface` keeps the
 // existing human/protocol temperature.
 
-type ConsentAuthorship = "protocol" | "manifest" | "client";
+type ConsentAuthorship = "protocol" | "manifest" | "client" | "policy";
 
 const AUTHORSHIP_EYEBROW: Record<ConsentAuthorship, string> = {
   client: "The app says",
   manifest: "Your server describes",
+  policy: "The app declares",
   protocol: "Your server enforces",
 };
 
@@ -2591,7 +2594,7 @@ function renderReviewedSelectionFacts(
     { label: "Retention on expiry", value: displayOptional(review.retention?.on_expiry) },
   ];
   return [
-    renderAuthorshipBlock("client", "Reviewed purpose", ui.renderKeyValueList(stated), ui),
+    renderAuthorshipBlock("policy", "Reviewed purpose", ui.renderKeyValueList(stated), ui),
     renderAuthorshipBlock("protocol", "Reviewed access", ui.renderKeyValueList([
       { label: "Access mode", value: review.access_mode },
     ]), ui),
