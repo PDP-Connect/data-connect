@@ -17,7 +17,7 @@
   "items": {
     "separated-topology": {
       "answer": false,
-      "source": "repo:conformance/v3/launch#L367-L383"
+      "source": "repo:conformance/v3/launch#L374-L390"
     },
     "multi-instance": {
       "answer": true,
