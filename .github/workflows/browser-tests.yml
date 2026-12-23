@@ -1,0 +1,175 @@
+name: browser-tests
+
+# Runs the end-to-end specs in e2e/ in a real browser: each harness run starts a fresh reference
+# server and the production console build, and does what a person would do.
+#
+# Advisory (.github/required-checks.json): a failure shows on the pull request and does not block it.
+#
+# Not run here: reachability*.spec.ts. Their harness mode requires 110 GB of free disk and refuses a
+# waiver when CI is set (scripts/reachability/disk-floor.mjs); a hosted runner has less.
+
+env:
+  # See scene-checks.yml: onnxruntime-node's CUDA download times out and nothing here needs it.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
+on:
+  pull_request:
+    branches-ignore: [testeng/integration]
+    paths:
+      - .github/workflows/browser-tests.yml
+      - apps/console/**
+      - e2e/**
+      - reference-implementation/**
+      - packages/connector-protocol/**
+      - packages/collector-runtime/**
+      - connectors/**
+      - scripts/test-sandbox/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('browser-tests-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('browser-tests-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: browser tests (${{ matrix.part }})
+    # Two parts so that neither runs for much more than ten minutes. "pictures" photographs the
+    # journeys and every route; "flows" runs every other spec, so a new spec file lands there.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pictures, flows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      # The runner is this job's alone, so give the test sandbox the whole machine. Its defaults
+      # leave half the cores and 65% of memory to other work on a developer's computer.
+      TEST_SANDBOX_MEM: 12G
+      TEST_SANDBOX_SLICE_MEM: 12G
+      TEST_SANDBOX_SLICE_CPU: "400"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Install the e2e tools
+        run: pnpm --dir e2e install --frozen-lockfile
+
+      - name: Install the browsers
+        timeout-minutes: 10
+        run: |
+          pnpm --dir e2e exec playwright install chromium
+
+          check_browsers() {
+            (
+              cd e2e
+              node --input-type=module -e '
+                import { chromium } from "playwright";
+                for (const options of [{}, { channel: "chromium" }])
+                  await (await chromium.launch({ ...options, timeout: 15_000 })).close();
+              '
+            )
+          }
+
+          if ! check_browsers; then
+            timeout --kill-after=15s 5m pnpm --dir e2e exec playwright install-deps chromium
+            check_browsers
+          fi
+
+      # The harness starts everything inside scripts/test-sandbox, which refuses to run without
+      # both a systemd user manager (cgroup limits) and bubblewrap (a loopback-only network).
+      - name: Prepare the test sandbox
+        timeout-minutes: 8
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          # Ubuntu 24.04's AppArmor denies unprivileged user namespaces (see client-tests.yml).
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do
+            [ -S "$XDG_RUNTIME_DIR/bus" ] && break
+            sleep 1
+          done
+          TEST_SANDBOX_REQUIRE=1 timeout 60 scripts/test-sandbox/test-sandbox --net none --pidns -- true
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
+      # The workspace packages the server imports and one production console build, which every
+      # harness run below serves.
+      - name: Build the workspace packages and the console
+        id: build
+        timeout-minutes: 12
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm --dir e2e run -s scenes doctor --build --human
+          echo "id=$(cat apps/console/.next/BUILD_ID)" >> "$GITHUB_OUTPUT"
+
+      # Each harness run writes its own folder under e2e/test-results: a shared folder is emptied
+      # by the next run.
+      - name: Photograph the journeys and every route
+        if: matrix.part == 'pictures'
+        timeout-minutes: 22
+        env:
+          BUILD_ID: ${{ steps.build.outputs.id }}
+        run: >-
+          pnpm --dir e2e run test:e2e "--reuse-ci-console-build=$BUILD_ID" --harness-minutes=20
+          --output test-results/pictures capture.spec look.spec
+
+      - name: Run the flows
+        if: matrix.part == 'flows'
+        timeout-minutes: 17
+        env:
+          BUILD_ID: ${{ steps.build.outputs.id }}
+        run: >-
+          pnpm --dir e2e run test:e2e "--reuse-ci-console-build=$BUILD_ID" --harness-minutes=15
+          --output test-results/flows --grep-invert "(capture|look|reachability|reachability-setup|connect-source)\.spec"
+
+      - name: Connect a source against the local registry
+        if: ${{ !cancelled() && matrix.part == 'flows' && steps.build.outcome == 'success' }}
+        timeout-minutes: 12
+        env:
+          BUILD_ID: ${{ steps.build.outputs.id }}
+        run: >-
+          pnpm --dir e2e run test:e2e "--reuse-ci-console-build=$BUILD_ID" --registry
+          --output test-results/connect-source connect-source.spec
+
+      # The `?demo=` picker renders only under `next dev`.
+      - name: Run the approval page in development mode
+        if: ${{ !cancelled() && matrix.part == 'flows' && steps.build.outcome == 'success' }}
+        timeout-minutes: 12
+        run: >-
+          pnpm --dir e2e run test:e2e --console-dev --output test-results/console-dev consent-bar.spec
+
+      # Screenshots, page snapshots and traces of the tests that failed (e2e/playwright.config.ts).
+      - name: Upload what a failed run saw
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-tests-${{ matrix.part }}
+          path: e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 14
