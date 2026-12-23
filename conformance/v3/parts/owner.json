@@ -30,6 +30,10 @@
             "path": "lifecycle.erasure.latest_stage",
             "optional": true
           },
+          "disposition": {
+            "path": "lifecycle.disposition",
+            "optional": true
+          },
           "instructionId": {
             "path": "lifecycle.erasure.instruction_id",
             "optional": true

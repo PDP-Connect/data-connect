@@ -182,6 +182,13 @@ print(json.dumps(found))
 PY
       exit 0
     fi
+    if [ "$fault" = outbound-open ]; then
+      [ -f "$PDPP_STATE_DIR/outbound-connects.trace" ] || not_offered "fault $fault (the instance was not started with traceConnects)"
+      serving_instance > /dev/null
+      IFS= read -r pid < "$PDPP_STATE_DIR/active-server/identity"
+      python3 -I "$HERE/hooks/open-connections.py" "$pid"
+      exit
+    fi
     if [ "$fault" != history-devices ]; then
       exec 9>"$PDPP_STATE_DIR/launcher.lock"
       flock -w 10 9 || die "the server still runs on this state"
